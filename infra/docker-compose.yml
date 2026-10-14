@@ -1,0 +1,99 @@
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "100m"
+    max-file: "3"
+
+services:
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.3
+    logging: *default-logging
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: -Xms1g -Xmx1g
+    ports:
+      - "127.0.0.1:19200:9200"
+    volumes:
+      - ${INFRA_DATA_ROOT:-../work/infra-data}/elasticsearch:/usr/share/elasticsearch/data
+    restart: unless-stopped
+
+  etcd-low:
+    image: quay.io/coreos/etcd:v3.5.5
+    logging: *default-logging
+    environment:
+      ETCD_AUTO_COMPACTION_MODE: revision
+      ETCD_AUTO_COMPACTION_RETENTION: "1000"
+      ETCD_QUOTA_BACKEND_BYTES: "4294967296"
+      ETCD_SNAPSHOT_COUNT: "50000"
+    command: etcd -advertise-client-urls=http://127.0.0.1:2379 -listen-client-urls http://0.0.0.0:2379 --data-dir /etcd
+    volumes:
+      - ${INFRA_DATA_ROOT:-../work/infra-data}/etcd-low:/etcd
+    restart: unless-stopped
+
+  minio-low:
+    image: minio/minio:RELEASE.2023-03-20T20-16-18Z
+    logging: *default-logging
+    environment:
+      MINIO_ACCESS_KEY: minioadmin
+      MINIO_SECRET_KEY: minioadmin
+    command: minio server /data --console-address ":9001"
+    volumes:
+      - ${INFRA_DATA_ROOT:-../work/infra-data}/minio-low:/data
+    restart: unless-stopped
+
+  milvus-low:
+    image: milvusdb/milvus:v2.4.13
+    logging: *default-logging
+    command: ["milvus", "run", "standalone"]
+    security_opt:
+      - seccomp:unconfined
+    environment:
+      ETCD_ENDPOINTS: etcd-low:2379
+      MINIO_ADDRESS: minio-low:9000
+    depends_on:
+      - etcd-low
+      - minio-low
+    ports:
+      - "127.0.0.1:19539:19530"
+    restart: unless-stopped
+
+  etcd-high:
+    image: quay.io/coreos/etcd:v3.5.5
+    logging: *default-logging
+    environment:
+      ETCD_AUTO_COMPACTION_MODE: revision
+      ETCD_AUTO_COMPACTION_RETENTION: "1000"
+      ETCD_QUOTA_BACKEND_BYTES: "4294967296"
+      ETCD_SNAPSHOT_COUNT: "50000"
+    command: etcd -advertise-client-urls=http://127.0.0.1:2379 -listen-client-urls http://0.0.0.0:2379 --data-dir /etcd
+    volumes:
+      - ${INFRA_DATA_ROOT:-../work/infra-data}/etcd-high:/etcd
+    restart: unless-stopped
+
+  minio-high:
+    image: minio/minio:RELEASE.2023-03-20T20-16-18Z
+    logging: *default-logging
+    environment:
+      MINIO_ACCESS_KEY: minioadmin
+      MINIO_SECRET_KEY: minioadmin
+    command: minio server /data --console-address ":9001"
+    volumes:
+      - ${INFRA_DATA_ROOT:-../work/infra-data}/minio-high:/data
+    restart: unless-stopped
+
+  milvus-high:
+    image: milvusdb/milvus:v2.4.13
+    logging: *default-logging
+    command: ["milvus", "run", "standalone"]
+    security_opt:
+      - seccomp:unconfined
+    environment:
+      ETCD_ENDPOINTS: etcd-high:2379
+      MINIO_ADDRESS: minio-high:9000
+    depends_on:
+      - etcd-high
+      - minio-high
+    ports:
+      - "127.0.0.1:19540:19530"
+    restart: unless-stopped

@@ -1,0 +1,296 @@
+"""端到端 benchmark 评测入口（骨架）——write→recall→(LLM judge) 答案级评测。
+
+    python3 evaluation/scripts/run_e2e_eval.py --dataset longmemeval --data PATH \
+      --config evaluation/configs/longmemeval_0804.yml --oracle-sessions --infer
+
+与 IR 评测共用 harness/runner，额外挂 ``qa_accuracy``。要真正出 QA 分，需：
+  1) 补全数据集适配器（如 :class:`evaluation.benchmark.locomo_adapter.LoCoMoDataset`）；
+  2) 注入 LLM judge（``qa_accuracy(judge=...)``）。
+
+未注入 judge 时仍会跑 IR/性能指标，QA 行标记 skipped——即可先观察检索召回是否覆盖
+证据，再决定接 judge。
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import logging
+import os
+import sys
+from importlib import import_module
+
+_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+_BOOTSTRAP_CORE = os.path.join(_ROOT, "bootstrap", "core")
+for _p in (os.path.join(_ROOT, "src"), _ROOT, _BOOTSTRAP_CORE):
+    if _p not in sys.path:
+        sys.path.append(_p)
+
+to_markdown = import_module("evaluation.core.report").to_markdown
+to_json = import_module("evaluation.core.report").to_json
+Config = import_module("jiuwen_memory.config.config").Config
+load_config_layer = import_module("config_loader").load_layer
+Runner = import_module("evaluation.core.runner").Runner
+ir_metrics = import_module("evaluation.metrics.ir_metrics").ir_metrics
+_llm_judge_module = import_module("evaluation.metrics.llm_judge")
+LLMJudge = _llm_judge_module.LLMJudge
+GENERIC_PROMPT_PROFILE = _llm_judge_module.GENERIC_PROMPT_PROFILE
+LONGMEMEVAL_PROMPT_PROFILE = _llm_judge_module.LONGMEMEVAL_PROMPT_PROFILE
+openai_chat = _llm_judge_module.openai_chat
+_longmemeval_prompts = import_module("evaluation.metrics.mem0_longmemeval_prompt")
+perf_metrics = import_module("evaluation.metrics.perf_metrics").perf_metrics
+qa_accuracy = import_module("evaluation.metrics.qa_metrics").qa_accuracy
+logger = logging.getLogger(__name__)
+
+
+def _parse_samples(raw: str | None) -> list[int] | None:
+    if raw is None:
+        return None
+    try:
+        return [int(value.strip()) for value in raw.split(",") if value.strip()]
+    except ValueError as exc:
+        raise ValueError("--samples must contain comma-separated integer indices") from exc
+
+
+def _parse_cutoffs(raw: str) -> list[int]:
+    try:
+        cutoffs = [int(value.strip()) for value in raw.split(",") if value.strip()]
+    except ValueError as exc:
+        raise ValueError("--answer-cutoffs must contain comma-separated integers") from exc
+    if not cutoffs:
+        raise ValueError("--answer-cutoffs must not be empty")
+    return cutoffs
+
+
+def _load_memory_config(path: str | None) -> tuple[Config, dict]:
+    if not path:
+        return Config(), {}
+    raw = load_config_layer(path)
+    payload = raw.get("memory_api", raw) if isinstance(raw, dict) else raw
+    if not isinstance(payload, dict):
+        raise ValueError("config root (or memory_api) must be a mapping")
+    return Config.from_dict(payload), payload
+
+
+def _load_dataset(name: str, data: str | None, args: argparse.Namespace):
+    if name == "locomo":
+        from evaluation.benchmark.locomo_adapter import LoCoMoDataset
+
+        return LoCoMoDataset(data) if data else LoCoMoDataset()
+    if name == "longmemeval":
+        from evaluation.benchmark.longmemeval_adapter import LongMemEvalDataset
+
+        kwargs = {
+            "samples": _parse_samples(args.samples),
+            "max_questions": args.max_questions,
+            "scope_org": args.scope_org,
+            "granularity": args.granularity,
+            "top_k": args.recall_top_k,
+            "answer_cutoff": args.answer_cutoff,
+            "answer_cutoffs": _parse_cutoffs(args.answer_cutoffs),
+            "infer": args.infer,
+            "oracle_sessions": args.oracle_sessions,
+            "dialogue_turn_max_chars": args.dialogue_turn_max_chars,
+        }
+        return LongMemEvalDataset(data, **kwargs) if data else LongMemEvalDataset(**kwargs)
+    if name.endswith(".jsonl"):
+        from evaluation.benchmark.jsonl_dataset import JsonlDataset
+
+        return JsonlDataset(name)
+    raise ValueError(f"未知数据集：{name}（支持 'locomo' / 'longmemeval' 或 *.jsonl 路径）")
+
+
+def main() -> int:
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    parser = argparse.ArgumentParser(description="端到端 QA 评测")
+    parser.add_argument(
+        "--dataset",
+        default="longmemeval",
+        help="'locomo' / 'longmemeval' 或 *.jsonl 路径",
+    )
+    parser.add_argument("--data", default=None, help="数据集原始文件路径（如 locomo10.json）")
+    parser.add_argument("--samples", default=None, help="逗号分隔的 sample 下标")
+    parser.add_argument("--max-questions", type=int, default=None)
+    parser.add_argument("--scope-org", default="longmemeval-0804")
+    parser.add_argument(
+        "--granularity",
+        choices=("turn", "dialogue_turn", "session"),
+        default="turn",
+    )
+    parser.add_argument(
+        "--dialogue-turn-max-chars",
+        type=int,
+        default=4096,
+        help="split oversized dialogue turns into bounded sentence requests",
+    )
+    parser.add_argument(
+        "--recall-top-k",
+        "--top-k",
+        dest="recall_top_k",
+        type=int,
+        default=200,
+        help="retrieve this many items before answer cutoff (LoCoMo v5: 200)",
+    )
+    parser.add_argument(
+        "--answer-cutoff",
+        type=int,
+        default=50,
+        help="number of retrieved items shown to the answer model",
+    )
+    parser.add_argument(
+        "--answer-cutoffs",
+        default="50,200",
+        help="comma-separated LoCoMo-style answer cutoffs",
+    )
+    parser.add_argument("--oracle-sessions", action="store_true")
+    parser.add_argument("--infer", action="store_true")
+    parser.add_argument(
+        "--concurrency",
+        type=int,
+        default=10,
+        help="parallel isolated sample scopes (LoCoMo v5: 10)",
+    )
+    parser.add_argument("--config", default=None, help="Mem2.0 two-level YAML config")
+    parser.add_argument("--json", default=None, help="write the machine-readable report")
+    parser.add_argument(
+        "--artifact-dir",
+        default=None,
+        help="write lossless pre-dedup, persisted-unit, and retrieval evidence",
+    )
+    # judge（OpenAI 兼容；缺省读环境变量）；三者齐备才启用，否则 QA 跳过。
+    parser.add_argument(
+        "--judge-model",
+        default=os.getenv("JUDGE_MODEL") or os.getenv("MODEL_NAME"),
+        help="answer/judge 模型名",
+    )
+    parser.add_argument(
+        "--judge-base-url",
+        default=os.getenv("JUDGE_BASE_URL") or os.getenv("API_BASE"),
+        help="answer/judge OpenAI 兼容 base_url",
+    )
+    parser.add_argument(
+        "--judge-api-key",
+        default=os.getenv("JUDGE_API_KEY") or os.getenv("API_KEY"),
+        help="answer/judge API key",
+    )
+    parser.add_argument("--answer-temperature", type=float, default=0.01)
+    parser.add_argument("--answer-max-tokens", type=int, default=2048)
+    parser.add_argument("--judge-temperature", type=float, default=0.0)
+    parser.add_argument("--judge-max-tokens", type=int, default=512)
+    parser.add_argument("--llm-timeout", type=float, default=120.0)
+    parser.add_argument("--judge-strict", action="store_true", help="用严格判分 prompt")
+    args = parser.parse_args()
+
+    try:
+        dataset = _load_dataset(args.dataset, args.data, args)
+        config, memory_config = _load_memory_config(args.config)
+        if args.infer and not args.config:
+            raise ValueError("--infer requires --config with a real LLM extractor")
+    except (OSError, ValueError) as exc:
+        logger.error("%s", exc)
+        return 2
+
+    judge = None
+    if args.judge_model and args.judge_base_url and args.judge_api_key:
+        answer_chat = openai_chat(
+            args.judge_base_url,
+            args.judge_model,
+            args.judge_api_key,
+            temperature=args.answer_temperature,
+            max_tokens=args.answer_max_tokens,
+            timeout=args.llm_timeout,
+            audit_category="answer",
+        )
+        judge_chat = openai_chat(
+            args.judge_base_url,
+            args.judge_model,
+            args.judge_api_key,
+            temperature=args.judge_temperature,
+            max_tokens=args.judge_max_tokens,
+            timeout=args.llm_timeout,
+            audit_category="judge",
+        )
+        prompt_profile = (
+            LONGMEMEVAL_PROMPT_PROFILE
+            if args.dataset == "longmemeval"
+            else GENERIC_PROMPT_PROFILE
+        )
+        judge = LLMJudge(
+            chat=answer_chat,
+            judge_chat=judge_chat,
+            strict=args.judge_strict,
+            prompt_profile=prompt_profile,
+        )
+
+    ir_ks = (10, 40, 50) if args.dataset == "longmemeval" else (1, 3, 5, 10)
+    runner = Runner(
+        [
+            ir_metrics(ks=ir_ks),
+            perf_metrics(),
+            qa_accuracy(judge=judge, concurrency=args.concurrency),
+        ]
+    )
+    result = runner.run(
+        dataset,
+        config=config,
+        concurrency=args.concurrency,
+        artifact_dir=args.artifact_dir,
+    )
+    logger.info(to_markdown(result))
+    if args.json:
+        payload = to_json(result)
+        if args.dataset == "longmemeval":
+            payload["evaluation_protocol"] = {
+                "version": "0804",
+                "context_mode": (
+                    "oracle_sessions" if args.oracle_sessions else "full_haystack"
+                ),
+                "granularity": args.granularity,
+                "dialogue_turn_max_chars": args.dialogue_turn_max_chars,
+                "oversized_dialogue_turn": (
+                    "sentence_fallback_with_bounded_prior_context"
+                ),
+                "extraction_fidelity_mode": False,
+                "retain_source": False,
+                "chunk_size": memory_config.get("globals", {}).get("chunk_size"),
+                "recall_top_k": args.recall_top_k,
+                "answer_cutoff": args.answer_cutoff,
+                "answer_cutoffs": _parse_cutoffs(args.answer_cutoffs),
+                "infer": args.infer,
+                "concurrency": args.concurrency,
+                "raw_fallback": False,
+                "raw_always": False,
+                "date_prefix": False,
+                "disable_thinking_injection": False,
+                "answer_prompt_profile": LONGMEMEVAL_PROMPT_PROFILE,
+                "answer_prompt_sha256": hashlib.sha256(
+                    _longmemeval_prompts.ANSWER_GENERATION_PROMPT.encode()
+                ).hexdigest(),
+                "judge_prompt_profile": LONGMEMEVAL_PROMPT_PROFILE,
+                "judge_prompt_sha256": hashlib.sha256(
+                    _longmemeval_prompts.JUDGE_PROMPT.encode()
+                ).hexdigest(),
+                "answer_temperature": args.answer_temperature,
+                "answer_max_tokens": args.answer_max_tokens,
+                "judge_temperature": args.judge_temperature,
+                "judge_max_tokens": args.judge_max_tokens,
+                "llm_timeout": args.llm_timeout,
+                "artifact_schema": "longmemeval_lossless_evidence_v1",
+            }
+        if judge is not None:
+            payload["qa_records"] = judge.records
+        with open(args.json, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, ensure_ascii=False, indent=2)
+        logger.info("\n[json] %s", args.json)
+    if judge is None:
+        logger.info(
+            "\n[note] 未配置 judge（需 --judge-model/--judge-base-url/--judge-api-key "
+            "或对应环境变量），"
+            "qa_accuracy 已跳过；仅出 IR/性能。"
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

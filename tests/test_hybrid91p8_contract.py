@@ -1,0 +1,82 @@
+from __future__ import annotations
+
+import ast
+import hashlib
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).parents[1]
+
+
+def assigned_string(path: Path, name: str) -> str:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    for node in tree.body:
+        if not isinstance(node, ast.Assign):
+            continue
+        if any(isinstance(target, ast.Name) and target.id == name for target in node.targets):
+            if isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+                return node.value.value
+    raise AssertionError(f"missing string assignment {name} in {path}")
+
+
+class Hybrid91p8ContractTests(unittest.TestCase):
+    def test_selected_prompt_and_generation_values_are_frozen(self) -> None:
+        prompt_path = ROOT / "template/evaluation/metrics/mem0_longmemeval_prompt.py"
+        answer_prompt = assigned_string(prompt_path, "ANSWER_GENERATION_PROMPT")
+        judge_prompt = assigned_string(prompt_path, "JUDGE_PROMPT")
+        self.assertEqual(
+            hashlib.sha256(answer_prompt.encode()).hexdigest(),
+            "59f155c1c77e3000c6c75494232f669357f77a352d5ac5042decbacea230eebf",
+        )
+        self.assertEqual(
+            hashlib.sha256(judge_prompt.encode()).hexdigest(),
+            "c4dc2f6e34e92f9958b62222a0ed520b3ce80dede68bba164dc7961c27dae515",
+        )
+        shard = (ROOT / "template/runtime_tools/run_shard.sh").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("--answer-temperature 0.0", shard)
+        self.assertIn('--judge-max-tokens "$JUDGE_MAX_TOKENS"', shard)
+        self.assertIn("--answer-cutoffs 50,10,20", shard)
+        self.assertIn("longmemeval_s_cleaned.json", shard)
+        self.assertNotIn("--oracle-sessions", shard)
+
+    def test_long_turn_fidelity_and_source_contract_are_explicit(self) -> None:
+        adapter = (
+            ROOT / "template/evaluation/benchmark/longmemeval_adapter.py"
+        ).read_text(encoding="utf-8")
+        no_source = (ROOT / "template/evaluation/core/no_source.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn('LONG_TURN_CONTEXT_KEY = "longmemeval_sentence_context"', adapter)
+        self.assertIn("dialogue_turn_max_chars: int = 4096", adapter)
+        self.assertIn("_sentence_fallback_groups", adapter)
+        self.assertIn('"retain_source": "false"', adapter)
+        self.assertNotIn('metadata["extraction_fidelity_mode"] = "true"', adapter)
+        self.assertIn('unit.source_ref = None', no_source)
+        self.assertIn('unit.system_metadata.pop("evidence", None)', no_source)
+        self.assertIn("MESSAGES_KEY_PREFIX", no_source)
+
+    def test_old_nightly_speed_profile_remains_the_base(self) -> None:
+        launch = (ROOT / "template/runtime_tools/launch.sh").read_text(
+            encoding="utf-8"
+        )
+        config = (ROOT / "config.env.example").read_text(encoding="utf-8")
+        self.assertIn("echo num_shards=\"$NUM_SHARDS\"", launch)
+        self.assertIn("echo reported_cutoffs=10,20,50", launch)
+        self.assertIn("echo answer_call_order=50,10,20", launch)
+        self.assertIn("ANSWER_MAX_TOKENS=16384", config)
+        self.assertIn("JUDGE_MAX_TOKENS=4096", config)
+        self.assertIn(
+            "FORMAL_BASE_COMMIT=88ebf7b6a5f7cdd28fbb0dd03cff4e15cd7a2a0f",
+            config,
+        )
+        start = (ROOT / "start_nightly.sh").read_text(encoding="utf-8")
+        self.assertIn("EXPECTED_S_CLEANED_SHA256", start)
+        self.assertIn('cp "$DATASET_SOURCE"', start)
+        self.assertIn("frozen LongMemEval-S-cleaned hash mismatch", start)
+
+
+if __name__ == "__main__":
+    unittest.main()

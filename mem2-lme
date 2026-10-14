@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$0")" && pwd)
+CONFIG=${MEM2_LME_CONFIG:-"$ROOT/config.env"}
+
+usage() {
+  cat <<'EOF'
+usage: ./mem2-lme COMMAND [options]
+
+commands:
+  setup                 interactive first-time setup
+  doctor                check dependencies, endpoints, ports, and secrets
+  infra up|down|status  manage the optional local ES + two-Milvus Docker stack
+  storage status        show Docker/containerd/cache locations and disk use
+  storage migrate       move Docker/containerd data and root caches under /home
+  start [options]       start a fresh Oracle-500 run
+    --shards N          number of sample shards (1..32; config default otherwise)
+    --label NAME        run label (default nightly)
+    --date YYYYMMDD     run date (default Asia/Shanghai today)
+  status                compact live progress
+  metrics               one-shot main metrics and final gate
+  report                write/print the current morning report
+  publish [RESULT_DIR]  retry archive/push for a strict-complete result
+  stop                  stop only the run recorded in state.json
+  schedule install      install configurable daily run/report cron entries
+    --start HH:MM       daily run time (config default otherwise)
+    --report HH:MM      daily report time (config default otherwise)
+    --shards N          daily shard count (config default otherwise)
+  schedule remove       remove only this kit's cron entries
+  schedule show         show installed entries
+  paths                 print current deploy/result paths
+EOF
+}
+
+command=${1:-}
+[[ -n "$command" ]] || { usage; exit 2; }
+shift || true
+
+case "$command" in
+  setup) exec "$ROOT/setup.sh" "$@" ;;
+  doctor) exec "$ROOT/doctor.sh" "$@" ;;
+  infra) exec "$ROOT/infra.sh" "$@" ;;
+  storage) exec "$ROOT/host_storage.sh" "$@" ;;
+  start)
+    [[ -f "$CONFIG" ]] || { echo "missing $CONFIG; run ./mem2-lme setup" >&2; exit 3; }
+    # shellcheck disable=SC1090
+    source "$CONFIG"
+    shards=${DEFAULT_SHARDS:-20}
+    label=nightly
+    run_date=$(TZ="${TIMEZONE:-Asia/Shanghai}" date +%Y%m%d)
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --shards) shards=$2; shift 2 ;;
+        --label) label=$2; shift 2 ;;
+        --date) run_date=$2; shift 2 ;;
+        *) usage; exit 2 ;;
+      esac
+    done
+    export MEM2_LME_CONFIG="$CONFIG"
+    exec "$ROOT/start_nightly.sh" --num-shards "$shards" --run-date "$run_date" --label "$label"
+    ;;
+  status) exec "$ROOT/status.sh" ;;
+  metrics) exec "$ROOT/metrics.sh" ;;
+  report) exec "$ROOT/report.sh" ;;
+  publish)
+    [[ -f "$CONFIG" ]] || exit 3
+    # shellcheck disable=SC1090
+    source "$CONFIG"
+    result=${1:-}
+    if [[ -z "$result" ]]; then
+      state="$BASE/nightly/state.json"
+      [[ -f "$state" ]] || { echo "no state: $state" >&2; exit 3; }
+      result=$("$PYTHON_BIN" -c 'import json,sys; print(json.load(open(sys.argv[1])).get("result", ""))' "$state")
+    fi
+    [[ -d "$result" ]] || { echo "result not found: $result" >&2; exit 3; }
+    tools=$(find "$BASE/deploy" -path '*/runtime_tools_nightly_lme500' -type d \
+      -exec test -f '{}/run.env' \; -print | while read -r candidate; do
+        grep -Fq "EXP='$result'" "$candidate/run.env" && { echo "$candidate"; break; }
+      done)
+    [[ -n "$tools" ]] || { echo "runtime tools not found for: $result" >&2; exit 3; }
+    exec "$tools/publish_completed_result.sh" "$result"
+    ;;
+  stop) exec "$ROOT/stop.sh" ;;
+  schedule) exec "$ROOT/schedule.sh" "$@" ;;
+  paths)
+    [[ -f "$CONFIG" ]] || exit 3
+    # shellcheck disable=SC1090
+    source "$CONFIG"
+    state="$BASE/nightly/state.json"
+    [[ -f "$state" ]] || { echo "no state: $state"; exit 0; }
+    "${PYTHON_BIN:-python3}" - "$state" <<'PY'
+import json, sys
+x=json.load(open(sys.argv[1]))
+print("deploy=" + str(x.get("deploy", "")))
+print("result=" + str(x.get("result", "")))
+PY
+    ;;
+  -h|--help|help) usage ;;
+  *) usage; exit 2 ;;
+esac

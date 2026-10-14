@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$0")" && pwd)
+CONFIG=${MEM2_LME_CONFIG:-"$ROOT/config.env"}
+if [[ -f "$CONFIG" ]]; then
+  # shellcheck disable=SC1090
+  source "$CONFIG"
+fi
+compose="$ROOT/infra/docker-compose.yml"
+data_root=${INFRA_DATA_ROOT:-"${BASE:-$ROOT/work}/infra-data"}
+export INFRA_DATA_ROOT="$data_root"
+action=${1:-status}
+
+command -v docker >/dev/null 2>&1 || {
+  echo "docker is required for the bundled infrastructure stack" >&2
+  exit 2
+}
+docker compose version >/dev/null 2>&1 || {
+  echo "Docker Compose v2 ('docker compose') is required" >&2
+  exit 2
+}
+
+case "$action" in
+  up)
+    mkdir -p \
+      "$data_root/elasticsearch" \
+      "$data_root/etcd-low" "$data_root/minio-low" \
+      "$data_root/etcd-high" "$data_root/minio-high"
+    # Container images use different non-root UIDs. Services are loopback-only;
+    # keep their bind-mounted data writable without changing host users.
+    chmod 0777 "$data_root" "$data_root"/*
+    docker compose -f "$compose" up -d
+    echo "Started Elasticsearch :19200 and Milvus :19539/:19540."
+    echo "Wait until './mem2-lme infra status' shows all containers running, then run setup/doctor."
+    ;;
+  down)
+    docker compose -f "$compose" down
+    echo "Stopped containers; named data volumes were preserved."
+    ;;
+  status)
+    docker compose -f "$compose" ps
+    ;;
+  *)
+    echo "usage: ./mem2-lme infra up|down|status" >&2
+    exit 2
+    ;;
+esac
