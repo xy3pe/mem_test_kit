@@ -55,11 +55,23 @@ while read -r SAMPLE; do
   rm -f "$SAMPLE_OUT/FAILED"
   sample_complete=0
   attempt_offset=${RECOVERY_ATTEMPT_OFFSET:-0}
+  # Keep previous attempts intact when retrying a sample in a later invocation.
+  attempt_offset=$("$PY" - "$SAMPLE_OUT" "$attempt_offset" <<'PY'
+import sys
+from pathlib import Path
+attempts = [
+    int(path.name[7:])
+    for path in Path(sys.argv[1]).glob("attempt*")
+    if path.is_dir() and path.name[7:].isdigit()
+]
+print(max([int(sys.argv[2]), *attempts]))
+PY
+  )
   for local_attempt in $(seq 1 "$SAMPLE_ATTEMPTS"); do
     ATTEMPT=$((attempt_offset + local_attempt))
     ATTEMPT_OUT="$SAMPLE_OUT/attempt${ATTEMPT}"
     mkdir -p "$ATTEMPT_OUT"
-    NAME="nightly_${RUN_DATE}_${COMMIT_SHORT}_s${SHARD}_q${TAG}_a${ATTEMPT}"
+    NAME="nightly_$(basename "$EXP")_${COMMIT_SHORT}_s${SHARD}_q${TAG}_a${ATTEMPT}"
     wait_services || { sleep 60; continue; }
     export REDIS_URL="redis://127.0.0.1:${REDIS_PORT}/${SHARD}"
     export ES_FULLTEXT_INDEX="${NAME}_l2" ES_FULLTEXT_INDEX_L0="${NAME}_l0" ES_FULLTEXT_INDEX_L1="${NAME}_l1"

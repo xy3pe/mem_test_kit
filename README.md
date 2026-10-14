@@ -60,7 +60,7 @@ failed/invalid/missing，并生成 `EXPERIMENT_COMPLETE` 与
 - LongMemEval-S-cleaned 500 题，完整 haystack 全会话构建，`dialogue_turn`，`chunk_size=1024`。
 - 超过 4096 字符的 dialogue turn 按句切分并携带有界前文；不启用 Extraction
   fidelity，不持久化原始 `/messages`、`source_ref` 或 evidence。
-- Qwen3.7-Max：抽取与 dedup 关闭思考；Answer/Judge 开启思考。
+- GLM-5.3-Flash：抽取与 dedup 使用 `EXTRACT_REASONING_EFFORT=low`；Answer/Judge 使用上游默认思考模式。当前上游路由不支持关闭思考。
 - 抽取池 10 槽、Answer/Judge 池 10 槽，相互独立，无本地 TPM 桶。
 - SiliconFlow `BAAI/bge-m3`，默认 10 并发。
 - 两套标准 Milvus v2.4.13，默认 19539/19540；Elasticsearch 19200。
@@ -180,7 +180,7 @@ cd /home/agent-memory/benchmark/longmemeval/mem2-lme-ssh-nightly-kit
 ./mem2-lme metrics
 ```
 
-`start` 返回 `STARTED` 后可断开 SSH，内部使用 `nohup`。`status` 给紧凑进度，`metrics` 给主要结果和门禁。
+`start` 返回 `STARTED` 后可断开 SSH，内部使用 `nohup`。若上一轮为 `failed` 且运行指纹与当前配置一致，会返回 `RESUMED` 并复用原结果目录；否则创建新的结果目录。`status` 给紧凑进度，`metrics` 给主要结果和门禁。
 
 最终成功必须同时满足：
 

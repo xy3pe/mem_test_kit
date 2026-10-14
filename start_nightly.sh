@@ -49,15 +49,23 @@ DEPLOY="$BASE/deploy/mem2-official-${SHORT}-lme-${LABEL}-${RUN_DATE}"
 # Keep result directories short and sortable: date first, then the caller label.
 # The full protocol/commit still lives in the run manifest and state.json.
 RESULT="$BASE/results/${RUN_DATE}_${LABEL}_r1"
-
-if [[ -f "$STATE" ]]; then
-  status=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("status", ""))' "$STATE")
-  if [[ "$status" == running ]]; then
-    echo "previous nightly state is still running: $STATE" >&2
-    exit 4
-  fi
-fi
-[[ ! -e "$DEPLOY" && ! -e "$RESULT" ]] || { echo "fresh deploy/result path already exists" >&2; exit 5; }
+mkdir -p "$BASE/nightly"
+exec 9>"$BASE/nightly/start.lock"
+flock -n 9 || { echo "another start is in progress" >&2; exit 4; }
+KIT_COMMIT=$(git -C "$ROOT" rev-parse HEAD)
+RUN_FINGERPRINT=$(
+  printf '%s\0' \
+    "$KIT_COMMIT" "$COMMIT" "$EXPECTED_DATASET_SHA" "$NUM_SHARDS" \
+    "$BASE" "$PYTHON_BIN" "$REDIS_BIN" \
+    "$CHAT_UPSTREAM_URL" "$CHAT_MODEL" "$EXTRACT_REASONING_EFFORT" "$EMBED_UPSTREAM_URL" "$EMBED_MODEL" \
+    "$EMBED_DIMENSION" "$ES_URL" "$MILVUS_LOW" "$MILVUS_HIGH" \
+    "$MILVUS_EXPECTED_VERSION" "$REDIS_PORT" "$BGE_PORT" \
+    "$EXTRACT_CHAT_PORT" "$QA_CHAT_PORT" "$CHAT_CONCURRENCY" \
+    "$BGE_CONCURRENCY" "$SAMPLE_ATTEMPTS" "$RECOVERY_ROUNDS" \
+    "$ANSWER_MAX_TOKENS" "$JUDGE_MAX_TOKENS" |
+    sha256sum | awk '{print $1}'
+)
+export RUN_FINGERPRINT
 [[ -d "$TEMPLATE/evaluation" && -d "$TEMPLATE/runtime_tools" ]] || exit 6
 [[ -f "$DATASET_SOURCE" ]] || { echo "missing frozen LongMemEval-S-cleaned: $DATASET_SOURCE" >&2; exit 6; }
 DATASET_SHA=$(sha256sum "$DATASET_SOURCE" | awk '{print $1}')
@@ -66,9 +74,58 @@ DATASET_SHA=$(sha256sum "$DATASET_SOURCE" | awk '{print $1}')
   exit 6
 }
 
+if [[ -f "$STATE" ]]; then
+  state_json=$(python3 - "$STATE" <<'PY'
+import json
+import sys
+from pathlib import Path
+print(json.dumps(json.loads(Path(sys.argv[1]).read_text())))
+PY
+)
+  status=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("status", ""))' "$state_json")
+  if [[ "$status" == running ]]; then
+    echo "previous nightly state is still running: $STATE" >&2
+    exit 4
+  fi
+  previous_fingerprint=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("run_fingerprint", ""))' "$state_json")
+  previous_commit=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("commit", ""))' "$state_json")
+  if [[ "$status" == failed && "$previous_fingerprint" == "$RUN_FINGERPRINT" && "$previous_commit" == "$COMMIT" ]]; then
+    previous_deploy=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("deploy", ""))' "$state_json")
+    previous_result=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("result", ""))' "$state_json")
+    if [[ -n "$previous_deploy" && -n "$previous_result" \
+      && -x "$previous_deploy/runtime_tools_nightly_lme500/launch.sh" \
+      && -s "$previous_deploy/runtime_tools_nightly_lme500/run.env" \
+      && -d "$previous_result" ]]; then
+      DEPLOY=$previous_deploy
+      RESULT=$previous_result
+      RUN_DATE=$(sed -n "s/^RUN_DATE='\\([^']*\\)'$/\\1/p" "$DEPLOY/runtime_tools_nightly_lme500/run.env")
+      echo "Resuming matching failed run: $RESULT"
+      nohup "$DEPLOY/runtime_tools_nightly_lme500/launch.sh" \
+        --exp "$RESULT" --commit "$COMMIT" --run-date "$RUN_DATE" \
+        --num-shards "$NUM_SHARDS" --resume --fingerprint "$RUN_FINGERPRINT" \
+        >"$DEPLOY/runtime_tools_nightly_lme500/launch.nohup.log" 2>&1 &
+      echo $! >"$DEPLOY/runtime_tools_nightly_lme500/launch.pid"
+      echo "RESUMED commit=$COMMIT deploy=$DEPLOY result=$RESULT num_shards=$NUM_SHARDS"
+      exit 0
+    fi
+  fi
+fi
+if [[ -e "$DEPLOY" || -e "$RESULT" ]]; then
+  if [[ "${status:-}" != failed ]]; then
+    echo "fresh deploy/result path already exists" >&2
+    exit 5
+  fi
+  revision=2
+  while [[ -e "${DEPLOY}-r${revision}" || -e "$BASE/results/${RUN_DATE}_${LABEL}_r${revision}" ]]; do
+    revision=$((revision + 1))
+  done
+  DEPLOY="${DEPLOY}-r${revision}"
+  RESULT="$BASE/results/${RUN_DATE}_${LABEL}_r${revision}"
+fi
 git clone --branch "$BRANCH" --single-branch "$REMOTE" "$DEPLOY"
 git -C "$DEPLOY" checkout --detach "$COMMIT"
 cp -a "$TEMPLATE/evaluation/." "$DEPLOY/evaluation/"
+mkdir -p "$DEPLOY/evaluation/benchmark/data"
 cp "$DATASET_SOURCE" "$DEPLOY/evaluation/benchmark/data/longmemeval_s_cleaned.json"
 if [[ -d "$TEMPLATE/bootstrap_bootstrap" ]]; then
   mkdir -p "$DEPLOY/bootstrap/bootstrap"
@@ -81,6 +138,7 @@ chmod +x "$DEPLOY/runtime_tools_nightly_lme500"/*.sh "$DEPLOY/runtime_tools_nigh
 [[ "$(sha256sum "$DEPLOY/evaluation/benchmark/data/longmemeval_s_cleaned.json" | awk '{print $1}')" == "$EXPECTED_DATASET_SHA" ]] || exit 7
 nohup "$DEPLOY/runtime_tools_nightly_lme500/launch.sh" \
   --exp "$RESULT" --commit "$COMMIT" --run-date "$RUN_DATE" --num-shards "$NUM_SHARDS" \
+  --fingerprint "$RUN_FINGERPRINT" \
   >"$DEPLOY/runtime_tools_nightly_lme500/launch.nohup.log" 2>&1 &
 echo $! >"$DEPLOY/runtime_tools_nightly_lme500/launch.pid"
 echo "STARTED commit=$COMMIT deploy=$DEPLOY result=$RESULT num_shards=$NUM_SHARDS"

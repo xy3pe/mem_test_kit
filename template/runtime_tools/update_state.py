@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import json
+import os
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -15,9 +16,12 @@ payload = {
     "deploy": deploy,
     "result": result,
     "num_shards": int(num_shards),
+    "run_fingerprint": os.environ.get("RUN_FINGERPRINT", ""),
 }
 if path.exists():
     previous = json.loads(path.read_text())
     previous.update(payload)
     payload = previous
-path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+temporary = path.with_suffix(".tmp")
+temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+temporary.replace(path)

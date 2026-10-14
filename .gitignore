@@ -3,11 +3,13 @@ config.env
 work/secrets/
 work/
 formal91p8/
+formal91p8
 cache/
 *.log
 *.pid
 *.tgz
 *.tar.gz
+*.bak-*
 .assitant-artifacts/
 __pycache__/
 *.py[cod]

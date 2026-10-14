@@ -28,6 +28,22 @@ cd /home/agent-memory/benchmark/longmemeval/mem2-lme-ssh-nightly-kit
 
 当前服务器已经安装每日夜跑：Asia/Shanghai 时区 23:00 启动、07:00 生成报告。手动启动前必须先执行 `./mem2-lme schedule show`，确认不会与定时任务同时运行。
 
+代码仓库现在是私有 GitCode 仓库 `flyman986250/mem2-lme-nightly-kit`。远端服务器通过 SSH agent 转发读取仓库，不把本机私钥或 GitCode API token 复制到服务器：
+
+```bash
+# 本地：首次或新终端执行
+ssh-add ~/.ssh/id_ed25519_gitcode
+
+# 本地：带 agent 转发登录远端
+ssh -A mem2-lme
+cd /home/agent-memory/benchmark/longmemeval/mem2-lme-ssh-nightly-kit
+git fetch origin
+git checkout main
+git pull --ff-only origin main
+```
+
+远端 `.gitignore` 会忽略 `config.env`、`work/`、`formal91p8` 和备份文件，因此拉取代码不会覆盖密钥、历史结果、数据集或运行时数据。修改代码时在本地 `develop` 工作，验证后合并/快进到 `main` 并推送，再由远端执行上面的 `pull`。
+
 建议首次接手时按以下顺序检查：
 
 1. `./mem2-lme status`：确认没有正在运行的测试。
@@ -36,7 +52,9 @@ cd /home/agent-memory/benchmark/longmemeval/mem2-lme-ssh-nightly-kit
 4. 核对 `config.env` 中的模型名、Key 文件、并发和数据集路径。
 5. 使用新的 `label` 启动。
 
-`start` 是“创建全新 deploy 和结果目录”的命令，不是断点恢复命令。相同日期、相同 label 的目录已经存在时会拒绝启动；不要为了绕过检查而直接删除旧结果。
+`start` 默认会创建全新的 deploy 和 result 目录。若 `state.json` 上一次状态为 `failed`，且当前夜跑 kit commit、被测引擎 commit、模型、Embedding、存储端点、并发、重试和输出上限等运行配置完全一致，则会复用旧 deploy/result，跳过已完成样本并继续未完成部分。只要配置或被测引擎 commit 有变化，就会创建新 run；同一天已有目录也不会覆盖，而是使用新的 `_r2`、`_r3` 后缀。`running` 状态仍会拒绝启动，避免撞车。
+
+续跑不是从某个模型请求内部恢复，而是复用原 run 的结果目录、运行 manifest 和 attempt 文件：已存在 `COMPLETE` 的样本会跳过，失败或未完成样本会追加新的 attempt。修改模型、被测引擎 commit、数据集、分片数或其他运行参数后，必须开始新的 run。
 
 ## 2. 当前目录是如何组织的
 
@@ -99,7 +117,8 @@ work/results/20260927_nightly_r1
 | 时区和定时 | `TIMEZONE`、`NIGHTLY_START_TIME`、`MORNING_REPORT_TIME` | 修改时间后还要重新执行 `schedule install` |
 | 源码版本 | `REPO_URL`、`REPO_BRANCH`、`FORMAL_BASE_COMMIT` | 当前通过 commit 固定代码版本 |
 | S-cleaned 数据 | `FROZEN_S_CLEANED_DATA`、`EXPECTED_S_CLEANED_SHA256` | 启动器会校验哈希并复制到新 deploy |
-| Chat 模型 | `CHAT_UPSTREAM_URL`、`CHAT_MODEL`、`CHAT_KEY_FILE` | 抽取、去重、Answer、Judge 共用模型名和 Key 池 |
+| Chat 模型 | `CHAT_UPSTREAM_URL`、`CHAT_MODEL`、`CHAT_KEY_FILE` | 抽取、去重、Answer、Judge 共用模型名和 Key 池；当前示例为 `GLM-5.3-Flash` |
+| 抽取思考强度 | `EXTRACT_REASONING_EFFORT` | 当前为 `low`；上游 GLM 路由不支持关闭思考，这一参数也会进入续跑指纹 |
 | Embedding | `EMBED_UPSTREAM_URL`、`EMBED_MODEL`、`EMBED_DIMENSION`、`EMBED_KEY_FILE` | 当前为远程 embedding 服务 |
 | 存储后端 | `ES_URL`、`MILVUS_LOW`、`MILVUS_HIGH` | 一套 ES、两套 Milvus |
 | Chat 并发 | `CHAT_CONCURRENCY` | 抽取代理和 Answer/Judge 代理分别采用该上限，不是两者合计值 |
@@ -112,7 +131,7 @@ work/results/20260927_nightly_r1
 
 ```text
 DEFAULT_SHARDS=20
-CHAT_MODEL=Qwen3.7-Max
+CHAT_MODEL=GLM-5.3-Flash
 CHAT_CONCURRENCY=10
 BGE_CONCURRENCY=10
 SAMPLE_ATTEMPTS=4
@@ -121,7 +140,9 @@ ANSWER_MAX_TOKENS=16384
 JUDGE_MAX_TOKENS=4096
 ```
 
-注意：2026-09-18 的历史运行后来在该次 deploy 的运行快照中使用了 `Qwen3.8-Max`，但根目录当前 `config.env` 仍是 `Qwen3.7-Max`。新运行读取根目录配置，不会自动继承历史 deploy。若要继续用 Qwen3.8-Max，应在启动前把 `CHAT_MODEL` 改成上游实际支持的精确模型标识，并先确认相应 Key 可用。
+截至本次交接，`GLM-5.3-Flash` 的 3 个 Chat API key 均已直接调用上游验证成功，返回 HTTP 200；key 内容不会写入代码、文档或命令输出。
+
+当前夜跑已切换到 `GLM-5.3-Flash`。当前上游路由不支持关闭思考，抽取/去重改为 `low` 思考，Answer/Judge 使用上游默认思考模式。三把 key 在这两种模式下均已验证 HTTP 200、有输出且有 reasoning token。历史 deploy 会保留自己的模型快照，新运行读取根目录配置，不会自动继承历史 deploy。
 
 不要在已配置好的服务器上随意再次执行 `./mem2-lme setup`。`setup` 是首次初始化入口，会重新询问配置并写入 `config.env` 和密钥文件。
 
@@ -160,7 +181,7 @@ stat -c '%a %n' work/secrets/chat_api_keys.txt work/secrets/embed_api_key.txt
 | Answer/Judge cutoff | `template/runtime_tools/run_shard.sh` | `50,10,20` |
 | Answer temperature | `template/runtime_tools/run_shard.sh` | `0.0` |
 | 单题评测进程并发 | `template/runtime_tools/run_shard.sh` | `--concurrency 1` |
-| 抽取关闭思考 | `template/runtime_tools/launch.sh` | 抽取代理带 `--disable-thinking` |
+| 抽取思考强度 | `config.env`、`template/runtime_tools/launch.sh` | 抽取代理带 `--reasoning-effort "$EXTRACT_REASONING_EFFORT"`，当前为 `low` |
 | Answer/Judge 思考 | `template/runtime_tools/launch.sh` | QA 代理按开启思考的协议运行 |
 | 代理超时与瞬时重试 | `template/runtime_tools/launch.sh` | 超时 1800 秒，最多 12 次瞬时重试 |
 | chunk、存储、融合和召回 | `template/evaluation/configs/longmemeval_0804.yml` | chunk 1024、IP、RRF 2:1/k20、rerank 关闭、recall_max 200 |
@@ -291,7 +312,7 @@ work/nightly/morning-report.txt
 
 ### `fresh deploy/result path already exists`
 
-同一天已经使用过相同 label。检查旧结果后，使用新的 label，例如：
+同一天已经使用过相同 label，且上一轮并非可恢复的 `failed`。检查旧结果后，使用新的 label，例如：
 
 ```bash
 ./mem2-lme start --shards 20 --label manual_02

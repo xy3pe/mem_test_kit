@@ -2,25 +2,30 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 --exp PATH --commit SHA --run-date YYYYMMDD [--num-shards N]" >&2
+  echo "usage: $0 --exp PATH --commit SHA --run-date YYYYMMDD --fingerprint SHA [--num-shards N] [--resume]" >&2
 }
 
 EXP=
 COMMIT=
 RUN_DATE=
 NUM_SHARDS=20
+FINGERPRINT=
+RESUME=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --exp) EXP=$2; shift 2 ;;
     --commit) COMMIT=$2; shift 2 ;;
     --run-date) RUN_DATE=$2; shift 2 ;;
     --num-shards) NUM_SHARDS=$2; shift 2 ;;
+    --fingerprint) FINGERPRINT=$2; shift 2 ;;
+    --resume) RESUME=1; shift ;;
     *) usage; exit 2 ;;
   esac
 done
 [[ -n "$EXP" && -n "$COMMIT" && "$RUN_DATE" =~ ^[0-9]{8}$ ]] || { usage; exit 2; }
 [[ "$NUM_SHARDS" =~ ^[0-9]+$ ]] || exit 2
 (( NUM_SHARDS >= 1 && NUM_SHARDS <= 32 )) || { echo "num_shards must be 1..32" >&2; exit 2; }
+[[ "$FINGERPRINT" =~ ^[0-9a-f]{64}$ ]] || { echo "fingerprint is required" >&2; exit 2; }
 
 TOOLS=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$TOOLS/.." && pwd)
@@ -34,7 +39,28 @@ COMMIT_SHORT=${COMMIT:0:8}
 
 [[ "$(git -C "$REPO" rev-parse HEAD)" == "$COMMIT" ]] || exit 3
 [[ -z "$(git -C "$REPO" status --short -- jiuwen_memory)" ]] || { echo "jiuwen_memory must remain zero-diff" >&2; exit 3; }
-[[ ! -e "$EXP" ]] || { echo "fresh result exists: $EXP" >&2; exit 3; }
+if (( RESUME )); then
+  [[ -d "$EXP" && -s "$TOOLS/run.env" && -s "$EXP/runtime/manifest.txt" ]] || {
+    echo "missing frozen run artifacts: $EXP" >&2; exit 3;
+  }
+  grep -qx "run_fingerprint=$FINGERPRINT" "$EXP/runtime/manifest.txt" || {
+    echo "run fingerprint mismatch: $EXP" >&2; exit 3;
+  }
+  [[ ! -e "$EXP/EXPERIMENT_COMPLETE" ]] || { echo "result already complete: $EXP" >&2; exit 3; }
+  requested_exp=$EXP
+  requested_commit=$COMMIT
+  requested_shards=$NUM_SHARDS
+  requested_date=$RUN_DATE
+  requested_repo=$REPO
+  source "$TOOLS/run.env"
+  [[ "$EXP" == "$requested_exp" && "$COMMIT" == "$requested_commit" \
+    && "$NUM_SHARDS" == "$requested_shards" && "$RUN_DATE" == "$requested_date" \
+    && "$REPO" == "$requested_repo" && "$RUN_FINGERPRINT" == "$FINGERPRINT" ]] || {
+    echo "frozen run.env does not match requested resume" >&2; exit 3;
+  }
+else
+  [[ ! -e "$EXP" ]] || { echo "fresh result exists: $EXP" >&2; exit 3; }
+fi
 for key in "$CHAT_KEY_FILE" "$EMBED_KEY_FILE"; do
   [[ -s "$key" && "$(stat -c %a "$key")" == 600 ]] || exit 4
 done
@@ -46,6 +72,7 @@ for port in "$REDIS_PORT" "$BGE_PORT" "$EXTRACT_CHAT_PORT" "$QA_CHAT_PORT"; do
 done
 
 mkdir -p "$EXP/runtime" "$EXP/shards"
+if (( ! RESUME )); then
 cat >"$TOOLS/run.env" <<EOF
 BASE='$BASE'
 REPO='$REPO'
@@ -60,12 +87,15 @@ BGE_PORT='$BGE_PORT'
 EXTRACT_CHAT_PORT='$EXTRACT_CHAT_PORT'
 QA_CHAT_PORT='$QA_CHAT_PORT'
 CHAT_MODEL='$CHAT_MODEL'
+EXTRACT_REASONING_EFFORT='$EXTRACT_REASONING_EFFORT'
 EMBED_MODEL='$EMBED_MODEL'
 MILVUS_LOW='$MILVUS_LOW'
 MILVUS_HIGH='$MILVUS_HIGH'
 MILVUS_EXPECTED_VERSION='$MILVUS_EXPECTED_VERSION'
 ES_URL='$ES_URL'
 STATE='$STATE'
+RUN_FINGERPRINT='$FINGERPRINT'
+NUM_SHARDS='$NUM_SHARDS'
 SAMPLE_ATTEMPTS='$SAMPLE_ATTEMPTS'
 RECOVERY_ROUNDS='$RECOVERY_ROUNDS'
 ANSWER_MAX_TOKENS='$ANSWER_MAX_TOKENS'
@@ -75,6 +105,7 @@ EOF
 {
   echo protocol=mem2.0-nightly-hybrid91p8-scleaned500-fullhaystack
   echo run_revision=hybrid91p8-scleaned-r1
+  echo run_fingerprint="$FINGERPRINT"
   echo official_commit="$COMMIT"
   echo dataset_sha256="$(sha256sum "$REPO/evaluation/benchmark/data/longmemeval_s_cleaned.json" | awk '{print $1}')"
   echo dataset=longmemeval_s_cleaned
@@ -104,7 +135,8 @@ EOF
   echo rerank=false
   echo metric=IP
   echo llm_model="$CHAT_MODEL"
-  echo extraction_thinking=disabled
+  echo extraction_thinking=enabled
+  echo extraction_reasoning_effort="$EXTRACT_REASONING_EFFORT"
   echo extraction_fidelity_mode=false
   echo retain_source=false
   echo answer_thinking=enabled
@@ -145,6 +177,7 @@ sha256sum \
   "$TOOLS/freeze_canonical_artifacts.py" \
   "$TOOLS/validate_sample.py" "$TOOLS/summarize.py" \
   >"$EXP/runtime/code_hashes.txt"
+fi
 
 cleanup_on_failure() {
   [[ -e "$EXP/EXPERIMENT_COMPLETE" ]] && return
@@ -155,7 +188,13 @@ cleanup_on_failure() {
   done
 }
 trap cleanup_on_failure EXIT
+if (( RESUME )); then
+  rm -f "$EXP/EXPERIMENT_FAILED"
+  date --iso-8601=seconds >>"$EXP/runtime/resumed_at.txt"
+fi
 "$PY" "$TOOLS/update_state.py" "$STATE" running "$COMMIT" "$REPO" "$EXP" "$NUM_SHARDS"
+# The starter lock only covers preparation and the transition to running.
+exec 9>&-
 
 mkdir -p "$EXP/runtime/redis-data"
 "$REDIS_BIN" --port "$REDIS_PORT" --bind 127.0.0.1 --protected-mode yes \
@@ -173,7 +212,7 @@ echo $! >"$EXP/runtime/cloud_bge.pid"
   --upstream-base-url "$CHAT_UPSTREAM_URL" \
   --upstream-api-key-file "$CHAT_KEY_FILE" --upstream-model "$CHAT_MODEL" \
   --local-token mem2-extract --timeout 1800 --max-upstream-concurrency "$CHAT_CONCURRENCY" \
-  --disable-thinking --transient-retry-max-attempts 12 \
+  --reasoning-effort "$EXTRACT_REASONING_EFFORT" --transient-retry-max-attempts 12 \
   --transient-retry-max-elapsed-seconds 1800 --response-cache-ttl-seconds 0 \
   --audit-jsonl "$EXP/runtime/extract_chat_audit.jsonl" \
   >"$EXP/runtime/extract_chat_proxy.log" 2>&1 &
@@ -203,25 +242,31 @@ for _ in $(seq 1 180); do
 done
 [[ "$healthy" == 1 ]] || { touch "$EXP/EXPERIMENT_FAILED"; exit 6; }
 
-"$PY" "$TOOLS/reasoning_mode_probe.py" "$EXTRACT_CHAT_PORT" "$QA_CHAT_PORT" "$EXP/runtime/reasoning_mode_probe.json"
+"$PY" "$TOOLS/reasoning_mode_probe.py" "$EXTRACT_CHAT_PORT" "$QA_CHAT_PORT" "$EXP/runtime/reasoning_mode_probe.json" "$CHAT_MODEL"
 curl -fsS -X POST -H 'Authorization: Bearer mem2-extract' "http://127.0.0.1:$EXTRACT_CHAT_PORT/metrics/reset" >/dev/null
 curl -fsS -X POST -H 'Authorization: Bearer mem2-qa' "http://127.0.0.1:$QA_CHAT_PORT/metrics/reset" >/dev/null
 
 mkdir -p "$EXP/shards/shard0"
-NIGHTLY_SAMPLE_FILTER=0 "$TOOLS/run_shard.sh" 0 1 >"$EXP/runtime/preflight_sample0.log" 2>&1
-preflight_attempt=$(cat "$EXP/shards/shard0/samples/s000/canonical_attempt.txt")
-"$PY" "$TOOLS/validate_sample.py" \
-  "$EXP/shards/shard0/samples/s000/result.json" \
-  "$EXP/shards/shard0/samples/s000/attempt${preflight_attempt}"
-rm -f "$EXP/shards/shard0/SHARD_DONE" "$EXP/shards/shard0/finished_at.txt"
-touch "$EXP/PREFLIGHT_SAMPLE0_RETRIEVAL_E2E_PASSED"
+if (( ! RESUME )) || [[ ! -e "$EXP/PREFLIGHT_SAMPLE0_RETRIEVAL_E2E_PASSED" ]]; then
+  NIGHTLY_SAMPLE_FILTER=0 "$TOOLS/run_shard.sh" 0 1 >>"$EXP/runtime/preflight_sample0.log" 2>&1
+  preflight_attempt=$(cat "$EXP/shards/shard0/samples/s000/canonical_attempt.txt")
+  "$PY" "$TOOLS/validate_sample.py" \
+    "$EXP/shards/shard0/samples/s000/result.json" \
+    "$EXP/shards/shard0/samples/s000/attempt${preflight_attempt}"
+  rm -f "$EXP/shards/shard0/SHARD_DONE" "$EXP/shards/shard0/finished_at.txt"
+  touch "$EXP/PREFLIGHT_SAMPLE0_RETRIEVAL_E2E_PASSED"
+fi
 
+if (( RESUME )); then
+  # Clear every old completion marker before any worker or finalizer can start.
+  rm -f "$EXP/shards"/shard*/SHARD_DONE "$EXP/shards"/shard*/finished_at.txt
+fi
 for shard in $(seq 0 $((NUM_SHARDS - 1))); do
   mkdir -p "$EXP/shards/shard${shard}"
-  nohup "$TOOLS/run_shard.sh" "$shard" "$NUM_SHARDS" >"$EXP/shards/shard${shard}/launcher.log" 2>&1 &
+  nohup "$TOOLS/run_shard.sh" "$shard" "$NUM_SHARDS" >>"$EXP/shards/shard${shard}/launcher.log" 2>&1 &
   echo $! >"$EXP/shards/shard${shard}/launcher.nohup.pid"
 done
-nohup "$TOOLS/finalize.sh" "$NUM_SHARDS" >"$EXP/runtime/finalizer.nohup.log" 2>&1 &
+nohup "$TOOLS/finalize.sh" "$NUM_SHARDS" >>"$EXP/runtime/finalizer.nohup.log" 2>&1 &
 echo $! >"$EXP/runtime/finalizer.nohup.pid"
 trap - EXIT
 echo "LAUNCHED commit=$COMMIT num_shards=$NUM_SHARDS exp=$EXP"
