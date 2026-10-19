@@ -133,7 +133,7 @@ class NightlyResumeTests(unittest.TestCase):
         second = self.start()
         self.assertNotEqual(first["result"], second["result"])
         self.assertTrue(second["result"].endswith("_r2"))
-        self.assertIn("--resume", second["args"])
+        self.assertNotIn("--resume", second["args"])
 
     def test_engine_commit_change_creates_new_run(self):
         first = self.start()
@@ -143,7 +143,7 @@ class NightlyResumeTests(unittest.TestCase):
         self.write_config()
         second = self.start()
         self.assertNotEqual(first["deploy"], second["deploy"])
-        self.assertIn("--resume", second["args"])
+        self.assertNotIn("--resume", second["args"])
 
     def test_answer_judge_effort_change_creates_new_run(self):
         self.config["ANSWER_JUDGE_REASONING_EFFORT"] = "low"
@@ -152,7 +152,7 @@ class NightlyResumeTests(unittest.TestCase):
         self.config["ANSWER_JUDGE_REASONING_EFFORT"] = "high"
         self.write_config()
         second = self.start()
-        self.assertEqual(first["run_fingerprint"], second["run_fingerprint"])
+        self.assertNotEqual(first["run_fingerprint"], second["run_fingerprint"])
         self.assertNotEqual(first["result"], second["result"])
         self.assertNotIn("--resume", second["args"])
 
@@ -161,8 +161,8 @@ class NightlyResumeTests(unittest.TestCase):
         (self.root / "template/runtime_tools/dummy.py").write_text("changed = True\n")
         second = self.start()
         self.assertEqual(first["run_fingerprint"], second["run_fingerprint"])
-        self.assertNotEqual(first["deploy"], second["deploy"])
-        self.assertNotIn("--resume", second["args"])
+        self.assertEqual(first["deploy"], second["deploy"])
+        self.assertIn("--resume", second["args"])
 
     def test_token_limit_switch_change_creates_new_run(self):
         first = self.start()
@@ -188,7 +188,7 @@ class NightlyResumeTests(unittest.TestCase):
     def test_shard_count_change_does_not_create_new_run(self):
         first = self.start()
         second = self.start(shards="4")
-        self.assertNotEqual(first["result"], second["result"])
+        self.assertEqual(first["result"], second["result"])
         self.assertEqual(second["num_shards"], 4)
 
     def test_running_state_refuses_start(self):

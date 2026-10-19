@@ -2,6 +2,7 @@ import argparse
 import importlib.util
 import tempfile
 import threading
+import time
 import unittest
 import sys
 from pathlib import Path
@@ -136,7 +137,11 @@ class UnifiedChatProxyTests(unittest.TestCase):
                 self.assertEqual(result.status, 200)
         self.assertEqual(post.call_count, 1)
         self.assertEqual(post.call_args.kwargs["json"]["reasoning_effort"], "high")
-        self.assertEqual(self.state.queue_semaphore._value, 256)
+        deadline = time.monotonic() + 1
+        while self.state.queue_semaphore._value != 256:
+            if time.monotonic() >= deadline:
+                self.fail("queue semaphore was not released")
+            time.sleep(0.01)
 
     def test_metrics_reset_preserves_key_state(self):
         lease = self.state.pool.acquire()
