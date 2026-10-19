@@ -121,5 +121,7 @@ PY
   done
   [[ "$sample_complete" -eq 1 ]] || touch "$SAMPLE_OUT/FAILED"
 done <"$TOOLS/samples_full.txt"
-date --iso-8601=seconds >"$OUT/finished_at.txt"
-touch "$OUT/SHARD_DONE"
+if [[ "${AFFINITY_MODE:-0}" != 1 ]]; then
+  date --iso-8601=seconds >"$OUT/finished_at.txt"
+  touch "$OUT/SHARD_DONE"
+fi

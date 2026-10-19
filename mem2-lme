@@ -18,6 +18,8 @@ commands:
     --shards N          number of sample shards (1..32; config default otherwise)
     --label NAME        run label (default nightly)
     --date YYYYMMDD     run date (default Asia/Shanghai today)
+    --skip-preflight true|false
+                        skip the isolated sample-0 preflight (default false)
   status                compact live progress
   metrics               one-shot main metrics and final gate
   report                write/print the current morning report
@@ -49,16 +51,20 @@ case "$command" in
     shards=${DEFAULT_SHARDS:-20}
     label=nightly
     run_date=$(TZ="${TIMEZONE:-Asia/Shanghai}" date +%Y%m%d)
+    skip_preflight=false
     while [[ $# -gt 0 ]]; do
       case "$1" in
         --shards) shards=$2; shift 2 ;;
         --label) label=$2; shift 2 ;;
         --date) run_date=$2; shift 2 ;;
+        --skip-preflight) skip_preflight=$2; shift 2 ;;
         *) usage; exit 2 ;;
       esac
     done
+    [[ "$skip_preflight" == true || "$skip_preflight" == false ]] || { usage; exit 2; }
     export MEM2_LME_CONFIG="$CONFIG"
-    exec "$ROOT/start_nightly.sh" --num-shards "$shards" --run-date "$run_date" --label "$label"
+    exec "$ROOT/start_nightly.sh" --num-shards "$shards" --run-date "$run_date" \
+      --label "$label" --skip-preflight "$skip_preflight"
     ;;
   status) exec "$ROOT/status.sh" ;;
   metrics) exec "$ROOT/metrics.sh" ;;

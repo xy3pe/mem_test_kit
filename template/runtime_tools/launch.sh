@@ -2,13 +2,14 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 --exp PATH --commit SHA --run-date YYYYMMDD --fingerprint SHA [--num-shards N] [--resume]" >&2
+  echo "usage: $0 --exp PATH --commit SHA --run-date YYYYMMDD --fingerprint SHA [--num-shards N] [--skip-preflight true|false] [--resume]" >&2
 }
 
 EXP=
 COMMIT=
 RUN_DATE=
 NUM_SHARDS=20
+SKIP_PREFLIGHT=false
 FINGERPRINT=
 RESUME=0
 while [[ $# -gt 0 ]]; do
@@ -18,10 +19,12 @@ while [[ $# -gt 0 ]]; do
     --run-date) RUN_DATE=$2; shift 2 ;;
     --num-shards) NUM_SHARDS=$2; shift 2 ;;
     --fingerprint) FINGERPRINT=$2; shift 2 ;;
+    --skip-preflight) SKIP_PREFLIGHT=$2; shift 2 ;;
     --resume) RESUME=1; shift ;;
     *) usage; exit 2 ;;
   esac
 done
+[[ "$SKIP_PREFLIGHT" == true || "$SKIP_PREFLIGHT" == false ]] || { usage; exit 2; }
 [[ -n "$EXP" && -n "$COMMIT" && "$RUN_DATE" =~ ^[0-9]{8}$ ]] || { usage; exit 2; }
 [[ "$NUM_SHARDS" =~ ^[0-9]+$ ]] || exit 2
 (( NUM_SHARDS >= 1 && NUM_SHARDS <= 32 )) || { echo "num_shards must be 1..32" >&2; exit 2; }
@@ -36,6 +39,7 @@ source "$CONFIG"
 PY=$PYTHON_BIN
 STATE="$BASE/nightly/state.json"
 COMMIT_SHORT=${COMMIT:0:8}
+export RUN_FINGERPRINT="$FINGERPRINT"
 
 [[ "$(git -C "$REPO" rev-parse HEAD)" == "$COMMIT" ]] || exit 3
 [[ -z "$(git -C "$REPO" status --short -- jiuwen_memory)" ]] || { echo "jiuwen_memory must remain zero-diff" >&2; exit 3; }
@@ -52,10 +56,12 @@ if (( RESUME )); then
   requested_shards=$NUM_SHARDS
   requested_date=$RUN_DATE
   requested_repo=$REPO
+  requested_skip_preflight=$SKIP_PREFLIGHT
   source "$TOOLS/run.env"
   [[ "$EXP" == "$requested_exp" && "$COMMIT" == "$requested_commit" \
     && "$NUM_SHARDS" == "$requested_shards" && "$RUN_DATE" == "$requested_date" \
-    && "$REPO" == "$requested_repo" && "$RUN_FINGERPRINT" == "$FINGERPRINT" ]] || {
+    && "$REPO" == "$requested_repo" && "$RUN_FINGERPRINT" == "$FINGERPRINT" \
+    && "$SKIP_PREFLIGHT" == "$requested_skip_preflight" ]] || {
     echo "frozen run.env does not match requested resume" >&2; exit 3;
   }
 else
@@ -84,10 +90,13 @@ COMMIT_SHORT='$COMMIT_SHORT'
 COMMIT='$COMMIT'
 REDIS_PORT='$REDIS_PORT'
 BGE_PORT='$BGE_PORT'
-EXTRACT_CHAT_PORT='$EXTRACT_CHAT_PORT'
+EXTRACT_CHAT_PORT='$QA_CHAT_PORT'
 QA_CHAT_PORT='$QA_CHAT_PORT'
 CHAT_MODEL='$CHAT_MODEL'
 EXTRACT_REASONING_EFFORT='$EXTRACT_REASONING_EFFORT'
+ANSWER_JUDGE_REASONING_EFFORT='$ANSWER_JUDGE_REASONING_EFFORT'
+CHAT_TOKEN_LIMIT_ENABLED='$CHAT_TOKEN_LIMIT_ENABLED'
+SKIP_PREFLIGHT='$SKIP_PREFLIGHT'
 EMBED_MODEL='$EMBED_MODEL'
 MILVUS_LOW='$MILVUS_LOW'
 MILVUS_HIGH='$MILVUS_HIGH'
@@ -95,7 +104,9 @@ MILVUS_EXPECTED_VERSION='$MILVUS_EXPECTED_VERSION'
 ES_URL='$ES_URL'
 STATE='$STATE'
 RUN_FINGERPRINT='$FINGERPRINT'
-NUM_SHARDS='$NUM_SHARDS'
+NUM_SHARDS='${AFFINITY_LANES:-4}'
+AFFINITY_LANES='${AFFINITY_LANES:-4}'
+AFFINITY_WORKERS_PER_LANE='${AFFINITY_WORKERS_PER_LANE:-8}'
 SAMPLE_ATTEMPTS='$SAMPLE_ATTEMPTS'
 RECOVERY_ROUNDS='$RECOVERY_ROUNDS'
 ANSWER_MAX_TOKENS='$ANSWER_MAX_TOKENS'
@@ -131,16 +142,26 @@ EOF
   echo diagnostic_latency_metric=storage_recall_wall_ms
   echo storage_recall_wall_boundary=PipelineRetriever-storage.recall-only
   echo num_shards="$NUM_SHARDS"
+  echo scheduler=affinity
+  echo affinity_lanes="${AFFINITY_LANES:-4}"
+  echo affinity_workers_per_lane="${AFFINITY_WORKERS_PER_LANE:-8}"
   echo rrf=vector2-keyword1-k20
   echo rerank=false
   echo metric=IP
   echo llm_model="$CHAT_MODEL"
   echo extraction_thinking=enabled
   echo extraction_reasoning_effort="$EXTRACT_REASONING_EFFORT"
+  echo chat_token_limit_enabled="$CHAT_TOKEN_LIMIT_ENABLED"
+  echo skip_preflight_sample0="$SKIP_PREFLIGHT"
+  if [[ "$CHAT_TOKEN_LIMIT_ENABLED" == false ]]; then
+    echo chat_output_token_limit=upstream-default
+  fi
   echo extraction_fidelity_mode=false
   echo retain_source=false
   echo answer_thinking=enabled
   echo judge_thinking=enabled
+  echo answer_reasoning_effort="$ANSWER_JUDGE_REASONING_EFFORT"
+  echo judge_reasoning_effort="$ANSWER_JUDGE_REASONING_EFFORT"
   echo answer_temperature=0.0
   echo answer_prompt_sha256=59f155c1c77e3000c6c75494232f669357f77a352d5ac5042decbacea230eebf
   echo judge_prompt_sha256=c4dc2f6e34e92f9958b62222a0ed520b3ce80dede68bba164dc7961c27dae515
@@ -150,6 +171,9 @@ EOF
   echo answer_judge_chat_concurrency="$CHAT_CONCURRENCY"
   echo local_tpm_guard=disabled
   echo embedder="$EMBED_MODEL-$EMBED_DIMENSION"
+  echo bge_max_concurrency="$BGE_CONCURRENCY"
+  echo bge_rpm_limit="${BGE_RPM_LIMIT:-2000}"
+  echo bge_tpm_limit="${BGE_TPM_LIMIT:-500000}"
   echo milvus_servers="$MILVUS_LOW,$MILVUS_HIGH"
   echo sample_attempts="$SAMPLE_ATTEMPTS"
   echo targeted_recovery_rounds="$RECOVERY_ROUNDS"
@@ -173,6 +197,8 @@ sha256sum \
   "$REPO/evaluation/metrics/llm_judge.py" \
   "$REPO/evaluation/scripts/run_e2e_eval.py" \
   "$TOOLS/run_shard.sh" "$TOOLS/check_attempt_health.py" \
+  "$TOOLS/unified_chat_proxy.py" "$TOOLS/proxy_runtime.py" \
+  "$TOOLS/make_proxy_config.py" "$TOOLS/run_affinity.py" \
   "$TOOLS/finalize_attempt.py" \
   "$TOOLS/freeze_canonical_artifacts.py" \
   "$TOOLS/validate_sample.py" "$TOOLS/summarize.py" \
@@ -201,29 +227,31 @@ mkdir -p "$EXP/runtime/redis-data"
   --databases 32 --dir "$EXP/runtime/redis-data" --save '' --appendonly no \
   >"$EXP/runtime/redis.log" 2>&1 &
 echo $! >"$EXP/runtime/redis.pid"
+RUNTIME_CONFIG="$EXP/runtime/proxy_runtime_config.json"
+if [[ ! -s "$RUNTIME_CONFIG" ]]; then
+  "$PY" "$TOOLS/make_proxy_config.py" --output "$RUNTIME_CONFIG" \
+    --chat-key-file "$CHAT_KEY_FILE" --embed-key-file "$EMBED_KEY_FILE" \
+    --llm-concurrency "$CHAT_CONCURRENCY" --bge-concurrency "$BGE_CONCURRENCY" \
+    --rpm-limit "${BGE_RPM_LIMIT:-2000}" --tpm-limit "${BGE_TPM_LIMIT:-500000}" \
+    --rate-limit-scope "${BGE_RATE_LIMIT_SCOPE:-per_token}"
+fi
 "$PY" "$TOOLS/cloud_bge_proxy.py" --port "$BGE_PORT" \
   --upstream-url "$EMBED_UPSTREAM_URL" \
-  --api-key-file "$EMBED_KEY_FILE" --model "$EMBED_MODEL" --dimension "$EMBED_DIMENSION" \
-  --max-concurrency "$BGE_CONCURRENCY" --timeout 300 \
+  --model "$EMBED_MODEL" --dimension "$EMBED_DIMENSION" --timeout 300 \
+  --runtime-config "$RUNTIME_CONFIG" --state-file "$EXP/runtime/embedding_proxy_state.json" \
   --audit-jsonl "$EXP/runtime/siliconflow_bge_audit.jsonl" \
   >"$EXP/runtime/cloud_bge.log" 2>&1 &
 echo $! >"$EXP/runtime/cloud_bge.pid"
-"$PY" "$TOOLS/glm52_chat_proxy.py" --port "$EXTRACT_CHAT_PORT" \
+"$PY" "$TOOLS/unified_chat_proxy.py" --port "$QA_CHAT_PORT" \
   --upstream-base-url "$CHAT_UPSTREAM_URL" \
-  --upstream-api-key-file "$CHAT_KEY_FILE" --upstream-model "$CHAT_MODEL" \
-  --local-token mem2-extract --timeout 1800 --max-upstream-concurrency "$CHAT_CONCURRENCY" \
-  --reasoning-effort "$EXTRACT_REASONING_EFFORT" --transient-retry-max-attempts 12 \
-  --transient-retry-max-elapsed-seconds 1800 --response-cache-ttl-seconds 0 \
-  --audit-jsonl "$EXP/runtime/extract_chat_audit.jsonl" \
-  >"$EXP/runtime/extract_chat_proxy.log" 2>&1 &
-echo $! >"$EXP/runtime/extract_chat_proxy.pid"
-"$PY" "$TOOLS/glm52_chat_proxy.py" --port "$QA_CHAT_PORT" \
-  --upstream-base-url "$CHAT_UPSTREAM_URL" \
-  --upstream-api-key-file "$CHAT_KEY_FILE" --upstream-model "$CHAT_MODEL" \
-  --local-token mem2-qa --timeout 1800 --max-upstream-concurrency "$CHAT_CONCURRENCY" \
-  --max-output-tokens "$ANSWER_MAX_TOKENS" --transient-retry-max-attempts 12 \
-  --transient-retry-max-elapsed-seconds 1800 --response-cache-ttl-seconds 0 \
-  --audit-jsonl "$EXP/runtime/answer_judge_chat_audit.jsonl" \
+  --upstream-model "$CHAT_MODEL" \
+  --extract-reasoning-effort "$EXTRACT_REASONING_EFFORT" \
+  --answer-judge-reasoning-effort "$ANSWER_JUDGE_REASONING_EFFORT" \
+  --token-limit-enabled "$CHAT_TOKEN_LIMIT_ENABLED" \
+  --max-output-tokens "$ANSWER_MAX_TOKENS" --timeout 1800 \
+  --transient-retry-max-attempts 12 --transient-retry-max-elapsed-seconds 1800 \
+  --runtime-config "$RUNTIME_CONFIG" --state-file "$EXP/runtime/llm_proxy_state.json" \
+  --audit-jsonl "$EXP/runtime/unified_chat_audit.jsonl" \
   >"$EXP/runtime/answer_judge_chat_proxy.log" 2>&1 &
 echo $! >"$EXP/runtime/qa_chat_proxy.pid"
 
@@ -247,7 +275,8 @@ curl -fsS -X POST -H 'Authorization: Bearer mem2-extract' "http://127.0.0.1:$EXT
 curl -fsS -X POST -H 'Authorization: Bearer mem2-qa' "http://127.0.0.1:$QA_CHAT_PORT/metrics/reset" >/dev/null
 
 mkdir -p "$EXP/shards/shard0"
-if (( ! RESUME )) || [[ ! -e "$EXP/PREFLIGHT_SAMPLE0_RETRIEVAL_E2E_PASSED" ]]; then
+if [[ "$SKIP_PREFLIGHT" == false ]] \
+  && { (( ! RESUME )) || [[ ! -e "$EXP/PREFLIGHT_SAMPLE0_RETRIEVAL_E2E_PASSED" ]]; }; then
   NIGHTLY_SAMPLE_FILTER=0 "$TOOLS/run_shard.sh" 0 1 >>"$EXP/runtime/preflight_sample0.log" 2>&1
   preflight_attempt=$(cat "$EXP/shards/shard0/samples/s000/canonical_attempt.txt")
   "$PY" "$TOOLS/validate_sample.py" \
@@ -261,12 +290,13 @@ if (( RESUME )); then
   # Clear every old completion marker before any worker or finalizer can start.
   rm -f "$EXP/shards"/shard*/SHARD_DONE "$EXP/shards"/shard*/finished_at.txt
 fi
-for shard in $(seq 0 $((NUM_SHARDS - 1))); do
-  mkdir -p "$EXP/shards/shard${shard}"
-  nohup "$TOOLS/run_shard.sh" "$shard" "$NUM_SHARDS" >>"$EXP/shards/shard${shard}/launcher.log" 2>&1 &
-  echo $! >"$EXP/shards/shard${shard}/launcher.nohup.pid"
-done
-nohup "$TOOLS/finalize.sh" "$NUM_SHARDS" >>"$EXP/runtime/finalizer.nohup.log" 2>&1 &
+nohup "$PY" "$TOOLS/run_affinity.py" --samples-file "$TOOLS/samples_full.txt" \
+  --tools-dir "$TOOLS" --lanes "${AFFINITY_LANES:-4}" \
+  --workers-per-lane "${AFFINITY_WORKERS_PER_LANE:-8}" \
+  --exp "$EXP" \
+  >>"$EXP/runtime/affinity.log" 2>&1 &
+echo $! >"$EXP/runtime/affinity.pid"
+nohup "$TOOLS/finalize.sh" "${AFFINITY_LANES:-4}" >>"$EXP/runtime/finalizer.nohup.log" 2>&1 &
 echo $! >"$EXP/runtime/finalizer.nohup.pid"
 trap - EXIT
 echo "LAUNCHED commit=$COMMIT num_shards=$NUM_SHARDS exp=$EXP"

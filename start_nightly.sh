@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 [--num-shards N] [--run-date YYYYMMDD] [--label LABEL]" >&2
+  echo "usage: $0 [--num-shards N] [--run-date YYYYMMDD] [--label LABEL] [--skip-preflight true|false]" >&2
 }
 
 ROOT=$(cd "$(dirname "$0")" && pwd)
@@ -10,6 +10,10 @@ CONFIG=${MEM2_LME_CONFIG:-"$ROOT/config.env"}
 [[ -f "$CONFIG" ]] || { echo "missing $CONFIG; run ./mem2-lme setup" >&2; exit 2; }
 # shellcheck disable=SC1090
 source "$CONFIG"
+[[ "$CHAT_TOKEN_LIMIT_ENABLED" == true || "$CHAT_TOKEN_LIMIT_ENABLED" == false ]] || {
+  echo "CHAT_TOKEN_LIMIT_ENABLED must be true or false" >&2
+  exit 2
+}
 export MEM2_LME_CONFIG="$CONFIG"
 
 CACHE_ROOT=${CACHE_ROOT:-"$BASE/cache"}
@@ -22,15 +26,18 @@ mkdir -p "$XDG_CACHE_HOME" "$PIP_CACHE_DIR" "$UV_CACHE_DIR" "$HF_HOME"
 NUM_SHARDS=${DEFAULT_SHARDS:-20}
 RUN_DATE=$(TZ="${TIMEZONE:-Asia/Shanghai}" date +%Y%m%d)
 LABEL=nightly
+SKIP_PREFLIGHT=false
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --num-shards) NUM_SHARDS=$2; shift 2 ;;
     --run-date) RUN_DATE=$2; shift 2 ;;
     --label) LABEL=$2; shift 2 ;;
+    --skip-preflight) SKIP_PREFLIGHT=$2; shift 2 ;;
     *) usage; exit 2 ;;
   esac
 done
 [[ "$NUM_SHARDS" =~ ^[0-9]+$ && "$RUN_DATE" =~ ^[0-9]{8}$ && "$LABEL" =~ ^[A-Za-z0-9_-]+$ ]] || exit 2
+[[ "$SKIP_PREFLIGHT" == true || "$SKIP_PREFLIGHT" == false ]] || exit 2
 (( NUM_SHARDS >= 1 && NUM_SHARDS <= 32 )) || exit 2
 
 TEMPLATE="$ROOT/template"
@@ -46,22 +53,23 @@ fi
 [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || exit 3
 SHORT=${COMMIT:0:8}
 DEPLOY="$BASE/deploy/mem2-official-${SHORT}-lme-${LABEL}-${RUN_DATE}"
-# Keep result directories short and sortable: date first, then the caller label.
-# The full protocol/commit still lives in the run manifest and state.json.
 RESULT="$BASE/results/${RUN_DATE}_${LABEL}_r1"
 mkdir -p "$BASE/nightly"
 exec 9>"$BASE/nightly/start.lock"
 flock -n 9 || { echo "another start is in progress" >&2; exit 4; }
-KIT_COMMIT=$(git -C "$ROOT" rev-parse HEAD)
+METHOD_CODE_SHA=$(
+  cd "$ROOT"
+  git ls-files -z -- template/evaluation |
+    sort -z | xargs -0 sha256sum | sha256sum | awk '{print $1}'
+)
 RUN_FINGERPRINT=$(
   printf '%s\0' \
-    "$KIT_COMMIT" "$COMMIT" "$EXPECTED_DATASET_SHA" "$NUM_SHARDS" \
-    "$BASE" "$PYTHON_BIN" "$REDIS_BIN" \
-    "$CHAT_UPSTREAM_URL" "$CHAT_MODEL" "$EXTRACT_REASONING_EFFORT" "$EMBED_UPSTREAM_URL" "$EMBED_MODEL" \
-    "$EMBED_DIMENSION" "$ES_URL" "$MILVUS_LOW" "$MILVUS_HIGH" \
-    "$MILVUS_EXPECTED_VERSION" "$REDIS_PORT" "$BGE_PORT" \
-    "$EXTRACT_CHAT_PORT" "$QA_CHAT_PORT" "$CHAT_CONCURRENCY" \
-    "$BGE_CONCURRENCY" "$SAMPLE_ATTEMPTS" "$RECOVERY_ROUNDS" \
+    "$COMMIT" "$METHOD_CODE_SHA" "$EXPECTED_DATASET_SHA" \
+    "$CHAT_UPSTREAM_URL" "$CHAT_MODEL" "$EXTRACT_REASONING_EFFORT" \
+    "$ANSWER_JUDGE_REASONING_EFFORT" "$CHAT_TOKEN_LIMIT_ENABLED" \
+    "$EMBED_UPSTREAM_URL" "$EMBED_MODEL" "$EMBED_DIMENSION" \
+    "$ES_URL" "$MILVUS_LOW" "$MILVUS_HIGH" "$MILVUS_EXPECTED_VERSION" \
+    "$SAMPLE_ATTEMPTS" "$RECOVERY_ROUNDS" \
     "$ANSWER_MAX_TOKENS" "$JUDGE_MAX_TOKENS" |
     sha256sum | awk '{print $1}'
 )
@@ -98,14 +106,15 @@ PY
       && -d "$previous_result" ]]; then
       DEPLOY=$previous_deploy
       RESULT=$previous_result
-      RUN_DATE=$(sed -n "s/^RUN_DATE='\\([^']*\\)'$/\\1/p" "$DEPLOY/runtime_tools_nightly_lme500/run.env")
+      RUN_DATE=$(sed -n "s/^RUN_DATE='\\([^']*\\)'$/\\1/p" "$previous_deploy/runtime_tools_nightly_lme500/run.env")
       echo "Resuming matching failed run: $RESULT"
       nohup "$DEPLOY/runtime_tools_nightly_lme500/launch.sh" \
         --exp "$RESULT" --commit "$COMMIT" --run-date "$RUN_DATE" \
         --num-shards "$NUM_SHARDS" --resume --fingerprint "$RUN_FINGERPRINT" \
+        --skip-preflight "$SKIP_PREFLIGHT" \
         >"$DEPLOY/runtime_tools_nightly_lme500/launch.nohup.log" 2>&1 &
       echo $! >"$DEPLOY/runtime_tools_nightly_lme500/launch.pid"
-      echo "RESUMED commit=$COMMIT deploy=$DEPLOY result=$RESULT num_shards=$NUM_SHARDS"
+      echo "RESUMED commit=$COMMIT deploy=$DEPLOY result=$RESULT num_shards=$NUM_SHARDS skip_preflight=$SKIP_PREFLIGHT"
       exit 0
     fi
   fi
@@ -138,7 +147,8 @@ chmod +x "$DEPLOY/runtime_tools_nightly_lme500"/*.sh "$DEPLOY/runtime_tools_nigh
 [[ "$(sha256sum "$DEPLOY/evaluation/benchmark/data/longmemeval_s_cleaned.json" | awk '{print $1}')" == "$EXPECTED_DATASET_SHA" ]] || exit 7
 nohup "$DEPLOY/runtime_tools_nightly_lme500/launch.sh" \
   --exp "$RESULT" --commit "$COMMIT" --run-date "$RUN_DATE" --num-shards "$NUM_SHARDS" \
+  --skip-preflight "$SKIP_PREFLIGHT" \
   --fingerprint "$RUN_FINGERPRINT" \
   >"$DEPLOY/runtime_tools_nightly_lme500/launch.nohup.log" 2>&1 &
 echo $! >"$DEPLOY/runtime_tools_nightly_lme500/launch.pid"
-echo "STARTED commit=$COMMIT deploy=$DEPLOY result=$RESULT num_shards=$NUM_SHARDS"
+echo "STARTED commit=$COMMIT deploy=$DEPLOY result=$RESULT num_shards=$NUM_SHARDS skip_preflight=$SKIP_PREFLIGHT"

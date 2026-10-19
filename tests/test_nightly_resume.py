@@ -93,11 +93,11 @@ class NightlyResumeTests(unittest.TestCase):
             "".join(f"{key}={shlex.quote(value)}\n" for key, value in self.config.items())
         )
 
-    def start(self, date="20261014", shards="20", expected=0):
+    def start(self, date="20261014", shards="20", expected=0, skip_preflight="false"):
         old_count = self.read_state().get("invocations", 0) if self.state.exists() else 0
         result = subprocess.run(
             ["bash", str(self.root / "start_nightly.sh"), "--run-date", date,
-             "--num-shards", shards],
+             "--num-shards", shards, "--skip-preflight", skip_preflight],
             capture_output=True, text=True, timeout=10,
         )
         self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
@@ -133,7 +133,7 @@ class NightlyResumeTests(unittest.TestCase):
         second = self.start()
         self.assertNotEqual(first["result"], second["result"])
         self.assertTrue(second["result"].endswith("_r2"))
-        self.assertNotIn("--resume", second["args"])
+        self.assertIn("--resume", second["args"])
 
     def test_engine_commit_change_creates_new_run(self):
         first = self.start()
@@ -143,9 +143,49 @@ class NightlyResumeTests(unittest.TestCase):
         self.write_config()
         second = self.start()
         self.assertNotEqual(first["deploy"], second["deploy"])
+        self.assertIn("--resume", second["args"])
+
+    def test_answer_judge_effort_change_creates_new_run(self):
+        self.config["ANSWER_JUDGE_REASONING_EFFORT"] = "low"
+        self.write_config()
+        first = self.start()
+        self.config["ANSWER_JUDGE_REASONING_EFFORT"] = "high"
+        self.write_config()
+        second = self.start()
+        self.assertEqual(first["run_fingerprint"], second["run_fingerprint"])
+        self.assertNotEqual(first["result"], second["result"])
         self.assertNotIn("--resume", second["args"])
 
-    def test_shard_count_change_creates_new_run(self):
+    def test_uncommitted_operational_code_change_does_not_create_new_run(self):
+        first = self.start()
+        (self.root / "template/runtime_tools/dummy.py").write_text("changed = True\n")
+        second = self.start()
+        self.assertEqual(first["run_fingerprint"], second["run_fingerprint"])
+        self.assertNotEqual(first["deploy"], second["deploy"])
+        self.assertNotIn("--resume", second["args"])
+
+    def test_token_limit_switch_change_creates_new_run(self):
+        first = self.start()
+        self.config["CHAT_TOKEN_LIMIT_ENABLED"] = "true"
+        self.write_config()
+        second = self.start()
+        self.assertNotEqual(first["run_fingerprint"], second["run_fingerprint"])
+        self.assertNotEqual(first["result"], second["result"])
+        self.assertNotIn("--resume", second["args"])
+
+    def test_skip_preflight_change_does_not_create_new_run(self):
+        first = self.start(skip_preflight="false")
+        second = self.start(skip_preflight="true")
+        self.assertEqual(
+            second["args"][second["args"].index("--skip-preflight") + 1], "true"
+        )
+        self.assertEqual(first["run_fingerprint"], second["run_fingerprint"])
+        self.assertIn("--resume", second["args"])
+        self.assertEqual(
+            second["args"][second["args"].index("--skip-preflight") + 1], "true"
+        )
+
+    def test_shard_count_change_does_not_create_new_run(self):
         first = self.start()
         second = self.start(shards="4")
         self.assertNotEqual(first["result"], second["result"])
@@ -208,7 +248,6 @@ class NightlyResumeTests(unittest.TestCase):
         manifest.write_text(f"run_fingerprint={state['run_fingerprint']}\n")
         (runtime / "code_hashes.txt").write_text("frozen hashes\n")
         (exp / "EXPERIMENT_FAILED").touch()
-        (exp / "PREFLIGHT_SAMPLE0_RETRIEVAL_E2E_PASSED").touch()
         for shard in range(2):
             directory = exp / f"shards/shard{shard}"
             directory.mkdir(parents=True)
@@ -252,6 +291,7 @@ class NightlyResumeTests(unittest.TestCase):
             REPO=state["deploy"], EXP=str(exp), TOOLS=str(tools), PY=str(python),
             RUN_DATE="20261014", COMMIT=self.commit, COMMIT_SHORT=self.commit[:8],
             NUM_SHARDS="2", STATE=str(self.state), RUN_FINGERPRINT=state["run_fingerprint"],
+            SKIP_PREFLIGHT="true",
         )
         (tools / "run.env").write_text(
             "".join(f"{key}={shlex.quote(value)}\n" for key, value in variables.items())
@@ -262,6 +302,7 @@ class NightlyResumeTests(unittest.TestCase):
         result = subprocess.run(
             ["bash", str(tools / "launch.sh"), "--resume", "--exp", str(exp),
              "--commit", self.commit, "--run-date", "20261014", "--num-shards", "2",
+             "--skip-preflight", "true",
              "--fingerprint", state["run_fingerprint"]],
             env={**os.environ, "MEM2_LME_CONFIG": str(self.root / "config.env"),
                  "RUN_FINGERPRINT": state["run_fingerprint"],

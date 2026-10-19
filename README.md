@@ -2,7 +2,7 @@
 
 ## 当前正式框架（2026-09-02 混合版）
 
-服务器 cron 使用 `./mem2-lme` 的 20-shard 旧夜跑底座，并冻结官方 Mem2.0
+当前使用 `./mem2-lme` 启动 affinity 调度（4 lane × 8 worker），并冻结官方 Mem2.0
 commit `88ebf7b6a5f7cdd28fbb0dd03cff4e15cd7a2a0f`。只从 GitCode
 `weixin_55516555/test_longmemeval` commit
 `844eef328f63784b571c590962318203d2e7c640` 移植六项：超长 turn 处理、关闭
@@ -11,7 +11,7 @@ tokens=4096，以及 91.8 Answer prompt。纯 GitCode `./formal91p8` 保留作�
 回滚入口，不再是定时夜跑入口。
 
 ```bash
-./mem2-lme start --shards 20 --label manual
+./mem2-lme start --shards 4 --label manual --skip-preflight true
 ./mem2-lme status
 ./mem2-lme metrics
 ./mem2-lme report
@@ -26,7 +26,8 @@ Top50/10/20 三档 Answer/Judge。Answer prompt SHA256 为
 prompt SHA256 为
 `c4dc2f6e34e92f9958b62222a0ed520b3ce80dede68bba164dc7961c27dae515`；
 Answer temperature 为 0、Answer max tokens 沿用 16384；Judge temperature 为
-0、Judge max tokens 为 4096；Answer/Judge thinking 开启，memory thinking 关闭。
+0、Judge max tokens 为 4096；Answer/Judge thinking 开启且
+`ANSWER_JUDGE_REASONING_EFFORT=high`，memory thinking 关闭。
 
 本框架使用官方 LongMemEval-S-cleaned 500 题文件，冻结 SHA256
 `d6f21ea9d60a0d56f34a05b609c79c88a451d2ae03597821ea3d5a9678c3a442`。启动器会在
@@ -45,7 +46,7 @@ failed/invalid/missing，并生成 `EXPERIMENT_COMPLETE` 与
 首次配置后，日常只需记住一个入口：
 
 ```bash
-./mem2-lme start --shards 20
+./mem2-lme start --shards 4
 ./mem2-lme status
 ./mem2-lme metrics
 ./mem2-lme report
@@ -60,9 +61,17 @@ failed/invalid/missing，并生成 `EXPERIMENT_COMPLETE` 与
 - LongMemEval-S-cleaned 500 题，完整 haystack 全会话构建，`dialogue_turn`，`chunk_size=1024`。
 - 超过 4096 字符的 dialogue turn 按句切分并携带有界前文；不启用 Extraction
   fidelity，不持久化原始 `/messages`、`source_ref` 或 evidence。
-- GLM-5.3-Flash：抽取与 dedup 使用 `EXTRACT_REASONING_EFFORT=low`；Answer/Judge 使用上游默认思考模式。当前上游路由不支持关闭思考。
-- 抽取池 10 槽、Answer/Judge 池 10 槽，相互独立，无本地 TPM 桶。
-- SiliconFlow `BAAI/bge-m3`，默认 10 并发。
+- GLM-5.3-Flash：抽取与 dedup 使用 `EXTRACT_REASONING_EFFORT=low`；Answer/Judge 共用代理，使用 `ANSWER_JUDGE_REASONING_EFFORT=high`。当前上游路由不支持关闭思考。
+- `CHAT_TOKEN_LIMIT_ENABLED=false`：统一 Chat 代理移除所有请求的 `max_tokens` /
+  `max_completion_tokens`，并关闭代理输出上限；使用上游默认预算。设为 `true`
+  时保留调用方预算及代理上限。该开关不控制累计 token / 请求预算。
+- Chat key 池按轮询选择；429 限流后冷却并切换 key，额度耗尽等待重置点探测，
+  认证失败才永久排除；无本地 LLM TPM 桶。
+- 单进程 LLM 代理统一处理 extract、dedup、merge、answer 和 judge，
+  共用一个 token 池和全局 20 并发预算，与 32 个 worker 槽位分别控制。
+- BGE 代理按 RPM 2000 / TPM 500000 做速率准入，并发保护值默认 128。
+  每 token 独立计算速率预算，无日额度恢复流程。
+- SiliconFlow `BAAI/bge-m3`，与 LLM 独立计算并发。
 - 两套标准 Milvus v2.4.13，默认 19539/19540；Elasticsearch 19200。
 - RRF `vector2/keyword1/k20`，无 rerank，recall 200，输出 Top10/20/50。
 - Answer/Judge 顺序 Top50 -> Top10 -> Top20；保持 RRF 顺序，不做召回后时间排序。
@@ -175,12 +184,130 @@ cd /home/agent-memory/benchmark/longmemeval/mem2-lme-ssh-nightly-kit
 ## 5. 手动启动与一键指标
 
 ```bash
-./mem2-lme start --shards 20 --label manual
+./mem2-lme start --shards 4 --label manual
 ./mem2-lme status
 ./mem2-lme metrics
 ```
 
+启动时可跳过样本 0 预检，直接进入全部分片：
+
+```bash
+./mem2-lme start --shards 4 --label manual --skip-preflight true
+```
+
+### Affinity 启动与并发热更新
+
+在服务器部署目录执行以下命令。新 run 的初始值来自 `config.env`：
+
+```bash
+cd /home/agent-memory/benchmark/longmemeval/mem2-lme-ssh-nightly-kit
+```
+
+确认 `config.env` 中的运维配置为：
+
+```bash
+DEFAULT_SHARDS=4
+AFFINITY_LANES=4
+AFFINITY_WORKERS_PER_LANE=8
+CHAT_CONCURRENCY=20
+BGE_CONCURRENCY=128
+BGE_RPM_LIMIT=2000
+BGE_TPM_LIMIT=500000
+BGE_RATE_LIMIT_SCOPE=per_token
+EXTRACT_CHAT_PORT=18939
+QA_CHAT_PORT=18939
+```
+
+```bash
+./mem2-lme start --shards 4 --label manual --skip-preflight true
+./mem2-lme status
+```
+
+启动器当前固定使用 affinity；lane/worker 数来自上述配置，
+不要传尚未实现的 `--scheduler`、`--lanes` 或 `--workers-per-lane` 参数。
+`--skip-preflight true` 只跳过独立 sample 0 E2E 预检，保留健康检查和
+reasoning probe，正式测评仍包含 sample 0。已有 running run 时不要重复 start。
+
+运行中的唯一并发配置是当前 result 下的
+`runtime/proxy_runtime_config.json`；修改 `config.env` 不会热更新当前 run。
+以下命令从 `state.json` 定位当前配置，只改指定 provider 的并发，
+递增 revision，校验后以 `0600` 临时文件原子替换，不输出 API key：
+
+```bash
+source ./config.env
+PROVIDER=llm LIMIT=20 "$PYTHON_BIN" - "$BASE/nightly/state.json" <<'PY'
+import fcntl
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+state = json.loads(Path(sys.argv[1]).read_text())
+sys.path.insert(0, str(Path(state["deploy"]) / "runtime_tools_nightly_lme500"))
+from proxy_runtime import parse_runtime_config
+
+provider = os.environ["PROVIDER"]
+if provider not in {"llm", "embedding"}:
+    raise SystemExit("PROVIDER must be llm or embedding")
+limit = int(os.environ["LIMIT"])
+path = Path(state["result"]) / "runtime/proxy_runtime_config.json"
+with path.with_suffix(".lock").open("a") as lock:
+    os.chmod(lock.name, 0o600)
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    payload = json.loads(path.read_text())
+    payload[provider]["max_upstream_concurrency"] = limit
+    payload["revision"] += 1
+    parse_runtime_config(payload)
+    fd, temporary = tempfile.mkstemp(prefix=".proxy-config-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w") as handle:
+            json.dump(payload, handle, indent=2)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+print(f"published revision={payload['revision']} {provider}.limit={limit}")
+PY
+```
+
+调整 BGE 时，将命令首行改为
+`PROVIDER=embedding LIMIT=128 "$PYTHON_BIN" - "$BASE/nightly/state.json" <<'PY'`，
+其余代码保持不变。LLM 与 BGE 分别限流；不改变 worker 数量。
+并发为 `0` 表示暂停该 provider 的新准入，不是无限并发。
+每次发布必须递增 revision；不要直接覆盖正在读取的 JSON，
+也不要重新运行 `make_proxy_config.py` 覆盖现有 token 状态配置。
+此命令需要在服务器执行，文件锁只协调使用同一锁文件的发布者。
+
+通常在 5 秒轮询周期后加载；发布成功不等于已生效，随后检查两个代理：
+
+```bash
+sleep 6
+curl -fsS "http://127.0.0.1:${QA_CHAT_PORT}/metrics" |
+  "$PYTHON_BIN" -c 'import json,sys; m=json.load(sys.stdin); print("LLM", m["config"], m["concurrency"])'
+curl -fsS "http://127.0.0.1:${BGE_PORT}/metrics" |
+  "$PYTHON_BIN" -c 'import json,sys; m=json.load(sys.stdin); print("BGE", m["config"], m["concurrency"])'
+```
+
+两个 `config.applied_revision` 都必须等于发布版本，
+`config.last_error` 为 `null`，且目标 `concurrency.limit` 等于新值。
+升并发在加载后放行；降并发保留在飞请求，等使用量自然降到新上限再准入，
+因此 `active` 可能暂时大于新上限。无需 stop/start，也不创建新 run。
+热改并发不改变方法指纹；同 run resume 保留该 JSON，
+新 run 则重新读取 `config.env`，需要持久生效时也要更新其中对应并发值。
+
 `start` 返回 `STARTED` 后可断开 SSH，内部使用 `nohup`。若上一轮为 `failed` 且运行指纹与当前配置一致，会返回 `RESUMED` 并复用原结果目录；否则创建新的结果目录。`status` 给紧凑进度，`metrics` 给主要结果和门禁。
+
+运行指纹包含 Answer/Judge 推理强度、`CHAT_TOKEN_LIMIT_ENABLED`、
+评测参数、官方代码 commit、方法代码哈希，
+以及数据集和评测方法相关文件的实际内容哈希。
+修改推理强度、token 限制开关、模型、数据集或评测方法代码会阻止续跑旧结果；
+分片数、lane/worker 数、代理并发、token 配置和 BGE 速率参数属于运维参数，不进入方法指纹。
+推理强度还会冻结到 `run.env`，并在 manifest 中分别记录
+`answer_reasoning_effort`、`judge_reasoning_effort`。
 
 最终成功必须同时满足：
 
@@ -265,3 +392,47 @@ tail -n 100 "$RESULT/runtime/cloud_bge.log"
 - 早报：`work/nightly/morning-report.txt`
 
 如果 `setup` 时修改了工作目录，以实际 `BASE` 为准。
+### 统一代理与 Token 生命周期
+
+LLM 侧由一个 `unified_chat_proxy.py` 进程统一处理 extract、dedup、merge、
+answer 和 judge。它使用两个固定本地通道：
+
+- `mem2-extract`：extract/dedup/merge，默认 `EXTRACT_REASONING_EFFORT=low`。
+- `mem2-qa`：answer/judge，默认 `ANSWER_JUDGE_REASONING_EFFORT=high`。
+
+两个通道共享同一个 key pool、同一个全局并发预算和同一个运行时配置文件。
+代理会按本地 token 区分请求来源，但上游 API key 由代理统一轮询，不与 worker 或 lane 绑定。
+
+运行时配置统一写入：
+
+```text
+<result_dir>/runtime/proxy_runtime_config.json
+```
+
+配置包含 LLM/BGE 的 key 列表、最大并发、限流冷却、额度重置和 BGE RPM/TPM 参数。
+代理每 5 秒热加载一次；有效配置必须递增 `revision`，
+加载成功后立即生效，失败则继续使用上一份有效配置。
+
+LLM key 状态机：
+
+- `active`：正常参与轮询。
+- `cooling`：普通 429 限流，冷却后自动恢复。
+- `quota_exceeded`：429 且响应体包含 `budget_exceeded` 或
+  `budget has been exceeded`，等待下一个重置点探测，失败后每小时重试。
+- `probing`：额度恢复探测中。
+- `exhausted`：401/403 认证或权限失败，需人工重新配置。
+- `draining`：配置删除后等待在飞请求结束。
+
+BGE 代理同样支持热更新 key 池与并发，并按 token 维护 RPM/TPM 滚动窗口。
+BGE 不做每日额度恢复；429 只做限流冷却，401 表示 token 过期，
+403 表示当前 token 无模型权限。
+
+可观测性通过代理 `/metrics` 输出：
+
+- key pool 各状态数量与每 key inflight。
+- LLM/BGE 当前并发、队列和上限。
+- 429 限流轮换、额度轮换、认证轮换。
+- BGE RPM/TPM 窗口使用量。
+- 配置热加载 revision、成功/失败次数和最后错误。
+
+### Affinity 启动与并发热更新
