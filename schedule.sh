@@ -10,15 +10,15 @@ action=${1:-show}
 shift || true
 start_time=${NIGHTLY_START_TIME:-23:00}
 report_time=${MORNING_REPORT_TIME:-07:00}
-shards=${DEFAULT_SHARDS:-20}
+workers=${SCHEDULER_MAX_WORKERS:-32}
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --start) start_time=$2; shift 2 ;;
     --report) report_time=$2; shift 2 ;;
-    --shards) shards=$2; shift 2 ;;
+    --workers) workers=$2; shift 2 ;;
     *)
-      echo "usage: ./mem2-lme schedule install [--start HH:MM] [--report HH:MM] [--shards N]" >&2
+      echo "usage: ./mem2-lme schedule install [--start HH:MM] [--report HH:MM] [--workers N]" >&2
       exit 2
       ;;
   esac
@@ -30,8 +30,8 @@ for time_value in "$start_time" "$report_time"; do
     exit 2
   }
 done
-[[ "$shards" =~ ^[0-9]+$ ]] && (( shards >= 1 && shards <= 32 )) || {
-  echo "invalid shard count: $shards" >&2
+[[ "$workers" =~ ^[0-9]+$ ]] && (( workers >= 1 && workers <= 32 )) || {
+  echo "invalid worker count: $workers" >&2
   exit 2
 }
 
@@ -57,11 +57,11 @@ case "$action" in
       cat "$clean"
       echo "$begin"
       echo "CRON_TZ=$TIMEZONE"
-      echo "$start_minute $start_hour * * * cd $(printf '%q' "$ROOT") && ./mem2-lme start --shards $shards --label nightly >> $(printf '%q' "$BASE/nightly/cron-start.log") 2>&1"
+      echo "$start_minute $start_hour * * * cd $(printf '%q' "$ROOT") && ./mem2-lme start --workers $workers --label nightly >> $(printf '%q' "$BASE/nightly/cron-start.log") 2>&1"
       echo "$report_minute $report_hour * * * cd $(printf '%q' "$ROOT") && ./mem2-lme report >> $(printf '%q' "$BASE/nightly/cron-report.log") 2>&1"
       echo "$end"
     } | crontab -
-    echo "Installed daily run=$start_time report=$report_time shards=$shards timezone=$TIMEZONE."
+    echo "Installed daily run=$start_time report=$report_time workers=$workers timezone=$TIMEZONE."
     ;;
   remove)
     crontab "$clean"

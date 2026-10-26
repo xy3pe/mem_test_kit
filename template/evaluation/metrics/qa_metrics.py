@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 
-from evaluation.core.types import CaseOutcome, MetricResult
+from ..core.types import CaseOutcome, MetricResult
 
 # (query_text, expected_answer, retrieved_contents, meta) -> 正确分 [0,1]
 # meta 透传 QueryCase.metadata（如 question_date 供时序题、question_type、abstention）。

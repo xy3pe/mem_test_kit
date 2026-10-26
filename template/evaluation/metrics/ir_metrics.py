@@ -13,7 +13,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Sequence
 
-from evaluation.core.types import CaseOutcome, MetricResult
+from ..core.types import CaseOutcome, MetricResult
 
 
 def recall_at_k(ranked: Sequence[str], relevant: set[str], k: int) -> float:

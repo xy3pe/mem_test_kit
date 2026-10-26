@@ -13,13 +13,13 @@ class LatestPackageLayoutTests(unittest.TestCase):
         self.assertIn('import_module("jiuwen_memory.config.config")', source)
         self.assertNotIn('import_module("config.config")', source)
 
-    def test_harness_bridges_legacy_and_current_security_api(self) -> None:
+    def test_sut_adapter_bridges_legacy_and_current_security_api(self) -> None:
         root = Path(__file__).resolve().parents[1]
-        source = (root / "template/evaluation/core/harness.py").read_text(
+        source = (root / "template/evaluation/sut/harness.py").read_text(
             encoding="utf-8"
         )
         self.assertIn("legacy_request_context", source)
-        self.assertIn("def _security_kwargs", source)
+        self.assertIn("def security_kwargs", source)
         self.assertIn('if "security" not in signature(method).parameters', source)
 
     def test_gitcode91p8_answer_prompt_keeps_rrf_formatter_order(self) -> None:
@@ -51,11 +51,16 @@ class LatestPackageLayoutTests(unittest.TestCase):
         finalize = (root / "template/runtime_tools/finalize.sh").read_text(
             encoding="utf-8"
         )
-        self.assertIn('touch "$EXP/EXPERIMENT_COMPLETE"', finalize)
-        self.assertIn('publish_completed_result.sh" "$EXP"', finalize)
+        control = (root / "template/evaluation/control/finalize.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("scheduler finalize", finalize)
+        self.assertIn("evaluation.scripts.evalctl", finalize)
+        self.assertIn('(exp / "EXPERIMENT_COMPLETE").touch()', control)
+        self.assertIn('str(publish_script), str(exp)', control)
         self.assertLess(
-            finalize.index('touch "$EXP/EXPERIMENT_COMPLETE"'),
-            finalize.index('publish_completed_result.sh" "$EXP"'),
+            control.index('(exp / "EXPERIMENT_COMPLETE").touch()'),
+            control.index('str(publish_script), str(exp)'),
         )
 
     def test_archive_contains_exact_memory_unit_exports(self) -> None:
@@ -66,6 +71,30 @@ class LatestPackageLayoutTests(unittest.TestCase):
         self.assertIn('"pre_dedup_candidates.jsonl.gz"', source)
         self.assertIn('"persisted_memory_units.jsonl.gz"', source)
         self.assertIn('"retrieval_audit.jsonl.gz"', source)
+
+    def test_method_source_allowlist_tracks_current_evaluation_modules(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        sources = (
+            root / "template/evaluation/configs/method_sources.txt"
+        ).read_text(encoding="utf-8").splitlines()
+        self.assertIn("evaluation/sut/harness.py", sources)
+        self.assertIn("evaluation/sut/no_source.py", sources)
+        self.assertNotIn("evaluation/core/no_source.py", sources)
+        for relative in sources:
+            if relative.startswith("evaluation/"):
+                self.assertTrue((root / "template" / relative).is_file(), relative)
+
+    def test_redis_aof_is_durable_outside_run_runtime(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        launch = (root / "template/runtime_tools/launch.sh").read_text(
+            encoding="utf-8"
+        )
+        config = (root / "config.env.example").read_text(encoding="utf-8")
+        self.assertIn('REDIS_DATA_DIR=$CACHE_ROOT/memory-store/redis-aof', config)
+        self.assertIn('--dir "$REDIS_DATA_DIR"', launch)
+        self.assertIn('--appendonly "$REDIS_APPENDONLY"', launch)
+        self.assertIn("--appendfsync everysec", launch)
+        self.assertNotIn('$EXP/runtime/redis-data', launch)
 
 
 if __name__ == "__main__":

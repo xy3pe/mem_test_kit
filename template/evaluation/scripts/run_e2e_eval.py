@@ -37,10 +37,25 @@ _llm_judge_module = import_module("evaluation.metrics.llm_judge")
 LLMJudge = _llm_judge_module.LLMJudge
 GENERIC_PROMPT_PROFILE = _llm_judge_module.GENERIC_PROMPT_PROFILE
 LONGMEMEVAL_PROMPT_PROFILE = _llm_judge_module.LONGMEMEVAL_PROMPT_PROFILE
-openai_chat = _llm_judge_module.openai_chat
+LLMAdapter = import_module("evaluation.model_access.llm_adapter").LLMAdapter
+bool_from_config = import_module(
+    "evaluation.model_access.llm_adapter"
+).bool_from_config
+ContentPolicyRejected = import_module(
+    "evaluation.model_access.common_call"
+).ContentPolicyRejected
+LLMStage = import_module("evaluation.model_access.llm_stage").LLMStage
+resolve_stage_policy = import_module(
+    "evaluation.model_access.llm_stage"
+).resolve_stage_policy
 _longmemeval_prompts = import_module("evaluation.metrics.mem0_longmemeval_prompt")
 perf_metrics = import_module("evaluation.metrics.perf_metrics").perf_metrics
 qa_accuracy = import_module("evaluation.metrics.qa_metrics").qa_accuracy
+ArtifactStore = import_module("evaluation.storage.artifact_store").ArtifactStore
+RunStore = import_module("evaluation.storage.run_store").RunStore
+SamplePipeline = import_module(
+    "evaluation.control.sample_pipeline"
+).SamplePipeline
 logger = logging.getLogger(__name__)
 
 
@@ -101,6 +116,54 @@ def _load_dataset(name: str, data: str | None, args: argparse.Namespace):
     raise ValueError(f"未知数据集：{name}（支持 'locomo' / 'longmemeval' 或 *.jsonl 路径）")
 
 
+def _evaluation_protocol(
+    args: argparse.Namespace,
+    memory_config: dict,
+    token_limit_enabled: bool | None,
+    reasoning_effort: str | None,
+) -> dict[str, object]:
+    return {
+        "version": "0804",
+        "context_mode": (
+            "oracle_sessions" if args.oracle_sessions else "full_haystack"
+        ),
+        "granularity": args.granularity,
+        "dialogue_turn_max_chars": args.dialogue_turn_max_chars,
+        "oversized_dialogue_turn": (
+            "sentence_fallback_with_bounded_prior_context"
+        ),
+        "extraction_fidelity_mode": False,
+        "retain_source": False,
+        "chunk_size": memory_config.get("globals", {}).get("chunk_size"),
+        "recall_top_k": args.recall_top_k,
+        "answer_cutoff": args.answer_cutoff,
+        "answer_cutoffs": _parse_cutoffs(args.answer_cutoffs),
+        "infer": args.infer,
+        "concurrency": args.concurrency,
+        "raw_fallback": False,
+        "raw_always": False,
+        "date_prefix": False,
+        "disable_thinking_injection": False,
+        "answer_prompt_profile": LONGMEMEVAL_PROMPT_PROFILE,
+        "answer_prompt_sha256": hashlib.sha256(
+            _longmemeval_prompts.ANSWER_GENERATION_PROMPT.encode()
+        ).hexdigest(),
+        "judge_prompt_profile": LONGMEMEVAL_PROMPT_PROFILE,
+        "judge_prompt_sha256": hashlib.sha256(
+            _longmemeval_prompts.JUDGE_PROMPT.encode()
+        ).hexdigest(),
+        "answer_temperature": args.answer_temperature,
+        "answer_max_tokens": args.answer_max_tokens,
+        "judge_temperature": args.judge_temperature,
+        "judge_max_tokens": args.judge_max_tokens,
+        "llm_token_limit_enabled": token_limit_enabled,
+        "answer_reasoning_effort": reasoning_effort,
+        "judge_reasoning_effort": reasoning_effort,
+        "model_access_stage_contract": "explicit_v1",
+        "llm_timeout": args.llm_timeout,
+        "artifact_schema": "longmemeval_lossless_evidence_v1",
+    }
+
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     parser = argparse.ArgumentParser(description="端到端 QA 评测")
@@ -158,6 +221,15 @@ def main() -> int:
         default=None,
         help="write lossless pre-dedup, persisted-unit, and retrieval evidence",
     )
+    parser.add_argument("--run-store", default=None, help="formal RunStore SQLite path")
+    parser.add_argument("--artifact-root", default=None, help="immutable Stage artifact root")
+    parser.add_argument("--run-id", default=None, help="formal run identity")
+    parser.add_argument("--run-attempt-id", default=os.getenv("ATTEMPT_ID"))
+    parser.add_argument("--sample-id", type=int, default=None, help="formal sample identity")
+    parser.add_argument("--sample-attempt", type=int, default=1)
+    parser.add_argument("--method-fingerprint", default=None)
+    parser.add_argument("--deployment-id", default=None)
+    parser.add_argument("--memory-store-manifest", default=None)
     # judge（OpenAI 兼容；缺省读环境变量）；三者齐备才启用，否则 QA 跳过。
     parser.add_argument(
         "--judge-model",
@@ -192,25 +264,38 @@ def main() -> int:
         return 2
 
     judge = None
+    token_limit_enabled: bool | None = None
+    reasoning_effort: str | None = None
     if args.judge_model and args.judge_base_url and args.judge_api_key:
-        answer_chat = openai_chat(
-            args.judge_base_url,
-            args.judge_model,
-            args.judge_api_key,
-            temperature=args.answer_temperature,
-            max_tokens=args.answer_max_tokens,
-            timeout=args.llm_timeout,
-            audit_category="answer",
+        globals_config = memory_config.get("globals", {})
+        get_config = globals_config.get
+        token_limit_enabled = bool_from_config(
+            get_config("llm_token_limit_enabled", False),
+            name="llm_token_limit_enabled",
         )
-        judge_chat = openai_chat(
-            args.judge_base_url,
-            args.judge_model,
-            args.judge_api_key,
-            temperature=args.judge_temperature,
-            max_tokens=args.judge_max_tokens,
-            timeout=args.llm_timeout,
-            audit_category="judge",
-        )
+        reasoning_effort = os.getenv("ANSWER_JUDGE_REASONING_EFFORT", "high")
+        answer_chat = LLMAdapter(
+            stage=LLMStage.ANSWER,
+            model=args.judge_model,
+            base_url=args.judge_base_url,
+            api_key=args.judge_api_key,
+            policy=resolve_stage_policy(LLMStage.ANSWER, get_config).call,
+            default_temperature=args.answer_temperature,
+            default_max_tokens=args.answer_max_tokens,
+            token_limit_enabled=token_limit_enabled,
+            reasoning_effort=reasoning_effort,
+        ).chat
+        judge_chat = LLMAdapter(
+            stage=LLMStage.JUDGE,
+            model=args.judge_model,
+            base_url=args.judge_base_url,
+            api_key=args.judge_api_key,
+            policy=resolve_stage_policy(LLMStage.JUDGE, get_config).call,
+            default_temperature=args.judge_temperature,
+            default_max_tokens=args.judge_max_tokens,
+            token_limit_enabled=token_limit_enabled,
+            reasoning_effort=reasoning_effort,
+        ).chat
         prompt_profile = (
             LONGMEMEVAL_PROMPT_PROFILE
             if args.dataset == "longmemeval"
@@ -224,62 +309,90 @@ def main() -> int:
         )
 
     ir_ks = (10, 40, 50) if args.dataset == "longmemeval" else (1, 3, 5, 10)
-    runner = Runner(
-        [
-            ir_metrics(ks=ir_ks),
-            perf_metrics(),
-            qa_accuracy(judge=judge, concurrency=args.concurrency),
-        ]
+    report_metadata = (
+        _evaluation_protocol(
+            args, memory_config, token_limit_enabled, reasoning_effort
+        )
+        if args.dataset == "longmemeval"
+        else {}
     )
-    result = runner.run(
-        dataset,
-        config=config,
-        concurrency=args.concurrency,
-        artifact_dir=args.artifact_dir,
-    )
+    qa_records: list[dict[str, object]] = []
+    stage_ids: dict[str, str] = {}
+    if args.run_store is not None:
+        required = {
+            "--artifact-root": args.artifact_root,
+            "--artifact-dir": args.artifact_dir,
+            "--json": args.json,
+            "--run-id": args.run_id,
+            "--run-attempt-id": args.run_attempt_id,
+            "--sample-id": args.sample_id,
+            "--method-fingerprint": args.method_fingerprint,
+            "--deployment-id": args.deployment_id,
+            "--memory-store-manifest": args.memory_store_manifest,
+        }
+        missing = [name for name, value in required.items() if value in (None, "")]
+        if missing:
+            logger.error("formal RunStore mode requires: %s", ", ".join(missing))
+            return 2
+        if judge is None:
+            logger.error("formal RunStore mode requires answer/judge configuration")
+            return 2
+        try:
+            pipeline = SamplePipeline(
+                dataset=dataset,
+                sample_id=int(args.sample_id),
+                sample_attempt=args.sample_attempt,
+                run_id=args.run_id,
+                run_attempt_id=args.run_attempt_id,
+                method_fingerprint=args.method_fingerprint,
+                deployment_id=args.deployment_id,
+                run_store=RunStore(args.run_store),
+                artifact_store=ArtifactStore(args.artifact_root),
+                judge=judge,
+                owner_id=f"sample:{args.sample_id}:{args.sample_attempt}:{os.getpid()}",
+                artifact_dir=args.artifact_dir,
+                config=config,
+                manifest_path=args.memory_store_manifest,
+                report_metadata=report_metadata,
+                ir_ks=ir_ks,
+            )
+            pipeline_result = pipeline.run()
+            result = pipeline_result.run_result
+            qa_records = [dict(item) for item in pipeline_result.qa_records]
+            stage_ids = dict(pipeline_result.stage_ids)
+        except ContentPolicyRejected as exc:
+            logger.error("sample blocked by upstream content policy: %s", exc)
+            return 86
+    else:
+        runner = Runner(
+            [
+                ir_metrics(ks=ir_ks),
+                perf_metrics(),
+                qa_accuracy(judge=judge, concurrency=args.concurrency),
+            ]
+        )
+        try:
+            result = runner.run(
+                dataset,
+                config=config,
+                concurrency=args.concurrency,
+                artifact_dir=args.artifact_dir,
+            )
+        except ContentPolicyRejected as exc:
+            logger.error("sample blocked by upstream content policy: %s", exc)
+            return 86
+        qa_records = [dict(item) for item in judge.records] if judge is not None else []
     logger.info(to_markdown(result))
     if args.json:
         payload = to_json(result)
-        if args.dataset == "longmemeval":
-            payload["evaluation_protocol"] = {
-                "version": "0804",
-                "context_mode": (
-                    "oracle_sessions" if args.oracle_sessions else "full_haystack"
-                ),
-                "granularity": args.granularity,
-                "dialogue_turn_max_chars": args.dialogue_turn_max_chars,
-                "oversized_dialogue_turn": (
-                    "sentence_fallback_with_bounded_prior_context"
-                ),
-                "extraction_fidelity_mode": False,
-                "retain_source": False,
-                "chunk_size": memory_config.get("globals", {}).get("chunk_size"),
-                "recall_top_k": args.recall_top_k,
-                "answer_cutoff": args.answer_cutoff,
-                "answer_cutoffs": _parse_cutoffs(args.answer_cutoffs),
-                "infer": args.infer,
-                "concurrency": args.concurrency,
-                "raw_fallback": False,
-                "raw_always": False,
-                "date_prefix": False,
-                "disable_thinking_injection": False,
-                "answer_prompt_profile": LONGMEMEVAL_PROMPT_PROFILE,
-                "answer_prompt_sha256": hashlib.sha256(
-                    _longmemeval_prompts.ANSWER_GENERATION_PROMPT.encode()
-                ).hexdigest(),
-                "judge_prompt_profile": LONGMEMEVAL_PROMPT_PROFILE,
-                "judge_prompt_sha256": hashlib.sha256(
-                    _longmemeval_prompts.JUDGE_PROMPT.encode()
-                ).hexdigest(),
-                "answer_temperature": args.answer_temperature,
-                "answer_max_tokens": args.answer_max_tokens,
-                "judge_temperature": args.judge_temperature,
-                "judge_max_tokens": args.judge_max_tokens,
-                "llm_timeout": args.llm_timeout,
-                "artifact_schema": "longmemeval_lossless_evidence_v1",
-            }
-        if judge is not None:
-            payload["qa_records"] = judge.records
+        if report_metadata:
+            protocol = dict(report_metadata)
+            if stage_ids:
+                protocol["run_store_mode"] = "stage"
+                protocol["stage_ids"] = stage_ids
+            payload["evaluation_protocol"] = protocol
+        if qa_records:
+            payload["qa_records"] = qa_records
         with open(args.json, "w", encoding="utf-8") as fh:
             json.dump(payload, fh, ensure_ascii=False, indent=2)
         logger.info("\n[json] %s", args.json)

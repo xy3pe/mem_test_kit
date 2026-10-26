@@ -10,7 +10,7 @@ cache/
 *.tgz
 *.tar.gz
 *.bak-*
-.assitant-artifacts/
+.assistant-artifacts/
 __pycache__/
 *.py[cod]
 .venv/

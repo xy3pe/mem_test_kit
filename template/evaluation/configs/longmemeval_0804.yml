@@ -16,51 +16,93 @@ memory_api:
     llm_api_key: "${API_KEY}"
     llm_temperature: 0.01
     llm_max_tokens: 4096
+    llm_token_limit_enabled: false
+    llm_reasoning_effort: "${EXTRACT_REASONING_EFFORT:-low}"
+    construction_llm_max_attempts: 4
+    construction_llm_deadline_seconds: 1800
+    construction_llm_attempt_timeout_seconds: 600
+    construction_llm_backoff_seconds: [1, 2, 4, 8]
+    qa_llm_max_attempts: 6
+    qa_llm_deadline_seconds: 1800
+    qa_llm_attempt_timeout_seconds: 600
+    qa_llm_backoff_seconds: [1, 2, 4, 8]
+    empty_output_max_attempts: 2
+    embedding_max_attempts: 4
+    embedding_deadline_seconds: 900
+    embedding_attempt_timeout_seconds: 300
+    embedding_backoff_seconds: [1, 2, 4, 8]
 
     embedder_model: "${EMBED_MODEL_NAME}"
     embedder_base_url: "${EMBED_BASE_URL:-https://api.modelarts-maas.com/v1}"
     embedder_api_key: "${EMBED_API_KEY}"
     embedder_max_batch: 64
+    embedder_send_dimensions: false
     embedder_ssl_verify: false
 
   llm:
     default:
-      target: openai
+      target: evaluation_llm
+      params: {stage: extract}
+    extract:
+      target: evaluation_llm
+      params: {stage: extract}
+    abstract:
+      target: evaluation_llm
+      params: {stage: extract}
+    associate:
+      target: evaluation_llm
+      params: {stage: extract}
+    classify:
+      target: evaluation_llm
+      params: {stage: extract}
+    dedup:
+      target: evaluation_llm
+      params: {stage: dedup.single}
+    dedup_batch:
+      target: evaluation_llm
+      params: {stage: dedup.batch}
+    merge:
+      target: evaluation_llm
+      params: {stage: merge}
   embedder:
     default:
-      target: openai
+      target: evaluation_embedding
   tokenizer:
     default:
       target: jieba
 
-  # Use the official mem2.0 extractor at commit 6feb2dc without task-specific
+  # Use the official mem2.0 extractor at commit 88ebf7b6 without task-specific
   # construction or retrieval changes. This file is evaluation-only wiring.
   extractor:
     default:
       target: llm
       params:
-        llm: default
         chunker: default
+        llm: extract
+        extractor_retry_max: 1
   abstractor:
     default:
       target: llm
       params:
-        llm: default
+        llm: abstract
+        abstractor_retry_max: 1
   associator:
     default:
       target: llm
       params:
-        llm: default
         feature_extractor: default
         embedder: default
+        llm: associate
+        associator_retry_max: 1
   classifier:
     default:
       target: llm
       params:
-        llm: default
+        llm: classify
+        classifier_retry_max: 1
   evolver:
     default:
-      target: orchestrating
+      target: orchestrating_evaluation
       params:
         extractor: default
         abstractor: default
@@ -69,7 +111,9 @@ memory_api:
         kv_store: default
         graph_store: default
         dedup: default
-        llm: default
+        dedup_single_llm: dedup
+        dedup_batch_llm: dedup_batch
+        merge_llm: merge
 
   kv_store:
     default:

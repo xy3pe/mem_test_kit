@@ -15,7 +15,7 @@ commands:
   storage status        show Docker/containerd/cache locations and disk use
   storage migrate       move Docker/containerd data and root caches under /home
   start [options]       start a fresh Oracle-500 run
-    --shards N          number of sample shards (1..32; config default otherwise)
+    --workers N         scheduler worker slots (1..32; config default otherwise)
     --label NAME        run label (default nightly)
     --date YYYYMMDD     run date (default Asia/Shanghai today)
     --skip-preflight true|false
@@ -28,7 +28,7 @@ commands:
   schedule install      install configurable daily run/report cron entries
     --start HH:MM       daily run time (config default otherwise)
     --report HH:MM      daily report time (config default otherwise)
-    --shards N          daily shard count (config default otherwise)
+    --workers N         daily scheduler worker count (config default otherwise)
   schedule remove       remove only this kit's cron entries
   schedule show         show installed entries
   paths                 print current deploy/result paths
@@ -48,13 +48,13 @@ case "$command" in
     [[ -f "$CONFIG" ]] || { echo "missing $CONFIG; run ./mem2-lme setup" >&2; exit 3; }
     # shellcheck disable=SC1090
     source "$CONFIG"
-    shards=${DEFAULT_SHARDS:-20}
+    workers=${SCHEDULER_MAX_WORKERS:-32}
     label=nightly
     run_date=$(TZ="${TIMEZONE:-Asia/Shanghai}" date +%Y%m%d)
     skip_preflight=false
     while [[ $# -gt 0 ]]; do
       case "$1" in
-        --shards) shards=$2; shift 2 ;;
+        --workers) workers=$2; shift 2 ;;
         --label) label=$2; shift 2 ;;
         --date) run_date=$2; shift 2 ;;
         --skip-preflight) skip_preflight=$2; shift 2 ;;
@@ -63,7 +63,7 @@ case "$command" in
     done
     [[ "$skip_preflight" == true || "$skip_preflight" == false ]] || { usage; exit 2; }
     export MEM2_LME_CONFIG="$CONFIG"
-    exec "$ROOT/start_nightly.sh" --num-shards "$shards" --run-date "$run_date" \
+    exec "$ROOT/start_nightly.sh" --workers "$workers" --run-date "$run_date" \
       --label "$label" --skip-preflight "$skip_preflight"
     ;;
   status) exec "$ROOT/status.sh" ;;

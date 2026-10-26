@@ -33,20 +33,20 @@ class Hybrid91p8ContractTests(unittest.TestCase):
             hashlib.sha256(judge_prompt.encode()).hexdigest(),
             "c4dc2f6e34e92f9958b62222a0ed520b3ce80dede68bba164dc7961c27dae515",
         )
-        shard = (ROOT / "template/runtime_tools/run_shard.sh").read_text(
+        worker = (ROOT / "template/evaluation/scripts/scheduler_worker.py").read_text(
             encoding="utf-8"
         )
-        self.assertIn("--answer-temperature 0.0", shard)
-        self.assertIn('--judge-max-tokens "$JUDGE_MAX_TOKENS"', shard)
-        self.assertIn("--answer-cutoffs 50,10,20", shard)
-        self.assertIn("longmemeval_s_cleaned.json", shard)
-        self.assertNotIn("--oracle-sessions", shard)
+        self.assertIn('"--answer-temperature",', worker)
+        self.assertIn('"--judge-max-tokens",', worker)
+        self.assertIn('"--answer-cutoffs",', worker)
+        self.assertIn('"longmemeval",', worker)
+        self.assertNotIn("--oracle-sessions", worker)
 
     def test_long_turn_fidelity_and_source_contract_are_explicit(self) -> None:
         adapter = (
             ROOT / "template/evaluation/benchmark/longmemeval_adapter.py"
         ).read_text(encoding="utf-8")
-        no_source = (ROOT / "template/evaluation/core/no_source.py").read_text(
+        no_source = (ROOT / "template/evaluation/sut/no_source.py").read_text(
             encoding="utf-8"
         )
         self.assertIn('LONG_TURN_CONTEXT_KEY = "longmemeval_sentence_context"', adapter)
@@ -63,7 +63,22 @@ class Hybrid91p8ContractTests(unittest.TestCase):
             encoding="utf-8"
         )
         config = (ROOT / "config.env.example").read_text(encoding="utf-8")
-        self.assertIn("echo num_shards=\"$NUM_SHARDS\"", launch)
+        self.assertIn("scheduler enqueue", launch)
+        self.assertIn("scheduler_worker.py", launch)
+        self.assertIn(
+            'EVAL_CONFIG="$REPO/evaluation/configs/longmemeval_0804.yml"',
+            launch,
+        )
+        self.assertEqual(launch.count('--config "$EVAL_CONFIG"'), 2)
+        self.assertNotIn('--config "$CONFIG"', launch)
+        for export in (
+            'export API_BASE="http://127.0.0.1:${QA_CHAT_PORT}/v1"',
+            'export JUDGE_BASE_URL="$API_BASE"',
+            'export EMBED_BASE_URL="http://127.0.0.1:${BGE_PORT}/v1"',
+            "export EXTRACT_REASONING_EFFORT",
+            "export ANSWER_JUDGE_REASONING_EFFORT",
+        ):
+            self.assertIn(export, launch)
         self.assertIn("echo reported_cutoffs=10,20,50", launch)
         self.assertIn("echo answer_call_order=50,10,20", launch)
         self.assertIn("ANSWER_MAX_TOKENS=16384", config)

@@ -8,11 +8,14 @@ CONFIG=${MEM2_LME_CONFIG:-"$ROOT/config.env"}
 source "$CONFIG"
 STATE="$BASE/nightly/state.json"
 [[ -f "$STATE" ]] || { echo "No run state yet: $STATE"; exit 0; }
+export PYTHONPATH="$ROOT/template${PYTHONPATH:+:$PYTHONPATH}"
 
 "$PYTHON_BIN" - "$STATE" <<'PY'
 import json
 import sys
 from pathlib import Path
+
+from evaluation.storage.run_store import RunStore
 
 state = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
 result = Path(state.get("result", ""))
@@ -20,9 +23,22 @@ summary_path = result / "runtime" / "stage_summary.json"
 print("=== Mem2 LongMemEval main metrics ===")
 print(
     f"status={state.get('status')} commit={str(state.get('commit', ''))[:8]} "
-    f"shards={state.get('num_shards')}"
+    f"workers={state.get('scheduler_max_workers')}"
 )
 print(f"result={result}")
+run_id = str(state.get("run_id", ""))
+database = result / "runtime" / "run_store.sqlite3"
+if run_id and database.is_file():
+    schedule = RunStore(database).scheduler_snapshot(run_id)
+    print(
+        f"scheduler state={schedule.state} terminal={str(schedule.terminal).lower()} "
+        f"queued={schedule.queued} running={schedule.running} "
+        f"succeeded={schedule.succeeded} failed={schedule.failed} "
+        f"blocked={schedule.blocked} cancelled={schedule.cancelled} "
+        f"max_workers={schedule.max_workers}"
+    )
+else:
+    print("scheduler=unavailable")
 if not summary_path.exists():
     print("stage_summary=not_ready")
     raise SystemExit(0)
@@ -99,44 +115,49 @@ print(
 PY
 
 result=$("$PYTHON_BIN" -c 'import json,sys; print(json.load(open(sys.argv[1])).get("result", ""))' "$STATE")
-num_shards=$("$PYTHON_BIN" -c 'import json,sys; print(json.load(open(sys.argv[1])).get("num_shards", 0))' "$STATE")
 if [[ -n "$result" ]]; then
   workers=$(ps -u "$(id -un)" -o args= 2>/dev/null | grep -F "$result" | grep -Ec 'run_e2e_eval.py|lme_fixed_context_replay.py --mode worker' || true)
-  done_count=$(find "$result/shards" -name SHARD_DONE -type f 2>/dev/null | awk 'END {print NR}')
-  echo "active_sample_workers=$workers shards_done=$done_count/$num_shards"
+  echo "active_sample_workers=$workers"
 fi
 
-print_chat_metrics() {
-  local label=$1 port=$2 token=$3 saved=$4 payload=
+print_llm_metrics() {
+  local port=$1 token=$2 saved=$3 payload=
   payload=$(curl -fsS --max-time 3 -H "Authorization: Bearer $token" \
     "http://127.0.0.1:${port}/metrics" 2>/dev/null || true)
   if [[ -z "$payload" && -s "$saved" ]]; then
     payload=$(<"$saved")
   fi
   [[ -n "$payload" ]] || return 0
-  "$PYTHON_BIN" - "$label" "$payload" <<'PY'
+  "$PYTHON_BIN" - "$payload" <<'PY'
 import json
 import sys
 
-label = sys.argv[1]
 try:
-    payload = json.loads(sys.argv[2])
+    payload = json.loads(sys.argv[1])
 except json.JSONDecodeError:
     raise SystemExit(0)
-total = payload.get("total") or {}
-operational = payload.get("operational") or {}
+concurrency = payload.get("concurrency") or {}
+key_pool = payload.get("key_pool") or {}
+rotation = payload.get("rotation") or {}
 print(
-    f"{label}_api requests={int(total.get('requests') or 0)} "
-    f"errors={int(total.get('errors') or 0)} "
-    f"retries={int(operational.get('transient_retries') or 0)} "
-    f"exhausted={int(operational.get('transient_exhausted') or 0)}"
+    f"llm_gateway requests={int(payload.get('requests') or 0)} "
+    f"upstream={int(payload.get('upstream_requests') or 0)} "
+    f"errors={int(payload.get('errors') or 0)} "
+    f"active={int(concurrency.get('active') or 0)} "
+    f"queued={int(concurrency.get('queued') or 0)} "
+    f"capacity={int(concurrency.get('limit') or 0)} "
+    f"keys_active={int(key_pool.get('active') or 0)} "
+    f"keys_cooling={int(key_pool.get('cooling') or 0)} "
+    f"keys_quota={int(key_pool.get('quota_exceeded') or 0)} "
+    f"rate_rotations={int(rotation.get('rate_limit') or 0)} "
+    f"quota_rotations={int(rotation.get('quota') or 0)}"
 )
 PY
 }
 
-print_bge_metrics() {
+print_embedding_metrics() {
   local saved=$1 payload=
-  payload=$(curl -fsS --max-time 3 \
+  payload=$(curl -fsS --max-time 3 -H "Authorization: Bearer mem2-local" \
     "http://127.0.0.1:${BGE_PORT}/metrics" 2>/dev/null || true)
   if [[ -z "$payload" && -s "$saved" ]]; then
     payload=$(<"$saved")
@@ -150,23 +171,27 @@ try:
     x = json.loads(sys.argv[1])
 except json.JSONDecodeError:
     raise SystemExit(0)
+concurrency = x.get("concurrency") or {}
+key_pool = x.get("key_pool") or {}
+rotation = x.get("rotation") or {}
 print(
-    f"bge_api requests={int(x.get('requests') or 0)} "
-    f"successes={int(x.get('successes') or 0)} "
-    f"failures={int(x.get('failures') or 0)} "
-    f"429={int(x.get('upstream_429') or 0)} "
-    f"20015={int(x.get('upstream_20015') or 0)} "
-    f"81011={int(x.get('upstream_81011') or 0)}"
+    f"embedding_gateway requests={int(x.get('requests') or 0)} "
+    f"upstream={int(x.get('upstream_requests') or 0)} "
+    f"errors={int(x.get('errors') or 0)} "
+    f"active={int(concurrency.get('active') or 0)} "
+    f"queued={int(concurrency.get('queued') or 0)} "
+    f"capacity={int(concurrency.get('limit') or 0)} "
+    f"keys_active={int(key_pool.get('active') or 0)} "
+    f"keys_cooling={int(key_pool.get('cooling') or 0)} "
+    f"rate_rotations={int(rotation.get('rate_limit') or 0)}"
 )
 PY
 }
 
 if [[ -n "$result" ]]; then
-  print_chat_metrics extract "$EXTRACT_CHAT_PORT" mem2-extract \
-    "$result/runtime/extract_chat_metrics.json"
-  print_chat_metrics qa "$QA_CHAT_PORT" mem2-qa \
-    "$result/runtime/answer_judge_chat_metrics.json"
-  print_bge_metrics "$result/runtime/cloud_bge_metrics.json"
+  print_llm_metrics "$QA_CHAT_PORT" mem2-qa \
+    "$result/runtime/llm_gateway_metrics.json"
+  print_embedding_metrics "$result/runtime/embedding_gateway_metrics.json"
   if [[ -s "$result/runtime/gitcode_publish_status.json" ]]; then
     "$PYTHON_BIN" - "$result/runtime/gitcode_publish_status.json" <<'PY'
 import json, sys

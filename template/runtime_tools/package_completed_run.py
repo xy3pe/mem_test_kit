@@ -75,7 +75,7 @@ def package(exp: Path, output: Path) -> None:
         directory.mkdir(parents=True, exist_ok=False)
 
     sample_dirs: dict[int, Path] = {}
-    for path in exp.glob("shards/shard*/samples/s[0-9][0-9][0-9]"):
+    for path in exp.glob("samples/s[0-9][0-9][0-9]"):
         sample = int(path.name[1:])
         if sample in sample_dirs:
             raise ValueError(f"duplicate sample directory: {sample}")
@@ -209,9 +209,8 @@ def package(exp: Path, output: Path) -> None:
         "code_hashes.txt",
         "final_hashes.txt",
         "canonical_artifact_manifest.json",
-        "extract_chat_metrics.json",
-        "answer_judge_chat_metrics.json",
-        "cloud_bge_metrics.json",
+        "llm_gateway_metrics.json",
+        "embedding_gateway_metrics.json",
         "reasoning_mode_probe.json",
     )
     for name in runtime_names:

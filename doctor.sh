@@ -38,6 +38,37 @@ if command -v docker >/dev/null 2>&1 && command -v containerd >/dev/null 2>&1; t
   [[ "$containerd_root" == "$CONTAINERD_DATA_ROOT" ]] && ok "containerd root: $containerd_root" || bad "containerd root is $containerd_root; run ./mem2-lme storage migrate"
 fi
 git ls-remote "$REPO_URL" "refs/heads/$REPO_BRANCH" >/dev/null 2>&1 && ok "Mem2 remote" || bad "Mem2 remote unreachable"
+STATE="$BASE/nightly/state.json"
+if [[ -f "$STATE" && -x "$PYTHON_BIN" ]]; then
+  read -r state_deploy state_result < <(
+    "$PYTHON_BIN" - "$STATE" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+state = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+print(state.get("deploy", ""), state.get("result", ""), sep="\t")
+PY
+  )
+  identity_file="$state_result/runtime/identity.json"
+  if [[ -n "$state_deploy" && -n "$state_result" && -s "$identity_file" ]] \
+    && PYTHONPATH="$ROOT/template" "$PYTHON_BIN" -m evaluation.control.identity_cli verify \
+      --deployment-root "$state_deploy" --identity-file "$identity_file" >/dev/null 2>&1; then
+    ok "sealed deployment identity"
+  else
+    bad "sealed deployment identity: $state_deploy"
+  fi
+  if [[ -n "$state_deploy" && -n "$state_result" && -s "$identity_file" ]] \
+    && PYTHONPATH="$ROOT/template" "$PYTHON_BIN" -m evaluation.control.identity_cli state-check \
+      --state "$STATE" --deployment-root "$state_deploy" \
+      --identity-file "$identity_file" >/dev/null 2>&1; then
+    ok "run state identity"
+  else
+    bad "run state identity does not match sealed deployment"
+  fi
+else
+  ok "no run state identity to verify"
+fi
 curl -fsS --max-time 5 "$ES_URL/_cluster/health?wait_for_status=yellow&timeout=3s" >/dev/null 2>&1 && ok "Elasticsearch" || bad "Elasticsearch: $ES_URL"
 if [[ -x "$PYTHON_BIN" ]]; then
   "$PYTHON_BIN" - "$MILVUS_LOW" "$MILVUS_HIGH" "$MILVUS_EXPECTED_VERSION" <<'PY' && ok "Milvus pair" || bad "Milvus pair"
@@ -53,7 +84,7 @@ import elasticsearch, httpx, redis, tiktoken
 from pymilvus import MilvusClient
 PY
 fi
-for port in "$REDIS_PORT" "$BGE_PORT" "$EXTRACT_CHAT_PORT" "$QA_CHAT_PORT"; do
+for port in "$REDIS_PORT" "$BGE_PORT" "$QA_CHAT_PORT"; do
   if ss -ltnH | awk '{print $4}' | grep -qE "(^|:)${port}$"; then
     bad "port in use: $port"
   else

@@ -1,0 +1,93 @@
+{
+  "schema_version": 1,
+  "topology": [
+    "control-plane",
+    "llm-gateway",
+    "embedding-gateway"
+  ],
+  "processes": [
+    "control-plane",
+    "llm-gateway",
+    "embedding-gateway"
+  ],
+  "routes": [
+    "POST /v1/chat/completions",
+    "POST /v1/embeddings"
+  ],
+  "listeners": {
+    "llm": "127.0.0.1:{QA_CHAT_PORT}",
+    "embedding": "127.0.0.1:{BGE_PORT}"
+  },
+  "runtime_config_schema": {
+    "schema_version": 1,
+    "fields": [
+      "llm.max_upstream_concurrency",
+      "llm.max_inflight_per_key",
+      "llm.rpm_limit",
+      "llm.rate_limit_cooldown_seconds",
+      "llm.quota_reset_time",
+      "llm.quota_reset_timezone",
+      "llm.quota_fallback_probe_interval_seconds",
+      "llm.cache_mode",
+      "llm.cache_path",
+      "llm.cache_reader_connections",
+      "llm.cache_writer_queue_size",
+      "llm.cache_zlib_level",
+      "llm.cache_busy_timeout_ms",
+      "llm.cache_write_wait_seconds",
+      "embedding.max_upstream_concurrency",
+      "embedding.max_inflight_per_key",
+      "embedding.rpm_limit",
+      "embedding.tpm_limit",
+      "embedding.rate_limit_scope",
+      "embedding.rate_limit_cooldown_seconds"
+    ]
+  },
+  "cache_schema": {
+    "schema_version": 1,
+    "profile_id": "extract-v1",
+    "path": "/home/agent-memory/cache/memory_eval/longmemeval/llm-response-v1/cache.sqlite3",
+    "journal_mode": "WAL",
+    "synchronous": "NORMAL",
+    "response_codec": "zlib-v1",
+    "table": "llm_responses",
+    "primary_key": "cache_key",
+    "columns": [
+      "cache_key",
+      "schema_version",
+      "profile_id",
+      "system_context_sha256",
+      "user_input_sha256",
+      "request_semantics_sha256",
+      "response_codec",
+      "response_blob",
+      "response_sha256",
+      "raw_size",
+      "source_count",
+      "created_at"
+    ]
+  },
+  "redis_persistence": {
+    "schema_version": 1,
+    "appendonly": "yes",
+    "appendfsync": "everysec",
+    "shared_service": true,
+    "data_dir_policy": "durable-outside-run"
+  },
+  "memory_store_schema": {
+    "schema_version": 1,
+    "allocation_table": "memory_store_references",
+    "manifest_root": "artifacts/memory-stores",
+    "backends": [
+      "redis-scope",
+      "elasticsearch-indexes",
+      "milvus-collections"
+    ],
+    "automatic_deletion": false,
+    "delete_audit_events": [
+      "memory_store.delete_intent",
+      "memory_store.deleted",
+      "memory_store.delete_failed"
+    ]
+  }
+}

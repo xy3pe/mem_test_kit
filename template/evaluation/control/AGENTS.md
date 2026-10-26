@@ -1,0 +1,44 @@
+# Evaluation Control
+
+`evaluation.control` 负责 run 身份、Stage 编排、恢复决策、doctor 和 retained memory store
+生命周期。
+
+## 边界
+
+- `identity.py` 读取 config、Git 和部署文件，构造 canonical identity；不得调用模型或启动进程。
+- `identity_cli.py` 只解析参数、调用 control API 和输出结果。
+- method、deployment、policy、state 四层身份必须分别计算和持久化。
+- key 值不得写入 identity；key-pool revision 只能保存 opaque digest。
+- runtime state、queue、inflight 和 key health 不得参与 restart/resume 判定。
+- `stage_graph.py` 只定义 Stage DAG、依赖和确定性 execution id。
+- `stage_executor.py` 负责 lease、handler 执行、artifact 发布和 event/state 同事务提交。
+- `sample_pipeline.py` 编排 ingest、retrieve、answer、judge 和 finalize；SUT/LLM 副作用只在
+  Stage handler 中发生。
+- `run_status.py` 从 RunStore projection 生成状态、sample 导出/验收和 strict-complete 校验；
+  marker 只能作为导出投影，不能作为新 formal run 的恢复真源。
+- `doctor.py` 校验 artifact 和 projection，只从 append-only terminal events 修复派生 state。
+- `memory_store_lifecycle.py` 记录 allocation、seal、active reference、人工删除 intent 和逐 backend
+  结果；不能自动删除 retained store。
+- control 不直接调度 provider key 或转发 upstream 请求。
+- control 不读取旧 `run_fingerprint`，不提供兼容 shim。
+
+## 文件
+
+- `identity.py`：method/release/deployment/policy identity、overlay manifest、resume decision、verify。
+- `identity_cli.py`：`build`、`fields`、`decide`、`verify`、`state-check` 命令。
+- `stage_graph.py`：Stage DAG 和确定性 execution id。
+- `stage_executor.py`：fenced lease、artifact、event 和 state 提交。
+- `sample_pipeline.py`：单 sample 正式 Stage pipeline 与失败 attempt seal。
+- `run_status.py`：run/sample 状态、导出、验收和完成校验。
+- `scheduler.py`：RunStore persistent job claim/finish、lease renewal、tail 顺序和 worker pool。
+- `campaign.py`：多 run active admission、共享 Gateway 校验和 worker budget 分配。
+- `finalize.py`：attempt validation、Gateway/cache 门禁和 run terminal finalize。
+- `doctor.py`：artifact integrity、projection 对账和 event replay。
+- `memory_store_lifecycle.py`：memory store allocation/seal/inventory record/delete audit。
+
+## 测试
+
+纯身份、Stage graph 和 projection 规则放在 `tests/unit/evaluation/control/`；真实 Git、CLI、
+临时 SQLite、artifact 原子性、Stage resume、doctor 和 memory store lifecycle 放在
+`tests/integration/evaluation/control/`。任何身份字段、Stage commit、恢复或删除保护变化都必须
+先更新 Phase 指南并补对应不变量测试。

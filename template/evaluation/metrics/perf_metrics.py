@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from evaluation.core.types import CaseOutcome, MetricResult
+from ..core.types import CaseOutcome, MetricResult
 
 
 def _percentile(values: Sequence[float], pct: float) -> float:

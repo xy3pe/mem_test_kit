@@ -8,6 +8,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from template.evaluation.storage.run_store import RunStore
+
 
 ROOT = Path(__file__).parents[1]
 
@@ -19,10 +21,18 @@ class MetricsCliTests(unittest.TestCase):
             result = base / "result"
             runtime = result / "runtime"
             runtime.mkdir(parents=True)
-            for shard in range(2):
-                marker = result / "shards" / f"shard{shard}" / "SHARD_DONE"
-                marker.parent.mkdir(parents=True)
-                marker.touch()
+            store = RunStore(runtime / "run_store.sqlite3")
+            store.register_run(
+                "run-1", "a" * 64, "deployment-1", "1"
+            )
+            store.configure_schedule(
+                "run-1",
+                max_workers=2,
+                queue_limit=10,
+                priority=100,
+                max_attempts=1,
+            )
+            store.set_scheduler_state("run-1", "draining")
             (result / "EXPERIMENT_COMPLETE").touch()
             (result / "LONGMEMEVAL_MEM2_NIGHTLY_COMPLETE").touch()
             (runtime / "stage_summary.json").write_text(
@@ -82,7 +92,7 @@ class MetricsCliTests(unittest.TestCase):
                         "status": "complete",
                         "commit": "a" * 40,
                         "result": str(result),
-                        "num_shards": 2,
+                        "run_id": "run-1",
                     }
                 ),
                 encoding="utf-8",
@@ -93,7 +103,6 @@ class MetricsCliTests(unittest.TestCase):
                     [
                         f"BASE={base}",
                         f"PYTHON_BIN={sys.executable}",
-                        "DEFAULT_SHARDS=2",
                         "BGE_PORT=65529",
                         "EXTRACT_CHAT_PORT=65530",
                         "QA_CHAT_PORT=65531",
@@ -113,7 +122,7 @@ class MetricsCliTests(unittest.TestCase):
             self.assertIn("memory_retrieval_e2e_wall_ms(primary)", output)
             self.assertIn("persisted_memory_units samples=500 total=5000", output)
             self.assertIn("gate=PASS", output)
-            self.assertIn("shards_done=2/2", output)
+            self.assertIn("scheduler state=draining terminal=true", output)
 
 
 if __name__ == "__main__":

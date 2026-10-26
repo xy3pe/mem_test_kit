@@ -1,0 +1,151 @@
+"""Evaluation-only evolver wiring that separates dedup and merge stages."""
+
+from __future__ import annotations
+
+from contextvars import ContextVar
+from typing import Any
+
+from jiuwen_memory.common.llm.base import LLM, LlmProducer
+from jiuwen_memory.common.type_def import ChatMessage, DedupDecision, MemoryUnit
+from jiuwen_memory.construction.abstractor import AbstractorProducer
+from jiuwen_memory.construction.associator import AssociatorProducer
+from jiuwen_memory.construction.dedup import DedupProducer
+from jiuwen_memory.construction.evolver import EvolverProducer
+from jiuwen_memory.construction.evolver_impl.orchestrating_evolver import (
+    OrchestratingEvolver,
+    _resolve_message_store,
+)
+from jiuwen_memory.construction.extractor import ExtractorProducer
+from jiuwen_memory.construction.index_builder import IndexBuilderProducer
+from jiuwen_memory.construction.layer_annotator import LayerAnnotatorProducer
+from jiuwen_memory.construction.router import optional_router
+from jiuwen_memory.storage.storage import StorageProducer
+
+from .common_call import ContentPolicyRejected, content_policy_was_blocked
+
+
+_ACTIVE_LLM: ContextVar[LLM | None] = ContextVar("evaluation_evolver_llm", default=None)
+
+
+class StageRoutingLLM:
+    """A single LLM dependency whose implementation is selected explicitly by caller."""
+
+    def __init__(
+        self,
+        dedup_single_llm: LLM,
+        dedup_batch_llm: LLM,
+        merge_llm: LLM,
+    ) -> None:
+        self._dedup_single_llm = dedup_single_llm
+        self._dedup_batch_llm = dedup_batch_llm
+        self._merge_llm = merge_llm
+
+    def plugin_type(self):
+        return self._dedup_single_llm.plugin_type()
+
+    def health(self) -> None:
+        return None
+
+    def chat(self, messages: list[ChatMessage], **options: object) -> str:
+        if content_policy_was_blocked():
+            raise ContentPolicyRejected(
+                "sample is already blocked by upstream content policy"
+            )
+        target = _ACTIVE_LLM.get()
+        if target is None:
+            raise RuntimeError("evolver LLM stage was not set by the evaluation adapter")
+        return target.chat(messages, **options)
+
+
+class EvaluationEvolver(OrchestratingEvolver):
+    def __init__(
+        self,
+        *args: Any,
+        dedup_single_llm: LLM,
+        dedup_batch_llm: LLM,
+        merge_llm: LLM,
+        **kwargs: Any,
+    ) -> None:
+        self._dedup_single_stage_llm = dedup_single_llm
+        self._dedup_batch_stage_llm = dedup_batch_llm
+        self._merge_stage_llm = merge_llm
+        super().__init__(
+            *args,
+            llm=StageRoutingLLM(
+                dedup_single_llm,
+                dedup_batch_llm,
+                merge_llm,
+            ),
+            **kwargs,
+        )
+
+    def _llm_dedup_decide(
+        self,
+        candidate: MemoryUnit,
+        hits: list[tuple[MemoryUnit, float]],
+    ) -> DedupDecision:
+        token = _ACTIVE_LLM.set(self._dedup_single_stage_llm)
+        try:
+            return super()._llm_dedup_decide(candidate, hits)
+        finally:
+            _ACTIVE_LLM.reset(token)
+
+    def _llm_dedup_decide_batch(
+        self,
+        items: list[tuple[MemoryUnit, list[tuple[MemoryUnit, float]]]],
+    ) -> dict[str, DedupDecision]:
+        token = _ACTIVE_LLM.set(self._dedup_batch_stage_llm)
+        try:
+            return super()._llm_dedup_decide_batch(items)
+        finally:
+            _ACTIVE_LLM.reset(token)
+
+    def _merge_content(self, old: MemoryUnit, new: MemoryUnit) -> str:
+        token = _ACTIVE_LLM.set(self._merge_stage_llm)
+        try:
+            return super()._merge_content(old, new)
+        finally:
+            _ACTIVE_LLM.reset(token)
+
+
+@EvolverProducer.register("orchestrating_evaluation")
+def _build(config):
+    vector_on = config.get("vector_enabled", True)
+    index_builder_default = "hybrid" if vector_on else "fulltext"
+    dedup_default = "vector" if vector_on else "keyword"
+
+    def optional_layer_annotator():
+        if "layer_annotator" in config.params:
+            name = config.params.get("layer_annotator")
+            if not name:
+                return None
+            return LayerAnnotatorProducer.build_named(str(name), config.ctx)
+        namespace = config.ctx.namespaces.get(LayerAnnotatorProducer.TOP_NAME, {})
+        if "default" not in namespace:
+            return None
+        return LayerAnnotatorProducer.build_named("default", config.ctx)
+
+    return EvaluationEvolver(
+        extractor=ExtractorProducer.dep(config, default="keyword"),
+        abstractor=AbstractorProducer.dep(config, default="concat"),
+        associator=AssociatorProducer.dep(config, default="keyword"),
+        index_builder=IndexBuilderProducer.dep(
+            config,
+            "index_builder",
+            default=index_builder_default,
+        ),
+        storage=StorageProducer.resolve(config),
+        message_store=_resolve_message_store(config),
+        dedup=DedupProducer.dep(config, default=dedup_default),
+        dedup_single_llm=LlmProducer.dep(
+            config, "dedup_single_llm", default="echo"
+        ),
+        dedup_batch_llm=LlmProducer.dep(
+            config, "dedup_batch_llm", default="echo"
+        ),
+        merge_llm=LlmProducer.dep(config, "merge_llm", default="echo"),
+        layer_annotator=optional_layer_annotator(),
+        router=optional_router(config),
+        dedup_medium_similarity=config.get("dedup_medium_similarity", 0.7),
+        dedup_high_similarity=config.get("dedup_high_similarity", 0.9),
+    )

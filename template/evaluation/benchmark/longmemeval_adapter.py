@@ -315,6 +315,9 @@ class LongMemEvalDataset(Dataset):
                     "input_session_count": str(selected_session_count),
                     "haystack_session_count": str(len(sessions)),
                     "answer_cutoff": str(self._answer_cutoff),
+                    "answer_session_ids": ",".join(
+                        sorted(answer_session_ids)
+                    ),
                     "answer_cutoffs": ",".join(str(cutoff) for cutoff in self._answer_cutoffs),
                     "dialogue_turn_max_chars": str(self._dialogue_turn_max_chars),
                     "sentence_fallback_request_count": str(

@@ -1,10 +1,24 @@
-"""评测指标：组件级 IR（确定性）+ 性能（吃检索轨迹）+ 端到端 QA（需 judge）。"""
+"""评测指标：组件级 IR、性能和端到端 QA。"""
 
 from __future__ import annotations
 
-from .ir_metrics import ir_metrics
-from .llm_judge import LLMJudge, openai_chat
-from .perf_metrics import perf_metrics
-from .qa_metrics import qa_accuracy
+from importlib import import_module
+from typing import Any
 
-__all__ = ["ir_metrics", "perf_metrics", "qa_accuracy", "LLMJudge", "openai_chat"]
+_EXPORTS = {
+    "LLMJudge": ("llm_judge", "LLMJudge"),
+    "ir_metrics": ("ir_metrics", "ir_metrics"),
+    "perf_metrics": ("perf_metrics", "perf_metrics"),
+    "qa_accuracy": ("qa_metrics", "qa_accuracy"),
+}
+__all__ = tuple(_EXPORTS)
+
+
+def __getattr__(name: str) -> Any:
+    try:
+        module_name, attribute = _EXPORTS[name]
+    except KeyError as exc:
+        raise AttributeError(name) from exc
+    value = getattr(import_module(f".{module_name}", __name__), attribute)
+    globals()[name] = value
+    return value

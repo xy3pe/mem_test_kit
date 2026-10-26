@@ -1,8 +1,12 @@
 # Mem2.0 LongMemEval SSH 夜跑包
 
-## 当前正式框架（2026-09-02 混合版）
+开发前先读 [AGENTS.md](AGENTS.md) 和 [工程结构与 Agent 开发约定](docs/architecture/engineering-structure.md)。
+目标架构、实施顺序和模块边界只以 `docs/architecture/` 下的 canonical 文档为准。
+架构 Phase 编码前还必须按 [Phase 开发流程](docs/development/README.md) 完成当前阶段开发指南。
 
-当前使用 `./mem2-lme` 启动 affinity 调度（4 lane × 8 worker），并冻结官方 Mem2.0
+## 当前正式框架（2026-10-26 双 Gateway）
+
+当前使用 `./mem2-lme` 启动 RunStore persistent scheduler（默认 32 个 sample worker 槽位），并冻结官方 Mem2.0
 commit `88ebf7b6a5f7cdd28fbb0dd03cff4e15cd7a2a0f`。只从 GitCode
 `weixin_55516555/test_longmemeval` commit
 `844eef328f63784b571c590962318203d2e7c640` 移植六项：超长 turn 处理、关闭
@@ -11,7 +15,7 @@ tokens=4096，以及 91.8 Answer prompt。纯 GitCode `./formal91p8` 保留作�
 回滚入口，不再是定时夜跑入口。
 
 ```bash
-./mem2-lme start --shards 4 --label manual --skip-preflight true
+./mem2-lme start --workers 32 --label manual --skip-preflight true
 ./mem2-lme status
 ./mem2-lme metrics
 ./mem2-lme report
@@ -27,7 +31,7 @@ prompt SHA256 为
 `c4dc2f6e34e92f9958b62222a0ed520b3ce80dede68bba164dc7961c27dae515`；
 Answer temperature 为 0、Answer max tokens 沿用 16384；Judge temperature 为
 0、Judge max tokens 为 4096；Answer/Judge thinking 开启且
-`ANSWER_JUDGE_REASONING_EFFORT=high`，memory thinking 关闭。
+`ANSWER_JUDGE_REASONING_EFFORT=low`，memory thinking 关闭。
 
 本框架使用官方 LongMemEval-S-cleaned 500 题文件，冻结 SHA256
 `d6f21ea9d60a0d56f34a05b609c79c88a451d2ae03597821ea3d5a9678c3a442`。启动器会在
@@ -46,7 +50,7 @@ failed/invalid/missing，并生成 `EXPERIMENT_COMPLETE` 与
 首次配置后，日常只需记住一个入口：
 
 ```bash
-./mem2-lme start --shards 4
+./mem2-lme start --workers 32
 ./mem2-lme status
 ./mem2-lme metrics
 ./mem2-lme report
@@ -61,15 +65,20 @@ failed/invalid/missing，并生成 `EXPERIMENT_COMPLETE` 与
 - LongMemEval-S-cleaned 500 题，完整 haystack 全会话构建，`dialogue_turn`，`chunk_size=1024`。
 - 超过 4096 字符的 dialogue turn 按句切分并携带有界前文；不启用 Extraction
   fidelity，不持久化原始 `/messages`、`source_ref` 或 evidence。
-- GLM-5.3-Flash：抽取与 dedup 使用 `EXTRACT_REASONING_EFFORT=low`；Answer/Judge 共用代理，使用 `ANSWER_JUDGE_REASONING_EFFORT=high`。当前上游路由不支持关闭思考。
-- `CHAT_TOKEN_LIMIT_ENABLED=false`：统一 Chat 代理移除所有请求的 `max_tokens` /
-  `max_completion_tokens`，并关闭代理输出上限；使用上游默认预算。设为 `true`
-  时保留调用方预算及代理上限。该开关不控制累计 token / 请求预算。
+- DeepSeek-V4.1-Flash-1017：抽取与 dedup 使用 `EXTRACT_REASONING_EFFORT=low`；Answer/Judge 共用代理，使用 `ANSWER_JUDGE_REASONING_EFFORT=low`。当前上游路由不支持关闭思考。
 - Chat key 池按轮询选择；429 限流后冷却并切换 key，额度耗尽等待重置点探测，
   认证失败才永久排除；无本地 LLM TPM 桶。
-- 单进程 LLM 代理统一处理 extract、dedup、merge、answer 和 judge，
-  共用一个 token 池和全局 20 并发预算，与 32 个 worker 槽位分别控制。
-- BGE 代理按 RPM 2000 / TPM 500000 做速率准入，并发保护值默认 128。
+- `CHAT_TOKEN_LIMIT_ENABLED=false`：业务层不发送 `max_tokens` /
+  `max_completion_tokens`，使用上游默认预算。设为 `true` 时由业务层显式发送
+  对应阶段预算；Gateway 不读取或改写 payload。该开关不控制累计请求预算。
+- Extraction response cache：只有业务显式发送 `X-Mem2-Cache-Profile: extract-v1` 的抽取请求
+  可读写；完整 canonical request 未命中才进入准入和上游请求。cache hit 不占用 key、并发、
+  RPM/TPM，也不产生 upstream request。
+- LLM Gateway 统一处理 extract、dedup、merge、answer 和 judge 的本地请求，
+  共用一个 token 池、全局 20 并发、单 key 10 个在飞和单 key RPM 60 准入，与 32 个
+  worker 槽位分别控制。429 限流冷却后自动恢复，额度耗尽等待重置点探测，认证失败
+  才永久排除。
+- Embedding Gateway 按 RPM 2000 / TPM 500000 做速率准入，默认全局并发 128。
   每 token 独立计算速率预算，无日额度恢复流程。
 - SiliconFlow `BAAI/bge-m3`，与 LLM 独立计算并发。
 - 两套标准 Milvus v2.4.13，默认 19539/19540；Elasticsearch 19200。
@@ -77,7 +86,7 @@ failed/invalid/missing，并生成 `EXPERIMENT_COMPLETE` 与
 - Answer/Judge 顺序 Top50 -> Top10 -> Top20；保持 RRF 顺序，不做召回后时间排序。
 - Answer temperature=0、Answer max tokens=16384；Judge temperature=0、Judge
   max tokens=4096；Answer prompt 固定为 GitCode 91.8 哈希 `59f155...`。
-- 每个样本默认最多 4 次完整尝试；首轮后对 failed/invalid/missing 自动定点补跑 2 轮。
+- 每个样本由 RunStore scheduler 保存独立 attempt job；默认最多 `SCHEDULER_MAX_ATTEMPTS=4` 次，失败后在同一个 SQLite 事务中生成下一 attempt。
 - 每题保存抽取去重前候选、实际落库 MemoryUnit、召回证据、Answer/Judge 调用审计及 SHA256；最后生成 500 题 canonical artifact manifest。
 
 正式配置通过 `FORMAL_BASE_COMMIT` 冻结官方 Mem2.0 commit，并在全新
@@ -169,7 +178,7 @@ cd /home/agent-memory/benchmark/longmemeval/mem2-lme-ssh-nightly-kit
 ./mem2-lme setup
 ```
 
-`setup` 会询问：工作目录、缓存与 Docker 数据目录、分片数、时区、每日开始时间、早报时间、Mem2 仓库、GLM/Embedding endpoint、ES/Milvus 以及 API key。部署到上述目录时，默认工作目录为：
+`setup` 会询问：工作目录、缓存与 Docker 数据目录、scheduler 默认 worker 数、时区、每日开始时间、早报时间、Mem2 仓库、GLM/Embedding endpoint、ES/Milvus 以及 API key。部署到上述目录时，默认工作目录为：
 
 ```text
 /home/agent-memory/benchmark/longmemeval/mem2-lme-ssh-nightly-kit/work/
@@ -184,18 +193,18 @@ cd /home/agent-memory/benchmark/longmemeval/mem2-lme-ssh-nightly-kit
 ## 5. 手动启动与一键指标
 
 ```bash
-./mem2-lme start --shards 4 --label manual
+./mem2-lme start --workers 32 --label manual
 ./mem2-lme status
 ./mem2-lme metrics
 ```
 
-启动时可跳过样本 0 预检，直接进入全部分片：
+启动时可跳过样本 0 预检，直接进入全量 sample 调度：
 
 ```bash
-./mem2-lme start --shards 4 --label manual --skip-preflight true
+./mem2-lme start --workers 32 --label manual --skip-preflight true
 ```
 
-### Affinity 启动与并发热更新
+### RunStore Scheduler 与并发热更新
 
 在服务器部署目录执行以下命令。新 run 的初始值来自 `config.env`：
 
@@ -206,106 +215,176 @@ cd /home/agent-memory/benchmark/longmemeval/mem2-lme-ssh-nightly-kit
 确认 `config.env` 中的运维配置为：
 
 ```bash
-DEFAULT_SHARDS=4
-AFFINITY_LANES=4
-AFFINITY_WORKERS_PER_LANE=8
+SCHEDULER_MAX_WORKERS=32
+SCHEDULER_QUEUE_LIMIT=2048
+SCHEDULER_LEASE_SECONDS=43200
+SCHEDULER_MAX_ATTEMPTS=4
+SCHEDULER_PRIORITY=100
+CAMPAIGN_MAX_ACTIVE_RUNS=4
+CAMPAIGN_TOTAL_WORKERS=32
 CHAT_CONCURRENCY=20
+CHAT_MAX_INFLIGHT_PER_KEY=10
+CHAT_RPM_LIMIT=60
 BGE_CONCURRENCY=128
 BGE_RPM_LIMIT=2000
 BGE_TPM_LIMIT=500000
 BGE_RATE_LIMIT_SCOPE=per_token
-EXTRACT_CHAT_PORT=18939
+BGE_RATE_LIMIT_COOLDOWN_SECONDS=30
 QA_CHAT_PORT=18939
+LLM_CACHE_MODE=read-write
+LLM_CACHE_PATH=/home/agent-memory/cache/memory_eval/longmemeval/llm-response-v1/cache.sqlite3
+LLM_CACHE_READER_CONNECTIONS=2
+LLM_CACHE_WRITER_QUEUE_SIZE=2048
+LLM_CACHE_ZLIB_LEVEL=3
+LLM_CACHE_BUSY_TIMEOUT_MS=5000
+LLM_CACHE_WRITE_WAIT_SECONDS=5
 ```
 
 ```bash
-./mem2-lme start --shards 4 --label manual --skip-preflight true
+./mem2-lme start --workers 24 --label manual --skip-preflight true
 ./mem2-lme status
 ```
 
-启动器当前固定使用 affinity；lane/worker 数来自上述配置，
-不要传尚未实现的 `--scheduler`、`--lanes` 或 `--workers-per-lane` 参数。
-`--skip-preflight true` 只跳过独立 sample 0 E2E 预检，保留健康检查和
-reasoning probe，正式测评仍包含 sample 0。已有 running run 时不要重复 start。
+启动器固定使用 RunStore persistent scheduler。`--workers` 是 sample 进程槽位（1..32），与
+LLM/BGE Gateway 并发是两个独立预算；worker 不绑定 API key。`--skip-preflight true` 只跳过
+独立 sample 0 E2E 预检，保留健康检查、reasoning probe 和全量正式调度，正式结果仍包含 sample 0。
 
-运行中的唯一并发配置是当前 result 下的
-`runtime/proxy_runtime_config.json`；修改 `config.env` 不会热更新当前 run。
-以下命令从 `state.json` 定位当前配置，只改指定 provider 的并发，
-递增 revision，校验后以 `0600` 临时文件原子替换，不输出 API key：
+scheduler 在 run 未终态时支持热调 worker budget；降低 budget 只阻止新 claim，不杀在飞样本：
 
 ```bash
 source ./config.env
-PROVIDER=llm LIMIT=20 "$PYTHON_BIN" - "$BASE/nightly/state.json" <<'PY'
-import fcntl
-import json
-import os
-import sys
-import tempfile
-from pathlib import Path
-
-state = json.loads(Path(sys.argv[1]).read_text())
-sys.path.insert(0, str(Path(state["deploy"]) / "runtime_tools_nightly_lme500"))
-from proxy_runtime import parse_runtime_config
-
-provider = os.environ["PROVIDER"]
-if provider not in {"llm", "embedding"}:
-    raise SystemExit("PROVIDER must be llm or embedding")
-limit = int(os.environ["LIMIT"])
-path = Path(state["result"]) / "runtime/proxy_runtime_config.json"
-with path.with_suffix(".lock").open("a") as lock:
-    os.chmod(lock.name, 0o600)
-    fcntl.flock(lock, fcntl.LOCK_EX)
-    payload = json.loads(path.read_text())
-    payload[provider]["max_upstream_concurrency"] = limit
-    payload["revision"] += 1
-    parse_runtime_config(payload)
-    fd, temporary = tempfile.mkstemp(prefix=".proxy-config-", dir=path.parent)
-    try:
-        with os.fdopen(fd, "w") as handle:
-            json.dump(payload, handle, indent=2)
-            handle.write("\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temporary, path)
-    finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
-print(f"published revision={payload['revision']} {provider}.limit={limit}")
+STATE="$BASE/nightly/state.json"
+read -r DEPLOY RESULT RUN_ID < <(
+  "$PYTHON_BIN" - "$STATE" <<'PY'
+import json, sys
+state = json.load(open(sys.argv[1]))
+print(state["deploy"], state["result"], state["run_id"], sep="\t")
 PY
+)
+export PYTHONPATH="$DEPLOY"
+RUN_STORE="$RESULT/runtime/run_store.sqlite3"
+
+"$PYTHON_BIN" -m evaluation.scripts.evalctl scheduler status \
+  --run-store "$RUN_STORE" --run-id "$RUN_ID"
+"$PYTHON_BIN" -m evaluation.scripts.evalctl scheduler configure \
+  --run-store "$RUN_STORE" --run-id "$RUN_ID" --max-workers 20 \
+  --queue-limit 2048 --priority 100 --max-attempts 4
 ```
 
-调整 BGE 时，将命令首行改为
-`PROVIDER=embedding LIMIT=128 "$PYTHON_BIN" - "$BASE/nightly/state.json" <<'PY'`，
-其余代码保持不变。LLM 与 BGE 分别限流；不改变 worker 数量。
-并发为 `0` 表示暂停该 provider 的新准入，不是无限并发。
-每次发布必须递增 revision；不要直接覆盖正在读取的 JSON，
-也不要重新运行 `make_proxy_config.py` 覆盖现有 token 状态配置。
-此命令需要在服务器执行，文件锁只协调使用同一锁文件的发布者。
+`pause`、`drain`、`cancel`、`resume` 同样通过 `evalctl scheduler` 操作。`pause` 阻止新 claim 但允许
+在飞作业完成；`drain` 等待在飞清零；`cancel` 取消 queued jobs；`resume` 只恢复 paused/draining run。
+已有 running run 时不要重复 start。
 
-通常在 5 秒轮询周期后加载；发布成功不等于已生效，随后检查两个代理：
+Campaign Controller 只分配多个 run 的 worker budget，不启动 per-run Gateway：
 
 ```bash
-sleep 6
-curl -fsS "http://127.0.0.1:${QA_CHAT_PORT}/metrics" |
-  "$PYTHON_BIN" -c 'import json,sys; m=json.load(sys.stdin); print("LLM", m["config"], m["concurrency"])'
-curl -fsS "http://127.0.0.1:${BGE_PORT}/metrics" |
-  "$PYTHON_BIN" -c 'import json,sys; m=json.load(sys.stdin); print("BGE", m["config"], m["concurrency"])'
+"$PYTHON_BIN" -m evaluation.scripts.evalctl campaign plan \
+  --runs-file runs.json --max-active-runs 4 --total-workers 32
+"$PYTHON_BIN" -m evaluation.scripts.evalctl campaign apply \
+  --plan-file plan.json --run-store "$RUN_ID=$RUN_STORE"
 ```
 
-两个 `config.applied_revision` 都必须等于发布版本，
-`config.last_error` 为 `null`，且目标 `concurrency.limit` 等于新值。
-升并发在加载后放行；降并发保留在飞请求，等使用量自然降到新上限再准入，
-因此 `active` 可能暂时大于新上限。无需 stop/start，也不创建新 run。
-热改并发不改变方法指纹；同 run resume 保留该 JSON，
-新 run 则重新读取 `config.env`，需要持久生效时也要更新其中对应并发值。
+`runs.json` 必须显式提供每个 run 的 `cache_ready`、`cache_hit_estimate`、Gateway URL 和 requested
+worker；未知 cache 覆盖率默认拒绝，cold-cache run 必须显式授权。所有 admitted run 必须共享同一组
+LLM/Embedding Gateway。总 worker 数小于候选 run 数时，只接纳能获得至少一个 worker 的 run。
 
-`start` 返回 `STARTED` 后可断开 SSH，内部使用 `nohup`。若上一轮为 `failed` 且运行指纹与当前配置一致，会返回 `RESUMED` 并复用原结果目录；否则创建新的结果目录。`status` 给紧凑进度，`metrics` 给主要结果和门禁。
+### Extraction cache 与 A/B 复跑
 
-运行指纹包含 Answer/Judge 推理强度、`CHAT_TOKEN_LIMIT_ENABLED`、
-评测参数、官方代码 commit、方法代码哈希，
-以及数据集和评测方法相关文件的实际内容哈希。
-修改推理强度、token 限制开关、模型、数据集或评测方法代码会阻止续跑旧结果；
-分片数、lane/worker 数、代理并发、token 配置和 BGE 速率参数属于运维参数，不进入方法指纹。
+缓存 DB 是长期复现资产，不启用在线 LRU、TTL 或自动迁移。四种模式：
+
+- `bypass`：不读不写。
+- `read-only`：只读；miss 仍正常请求上游。
+- `read-write`：命中读取，合法 miss 响应 best-effort 写入。
+- `read-write-required`：用于 baseline seed；finalizer 要求 writer queue 清空且
+  read/write/drop/error 对账完整，否则标记实验失败。
+
+推荐流程是先用 `read-write-required` 启动 baseline run，确认最终门禁通过；再保持模型、prompt、推理参数、数据集和
+上游 route 不变，将 `config.env` 改为 `LLM_CACHE_MODE=read-only` 并启动新的 comparison run。
+warm cache 下 extraction upstream 应为 0。模型、prompt、reasoning、sampling、route 或实际进入 prompt 的
+observation date 任一变化都会按设计 miss，旧版本缓存仍保留。
+
+`LLM_CACHE_MODE`、path、reader/writer 数、codec 和 timeout 属于当前 Gateway 进程的不可变部署参数。
+已有 run 不能热改；需要 drain LLM Gateway 后以其 sealed runtime config 重启，或由新 run 使用新配置。
+`LLM_CACHE_MODE` 和 reader 数进入 runtime policy revision，但不进入 `method_fingerprint`。
+清理缓存前必须先停止所有使用该 DB 的 Gateway；正常完成 run 不会自动删除缓存目录。
+
+运行中的 LLM 与 embedding 配置分别位于当前 result 下的
+`runtime/llm-gateway.json` 和 `runtime/embedding-gateway.json`，
+统一入口是同一目录下的 `runtime/gateway-manifest.json`。修改 `config.env`
+不会热更新当前 run；使用 `evalctl gateway` 读取 manifest 并等待 revision 生效：
+
+```bash
+source ./config.env
+STATE="$BASE/nightly/state.json"
+read -r DEPLOY RESULT < <(
+  "$PYTHON_BIN" - "$STATE" <<'PY'
+import json
+import sys
+from pathlib import Path
+state = json.loads(Path(sys.argv[1]).read_text())
+print(state["deploy"], state["result"], sep="\t")
+PY
+)
+export PYTHONPATH="$DEPLOY"
+MANIFEST="$RESULT/runtime/gateway-manifest.json"
+
+"$PYTHON_BIN" -m evaluation.scripts.evalctl gateway status \
+  --manifest "$MANIFEST" --provider all
+"$PYTHON_BIN" -m evaluation.scripts.evalctl gateway scale llm \
+  --manifest "$MANIFEST" --max-upstream-concurrency 20 --wait-seconds 10
+"$PYTHON_BIN" -m evaluation.scripts.evalctl gateway scale embedding \
+  --manifest "$MANIFEST" --max-upstream-concurrency 128 --wait-seconds 10
+```
+
+`scale` 只改指定 provider 的 `max_upstream_concurrency`，自动递增 revision，
+原子发布并等待 Gateway 应用。升并发立即放行；降并发保留已接受的请求，直到在飞
+数量自然降到新上限。LLM 与 BGE 分别限流，不改变 worker 数量。
+
+增删 token、调整 per-key inflight、RPM/TPM 或 cooldown 时，先准备完整候选 JSON
+并递增 revision，再发布：
+
+```bash
+"$PYTHON_BIN" -m evaluation.scripts.evalctl gateway config llm \
+  --manifest "$MANIFEST" --file /path/to/llm-gateway.candidate.json --wait-seconds 10
+"$PYTHON_BIN" -m evaluation.scripts.evalctl gateway config embedding \
+  --manifest "$MANIFEST" --file /path/to/embedding-gateway.candidate.json --wait-seconds 10
+```
+
+`status` 返回 health、revision、key pool 状态、并发/队列、限流窗口及轮换统计。
+需要停止接收新请求时执行 `evalctl gateway drain llm|embedding|all`。
+配置文件包含 API key，权限必须为 `0600`。token/key、per-key inflight、RPM/TPM 和 cooldown
+通过 `evalctl gateway` 热发布；cache 部署参数按下一段处理。
+
+cache mode/path/reader/writer、SQLite codec 或其他 cache 部署参数不能在同一进程热改；
+必须 drain 后重启或启动新 run。
+
+热改并发、key 和 rate policy 会改变对应 `runtime_policy_revision`，但不改变
+`method_fingerprint` 或 `runtime_deployment_id`；同 run resume 保留当前 result
+下的 Gateway 配置。新 run 重新从 `config.env` 初始化，需要持久生效时也要更新其中
+对应值。`config.env` 中的 scheduler worker 并发与 LLM Gateway 全局并发是两个独立预算。
+
+cache mode/reader 数会改变 LLM runtime policy revision，同样不改变 method fingerprint。
+path、writer queue 和 codec 是 sealed deployment/runtime contract 的一部分；变更后需要新 Gateway 进程，
+不能依赖配置 watcher 热加载。
+
+`start` 返回 `STARTED` 后可断开 SSH，内部使用 `nohup`。启动前 kit Git 工作区必须完全干净；启动器先把固定 SUT commit 与 evaluation/runtime overlay 放到临时 deployment，生成并验证身份后才发布正式 deploy。
+
+当前身份分为四层：
+
+- `method_fingerprint`：数据集、评测协议、prompt、模型、reasoning effort 和有效 token 限制等会影响结果语义的输入。
+- `runtime_deployment_id`：kit commit、SUT commit、release contract、listener 和非热更新部署 schema。
+- `llm_policy_revision` / `embedding_policy_revision`：并发、rate limit、timeout、retry 和 opaque key-pool revision。
+- `runtime_state_snapshot`：key、queue 和 inflight 的瞬时审计快照，不参与 resume 判定。
+
+行为矩阵：
+
+- method 与 deployment 都相同：返回 `RESUMED`，继续使用 sealed deploy、原结果目录和冻结的 `run.env`。
+- method 相同、deployment 不同：在同一个 `run_id` 下创建下一 attempt。
+- method 不同：创建新 run 和新结果目录。
+- 旧 state 缺少 Phase 1 身份字段：不猜测匹配，直接创建新 run。
+
+启动日志会分别打印 kit commit、SUT commit、method fingerprint、runtime deployment id 和两个 policy revision。`resume` 只重新校验 identity，不覆盖 `run.env`、`runtime/identity.json`、`runtime/manifest.txt` 或 `runtime/code_hashes.txt`。修改推理强度、token 限制开关、模型、数据集或评测方法代码会创建新 run；scheduler worker budget、queue/lease/priority、`--skip-preflight`、代理并发、key 内容/状态和 BGE 速率参数属于运维参数，不进入 method/deployment 身份。`status` 给紧凑进度，`metrics` 给主要结果和门禁。
+
 推理强度还会冻结到 `run.env`，并在 manifest 中分别记录
 `answer_reasoning_effort`、`judge_reasoning_effort`。
 
@@ -323,16 +402,110 @@ curl -fsS "http://127.0.0.1:${BGE_PORT}/metrics" |
 ./mem2-lme paths
 ```
 
-## 6. 设置每日起跑时间
+## 6. RunStore、断点恢复与 Memory Store 保留
 
-可直接在安装 cron 时指定时间和分片：
+新 formal run 的恢复事实源是 RunStore，不是 `COMPLETE`/`FAILED` 文件：
+
+```text
+<result>/runtime/run_store.sqlite3   # runs/tasks/stage projection/events/leases
+<result>/artifacts/                # Stage artifact 和 sealed memory-store manifest
+```
+
+正常调度读取 state projection；artifact file + SHA-256 是 Stage 内容真源；event replay 只用于
+`doctor --repair-projection`。artifact 缺失、hash 不符、input hash 变化或 stale lease 都会 fail
+closed，不会静默重跑已完成 Stage。`COMPLETE`、`FAILED` 和 canonical attempt 文件只是验收后的导出
+投影，不能反向生成 RunStore 状态。
+
+在部署目录执行只读状态和校验：
 
 ```bash
-./mem2-lme schedule install --start 23:00 --report 07:00 --shards 20
+source ./config.env
+STATE="$BASE/nightly/state.json"
+read -r DEPLOY RESULT RUN_ID < <(
+  "$PYTHON_BIN" - "$STATE" <<'PY'
+import json
+import sys
+from pathlib import Path
+state = json.loads(Path(sys.argv[1]).read_text())
+print(state["deploy"], state["result"], state["run_id"], sep="\t")
+PY
+)
+export PYTHONPATH="$DEPLOY"
+RUN_STORE="$RESULT/runtime/run_store.sqlite3"
+ARTIFACT_ROOT="$RESULT/artifacts"
+EVALCTL=("$PYTHON_BIN" -m evaluation.scripts.evalctl)
+
+"${EVALCTL[@]}" run status --run-store "$RUN_STORE" --run-id "$RUN_ID"
+"${EVALCTL[@]}" doctor --run-store "$RUN_STORE" \
+  --artifact-root "$ARTIFACT_ROOT" --run-id "$RUN_ID"
+```
+
+`doctor` 默认只诊断。只在 projection 缺失或与 terminal events 不一致时，明确确认后加
+`--repair-projection`；该操作不修改 artifact。
+
+sample 导出、验收和 full-run 完成校验使用：
+
+```bash
+"${EVALCTL[@]}" run export-sample --run-store "$RUN_STORE" \
+  --artifact-root "$ARTIFACT_ROOT" --run-id "$RUN_ID" \
+  --sample-id <SAMPLE_ID> --output-dir <EXPORT_DIR>
+
+"${EVALCTL[@]}" run accept-sample --run-store "$RUN_STORE" \
+  --artifact-root "$ARTIFACT_ROOT" --run-id "$RUN_ID" \
+  --sample-id <SAMPLE_ID> --sample-attempt <ATTEMPT> --output-dir <EXPORT_DIR>
+
+"${EVALCTL[@]}" run verify --run-store "$RUN_STORE" \
+  --artifact-root "$ARTIFACT_ROOT" --run-id "$RUN_ID" \
+  --expected-samples <500_SAMPLE_IDS_FILE>
+```
+
+`export-sample` 返回 12 表示 Stage 已完成但等待 finalizer 验收；返回 10 表示未完成，返回 11
+表示 content-policy blocked。`accept-sample` 才把已验证结果导出为 canonical marker/result；
+不要手工写这些文件。
+
+### Memory Store 保留与人工删除
+
+每次 sample attempt 在首个外部副作用前写入 `memory_store.allocated` event，随后发布
+`memory_store_manifest.json`。成功和失败 attempt 的 Redis/ES/Milvus 资源都不再自动删除；
+allocation 后中途崩溃且尚未 sealed 的 store 会在 inventory 中显示为 `incomplete`。
+
+```bash
+# 从 MEMORY_STORE_ROOTS 读取所有结果目录，实测三后端和 Redis AOF 占用
+"${EVALCTL[@]}" memory-stores list
+
+# 只删除一个 store；先在 list 输出中确认 memory_store_id 和状态
+"${EVALCTL[@]}" memory-stores delete --id <MEMORY_STORE_ID>
+```
+
+`list` 输出 total/status 分布、每个 backend 的 object count/bytes、测量失败原因、active 状态，以及
+独立的 Redis AOF 全目录占用。Redis scope logical bytes 与 AOF 文件大小不是同一口径。
+
+删除会 fail closed：检查发现到的所有 RunStore 中是否有 active consumer、active lease，或 owner
+run 仍为 pending/running/paused。删除前写 append-only `delete_intent` 和三后端实测，之后逐 backend
+写成功/失败和耗时；partial failure 非零退出，可按同一命令重试。Redis 只按 manifest scope prefix
+分批删除，禁止 `FLUSHDB`；ES/Milvus 只删除 manifest 指定的三个 indexes/collections。执行删除的 shell
+必须能访问目标后端；认证凭据从部署环境读取，不从 manifest 恢复。
+
+Redis AOF 是跨 run 复用 retained store 的必要条件。`config.env` 固定：
+
+```bash
+REDIS_DATA_DIR=$CACHE_ROOT/memory-store/redis-aof
+REDIS_APPENDONLY=yes
+```
+
+启动器要求 `REDIS_APPENDONLY=yes`，并以 `--appendonly yes --appendfsync everysec` 启动共享 Redis。
+AOF 目录位于 run/attempt cleanup 路径之外；删除单个 memory store 不会整体清理 AOF。
+
+## 7. 设置每日起跑时间
+
+可直接在安装 cron 时指定时间和 scheduler worker 数：
+
+```bash
+./mem2-lme schedule install --start 23:00 --report 07:00 --workers 32
 ./mem2-lme schedule show
 ```
 
-时间格式为 `HH:MM`，时区来自 `config.env` 的 `TIMEZONE`。不传参数时，使用 `NIGHTLY_START_TIME`、`MORNING_REPORT_TIME`和 `DEFAULT_SHARDS`。
+时间格式为 `HH:MM`，时区来自 `config.env` 的 `TIMEZONE`。不传参数时，使用 `NIGHTLY_START_TIME`、`MORNING_REPORT_TIME` 和 `SCHEDULER_MAX_WORKERS`。
 
 修改时间时直接重新执行 `schedule install`；它只替换本包带标记的 cron 区段，不删其他任务。
 
@@ -342,26 +515,27 @@ curl -fsS "http://127.0.0.1:${BGE_PORT}/metrics" |
 
 早报写到 `work/nightly/morning-report.txt`，也可随时手动执行 `./mem2-lme report`。
 
-## 7. 数据错误与自动恢复
+## 8. 数据错误与自动恢复
 
-三层恢复按顺序工作：
+恢复与重试边界如下：
 
-1. Chat/BGE 代理处理 429、5xx、超时、空输出等瞬时错误。
-2. 单样本失败时换全新 Redis/ES/Milvus scope，默认完整尝试 4 次。
-3. 所有分片结束后，finalizer 只定点补跑 failed/invalid/missing，默认 2 轮。
+1. 业务层 model access 处理 429、5xx、超时、空输出等瞬时错误；Gateway 每次只转发一次。
+2. 单样本 attempt 失败后，scheduler 在同一事务中生成下一 attempt；默认最多 4 次，每次使用全新的 Redis/ES/Milvus scope。
+3. 不存在 shell recovery round。finalizer 等到 scheduler terminal，按每个 sample 的最新 attempt 判定成功，不接受被后续 attempt 取代的历史失败，也不放过最新 failed/blocked/cancelled。
+4. worker 或宿主中断后，未完成 job 保持 queued/running；expired lease 可由 recover/claim 重新领取，已完成 sample 不会重跑。整个 worker 进程退出时，停止本 run 后再 start 会按 sealed identity 断点恢复。
 
 向量/全文降级 attempt 不会成为 canonical。检测器现在只认显式降级消息或 ERROR/CRITICAL 级后端失败，不再因 MemoryUnit 普通正文里出现 `failed` 就误判。每次 attempt 的判定记录在 `retrieval_health.json`。
 
 可在 `config.env` 调整：
 
 ```bash
-SAMPLE_ATTEMPTS=4
-RECOVERY_ROUNDS=2
+SCHEDULER_MAX_ATTEMPTS=4
+SCHEDULER_LEASE_SECONDS=43200
 ```
 
 永久 API 失效、ES/Milvus 持续宕机、磁盘满或断电时，结果会明确标为 failed，不会伪造 500/500。
 
-## 8. 常用排障
+## 9. 常用排障
 
 ```bash
 ./mem2-lme status
@@ -370,17 +544,17 @@ RECOVERY_ROUNDS=2
 
 RESULT=$(./mem2-lme paths | sed -n 's/^result=//p')
 tail -n 100 "$RESULT/runtime/finalizer.log"
-tail -n 100 "$RESULT/runtime/recovery.log"
-tail -n 100 "$RESULT/runtime/extract_chat_proxy.log"
-tail -n 100 "$RESULT/runtime/answer_judge_chat_proxy.log"
-tail -n 100 "$RESULT/runtime/cloud_bge.log"
+tail -n 100 "$RESULT/runtime/scheduler_worker.log"
+tail -n 100 "$RESULT/runtime/llm_gateway.log"
+tail -n 100 "$RESULT/runtime/embedding_gateway.log"
+cat "$RESULT/runtime/scheduler_status.json"
 
 ./mem2-lme stop
 ```
 
 不要手动把失败 attempt 拷贝为 `result.json`；canonical 只能由严格校验通过后生成。
 
-## 9. 文件位置
+## 10. 文件位置
 
 - 包根目录：`/home/agent-memory/benchmark/longmemeval/mem2-lme-ssh-nightly-kit/`
 - 配置：`config.env`
@@ -388,51 +562,56 @@ tail -n 100 "$RESULT/runtime/cloud_bge.log"
 - 状态：`work/nightly/state.json`
 - 代码部署：`work/deploy/`
 - 完整结果：`work/results/`
+- Extraction cache：`/home/agent-memory/cache/memory_eval/longmemeval/llm-response-v1/cache.sqlite3`
 - 结果目录命名：`YYYYMMDD_<label>_r1`，例如 `20260902_nightly_r1`；完整协议、模型与 commit 写入 manifest，不再堆进目录名。
+- RunStore：`<result>/runtime/run_store.sqlite3`
+- Stage artifacts 和 memory-store manifests：`<result>/artifacts/`
+- Redis AOF：`$CACHE_ROOT/memory-store/redis-aof/`（默认值，不随 run 删除）
 - 早报：`work/nightly/morning-report.txt`
 
 如果 `setup` 时修改了工作目录，以实际 `BASE` 为准。
-### 统一代理与 Token 生命周期
 
-LLM 侧由一个 `unified_chat_proxy.py` 进程统一处理 extract、dedup、merge、
-answer 和 judge。它使用两个固定本地通道：
+## 11. 双 Gateway 与 Token 生命周期
 
-- `mem2-extract`：extract/dedup/merge，默认 `EXTRACT_REASONING_EFFORT=low`。
-- `mem2-qa`：answer/judge，默认 `ANSWER_JUDGE_REASONING_EFFORT=high`。
+当前使用两个独立进程：
 
-两个通道共享同一个 key pool、同一个全局并发预算和同一个运行时配置文件。
-代理会按本地 token 区分请求来源，但上游 API key 由代理统一轮询，不与 worker 或 lane 绑定。
+- `gateway.llm_gateway`：接收 extract、dedup、merge、answer 和 judge 的本地请求。
+  `mem2-extract` 与 `mem2-qa` 只用于本地认证；上游 API key 由同一 key pool 调度，
+  不与 worker 或业务阶段绑定。
+- `gateway.embedding_gateway`：接收 `mem2-local` 的 embedding 请求，独立维护 key pool、并发和
+  RPM/TPM 窗口。
+- `gateway.response_cache`：LLM 进程内只对 `extract-v1` 生效；SQLite WAL、默认 2 个只读连接和
+  单 writer 串行写入。
 
-运行时配置统一写入：
+每个 result 下保存：
 
 ```text
-<result_dir>/runtime/proxy_runtime_config.json
+runtime/gateway-manifest.json
+runtime/llm-gateway.json
+runtime/embedding-gateway.json
+runtime/llm_gateway_state.json
+runtime/embedding_gateway_state.json
 ```
 
-配置包含 LLM/BGE 的 key 列表、最大并发、限流冷却、额度重置和 BGE RPM/TPM 参数。
-代理每 5 秒热加载一次；有效配置必须递增 `revision`，
-加载成功后立即生效，失败则继续使用上一份有效配置。
+Provider 配置包含 key、全局/单 key 并发、RPM/TPM、冷却和 LLM 额度重置参数；
+manifest 只保存配置路径、listener、PID/log 路径和本地 token。配置文件权限为 `0600`。
+每 5 秒热加载一次，revision 必须严格递增；失败保留上一份有效配置并增加 failure metric。
 
 LLM key 状态机：
 
-- `active`：正常参与轮询。
-- `cooling`：普通 429 限流，冷却后自动恢复。
+- `active`：正常参与 least-inflight + round-robin 调度。
+- `cooling`：普通 429 限流，当前请求切到其他 key，冷却后自动恢复。
 - `quota_exceeded`：429 且响应体包含 `budget_exceeded` 或
   `budget has been exceeded`，等待下一个重置点探测，失败后每小时重试。
 - `probing`：额度恢复探测中。
 - `exhausted`：401/403 认证或权限失败，需人工重新配置。
-- `draining`：配置删除后等待在飞请求结束。
+- `draining`：配置删除后停止接新请求，等在所有飞请求结束后移除。
 
-BGE 代理同样支持热更新 key 池与并发，并按 token 维护 RPM/TPM 滚动窗口。
-BGE 不做每日额度恢复；429 只做限流冷却，401 表示 token 过期，
-403 表示当前 token 无模型权限。
+Embedding 不做每日额度恢复；429 只做限流冷却，401 表示 token 过期，403 表示当前
+token 无模型权限。两个 Gateway 都只做一次透明 upstream 转发；业务层独占 retry、timeout
+和错误分类。
 
-可观测性通过代理 `/metrics` 输出：
-
-- key pool 各状态数量与每 key inflight。
-- LLM/BGE 当前并发、队列和上限。
-- 429 限流轮换、额度轮换、认证轮换。
-- BGE RPM/TPM 窗口使用量。
-- 配置热加载 revision、成功/失败次数和最后错误。
-
-### Affinity 启动与并发热更新
+`GET /metrics` 输出 key pool 状态、每 key inflight、全局并发/队列、滚动 RPM/TPM、
+限流/额度/认证轮换、quota probe、配置 revision、热加载失败和 cache 计数。响应头
+`X-Mem2-Cache-Status` 为 `hit`、`miss` 或 `bypass`。cache metrics 还给出 pending writer queue、read/write/drop/error
+和 eligible/inserted/existing 对账；`read-write-required` 的 `cache.complete=false` 会阻止 finalizer 写出成功 marker。

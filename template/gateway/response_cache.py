@@ -1,0 +1,352 @@
+"""Persistent extraction response cache with one writer and multiple readers."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import queue
+import sqlite3
+import threading
+import time
+import zlib
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable
+
+from .cache_metrics import CacheMetrics
+from .cache_profiles import CACHE_SCHEMA_VERSION, CacheRequestIdentity
+
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS llm_responses (
+  cache_key BLOB PRIMARY KEY,
+  schema_version INTEGER NOT NULL,
+  profile_id TEXT NOT NULL,
+  system_context_sha256 BLOB NOT NULL,
+  user_input_sha256 BLOB NOT NULL,
+  request_semantics_sha256 BLOB NOT NULL,
+  response_codec TEXT NOT NULL,
+  response_blob BLOB NOT NULL,
+  response_sha256 BLOB NOT NULL,
+  raw_size INTEGER NOT NULL,
+  source_count INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+) WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS llm_responses_prompt_input
+  ON llm_responses(profile_id, system_context_sha256, user_input_sha256);
+"""
+
+_INSERT = """
+INSERT OR IGNORE INTO llm_responses(
+  cache_key,
+  schema_version,
+  profile_id,
+  system_context_sha256,
+  user_input_sha256,
+  request_semantics_sha256,
+  response_codec,
+  response_blob,
+  response_sha256,
+  raw_size,
+  source_count,
+  created_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+"""
+
+_STOP = object()
+
+
+@dataclass(frozen=True)
+class CachedResponse:
+    body: bytes
+    source_count: int
+
+
+@dataclass(frozen=True)
+class _CacheWrite:
+    cache_key: bytes
+    profile_id: str
+    system_context_sha256: bytes
+    user_input_sha256: bytes
+    request_semantics_sha256: bytes
+    response_blob: bytes
+    response_sha256: bytes
+    raw_size: int
+    source_count: int
+    created_at: int
+
+
+class ResponseCacheStore:
+    """SQLite response cache whose only hit path is a complete cache key."""
+
+    def __init__(
+        self,
+        path: str | Path,
+        *,
+        reader_connections: int = 2,
+        writer_queue_size: int = 2048,
+        zlib_level: int = 3,
+        busy_timeout_ms: int = 5000,
+        write_wait_seconds: float = 5.0,
+        metrics: CacheMetrics | None = None,
+        now: Callable[[], float] = time.time,
+    ) -> None:
+        if not 1 <= int(reader_connections) <= 32:
+            raise ValueError("reader_connections must be between 1 and 32")
+        if int(writer_queue_size) <= 0:
+            raise ValueError("writer_queue_size must be positive")
+        if not 0 <= int(zlib_level) <= 9:
+            raise ValueError("zlib_level must be between 0 and 9")
+        if int(busy_timeout_ms) <= 0:
+            raise ValueError("busy_timeout_ms must be positive")
+        if float(write_wait_seconds) < 0:
+            raise ValueError("write_wait_seconds must be non-negative")
+
+        self.path = Path(path).resolve()
+        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.path.parent.chmod(0o700)
+        self.reader_connections = int(reader_connections)
+        self.writer_queue_size = int(writer_queue_size)
+        self.zlib_level = int(zlib_level)
+        self.busy_timeout_seconds = int(busy_timeout_ms) / 1000.0
+        self.write_wait_seconds = float(write_wait_seconds)
+        self.metrics = metrics or CacheMetrics()
+        self._now = now
+        self._closed = False
+        self._lifecycle = threading.Lock()
+        self._writer_queue: queue.Queue[Any] = queue.Queue(self.writer_queue_size)
+        self._readers: queue.Queue[sqlite3.Connection] = queue.Queue()
+        self._initialize_database()
+        for _ in range(self.reader_connections):
+            self._readers.put(self._open_connection(read_only=True))
+        self._writer_thread = threading.Thread(
+            target=self._writer_loop,
+            name="llm-response-cache-writer",
+            daemon=True,
+        )
+        self._writer_thread.start()
+
+    def _open_connection(self, *, read_only: bool) -> sqlite3.Connection:
+        uri = f"{self.path.as_uri()}?mode=ro" if read_only else self.path.as_uri()
+        connection = sqlite3.connect(
+            uri,
+            uri=True,
+            timeout=self.busy_timeout_seconds,
+            isolation_level=None,
+            check_same_thread=False,
+        )
+        connection.execute(f"PRAGMA busy_timeout={int(self.busy_timeout_seconds * 1000)}")
+        if read_only:
+            connection.execute("PRAGMA query_only=ON")
+        return connection
+
+    def _initialize_database(self) -> None:
+        connection = self._open_connection(read_only=False)
+        try:
+            connection.execute("PRAGMA journal_mode=WAL")
+            connection.execute("PRAGMA synchronous=NORMAL")
+            version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+            if version not in {0, CACHE_SCHEMA_VERSION}:
+                raise RuntimeError(
+                    f"unsupported response cache schema version: {version}"
+                )
+            connection.executescript(_SCHEMA)
+            if version == 0:
+                connection.execute(f"PRAGMA user_version={CACHE_SCHEMA_VERSION}")
+        finally:
+            connection.close()
+        try:
+            os.chmod(self.path, 0o600)
+        except FileNotFoundError:
+            pass
+
+    @property
+    def pending_writes(self) -> int:
+        return self._writer_queue.qsize()
+
+    def lookup(
+        self,
+        cache_key: bytes,
+        *,
+        expected_source_count: int | None = None,
+    ) -> CachedResponse | None:
+        started = time.monotonic()
+        hit = False
+        connection: sqlite3.Connection | None = None
+        try:
+            connection = self._readers.get(timeout=self.busy_timeout_seconds)
+            row = connection.execute(
+                """
+                SELECT response_codec, response_blob, response_sha256, raw_size, source_count
+                FROM llm_responses
+                WHERE cache_key = ?
+                """,
+                (cache_key,),
+            ).fetchone()
+            if row is None:
+                return None
+            codec, blob, expected_sha256, expected_size, source_count = row
+            if codec != "zlib-v1":
+                raise ValueError(f"unsupported response codec: {codec!r}")
+            body = zlib.decompress(blob)
+            if len(body) != int(expected_size):
+                raise ValueError("cached response size mismatch")
+            if canonical_sha256(body) != bytes(expected_sha256):
+                raise ValueError("cached response hash mismatch")
+            if (
+                expected_source_count is not None
+                and int(source_count) != int(expected_source_count)
+            ):
+                raise ValueError("cached response source count mismatch")
+            hit = True
+            return CachedResponse(body=body, source_count=int(source_count))
+        except queue.Empty:
+            self.metrics.read_error()
+            return None
+        except (OSError, ValueError, sqlite3.Error, zlib.error):
+            self.metrics.read_error()
+            return None
+        finally:
+            if connection is not None:
+                self._readers.put(connection)
+            self.metrics.lookup(
+                hit=hit,
+                elapsed_ms=(time.monotonic() - started) * 1000.0,
+            )
+
+    def enqueue(
+        self,
+        identity: CacheRequestIdentity,
+        normalized_body: bytes,
+    ) -> bool:
+        self.metrics.write_candidate()
+        try:
+            response_blob = zlib.compress(normalized_body, level=self.zlib_level)
+        except zlib.error:
+            self.metrics.write_error()
+            return False
+        item = _CacheWrite(
+            cache_key=identity.cache_key,
+            profile_id=identity.profile.profile_id,
+            system_context_sha256=identity.system_context_sha256,
+            user_input_sha256=identity.user_input_sha256,
+            request_semantics_sha256=identity.request_semantics_sha256,
+            response_blob=response_blob,
+            response_sha256=canonical_sha256(normalized_body),
+            raw_size=len(normalized_body),
+            source_count=identity.source_count,
+            created_at=int(self._now()),
+        )
+        with self._lifecycle:
+            if self._closed:
+                self.metrics.drop_write()
+                return False
+            try:
+                if self.write_wait_seconds:
+                    self._writer_queue.put(item, timeout=self.write_wait_seconds)
+                else:
+                    self._writer_queue.put_nowait(item)
+                return True
+            except queue.Full:
+                self.metrics.drop_write()
+                return False
+
+    def _writer_loop(self) -> None:
+        connection = self._open_connection(read_only=False)
+        try:
+            while True:
+                first = self._writer_queue.get()
+                if first is _STOP:
+                    self._writer_queue.task_done()
+                    return
+                batch = [first]
+                while len(batch) < 64:
+                    try:
+                        item = self._writer_queue.get_nowait()
+                    except queue.Empty:
+                        break
+                    batch.append(item)
+                self._write_batch(connection, batch)
+                for _ in batch:
+                    self._writer_queue.task_done()
+        finally:
+            connection.close()
+
+    def _write_batch(
+        self,
+        connection: sqlite3.Connection,
+        batch: list[_CacheWrite],
+    ) -> None:
+        rows = [
+            (
+                item.cache_key,
+                CACHE_SCHEMA_VERSION,
+                item.profile_id,
+                item.system_context_sha256,
+                item.user_input_sha256,
+                item.request_semantics_sha256,
+                "zlib-v1",
+                item.response_blob,
+                item.response_sha256,
+                item.raw_size,
+                item.source_count,
+                item.created_at,
+            )
+            for item in batch
+        ]
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            before_changes = connection.total_changes
+            connection.executemany(_INSERT, rows)
+            connection.commit()
+            inserted = max(0, connection.total_changes - before_changes)
+            existing = len(batch) - inserted
+            for _ in range(inserted):
+                self.metrics.write_result("inserted")
+            for _ in range(existing):
+                self.metrics.write_result("existing")
+        except sqlite3.Error:
+            try:
+                connection.rollback()
+            except sqlite3.Error:
+                pass
+            for _ in batch:
+                self.metrics.write_error()
+
+    def close(self) -> None:
+        with self._lifecycle:
+            if self._closed:
+                return
+            self._closed = True
+        self._writer_queue.join()
+        self._writer_queue.put(_STOP)
+        self._writer_thread.join(timeout=10)
+        while True:
+            try:
+                connection = self._readers.get_nowait()
+            except queue.Empty:
+                break
+            connection.close()
+        for suffix in ("-wal", "-shm"):
+            try:
+                os.chmod(Path(f"{self.path}{suffix}"), 0o600)
+            except FileNotFoundError:
+                pass
+
+
+def canonical_sha256(value: bytes) -> bytes:
+
+    return hashlib.sha256(value).digest()
+
+
+def row_audit_payload(identity: CacheRequestIdentity) -> dict[str, Any]:
+    """Small audit projection used by tests and operational diagnostics."""
+    return {
+        "cache_key_sha256": identity.cache_key.hex(),
+        "profile_id": identity.profile.profile_id,
+        "system_context_sha256": identity.system_context_sha256.hex(),
+        "user_input_sha256": identity.user_input_sha256.hex(),
+        "request_semantics_sha256": identity.request_semantics_sha256.hex(),
+        "source_count": identity.source_count,
+    }

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Mem2 Run Health"
+  short_description: "Summarize Mem2 run and proxy health"
+  default_prompt: "Use $mem2-run-health to check the latest Mem2 run and rolling LLM proxy health."

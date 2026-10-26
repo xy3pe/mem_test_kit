@@ -1,0 +1,340 @@
+"""Persistent sample-attempt scheduler backed by the run's SQLite store."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+import logging
+import threading
+from collections.abc import Callable
+from collections.abc import Mapping
+
+from ..storage.run_store import (
+    RunSchedule,
+    RunStore,
+    SchedulerJob,
+    SchedulerLeaseConflict,
+    SchedulerQueueFull,
+    SchedulerSnapshot,
+    SchedulerStateConflict,
+)
+
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class EnqueueResult:
+    created: int
+
+
+@dataclass(frozen=True)
+class FinishResult:
+    job_id: str
+    run_id: str
+    sample_id: int
+    sample_attempt: int
+    kind: str
+    status: str
+    failure_class: str
+    retry_job_id: str | None
+
+
+@dataclass(frozen=True)
+class WorkerOutcome:
+    status: str
+    failure_class: str = ""
+
+
+@dataclass(frozen=True)
+class WorkerPoolResult:
+    claimed: int
+    succeeded: int
+    failed: int
+    blocked: int
+    lease_conflicts: int
+
+
+class Scheduler:
+    """Thin control API over the transactional scheduler projection."""
+
+    def __init__(self, store: RunStore, run_id: str) -> None:
+        self.store = store
+        self.run_id = run_id
+
+    def configure(
+        self,
+        *,
+        max_workers: int,
+        queue_limit: int,
+        priority: int,
+        max_attempts: int,
+        now: datetime | str | None = None,
+    ) -> RunSchedule:
+        return self.store.configure_schedule(
+            self.run_id,
+            max_workers=max_workers,
+            queue_limit=queue_limit,
+            priority=priority,
+            max_attempts=max_attempts,
+            now=now,
+        )
+
+    def enqueue(
+        self,
+        sample_ids: tuple[int, ...],
+        *,
+        payload_sha256: str | Mapping[int, str],
+        tail_sample_ids: tuple[int, ...] = (),
+        kind: str = "longmemeval.sample",
+        now: datetime | str | None = None,
+    ) -> EnqueueResult:
+        created = self.store.enqueue_scheduler_jobs(
+            self.run_id,
+            sample_ids,
+            payload_sha256=payload_sha256,
+            tail_sample_ids=frozenset(tail_sample_ids),
+            kind=kind,
+            now=now,
+        )
+        return EnqueueResult(created=created)
+
+    def claim(
+        self,
+        worker_id: str,
+        *,
+        lease_seconds: float,
+        now: datetime | str | None = None,
+    ) -> SchedulerJob | None:
+        return self.store.claim_scheduler_job(
+            self.run_id,
+            worker_id,
+            lease_seconds,
+            now=now,
+        )
+
+    def renew(
+        self,
+        job: SchedulerJob,
+        *,
+        lease_seconds: float,
+        now: datetime | str | None = None,
+    ) -> SchedulerJob:
+        return self.store.renew_scheduler_job(
+            job,
+            lease_seconds,
+            now=now,
+        )
+
+    def finish(
+        self,
+        job: SchedulerJob,
+        *,
+        status: str,
+        failure_class: str = "",
+        now: datetime | str | None = None,
+    ) -> FinishResult:
+        finished, retry_job_id = self.store.finish_scheduler_job(
+            job,
+            status,
+            failure_class=failure_class,
+            now=now,
+        )
+        return FinishResult(
+            job_id=finished.job_id,
+            run_id=finished.run_id,
+            sample_id=finished.sample_id,
+            sample_attempt=finished.sample_attempt,
+            kind=finished.kind,
+            status=finished.status,
+            failure_class=failure_class,
+            retry_job_id=retry_job_id,
+        )
+
+    def recover_expired(
+        self, *, now: datetime | str | None = None
+    ) -> int:
+        return self.store.recover_expired_scheduler_jobs(
+            self.run_id,
+            now=now,
+        )
+
+    def pause(self, *, now: datetime | str | None = None) -> RunSchedule:
+        return self.store.set_scheduler_state(self.run_id, "paused", now=now)
+
+    def drain(self, *, now: datetime | str | None = None) -> RunSchedule:
+        return self.store.set_scheduler_state(self.run_id, "draining", now=now)
+
+    def cancel(self, *, now: datetime | str | None = None) -> RunSchedule:
+        return self.store.set_scheduler_state(self.run_id, "cancelled", now=now)
+
+    def resume(self, *, now: datetime | str | None = None) -> RunSchedule:
+        return self.store.set_scheduler_state(self.run_id, "running", now=now)
+
+    def status(self) -> SchedulerSnapshot:
+        return self.store.scheduler_snapshot(self.run_id)
+
+    def jobs(self, status: str | None = None) -> tuple[SchedulerJob, ...]:
+        return self.store.list_scheduler_jobs(self.run_id, status)
+
+
+class SchedulerWorkerPool:
+    """Run a bounded set of worker threads against one persistent scheduler."""
+
+    def __init__(
+        self,
+        scheduler: Scheduler,
+        execute: Callable[[SchedulerJob], WorkerOutcome],
+        *,
+        workers: int,
+        lease_seconds: float,
+        poll_seconds: float = 1.0,
+    ) -> None:
+        if workers <= 0 or lease_seconds <= 0 or poll_seconds <= 0:
+            raise ValueError(
+                "worker count, lease, and poll interval must be positive"
+            )
+        self.scheduler = scheduler
+        self.execute = execute
+        self.workers = workers
+        self.lease_seconds = lease_seconds
+        self.poll_seconds = poll_seconds
+        self._stop = threading.Event()
+        self._lock = threading.Lock()
+        self._claimed = 0
+        self._succeeded = 0
+        self._failed = 0
+        self._blocked = 0
+        self._lease_conflicts = 0
+
+    def _record(self, outcome: WorkerOutcome) -> None:
+        with self._lock:
+            self._claimed += 1
+            if outcome.status == "succeeded":
+                self._succeeded += 1
+            elif outcome.status == "blocked":
+                self._blocked += 1
+            else:
+                self._failed += 1
+
+    def _run_job(self, worker_index: int) -> None:
+        worker_id = (
+            f"{self.scheduler.run_id}:worker:{worker_index}:"
+            f"{threading.get_ident()}"
+        )
+        while not self._stop.is_set():
+            job = self.scheduler.claim(
+                worker_id, lease_seconds=self.lease_seconds
+            )
+            if job is None:
+                snapshot = self.scheduler.status()
+                if snapshot.running == 0 and snapshot.queued == 0:
+                    return
+                if (
+                    snapshot.state in {"draining", "cancelled"}
+                    and snapshot.running == 0
+                ):
+                    return
+                self._stop.wait(self.poll_seconds)
+                continue
+
+            renew_stop = threading.Event()
+            renewal_error: list[BaseException] = []
+
+            def renew_loop() -> None:
+                interval = max(0.1, self.lease_seconds / 3.0)
+                while not renew_stop.wait(interval):
+                    try:
+                        self.scheduler.renew(
+                            job, lease_seconds=self.lease_seconds
+                        )
+                    except BaseException as exc:
+                        renewal_error.append(exc)
+                        return
+
+            renewal = threading.Thread(
+                target=renew_loop,
+                name=f"{worker_id}:lease",
+                daemon=True,
+            )
+            renewal.start()
+            try:
+                outcome = self.execute(job)
+                if outcome.status not in {"succeeded", "failed", "blocked"}:
+                    raise ValueError(
+                        f"invalid worker outcome: {outcome.status}"
+                    )
+            except BaseException as exc:
+                outcome = WorkerOutcome(
+                    status="failed",
+                    failure_class=type(exc).__name__,
+                )
+                logger.exception(
+                    "scheduler worker failed for %s", job.job_id
+                )
+            finally:
+                renew_stop.set()
+                renewal.join(timeout=1.0)
+
+            try:
+                self.scheduler.finish(
+                    job,
+                    status=outcome.status,
+                    failure_class=outcome.failure_class,
+                )
+            except SchedulerLeaseConflict:
+                with self._lock:
+                    self._lease_conflicts += 1
+                logger.error(
+                    "lease conflict while finishing %s%s",
+                    job.job_id,
+                    f": {renewal_error[-1]}" if renewal_error else "",
+                )
+            else:
+                self._record(outcome)
+
+    def run(self) -> WorkerPoolResult:
+        threads = [
+            threading.Thread(
+                target=self._run_job,
+                args=(index,),
+                name=f"{self.scheduler.run_id}:worker:{index}",
+                daemon=True,
+            )
+            for index in range(self.workers)
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        snapshot = self.scheduler.status()
+        if (
+            snapshot.state == "running"
+            and snapshot.queued == 0
+            and snapshot.running == 0
+        ):
+            self.scheduler.drain()
+        with self._lock:
+            return WorkerPoolResult(
+                claimed=self._claimed,
+                succeeded=self._succeeded,
+                failed=self._failed,
+                blocked=self._blocked,
+                lease_conflicts=self._lease_conflicts,
+            )
+
+    def stop(self) -> None:
+        self._stop.set()
+
+
+__all__ = [
+    "EnqueueResult",
+    "FinishResult",
+    "Scheduler",
+    "SchedulerLeaseConflict",
+    "SchedulerQueueFull",
+    "SchedulerStateConflict",
+    "SchedulerWorkerPool",
+    "WorkerOutcome",
+    "WorkerPoolResult",
+]

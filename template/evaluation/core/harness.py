@@ -12,22 +12,19 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from inspect import signature
 from pathlib import Path
-from time import perf_counter
 from typing import Dict, List, Optional
 
-from jiuwen_memory.api.memory_api_impl import build_kernel
 from jiuwen_memory.common.type_def import Context
 from jiuwen_memory.config.config import Config
 
-try:
-    from jiuwen_memory.common.security.legacy import legacy_request_context
-except ImportError:  # Older Mem2.0 commits still accept identity= directly.
-    legacy_request_context = None
-
-from .audit_artifacts import sha256_file, to_jsonable, write_json
-from .no_source import assert_no_source, no_source_extraction
+from .audit_artifacts import sha256_file, write_json
+from ..model_access.common_call import (
+    ModelCallContext,
+    model_call_boundary,
+)
+from ..sut.harness import SUTAdapter
+from ..sut.observer import ArtifactObserver, snapshot_value
 from .types import CaseOutcome, Dataset, MemorySeed, QueryCase
 
 
@@ -39,146 +36,76 @@ class EvalHarness:
         config: Optional[Config] = None,
         artifact_dir: str | Path | None = None,
     ) -> None:
-        self._kernel = build_kernel(config=config)
-        self._api = self._kernel.api
+        self._observer = ArtifactObserver() if artifact_dir is not None else None
+        self._sut = SUTAdapter(config=config, observer=self._observer)
         self._key2ids: Dict[str, List[str]] = {}
         self._artifact_dir = Path(artifact_dir) if artifact_dir else None
-        self._pre_dedup_calls: list[dict] = []
-        self._retrieval_audits: list[dict] = []
-        if self._artifact_dir is not None:
-            self._install_pre_dedup_capture()
 
-    @staticmethod
-    def _security_kwargs(method, identity) -> dict:
-        """Bridge the legacy identity= API and the current security= API."""
-        if "security" not in signature(method).parameters:
-            return {"identity": identity}
-        if legacy_request_context is None:
-            raise RuntimeError(
-                "Mem2.0 requires security= but legacy_request_context is unavailable"
-            )
-        return {"security": legacy_request_context(identity)}
+    @property
+    def sut(self) -> SUTAdapter:
+        return self._sut
 
-    def _install_pre_dedup_capture(self) -> None:
-        """Observe extractor output before Evolver dedup without changing it."""
-        engine = getattr(self._api, "_engine", None)
-        evolver = getattr(engine, "_evolver", None)
-        extractor = getattr(evolver, "_extractor", None)
-        original_build_units = getattr(extractor, "_build_units", None)
-        if not callable(original_build_units):
-            raise RuntimeError("cannot install pre-dedup MemoryUnit capture")
+    def hydrate_key2ids(self, payload: dict) -> None:
+        self._key2ids = {
+            str(key): [str(item) for item in values]
+            for key, values in payload.get("key2ids", {}).items()
+        }
 
-        def captured_build_units(candidates, source_units):
-            memory_units = original_build_units(candidates, source_units)
-            self._pre_dedup_calls.append(
-                {
-                    "call_index": len(self._pre_dedup_calls),
-                    "candidates": to_jsonable(candidates),
-                    "source_units": to_jsonable(source_units),
-                    "memory_units": to_jsonable(memory_units),
-                }
-            )
-            return memory_units
+    def persisted_units(self, scope) -> list[object]:
+        return self._list_persisted_units(scope)
 
-        extractor._build_units = captured_build_units
+    def write_scope_artifacts(
+        self, scope, query_ids: list[str], persisted_units: list[object]
+    ) -> None:
+        self._write_scope_artifacts(scope, query_ids, persisted_units)
 
     def ingest(self, seeds: List[MemorySeed]) -> None:
         """逐条写入语料，捕获每个数据集 key 对应的真实 unit_id（可为多条：规约/切分）。"""
-        add = getattr(self._api, "add", None) or getattr(self._api, "write")
-        metadata_arg = (
-            "system_metadata"
-            if "system_metadata" in signature(add).parameters
-            else "metadata"
-        )
         for seed in seeds:
-            kwargs = {
-                "tags": list(seed.tags),
-                "occurred_at": seed.occurred_at,
-                metadata_arg: dict(seed.metadata),
-            }
-            kwargs.update(self._security_kwargs(add, seed.scope))
-            units = add(
-                seed.content,
-                seed.scope,
-                **kwargs,
+            seed_context = ModelCallContext.from_environment(
+                sample_id=seed.scope.user,
+                session_id=seed.tags[0] if seed.tags else "",
+                seed_key=seed.key,
             )
+            self._sut.set_extraction_context(seed.scope.user, seed.key)
+            with model_call_boundary(seed_context):
+                units = self._sut.add(
+                    seed.content,
+                    seed.scope,
+                    tags=seed.tags,
+                    occurred_at=seed.occurred_at,
+                    metadata=seed.metadata,
+                )
             self._key2ids[seed.key] = [u.id for u in units]
 
     def run_query(self, case: QueryCase) -> CaseOutcome:
         """执行一次 recall，把相关性标注 key 映射为物理 id，连同轨迹打包为观测。"""
-        search = getattr(self._api, "search", None) or getattr(self._api, "recall")
-        search_security = self._security_kwargs(search, case.scope)
-        # Keep both boundaries explicit:
-        # - memory_retrieval_e2e_wall_ms wraps the public MemoryAPI search/recall
-        #   call that the benchmark client actually waits for;
-        # - storage_recall_wall_ms is an internal diagnostic for the single
-        #   storage-level multi-channel recall call.
-        # The public timer stops before the later inspect() calls used only to
-        # expose t_message/t_event to the evaluator.
-        retriever = self._api._engine._retriever
-        storage = retriever.storage
-        original_recall = storage.recall
-        recall_durations_ms: list[float] = []
-        storage_recall_outputs: list[object] = []
-
-        def timed_recall(*args, **kwargs):
-            started = perf_counter()
-            try:
-                output = original_recall(*args, **kwargs)
-                if self._artifact_dir is not None:
-                    storage_recall_outputs.append(to_jsonable(output))
-                return output
-            finally:
-                recall_durations_ms.append((perf_counter() - started) * 1000.0)
-
-        storage.recall = timed_recall
-        try:
-            retrieval_started = perf_counter()
-            try:
-                result = search(
-                    case.text,
-                    Context(case.scope),
-                    **search_security,
-                    filters=list(case.filters) or None,
-                    as_of=case.as_of,
-                    top_k=case.top_k,
-                    disclosure=case.disclosure,
-                    with_trajectory=True,
-                )
-            finally:
-                memory_retrieval_e2e_wall_ms = (
-                    perf_counter() - retrieval_started
-                ) * 1000.0
-        finally:
-            storage.recall = original_recall
-        if len(recall_durations_ms) != 1:
-            raise RuntimeError(
-                "expected exactly one storage recall call, got "
-                f"{len(recall_durations_ms)}"
+        query_context = ModelCallContext.from_environment(
+            sample_id=case.scope.user,
+            query_id=case.query_id,
+            candidate_session_ids=tuple(case.relevant_source_keys),
+            is_answer_session=bool(case.relevant_source_keys),
+            metadata=dict(case.metadata),
+        )
+        with model_call_boundary(query_context):
+            execution = self._sut.search(
+                case.text,
+                Context(case.scope),
+                filters=list(case.filters) or None,
+                as_of=case.as_of,
+                top_k=case.top_k,
+                disclosure=case.disclosure,
+                query_id=case.query_id,
+                sample_id=case.scope.user,
             )
-        storage_recall_wall_ms = recall_durations_ms[0]
-        if self._artifact_dir is not None:
-            self._retrieval_audits.append(
-                {
-                    "query_id": case.query_id,
-                    "query": case.text,
-                    "memory_retrieval_e2e_wall_ms": memory_retrieval_e2e_wall_ms,
-                    "storage_recall_call_count": len(storage_recall_outputs),
-                    "storage_recall_wall_ms": storage_recall_wall_ms,
-                    "storage_recall_output": storage_recall_outputs[0],
-                    "public_result_items": to_jsonable(result.items),
-                    "trajectory": to_jsonable(result.trajectory),
-                }
-            )
+        result = execution.result
+        memory_retrieval_e2e_wall_ms = execution.public_wall_ms
+        storage_recall_wall_ms = execution.storage_recall_wall_ms
         unit_message_dates: Dict[str, str] = {}
         unit_event_dates: Dict[str, str] = {}
         unit_ids = [item.unit_id for item in result.items if item.unit_id]
         if unit_ids:
-            units = self._api.inspect(
-                unit_ids,
-                case.scope,
-                **self._security_kwargs(self._api.inspect, case.scope),
-            )
+            units = self._sut.inspect(unit_ids, case.scope)
             for unit in units:
                 temporal = getattr(unit, "temporal", None)
                 message_at = getattr(temporal, "t_message", None)
@@ -245,7 +172,7 @@ class EvalHarness:
         ]
         if self._artifact_dir is not None and len(jobs) != 1:
             raise ValueError("--artifact-dir requires exactly one isolated sample scope")
-        with no_source_extraction():
+        with self._sut.no_source_extraction():
             if concurrency == 1:
                 indexed_outcomes = [
                     result
@@ -273,11 +200,7 @@ class EvalHarness:
     ) -> list[tuple[int, CaseOutcome]]:
         self.ingest(seeds)
         persisted_units = self._list_persisted_units(indexed_cases[0][1].scope)
-        assert_no_source(
-            self._kernel,
-            indexed_cases[0][1].scope,
-            persisted_units,
-        )
+        self._sut.assert_no_source(indexed_cases[0][1].scope, persisted_units)
         results = [(index, self.run_query(case)) for index, case in indexed_cases]
         if self._artifact_dir is not None:
             self._write_scope_artifacts(
@@ -290,29 +213,7 @@ class EvalHarness:
     def _list_persisted_units(self, scope) -> list[object]:
         if self._artifact_dir is None:
             return []
-        offset = 0
-        page_size = 100
-        units: list[object] = []
-        expected_count: int | None = None
-        while expected_count is None or offset < expected_count:
-            page = self._api.list(
-                scope,
-                **self._security_kwargs(self._api.list, scope),
-                offset=offset,
-                limit=page_size,
-            )
-            items = list(page.items)
-            expected_count = int(page.count)
-            units.extend(items)
-            offset += len(items)
-            if not items:
-                break
-        if expected_count is None or len(units) != expected_count:
-            raise RuntimeError(
-                f"persisted MemoryUnit pagination mismatch: got {len(units)}, "
-                f"expected {expected_count}"
-            )
-        return units
+        return self._sut.list_units(scope)
 
     def _write_scope_artifacts(
         self,
@@ -321,9 +222,16 @@ class EvalHarness:
         persisted_units: list[object],
     ) -> None:
         assert self._artifact_dir is not None
-        candidate_count = sum(len(call["candidates"]) for call in self._pre_dedup_calls)
+        assert self._observer is not None
+        extraction_observations = self._observer.extraction_observations
+        retrieval_observations = self._observer.retrieval_observations
+        candidate_count = sum(
+            len(item["observation"]["candidates"])
+            for item in extraction_observations
+        )
         memory_unit_count = sum(
-            len(call["memory_units"]) for call in self._pre_dedup_calls
+            len(item["observation"]["memory_units"])
+            for item in extraction_observations
         )
         pre_dedup_path = self._artifact_dir / "pre_dedup_candidates.json"
         persisted_path = self._artifact_dir / "persisted_memory_units.json"
@@ -338,7 +246,7 @@ class EvalHarness:
                 ),
                 "candidate_count": candidate_count,
                 "memory_unit_count": memory_unit_count,
-                "calls": self._pre_dedup_calls,
+                "calls": extraction_observations,
             },
         )
         write_json(
@@ -346,9 +254,9 @@ class EvalHarness:
             {
                 "schema_version": 1,
                 "capture_boundary": "MemoryAPI.list after ingest and before query recall",
-                "scope": scope,
+                "scope": snapshot_value(scope),
                 "count": len(persisted_units),
-                "memory_units": persisted_units,
+                "memory_units": snapshot_value(persisted_units),
             },
         )
         write_json(
@@ -358,7 +266,7 @@ class EvalHarness:
                 "capture_boundary": (
                     "single PipelineRetriever storage.recall output plus final public result"
                 ),
-                "queries": self._retrieval_audits,
+                "queries": retrieval_observations,
             },
         )
         files = (pre_dedup_path, persisted_path, retrieval_path)
@@ -371,8 +279,8 @@ class EvalHarness:
                 "pre_dedup_memory_unit_count": memory_unit_count,
                 "persisted_memory_unit_count": len(persisted_units),
                 "storage_recall_call_count": sum(
-                    audit["storage_recall_call_count"]
-                    for audit in self._retrieval_audits
+                    item["observation"]["storage_recall_call_count"]
+                    for item in retrieval_observations
                 ),
                 "files": {
                     path.name: {

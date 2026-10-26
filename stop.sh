@@ -12,7 +12,7 @@ result=$("$PYTHON_BIN" -c 'import json,sys; print(json.load(open(sys.argv[1])).g
 [[ -n "$result" ]] || exit 0
 pids=$(ps -u "$(id -un)" -o pid=,args= | awk -v r="$result" 'index($0,r){print $1}')
 [[ -z "$pids" ]] || kill -TERM $pids 2>/dev/null || true
-for f in "$result"/runtime/*.pid "$result"/shards/shard*/launcher*.pid; do
+for f in "$result"/runtime/*.pid; do
   [[ -s "$f" ]] && kill -TERM "$(tr -cd '0-9' <"$f")" 2>/dev/null || true
 done
 "$PYTHON_BIN" - "$STATE" <<'PY'
