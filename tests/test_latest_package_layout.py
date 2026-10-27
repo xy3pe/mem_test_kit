@@ -24,6 +24,15 @@ class LatestPackageLayoutTests(unittest.TestCase):
         self.assertIn("from jiuwen_memory.api import assemble", source)
         self.assertNotIn("memory_api_impl import build_kernel", source)
 
+    def test_construction_llm_attempt_keys_match_current_sut(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        config = (
+            root / "template/evaluation/configs/longmemeval_0804.yml"
+        ).read_text(encoding="utf-8")
+        for component in ("extractor", "abstractor", "associator", "classifier"):
+            self.assertNotIn(f"{component}_retry_max:", config)
+            self.assertIn(f"{component}_max_attempts: 1", config)
+
     def test_gitcode91p8_answer_prompt_keeps_rrf_formatter_order(self) -> None:
         root = Path(__file__).resolve().parents[1]
         source = (

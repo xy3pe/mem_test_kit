@@ -78,7 +78,7 @@ memory_api:
     default:
       target: jieba
 
-  # Use the official mem2.0 extractor at commit 88ebf7b6 without task-specific
+  # Use the official mem2.0 extractor pinned by FORMAL_BASE_COMMIT without task-specific
   # construction or retrieval changes. This file is evaluation-only wiring.
   extractor:
     default:
@@ -86,13 +86,13 @@ memory_api:
       params:
         chunker: default
         llm: extract
-        extractor_retry_max: 1
+        extractor_max_attempts: 1
   abstractor:
     default:
       target: llm
       params:
         llm: abstract
-        abstractor_retry_max: 1
+        abstractor_max_attempts: 1
   associator:
     default:
       target: llm
@@ -100,13 +100,13 @@ memory_api:
         feature_extractor: default
         embedder: default
         llm: associate
-        associator_retry_max: 1
+        associator_max_attempts: 1
   classifier:
     default:
       target: llm
       params:
         llm: classify
-        classifier_retry_max: 1
+        classifier_max_attempts: 1
   evolver:
     default:
       target: orchestrating_evaluation

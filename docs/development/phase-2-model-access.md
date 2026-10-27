@@ -86,7 +86,7 @@ LongMemEval profile 使用具名 LLM：
 default / extract / abstract / associate / classify / dedup / merge
 ```
 
-所有 construction operator 的 `*_retry_max` 固定为 1；网络重试由 model_access 负责。embedder target 改为
+所有 construction operator 的 `*_max_attempts` 固定为 1；网络重试由 model_access 负责。embedder target 改为
 evaluation-only adapter。attempt 参数来自 globals：
 
 ```text
