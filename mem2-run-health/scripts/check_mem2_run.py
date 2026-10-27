@@ -27,7 +27,7 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from urllib.error import URLError
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 
 def read_json(path):
@@ -36,6 +36,17 @@ def read_json(path):
             return json.load(handle)
     except (OSError, json.JSONDecodeError) as exc:
         return {"_error": f"{type(exc).__name__}: {exc}"}
+
+
+def local_token(path):
+    config = read_json(path)
+    if not isinstance(config, dict) or "_error" in config:
+        return None
+    tokens = config.get("local_tokens")
+    if not isinstance(tokens, list) or not tokens:
+        return None
+    token = str(tokens[0]).strip()
+    return token or None
 
 
 def parse_env(path):
@@ -59,9 +70,15 @@ def parse_env(path):
     return values
 
 
-def fetch_metrics(port, timeout=3.0):
+def fetch_metrics(port, token, timeout=3.0):
+    if not token:
+        return None, "gateway config has no local token"
     try:
-        with urlopen(f"http://127.0.0.1:{port}/metrics", timeout=timeout) as response:
+        request = Request(
+            f"http://127.0.0.1:{port}/metrics",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        with urlopen(request, timeout=timeout) as response:
             return json.loads(response.read().decode("utf-8")), None
     except Exception as exc:
         return None, f"{type(exc).__name__}: {exc}"
@@ -106,29 +123,6 @@ def key_pool_summary(pool):
     }
 
 
-def audit_window_offset(path, cutoff):
-    """Return a byte offset that precedes the first audit row in the window."""
-    size = path.stat().st_size
-    low, high = 0, size
-    while high - low > 4096:
-        middle = (low + high) // 2
-        with path.open("rb") as handle:
-            handle.seek(middle)
-            handle.readline()
-            line = handle.readline()
-            if not line:
-                high = middle
-                continue
-            try:
-                timestamp = json.loads(line).get("timestamp")
-            except (json.JSONDecodeError, UnicodeDecodeError):
-                high = middle
-                continue
-            if not isinstance(timestamp, (int, float)) or timestamp < cutoff:
-                low = handle.tell()
-            else:
-                high = middle
-    return low
 
 
 def main():
@@ -152,6 +146,9 @@ def main():
 
     result = Path(state.get("result") or "")
     deploy = Path(state.get("deploy") or "")
+    if str(deploy) not in sys.path:
+        sys.path.insert(0, str(deploy))
+    from evaluation.control.audit_observability import aggregate_audit_observability
     run_env_path = deploy / "runtime_tools_nightly_lme500" / "run.env"
     run_env = parse_env(run_env_path) if run_env_path.exists() else {}
     summary_path = result / "runtime" / "stage_summary.json"
@@ -339,11 +336,17 @@ def main():
 
     llm_port = run_env.get("QA_CHAT_PORT") or run_env.get("EXTRACT_CHAT_PORT")
     bge_port = run_env.get("BGE_PORT")
+    llm_token = local_token(result / "runtime" / "llm-gateway.json")
+    bge_token = local_token(result / "runtime" / "embedding-gateway.json")
     llm_metrics, llm_metrics_error = (
-        fetch_metrics(int(llm_port)) if llm_port else (None, "run.env has no chat port")
+        fetch_metrics(int(llm_port), llm_token)
+        if llm_port
+        else (None, "run.env has no chat port")
     )
     bge_metrics, bge_metrics_error = (
-        fetch_metrics(int(bge_port)) if bge_port else (None, "run.env has no BGE port")
+        fetch_metrics(int(bge_port), bge_token)
+        if bge_port
+        else (None, "run.env has no BGE port")
     )
 
     llm = {
@@ -375,68 +378,15 @@ def main():
         "config": bge_metrics.get("config") if bge_metrics else None,
     }
 
-    audit_path = result / "runtime" / "unified_chat_audit.jsonl"
-    audit = {
-        "path": str(audit_path),
-        "exists": audit_path.exists(),
-        "records": 0,
-        "final_records": 0,
-        "upstream_attempts": 0,
-        "extra_upstream_attempts": 0,
-        "multiple_attempt_records": 0,
-        "statuses": {},
-        "categories": {},
-        "events": {},
-        "first_timestamp": None,
-        "last_timestamp": None,
-        "last_age_seconds": None,
-        "malformed_records": 0,
-    }
-    statuses = Counter()
-    categories = Counter()
-    events = Counter()
-    first_timestamp = None
-    last_timestamp = None
-    if audit_path.exists():
-        try:
-            window_offset = audit_window_offset(audit_path, cutoff)
-            with audit_path.open("rb") as handle:
-                handle.seek(window_offset)
-                for line in handle:
-                    try:
-                        row = json.loads(line)
-                    except json.JSONDecodeError:
-                        audit["malformed_records"] += 1
-                        continue
-                    timestamp = row.get("timestamp")
-                    if not isinstance(timestamp, (int, float)) or timestamp < cutoff:
-                        continue
-                    audit["records"] += 1
-                    first_timestamp = timestamp if first_timestamp is None else first_timestamp
-                    last_timestamp = timestamp
-                    event = row.get("event")
-                    if event is not None:
-                        events[str(event)] += 1
-                        continue
-                    if row.get("status") is None:
-                        continue
-                    audit["final_records"] += 1
-                    attempts = int(row.get("upstream_attempts") or 1)
-                    audit["upstream_attempts"] += attempts
-                    audit["extra_upstream_attempts"] += max(0, attempts - 1)
-                    if attempts > 1:
-                        audit["multiple_attempt_records"] += 1
-                    statuses[str(row.get("status"))] += 1
-                    categories[str(row.get("category"))] += 1
-        except OSError as exc:
-            audit["error"] = f"{type(exc).__name__}: {exc}"
-        audit["statuses"] = dict(statuses)
-        audit["categories"] = dict(categories)
-        audit["events"] = dict(events)
-        if first_timestamp is not None:
-            audit["first_timestamp"] = iso_timestamp(first_timestamp)
-            audit["last_timestamp"] = iso_timestamp(last_timestamp)
-            audit["last_age_seconds"] = max(0, int(now - last_timestamp))
+    audit_report = aggregate_audit_observability(
+        result, window_hours=window_hours, now=now
+    )
+    audit = dict(audit_report["business"])
+    audit["final_records"] = audit["business_attempts"]
+    audit["upstream_attempts"] = audit_report["gateway"]["llm"]["upstream_attempts"]
+    audit["extra_upstream_attempts"] = max(
+        0, audit["upstream_attempts"] - audit["logical_llm_requests"]
+    )
 
     api_errors = Counter()
     business_retry_records = 0
@@ -501,33 +451,28 @@ def main():
             continue
 
     terminal_requests = api_errors.get("502", 0) + api_errors.get("503", 0)
-    exact_upstream = terminal_requests == 0
-    business_requests = audit["final_records"] + terminal_requests
-    known_retry_events = (
-        events.get("upstream_key_rate_limited", 0)
-        + events.get("upstream_key_quota_exceeded", 0)
-        + events.get("upstream_key_auth_failure", 0)
-    )
-    non_rate_extra = (
-        audit["extra_upstream_attempts"] - known_retry_events if exact_upstream else None
-    )
-    empty_retries_cumulative = llm.get("empty_retries_cumulative")
-    parse_retry_count = 0 if empty_retries_cumulative == 0 else None
+    rolling_aggregate = audit_report["rolling"]
     rolling = {
         "window_hours": window_hours,
-        "window_start": iso_timestamp(cutoff),
-        "business_requests": business_requests,
-        "business_requests_exact": exact_upstream,
+        "window_start": audit_report["window_start"],
+        "business_requests": rolling_aggregate["logical_llm_requests"],
+        "business_attempts": rolling_aggregate["business_attempts"],
+        "business_requests_exact": audit["exists"],
         "terminal_502_503_requests": terminal_requests,
-        "upstream_attempts": audit["upstream_attempts"],
-        "upstream_attempts_exact": exact_upstream,
+        "proxy_requests": rolling_aggregate["proxy_requests"],
+        "upstream_attempts": rolling_aggregate["upstream_attempts"],
+        "upstream_attempts_exact": audit_report["gateway"]["llm"]["exists"],
         "extra_upstream_attempts": audit["extra_upstream_attempts"],
-        "rate_limit_failures": events.get("upstream_key_rate_limited", 0),
-        "quota_rotations": events.get("upstream_key_quota_exceeded", 0),
-        "auth_rotations": events.get("upstream_key_auth_failure", 0),
-        "non_rate_extra_attempts": non_rate_extra,
-        "proxy_parse_or_empty_retries": parse_retry_count,
-        "proxy_parse_retry_count_recoverable": empty_retries_cumulative == 0,
+        "cache_hit": rolling_aggregate["cache_hit"],
+        "cache_miss": rolling_aggregate["cache_miss"],
+        "cache_bypass": rolling_aggregate["cache_bypass"],
+        "parse_failures": rolling_aggregate["parse_failures"],
+        "rate_limit_failures": rolling_aggregate["rate_limit_429"],
+        "quota_rotations": rolling_aggregate["quota"],
+        "auth_rotations": rolling_aggregate["auth"],
+        "transient_failures": rolling_aggregate["transient"],
+        "bge_requests": rolling_aggregate["bge_requests"],
+        "bge_429": rolling_aggregate["bge_429"],
         "business_retry_records": business_retry_records,
         "business_api_errors": dict(api_errors),
         "business_parse_error_indicators": business_parse_error_indicators,
@@ -558,6 +503,12 @@ def main():
         "llm_rolling": rolling,
         "llm_audit": audit,
     }
+    capture = dict(audit["diagnostic_capture"])
+    capture["enabled"] = (
+        str(run_env.get("MODEL_IO_CAPTURE_ENABLED", "false")).lower() == "true"
+    )
+    payload["gateway_audit"] = audit_report["gateway"]
+    payload["diagnostic_capture"] = capture
     print(json.dumps(payload, ensure_ascii=True, sort_keys=True))
 
 
@@ -651,10 +602,14 @@ def print_report(data: dict[str, Any]) -> None:
         f"extra={rolling.get('extra_upstream_attempts')}"
     )
     print(
+        f"LLM attempts business={rolling.get('business_attempts')} "
+        f"proxy={rolling.get('proxy_requests')} cache_hit={rolling.get('cache_hit')} "
+        f"cache_miss={rolling.get('cache_miss')} bypass={rolling.get('cache_bypass')}"
+    )
+    print(
         f"LLM failures rate_limit_429={rolling.get('rate_limit_failures')} "
         f"quota={rolling.get('quota_rotations')} auth={rolling.get('auth_rotations')} "
-        f"parse_or_empty={rolling.get('proxy_parse_or_empty_retries')} "
-        f"parse_count_recoverable={rolling.get('proxy_parse_retry_count_recoverable')}"
+        f"parse={rolling.get('parse_failures')} transient={rolling.get('transient_failures')}"
     )
     print(
         f"LLM business errors={rolling.get('business_api_errors')} "
@@ -683,6 +638,16 @@ def print_report(data: dict[str, Any]) -> None:
         f"429={bge.get('upstream_429_cumulative')} concurrency="
         f"{bge_concurrency.get('active')}/{bge_concurrency.get('limit')} "
         f"keys_active={bge_pool.get('active')} cooling={bge_pool.get('cooling')}"
+    )
+    print(
+        f"BGE rolling requests={rolling.get('bge_requests')} "
+        f"429={rolling.get('bge_429')}"
+    )
+    capture = data.get("diagnostic_capture") or {}
+    print(
+        f"diagnostic capture enabled={capture.get('enabled')} "
+        f"available={capture.get('exists')} files={capture.get('files')} "
+        f"rows={capture.get('rows')} malformed={capture.get('malformed_records')}"
     )
     print(f"audit last_age_seconds={format_value((data.get('llm_audit') or {}).get('last_age_seconds'))}")
 

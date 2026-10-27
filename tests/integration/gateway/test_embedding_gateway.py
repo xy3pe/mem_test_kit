@@ -92,12 +92,22 @@ class EmbeddingGatewayTests(unittest.TestCase):
         snapshot = self.runtime.pool.snapshot()
         self.assertEqual(snapshot["cooling"], 1)
         self.assertEqual(snapshot["quota_exceeded"], 0)
+        events = [
+            json.loads(line)["event"]
+            for line in (self.root / "audit.jsonl").read_text(encoding="utf-8").splitlines()
+        ]
+        self.assertIn("upstream_key_rate_limited", events)
 
     def test_auth_failure_exhausts_key_and_malformed_input_is_local_400(self) -> None:
         self.upstream.reply(403, {"response": "Forbidden"})
         response = self.post(b'{"input":["hello"]}')
         self.assertEqual(response.status_code, 403)
         self.assertEqual(self.runtime.pool.snapshot()["exhausted"], 1)
+        events = [
+            json.loads(line)["event"]
+            for line in (self.root / "audit.jsonl").read_text(encoding="utf-8").splitlines()
+        ]
+        self.assertIn("upstream_key_auth_failure", events)
         before = len(self.upstream.requests)
         malformed = self.post(b'{"input":[123]}')
         self.assertEqual(malformed.status_code, 400)

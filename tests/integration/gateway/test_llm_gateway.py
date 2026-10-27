@@ -109,6 +109,12 @@ class LLMGatewayTests(unittest.TestCase):
         self.assertEqual(quota_response.status_code, 429)
         self.assertEqual(self.runtime.pool.snapshot()["quota_exceeded"], 1)
         self.assertEqual(self.runtime.snapshot()["rotation"]["quota"], 1)
+        events = [
+            json.loads(line)["event"]
+            for line in (self.root / "audit.jsonl").read_text(encoding="utf-8").splitlines()
+        ]
+        self.assertIn("upstream_key_rate_limited", events)
+        self.assertIn("upstream_key_quota_exceeded", events)
 
     def test_auth_failure_exhausts_key_and_is_transparent(self) -> None:
         body = b'{"error":{"code":"invalid_api_key"}}'
@@ -118,6 +124,11 @@ class LLMGatewayTests(unittest.TestCase):
         self.assertEqual(response.content, body)
         self.assertEqual(self.runtime.pool.snapshot()["exhausted"], 1)
         self.assertEqual(self.runtime.snapshot()["rotation"]["auth"], 1)
+        events = [
+            json.loads(line)["event"]
+            for line in (self.root / "audit.jsonl").read_text(encoding="utf-8").splitlines()
+        ]
+        self.assertIn("upstream_key_auth_failure", events)
 
     def test_health_is_public_and_metrics_requires_local_token(self) -> None:
         health = httpx.get(f"{self.url}/health", timeout=2)

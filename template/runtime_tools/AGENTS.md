@@ -22,6 +22,8 @@ scheduler、attempt 校验和 canonical freeze 已迁移到 `template/gateway/` 
 - 不把 scheduler job、lease、attempt 或 finalize 状态写入新的 shell marker。
 - 不读取或打印 API key；运行配置文件权限保持最小。
 - shell 只 source 冻结环境、调用 Python CLI 和管理进程，不自行推断 sample 完成情况。
+- `MODEL_IO_CAPTURE_*` 是 run 级诊断策略：`launch.sh` 必须显式 export，并在新 run 写入
+  `run.env`；resume 从同一份冻结值恢复，不在运行中热改。
 
 ## 测试
 

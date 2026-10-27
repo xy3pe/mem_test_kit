@@ -173,6 +173,13 @@ class HttpResponse:
     headers: Mapping[str, str]
     body: bytes
 
+    def header(self, name: str, default: str = "") -> str:
+        lowered = name.lower()
+        for key, value in self.headers.items():
+            if str(key).lower() == lowered:
+                return str(value)
+        return default
+
     @property
     def text(self) -> str:
         return self.body.decode("utf-8", errors="replace")
@@ -281,6 +288,26 @@ def model_call_boundary(context: ModelCallContext) -> Iterator[None]:
 
 def sha256_text(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def gateway_response_fields(response: HttpResponse) -> dict[str, Any]:
+    def number(name: str) -> float | None:
+        raw = response.header(name, "").strip()
+        if not raw:
+            return None
+        try:
+            return float(raw)
+        except ValueError:
+            return None
+
+    return {
+        "cache_status": response.header("X-Mem2-Cache-Status", "bypass"),
+        "gateway_key_id": response.header("X-Mem2-Key-Id"),
+        "gateway_key_state": response.header("X-Mem2-Key-State"),
+        "gateway_scheduler_reason": response.header("X-Mem2-Scheduler-Reason"),
+        "gateway_admission_wait_ms": number("X-Mem2-Admission-Wait-Ms"),
+        "gateway_upstream_elapsed_ms": number("X-Mem2-Upstream-Elapsed-Ms"),
+    }
 
 
 def is_quota_exceeded(status_code: int, body: str) -> bool:

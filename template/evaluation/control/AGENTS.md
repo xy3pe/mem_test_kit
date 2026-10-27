@@ -19,6 +19,8 @@
 - `doctor.py` 校验 artifact 和 projection，只从 append-only terminal events 修复派生 state。
 - `memory_store_lifecycle.py` 记录 allocation、seal、active reference、人工删除 intent 和逐 backend
   结果；不能自动删除 retained store。
+- `audit_observability.py` 只读聚合 per-attempt business audit、Gateway audit 和 diagnostic capture；
+  聚合结果不是 RunStore 状态源，不得修复或重写 audit。
 - control 不直接调度 provider key 或转发 upstream 请求。
 - control 不读取旧 `run_fingerprint`，不提供兼容 shim。
 
@@ -35,6 +37,7 @@
 - `finalize.py`：attempt validation、Gateway/cache 门禁和 run terminal finalize。
 - `doctor.py`：artifact integrity、projection 对账和 event replay。
 - `memory_store_lifecycle.py`：memory store allocation/seal/inventory record/delete audit。
+- `audit_observability.py`：run health 的 append-only audit 只读聚合和窗口统计。
 
 ## 测试
 

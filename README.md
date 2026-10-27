@@ -60,6 +60,15 @@ failed/invalid/missing，并生成 `EXPERIMENT_COMPLETE` 与
 
 `metrics` 一次输出 valid/500、Top10/20/50、六题型 Top50、检索端到端时延、API 重试/耗尽和最终门禁。
 
+最近的 run 健康与审计统计使用项目本地只读 skill：
+
+```bash
+python3 mem2-run-health/scripts/check_mem2_run.py
+```
+
+它直接聚合当前 run 的 per-attempt `api_audit.jsonl`、LLM/BGE Gateway audit 和 RunStore；
+不再读取已废弃的 `runtime/unified_chat_audit.jsonl`。
+
 ## 1. 固定评测协议
 
 - LongMemEval-S-cleaned 500 题，完整 haystack 全会话构建，`dialogue_turn`，`chunk_size=1024`。
@@ -74,6 +83,9 @@ failed/invalid/missing，并生成 `EXPERIMENT_COMPLETE` 与
 - Extraction response cache：只有业务显式发送 `X-Mem2-Cache-Profile: extract-v1` 的抽取请求
   可读写；完整 canonical request 未命中才进入准入和上游请求。cache hit 不占用 key、并发、
   RPM/TPM，也不产生 upstream request。
+- Dedup 完整 I/O 诊断默认关闭。显式开启后只采集 `dedup.batch`、`dedup.single` 的完整
+  canonical request/response，持久化到每个 attempt 的
+  `diagnostics/model_io_capture.jsonl`；不进入 Gateway audit、普通日志或 method fingerprint。
 - LLM Gateway 统一处理 extract、dedup、merge、answer 和 judge 的本地请求，
   共用一个 token 池、全局 20 并发、单 key 10 个在飞和单 key RPM 60 准入，与 32 个
   worker 槽位分别控制。429 限流冷却后自动恢复，额度耗尽等待重置点探测，认证失败
@@ -238,6 +250,10 @@ LLM_CACHE_WRITER_QUEUE_SIZE=2048
 LLM_CACHE_ZLIB_LEVEL=3
 LLM_CACHE_BUSY_TIMEOUT_MS=5000
 LLM_CACHE_WRITE_WAIT_SECONDS=5
+MODEL_IO_CAPTURE_ENABLED=false
+MODEL_IO_CAPTURE_STAGES=dedup.batch,dedup.single
+MODEL_IO_CAPTURE_MAX_CASES_PER_STAGE=32
+MODEL_IO_CAPTURE_MAX_CASE_BYTES=262144
 ```
 
 ```bash
@@ -615,3 +631,19 @@ token 无模型权限。两个 Gateway 都只做一次透明 upstream 转发；�
 限流/额度/认证轮换、quota probe、配置 revision、热加载失败和 cache 计数。响应头
 `X-Mem2-Cache-Status` 为 `hit`、`miss` 或 `bypass`。cache metrics 还给出 pending writer queue、read/write/drop/error
 和 eligible/inserted/existing 对账；`read-write-required` 的 `cache.complete=false` 会阻止 finalizer 写出成功 marker。
+
+### Dedup 诊断采样
+
+诊断采样是业务层 runtime policy，只用于后续 dedup cache 可行性分析和 fixture 构造：
+
+```bash
+MODEL_IO_CAPTURE_ENABLED=true
+MODEL_IO_CAPTURE_STAGES=dedup.batch,dedup.single
+MODEL_IO_CAPTURE_MAX_CASES_PER_STAGE=32
+MODEL_IO_CAPTURE_MAX_CASE_BYTES=262144
+```
+
+输出固定为 `<result>/samples/s*/attempt*/diagnostics/model_io_capture.jsonl`，目录权限 `0700`、
+文件权限 `0600`。每个 stage 达到 case 上限，或单个 request canonical bytes 与 response body
+合计超过字节上限时整案跳过；不会截断。采样关闭时不会创建 diagnostics 目录或文件。
+配置在 run 启动时冻结到 `run.env`，resume 沿用同一策略；改变策略需要新建 attempt。

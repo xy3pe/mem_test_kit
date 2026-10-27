@@ -54,14 +54,41 @@ class KeyPoolTests(unittest.TestCase):
         self.assertEqual(recovered.record.state, KeyState.ACTIVE)
         recovered.release()
 
+    def test_key_state_methods_report_only_the_first_transition(self) -> None:
+        pool = KeyPool(["a"])
+        lease = pool.acquire(max_inflight_per_key=1, timeout_seconds=0.1)
+        try:
+            self.assertTrue(pool.mark_rate_limited(lease.record, 60))
+            self.assertFalse(pool.mark_rate_limited(lease.record, 60))
+            self.assertTrue(pool.mark_quota_exceeded(lease.record, 0.0))
+            self.assertFalse(pool.mark_quota_exceeded(lease.record, 0.0))
+            self.assertTrue(pool.mark_exhausted(lease.record))
+            self.assertFalse(pool.mark_exhausted(lease.record))
+        finally:
+            lease.release()
+
     def test_removed_inflight_key_drains_before_removal(self) -> None:
         pool = KeyPool(["a", "b"])
         lease = pool.acquire(max_inflight_per_key=1, timeout_seconds=0.1)
         pool.replace_config(["b"])
         self.assertEqual(lease.record.state, KeyState.DRAINING)
+        self.assertFalse(pool.mark_rate_limited(lease.record, 60))
+        self.assertFalse(pool.mark_quota_exceeded(lease.record, 0.0))
+        self.assertFalse(pool.mark_exhausted(lease.record))
         self.assertEqual(pool.snapshot()["draining"], 1)
         lease.release()
         self.assertEqual(pool.snapshot()["total"], 1)
+
+    def test_exhausted_key_cannot_be_revived_by_inflight_429(self) -> None:
+        pool = KeyPool(["a"])
+        lease = pool.acquire(max_inflight_per_key=1, timeout_seconds=0.1)
+        try:
+            self.assertTrue(pool.mark_exhausted(lease.record))
+            self.assertFalse(pool.mark_rate_limited(lease.record, 60))
+            self.assertFalse(pool.mark_quota_exceeded(lease.record, 0.0))
+            self.assertEqual(lease.record.state, KeyState.EXHAUSTED)
+        finally:
+            lease.release()
 
     def test_state_restores_only_matching_key_generation(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

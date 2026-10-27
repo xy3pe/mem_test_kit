@@ -2,6 +2,8 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from template.evaluation.model_access.common_call import (
     CallPolicy,
@@ -14,10 +16,15 @@ from template.evaluation.model_access.embedding_call import EmbeddingCall
 from template.evaluation.model_access.embedding_request import EmbeddingRequest
 
 
-def response(status: int, payload: dict) -> HttpResponse:
+def response(
+    status: int,
+    payload: dict,
+    *,
+    headers: dict[str, str] | None = None,
+) -> HttpResponse:
     return HttpResponse(
         status_code=status,
-        headers={"Content-Type": "application/json"},
+        headers={"content-type": "application/json", **(headers or {})},
         body=json.dumps(payload).encode(),
     )
 
@@ -30,7 +37,10 @@ def raw_response(status: int, body: str) -> HttpResponse:
     )
 
 
-def vectors(*items: tuple[int, list[float]]) -> HttpResponse:
+def vectors(
+    *items: tuple[int, list[float]],
+    headers: dict[str, str] | None = None,
+) -> HttpResponse:
     return response(
         200,
         {
@@ -40,6 +50,7 @@ def vectors(*items: tuple[int, list[float]]) -> HttpResponse:
             ],
             "usage": {"total_tokens": 2},
         },
+        headers=headers,
     )
 
 
@@ -88,7 +99,7 @@ class EmbeddingCallTests(unittest.TestCase):
                 inputs=("a", "b"),
                 expected_dimensions=3,
             ),
-            ModelCallContext(run_id="run"),
+            ModelCallContext(run_id="run", correlation_id="embedding-logical"),
         )
 
     def test_dimensions_are_validated_even_when_not_sent(self) -> None:
@@ -155,6 +166,33 @@ class EmbeddingCallTests(unittest.TestCase):
         self.assertEqual(result.attempts, 2)
         self.assertEqual(sleeps, [])
 
+    def test_retry_reuses_attempt_id_generated_before_each_send(self) -> None:
+        transport = FakeTransport(
+            [
+                response(429, {"message": "rate limited"}),
+                vectors((0, [1, 2, 3]), (1, [4, 5, 6])),
+            ]
+        )
+        with patch(
+            "template.evaluation.model_access.embedding_call.uuid.uuid4",
+            side_effect=[
+                SimpleNamespace(hex="attempt-1"),
+                SimpleNamespace(hex="attempt-2"),
+            ],
+        ) as uuid4:
+            self.execute(transport)
+        self.assertEqual(uuid4.call_count, 2)
+        rows = [
+            json.loads(line)
+            for line in (Path(self.temporary.name) / "audit.jsonl")
+            .read_text(encoding="utf-8")
+            .splitlines()
+        ]
+        self.assertEqual(
+            [row["business_attempt_id"] for row in rows],
+            ["attempt-1", "attempt-2"],
+        )
+
     def test_overload_retries_with_backoff(self) -> None:
         transport = FakeTransport(
             [
@@ -169,6 +207,39 @@ class EmbeddingCallTests(unittest.TestCase):
         result = self.execute(transport, sleeps=sleeps)
         self.assertEqual(result.attempts, 2)
         self.assertEqual(len(sleeps), 1)
+
+    def test_lowercase_cache_header_and_gateway_metadata_are_audited(self) -> None:
+        transport = FakeTransport(
+            [
+                response(
+                    200,
+                    {
+                        "data": [
+                            {"index": 0, "embedding": [1, 2, 3]},
+                            {"index": 1, "embedding": [4, 5, 6]},
+                        ],
+                    },
+                    headers={
+                        "x-mem2-cache-status": "hit",
+                        "x-mem2-key-id": "opaque-key",
+                        "x-mem2-key-state": "cache",
+                        "x-mem2-scheduler-reason": "cache_hit",
+                        "x-mem2-admission-wait-ms": "1.250",
+                        "x-mem2-upstream-elapsed-ms": "0",
+                    },
+                )
+            ]
+        )
+        result = self.execute(transport)
+        self.assertEqual(result.cache_status, "hit")
+        row = json.loads(
+            (Path(self.temporary.name) / "audit.jsonl").read_text(encoding="utf-8")
+        )
+        self.assertEqual(row["cache_status"], "hit")
+        self.assertEqual(row["gateway_key_id"], "opaque-key")
+        self.assertEqual(row["gateway_admission_wait_ms"], 1.25)
+        self.assertEqual(row["logical_request_id"], row["correlation_id"])
+        self.assertTrue(row["business_attempt_id"])
 
     def test_nonfinite_vector_is_protocol_invalid(self) -> None:
         transport = FakeTransport(

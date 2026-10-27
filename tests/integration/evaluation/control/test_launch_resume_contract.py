@@ -58,7 +58,14 @@ exit 0
             fake_stat.write_text("#!/usr/bin/env bash\nprintf '600\\n'\n", encoding="utf-8")
             fake_ss = bin_dir / "ss"
             fake_ss.write_text(
-                "#!/usr/bin/env bash\nprintf 'LISTEN 0 4096 127.0.0.1:16379\\n'\n",
+                """#!/usr/bin/env bash
+printf 'capture=%s/%s/%s/%s\\n' \\
+  "$MODEL_IO_CAPTURE_ENABLED" \\
+  "$MODEL_IO_CAPTURE_STAGES" \\
+  "$MODEL_IO_CAPTURE_MAX_CASES_PER_STAGE" \\
+  "$MODEL_IO_CAPTURE_MAX_CASE_BYTES" >&2
+printf 'LISTEN 0 4096 127.0.0.1:16379\\n'
+""",
                 encoding="utf-8",
             )
             for executable in (fake_python, fake_stat, fake_ss):
@@ -98,6 +105,10 @@ exit 0
                         "ATTEMPT_KIND=new_run",
                         "WORKERS=3",
                         "SKIP_PREFLIGHT=false",
+                        "MODEL_IO_CAPTURE_ENABLED=true",
+                        "MODEL_IO_CAPTURE_STAGES=dedup.batch,dedup.single",
+                        "MODEL_IO_CAPTURE_MAX_CASES_PER_STAGE=7",
+                        "MODEL_IO_CAPTURE_MAX_CASE_BYTES=4096",
                     ]
                 )
                 + "\n",
@@ -141,6 +152,10 @@ exit 0
 
             self.assertEqual(result.returncode, 5, result.stdout + result.stderr)
             self.assertIn("port already in use", result.stderr)
+            self.assertIn(
+                "capture=true/dedup.batch,dedup.single/7/4096",
+                result.stderr,
+            )
             launch_text = launch.read_text(encoding="utf-8")
             restore_at = launch_text.index("WORKERS=$requested_workers")
             self.assertLess(

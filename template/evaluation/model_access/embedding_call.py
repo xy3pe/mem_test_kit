@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import hashlib
 import math
 import random
 import time
+import uuid
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from .common_call import (
     CallPolicy,
     FailureClass,
+    HttpResponse,
     ModelCallContext,
     ModelCallError,
     TransportFailure,
@@ -18,6 +21,7 @@ from .common_call import (
     classify_http_failure,
     error_fields,
     failure_is_immediate,
+    gateway_response_fields,
     sha256_text,
 )
 from .embedding_request import EmbeddingRequest
@@ -72,6 +76,7 @@ class EmbeddingCall:
     ) -> EmbeddingResult:
         context = context.with_correlation_id()
         input_hash = request.sha256()
+        logical_request_id = context.correlation_id
         payload = request.canonical_payload()
         started_at = time.monotonic()
         attempts = 0
@@ -80,6 +85,7 @@ class EmbeddingCall:
         while attempts < self._policy.max_attempts:
             attempts += 1
             attempt_started = time.monotonic()
+            business_attempt_id = uuid.uuid4().hex
             try:
                 timeout = self._policy.attempt_timeout(started_at)
                 response = self._transport.post_json(
@@ -106,6 +112,8 @@ class EmbeddingCall:
                     context=context,
                     request=request,
                     input_hash=input_hash,
+                    logical_request_id=logical_request_id,
+                    business_attempt_id=business_attempt_id,
                     attempt=attempts,
                     failure=failure,
                     started_at=attempt_started,
@@ -132,10 +140,12 @@ class EmbeddingCall:
                         context=context,
                         request=request,
                         input_hash=input_hash,
+                        logical_request_id=logical_request_id,
+                        business_attempt_id=business_attempt_id,
                         attempt=attempts,
                         failure=failure,
                         started_at=attempt_started,
-                        response_body=response.text,
+                        response=response,
                     )
                     raise failure
 
@@ -158,10 +168,12 @@ class EmbeddingCall:
                     context=context,
                     request=request,
                     input_hash=input_hash,
+                    logical_request_id=logical_request_id,
+                    business_attempt_id=business_attempt_id,
                     attempt=attempts,
                     failure=failure,
                     started_at=attempt_started,
-                    response_body=response.text,
+                    response=response,
                 )
                 last_failure = failure
                 if failure_is_immediate(failure_class):
@@ -191,30 +203,36 @@ class EmbeddingCall:
                     context=context,
                     request=request,
                     input_hash=input_hash,
+                    logical_request_id=logical_request_id,
+                    business_attempt_id=business_attempt_id,
                     attempt=attempts,
                     failure=failure,
                     started_at=attempt_started,
-                    response_body=response.text,
+                    response=response,
                 )
                 raise failure
 
             usage = payload_response.get("usage")
             usage = usage if isinstance(usage, Mapping) else {}
+            gateway_fields = gateway_response_fields(response)
+            cache_status = str(gateway_fields["cache_status"])
             self._audit_success(
                 context=context,
                 request=request,
                 input_hash=input_hash,
+                logical_request_id=logical_request_id,
+                business_attempt_id=business_attempt_id,
                 attempt=attempts,
                 vectors=vectors,
                 usage=usage,
                 started_at=attempt_started,
-                cache_status=response.headers.get("X-Mem2-Cache-Status", "bypass"),
+                gateway_fields=gateway_fields,
             )
             return EmbeddingResult(
                 vectors=vectors,
                 usage=usage,
                 correlation_id=context.correlation_id,
-                cache_status=response.headers.get("X-Mem2-Cache-Status", "bypass"),
+                cache_status=cache_status,
                 attempts=attempts,
             )
 
@@ -230,11 +248,13 @@ class EmbeddingCall:
         context: ModelCallContext,
         request: EmbeddingRequest,
         input_hash: str,
+        logical_request_id: str,
+        business_attempt_id: str,
         attempt: int,
         vectors: list[list[float]],
         usage: Mapping[str, Any],
         started_at: float,
-        cache_status: str,
+        gateway_fields: Mapping[str, Any],
     ) -> None:
         append_audit(
             {
@@ -244,14 +264,17 @@ class EmbeddingCall:
                 "status": "success",
                 "attempt": attempt,
                 "model": request.model,
+                "logical_request_id": logical_request_id,
+                "business_attempt_id": business_attempt_id,
                 "correlation_id": context.correlation_id,
+                "correlation_sha256": sha256_text(logical_request_id),
                 **context.audit_fields(),
                 "input_sha256": input_hash,
                 "input_count": len(request.inputs),
                 "output_count": len(vectors),
                 "dimension": len(vectors[0]) if vectors else 0,
                 "usage": dict(usage),
-                "cache_status": cache_status,
+                **dict(gateway_fields),
                 "elapsed_ms": (time.monotonic() - started_at) * 1000.0,
             },
             self._audit_file,
@@ -263,11 +286,26 @@ class EmbeddingCall:
         context: ModelCallContext,
         request: EmbeddingRequest,
         input_hash: str,
+        logical_request_id: str,
+        business_attempt_id: str,
         attempt: int,
         failure: ModelCallError,
         started_at: float,
-        response_body: str = "",
+        response: HttpResponse | None = None,
     ) -> None:
+        response_body = response.text if response is not None else ""
+        gateway_fields = (
+            gateway_response_fields(response)
+            if response is not None
+            else {
+                "cache_status": "bypass",
+                "gateway_key_id": "",
+                "gateway_key_state": "",
+                "gateway_scheduler_reason": "",
+                "gateway_admission_wait_ms": None,
+                "gateway_upstream_elapsed_ms": None,
+            }
+        )
         append_audit(
             {
                 "event": "model_call_attempt",
@@ -277,14 +315,20 @@ class EmbeddingCall:
                 "failure_class": failure.failure_class.value,
                 "attempt": attempt,
                 "model": request.model,
+                "logical_request_id": logical_request_id,
+                "business_attempt_id": business_attempt_id,
                 "correlation_id": context.correlation_id,
+                "correlation_sha256": sha256_text(logical_request_id),
                 **context.audit_fields(),
                 "input_sha256": input_hash,
                 "input_count": len(request.inputs),
-                "response_sha256": (
-                    sha256_text(response_body) if response_body else ""
+                "response_body_sha256": (
+                    hashlib.sha256(response.body).hexdigest()
+                    if response is not None
+                    else ""
                 ),
                 "http_status": failure.status_code,
+                **dict(gateway_fields),
                 "provider_type": failure.provider_type,
                 "provider_code": failure.provider_code,
                 "elapsed_ms": (time.monotonic() - started_at) * 1000.0,

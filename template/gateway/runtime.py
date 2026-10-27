@@ -272,21 +272,26 @@ class KeyPool:
                 self._remove_locked(record.value)
             self._condition.notify_all()
 
-    def mark_rate_limited(self, record: KeyRecord, cooldown_seconds: float) -> None:
+    def mark_rate_limited(self, record: KeyRecord, cooldown_seconds: float) -> bool:
         with self._condition:
             if record.state not in {KeyState.ACTIVE, KeyState.COOLING}:
-                return
+                return False
+            transitioned = record.state != KeyState.COOLING
             record.state = KeyState.COOLING
             record.cooling_until = self._now() + max(0.0, cooldown_seconds)
             self._condition.notify_all()
+            return transitioned
 
-    def mark_quota_exceeded(self, record: KeyRecord, next_probe_at: float) -> None:
+    def mark_quota_exceeded(self, record: KeyRecord, next_probe_at: float) -> bool:
         with self._condition:
+            if record.state not in {KeyState.ACTIVE, KeyState.COOLING}:
+                return False
             record.state = KeyState.QUOTA_EXCEEDED
             record.cooling_until = 0.0
             record.next_probe_at = next_probe_at
             record.probe_failed = False
             self._condition.notify_all()
+            return True
 
     def mark_probe_failed(self, record: KeyRecord, next_probe_at: float) -> None:
         with self._condition:
@@ -303,11 +308,14 @@ class KeyPool:
             record.probe_failed = False
             self._condition.notify_all()
 
-    def mark_exhausted(self, record: KeyRecord) -> None:
+    def mark_exhausted(self, record: KeyRecord) -> bool:
         with self._condition:
+            if record.state in {KeyState.EXHAUSTED, KeyState.DRAINING}:
+                return False
             record.state = KeyState.EXHAUSTED
             record.next_probe_at = None
             self._condition.notify_all()
+            return True
 
     def due_quota_keys(self) -> list[KeyRecord]:
         with self._condition:
@@ -1246,6 +1254,21 @@ class GatewayRuntime:
         with self._audit_lock:
             with self.audit_path.open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(payload, ensure_ascii=False) + "\n")
+
+    def audit_key_transition(
+        self,
+        event: str,
+        record: KeyRecord,
+        status: int,
+    ) -> None:
+        self.audit(
+            {
+                "event": event,
+                "status": status,
+                "key_id": record.opaque_id,
+                "key_state": record.state.value,
+            }
+        )
 
     def record_local_error(self, error: GatewayError, headers: Mapping[str, str]) -> None:
         if getattr(error, "_mem2_recorded", False):

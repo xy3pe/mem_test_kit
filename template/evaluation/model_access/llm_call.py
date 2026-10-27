@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import random
 import time
+import uuid
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
@@ -21,12 +23,18 @@ from .common_call import (
     classify_http_failure,
     error_fields,
     failure_is_immediate,
+    gateway_response_fields,
     mark_content_policy_blocked,
     record_content_policy_incident,
     record_protocol_failure,
     sha256_text,
 )
 from .llm_request import LLMRequest
+from .model_io_capture import (
+    ModelIOCapture,
+    ModelIOCapturePolicy,
+    request_component_hashes,
+)
 from .llm_stage import LLMStage, cache_profile_for_stage, protocol_issue
 
 
@@ -73,11 +81,23 @@ class LLMCall:
         self._audit_file = audit_file
         self._sleep = sleep
         self._rng = rng
+        self._capture_policy: ModelIOCapturePolicy | None = None
+        try:
+            self._capture_policy = ModelIOCapturePolicy.from_environment()
+        except ValueError:
+            pass
 
     def execute(self, request: LLMRequest, context: ModelCallContext) -> LLMResult:
         context = context.with_correlation_id()
         payload = request.canonical_payload()
         input_hash = request.sha256()
+        logical_request_id = context.correlation_id
+        component_hashes = request_component_hashes(request)
+        capture = (
+            ModelIOCapture(self._capture_policy, self._audit_file)
+            if self._capture_policy is not None
+            else None
+        )
         started_at = time.monotonic()
         attempts = 0
         empty_attempts = 0
@@ -86,6 +106,7 @@ class LLMCall:
         while attempts < self._policy.max_attempts:
             attempts += 1
             attempt_started = time.monotonic()
+            business_attempt_id = uuid.uuid4().hex
             try:
                 timeout = self._policy.attempt_timeout(started_at)
                 response = self._transport.post_json(
@@ -113,6 +134,8 @@ class LLMCall:
                     context=context,
                     request=request,
                     input_hash=input_hash,
+                    logical_request_id=logical_request_id,
+                    business_attempt_id=business_attempt_id,
                     attempt=attempts,
                     failure=failure,
                     started_at=attempt_started,
@@ -139,6 +162,8 @@ class LLMCall:
                         context=context,
                         request=request,
                         input_hash=input_hash,
+                        logical_request_id=logical_request_id,
+                        business_attempt_id=business_attempt_id,
                         attempt=attempts,
                         failure=failure,
                         started_at=attempt_started,
@@ -165,6 +190,8 @@ class LLMCall:
                     context=context,
                     request=request,
                     input_hash=input_hash,
+                    logical_request_id=logical_request_id,
+                    business_attempt_id=business_attempt_id,
                     attempt=attempts,
                     failure=failure,
                     started_at=attempt_started,
@@ -211,6 +238,8 @@ class LLMCall:
                     context=context,
                     request=request,
                     input_hash=input_hash,
+                    logical_request_id=logical_request_id,
+                    business_attempt_id=business_attempt_id,
                     attempt=attempts,
                     failure=failure,
                     started_at=attempt_started,
@@ -224,7 +253,8 @@ class LLMCall:
             content = content if isinstance(content, str) else ""
             usage = upstream_payload.get("usage")
             usage = usage if isinstance(usage, Mapping) else {}
-            cache_status = response.headers.get("X-Mem2-Cache-Status", "bypass")
+            gateway_fields = gateway_response_fields(response)
+            cache_status = str(gateway_fields["cache_status"])
 
             if finish_reason == "content_filter":
                 mark_content_policy_blocked()
@@ -246,6 +276,8 @@ class LLMCall:
                     context=context,
                     request=request,
                     input_hash=input_hash,
+                    logical_request_id=logical_request_id,
+                    business_attempt_id=business_attempt_id,
                     attempt=attempts,
                     failure=failure,
                     started_at=attempt_started,
@@ -264,6 +296,8 @@ class LLMCall:
                     context=context,
                     request=request,
                     input_hash=input_hash,
+                    logical_request_id=logical_request_id,
+                    business_attempt_id=business_attempt_id,
                     attempt=attempts,
                     failure=failure,
                     started_at=attempt_started,
@@ -283,6 +317,8 @@ class LLMCall:
                     context=context,
                     request=request,
                     input_hash=input_hash,
+                    logical_request_id=logical_request_id,
+                    business_attempt_id=business_attempt_id,
                     attempt=attempts,
                     failure=failure,
                     started_at=attempt_started,
@@ -296,17 +332,40 @@ class LLMCall:
                     continue
                 break
 
+            issue = protocol_issue(self._stage, content)
+            elapsed_ms = (time.monotonic() - attempt_started) * 1000.0
+            capture_status = "write_error"
+            if capture is not None:
+                capture_status = capture.capture(
+                    stage=self._stage,
+                    request=request,
+                    response=response,
+                    assistant_content=content,
+                    usage=usage,
+                    finish_reason=finish_reason,
+                    protocol_issue=issue,
+                    context=context,
+                    logical_request_id=logical_request_id,
+                    business_attempt_id=business_attempt_id,
+                    elapsed_ms=elapsed_ms,
+                )
             self._audit_success(
                 context=context,
                 request=request,
                 input_hash=input_hash,
+                component_hashes=component_hashes,
+                logical_request_id=logical_request_id,
+                business_attempt_id=business_attempt_id,
                 attempt=attempts,
                 content=content,
                 usage=usage,
-                started_at=attempt_started,
+                finish_reason=finish_reason,
+                protocol_issue_value=issue,
+                gateway_fields=gateway_fields,
+                io_capture_status=capture_status,
+                elapsed_ms=elapsed_ms,
                 response=response,
             )
-            issue = protocol_issue(self._stage, content)
             if issue:
                 record_protocol_failure(
                     stage=self._stage.value,
@@ -336,10 +395,17 @@ class LLMCall:
         context: ModelCallContext,
         request: LLMRequest,
         input_hash: str,
+        component_hashes: Mapping[str, str],
+        logical_request_id: str,
+        business_attempt_id: str,
         attempt: int,
         content: str,
         usage: Mapping[str, Any],
-        started_at: float,
+        finish_reason: str,
+        protocol_issue_value: str,
+        gateway_fields: Mapping[str, Any],
+        io_capture_status: str,
+        elapsed_ms: float,
         response: HttpResponse,
     ) -> None:
         append_audit(
@@ -352,16 +418,30 @@ class LLMCall:
                 "model": request.model,
                 "reasoning_effort": request.reasoning_effort,
                 "max_tokens": request.max_tokens,
+                "logical_request_id": logical_request_id,
+                "business_attempt_id": business_attempt_id,
                 "correlation_id": context.correlation_id,
+                "correlation_sha256": sha256_text(logical_request_id),
                 **context.audit_fields(),
                 "input_sha256": input_hash,
+                "system_context_sha256": component_hashes[
+                    "system_context_sha256"
+                ],
+                "user_input_sha256": component_hashes["user_input_sha256"],
+                "request_semantics_sha256": component_hashes[
+                    "request_semantics_sha256"
+                ],
                 "output_sha256": sha256_text(content),
+                "response_body_sha256": hashlib.sha256(response.body).hexdigest(),
                 "output_chars": len(content),
                 "empty_response": False,
                 "usage": dict(usage),
+                "finish_reason": finish_reason,
+                "protocol_issue": protocol_issue_value,
+                "io_capture_status": io_capture_status,
                 "http_status": response.status_code,
-                "cache_status": response.headers.get("X-Mem2-Cache-Status", "bypass"),
-                "elapsed_ms": (time.monotonic() - started_at) * 1000.0,
+                **dict(gateway_fields),
+                "elapsed_ms": elapsed_ms,
             },
             self._audit_file,
         )
@@ -372,12 +452,27 @@ class LLMCall:
         context: ModelCallContext,
         request: LLMRequest,
         input_hash: str,
+        logical_request_id: str,
+        business_attempt_id: str,
         attempt: int,
         failure: ModelCallError,
         started_at: float,
         response: HttpResponse | None = None,
     ) -> None:
         body = response.text if response is not None else ""
+        component_hashes = request_component_hashes(request)
+        gateway_fields = (
+            gateway_response_fields(response)
+            if response is not None
+            else {
+                "cache_status": "bypass",
+                "gateway_key_id": "",
+                "gateway_key_state": "",
+                "gateway_scheduler_reason": "",
+                "gateway_admission_wait_ms": None,
+                "gateway_upstream_elapsed_ms": None,
+            }
+        )
         append_audit(
             {
                 "event": "model_call_attempt",
@@ -389,12 +484,27 @@ class LLMCall:
                 "model": request.model,
                 "reasoning_effort": request.reasoning_effort,
                 "max_tokens": request.max_tokens,
+                "logical_request_id": logical_request_id,
+                "business_attempt_id": business_attempt_id,
                 "correlation_id": context.correlation_id,
+                "correlation_sha256": sha256_text(logical_request_id),
                 **context.audit_fields(),
                 "input_sha256": input_hash,
-                "response_sha256": sha256_text(body) if body else "",
+                "system_context_sha256": component_hashes[
+                    "system_context_sha256"
+                ],
+                "user_input_sha256": component_hashes["user_input_sha256"],
+                "request_semantics_sha256": component_hashes[
+                    "request_semantics_sha256"
+                ],
+                "response_body_sha256": (
+                    hashlib.sha256(response.body).hexdigest()
+                    if response is not None
+                    else ""
+                ),
                 "response_chars": len(body),
                 "http_status": failure.status_code,
+                **dict(gateway_fields),
                 "provider_type": failure.provider_type,
                 "provider_code": failure.provider_code,
                 "elapsed_ms": (time.monotonic() - started_at) * 1000.0,

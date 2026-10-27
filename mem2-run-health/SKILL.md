@@ -1,13 +1,14 @@
 ---
 name: mem2-run-health
-description: Check the current Mem2 LongMemEval run and summarize progress, active workers, LLM/BGE proxy health, and rolling upstream request and retry counts. Use for latest-run status requests; do not use it to start, stop, or modify a run.
+description: Check the current Mem2 LongMemEval run and summarize progress, active workers, LLM/BGE proxy health, diagnostic capture, and rolling business/Gateway audit statistics. Use for latest-run status requests; do not use it to start, stop, or modify a run.
 metadata:
   short-description: Summarize Mem2 run and proxy health
 ---
 
 # Mem2 Run Health
 
-Produce one combined read-only health report for the latest Mem2 LongMemEval run. The report covers run progress and quality, active workers, latest completions, LLM/BGE proxy state, and the requested rolling window for upstream requests and retries.
+Produce one combined read-only health report for the latest Mem2 LongMemEval run. The report covers
+run progress, active workers, LLM/BGE Gateway state, per-attempt diagnostics, and rolling audit counts.
 
 Run the bundled helper instead of assembling ad hoc SSH, `status`, `metrics`, and audit commands:
 
@@ -24,18 +25,52 @@ Useful options:
 
 The helper is read-only. It does not stop, resume, restart, reconfigure, or publish the run.
 
-## Interpretation Rules
+## Data Sources
 
-Use these exact metric definitions:
+The helper aggregates only current architecture paths:
 
-- **Business requests**: final LLM proxy audit records plus terminal 502/503 responses observed in business logs. When terminal 502/503 is zero, this is exact for the current audit format.
-- **Upstream attempts**: sum of `upstream_attempts` across final audit records. This is exact when there are no terminal 502/503 requests; otherwise the current audit cannot recover attempts for requests that exhausted the proxy retry budget.
-- **429 rate-limit failures**: count of `upstream_key_rate_limited` audit events in the window.
-- **Quota rotations**: count of `upstream_key_quota_exceeded` events.
-- **Auth rotations**: count of `upstream_key_auth_failure` events.
-- **Proxy parse/empty retries**: rolling count is exact as `0` when cumulative `empty_retries` is zero. If cumulative `empty_retries` is nonzero, the current audit does not contain per-event timestamps, so report the business parse-error indicators and state that the rolling proxy count is not recoverable rather than guessing.
-- **Business retry records**: `LLM call failed ... retrying` log lines. These are not necessarily parse errors; inspect the paired API status and message before classifying them.
+- `<result>/samples/s*/attempt*/api_audit.jsonl`
+- `<result>/samples/s*/attempt*/diagnostics/model_io_capture.jsonl`
+- `<result>/runtime/llm_gateway_audit.jsonl`
+- `<result>/runtime/embedding_gateway_audit.jsonl`
+- `<result>/runtime/run_store.sqlite3`
 
-When reporting, lead with whether the run is active, then progress, then the rolling LLM request breakdown, then BGE and risks. Include the window start and the data collection time. Mention stale activity explicitly, for example workers active but no recent LLM audit writes.
+Do not read `runtime/unified_chat_audit.jsonl`; it is obsolete.
 
-If the helper cannot reach SSH, state files, or proxy metrics, report the specific failure and do not infer run health from partial data.
+## Metric Definitions
+
+- **Business attempts**: `model_call_attempt` rows in per-attempt business audit.
+- **Logical LLM requests**: distinct `logical_request_id`, falling back to `correlation_id`, excluding
+  embedding rows.
+- **Proxy requests**: Gateway `proxy_request`, `proxy_cache_hit`, and `proxy_error` events.
+- **Upstream attempts**: Gateway `proxy_request` events. Cache hits do not count.
+- **Cache hit/miss/bypass**: business audit `cache_status` values.
+- **429 rate limits**: `upstream_key_rate_limited` lifecycle events.
+- **Quota rotations**: `upstream_key_quota_exceeded` lifecycle events.
+- **Auth rotations**: `upstream_key_auth_failure` lifecycle events.
+- **Transient failures**: proxy request/error events with HTTP 5xx.
+- **Parse failures**: business `protocol_failure` events.
+- **BGE requests/429**: Embedding Gateway `proxy_request` events and their 429 status.
+
+Business ISO-8601 timestamps and Gateway Unix timestamps are both normalized into the rolling window.
+Malformed JSONL rows are reported separately and are not treated as successful records.
+
+## Diagnostic Capture
+
+`diagnostic_capture.enabled` comes from frozen `run.env`. When enabled, report file/case counts and
+malformed rows from `diagnostics/model_io_capture.jsonl`. A missing file is reported as unavailable,
+not as zero captured cases. Capture is optional and never determines run success.
+
+## Reporting
+
+Lead with whether the run is active, then progress, then rolling LLM/BGE audit counts, then current
+Gateway capacity and risks. Include the window start and collection time. Report these states
+explicitly when present:
+
+- `active-workers-llm-metrics-unavailable`
+- `active-workers-llm-audit-stale`
+- missing Gateway or business audit
+- malformed audit/capture rows
+
+If the helper cannot reach SSH or a required file, report the specific failure and do not infer
+health or zero traffic from partial data.

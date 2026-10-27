@@ -11,6 +11,8 @@ business-side model-call auditing.
 - SDK retry and operator-internal retry stay disabled; retry decisions happen here.
 - Audit rows contain hashes, lengths, status, usage, and correlation fields, never API keys or full
   prompts/responses.
+- `model_io_capture.py` is the only full request/response diagnostic path. It is business-side,
+  stage-filtered, bounded, append-only, and must never alter model output or retries.
 - `contracts/` remains the canonical source for identity and event schemas.
 - Do not put scheduler, key-pool, RunStore, or artifact lifecycle logic in this package.
 

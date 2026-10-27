@@ -29,15 +29,21 @@ class EmbeddingGatewayRuntime(GatewayRuntime):
         assert self.pool is not None
         assert self.config is not None
         if status == 429:
-            self.pool.mark_rate_limited(
+            if self.pool.mark_rate_limited(
                 record,
                 self.config.rate_limit_cooldown_seconds,
-            )
-            self.metrics.rotation("rate_limit")
+            ):
+                self.audit_key_transition(
+                    "upstream_key_rate_limited", record, status
+                )
+                self.metrics.rotation("rate_limit")
             return True
         if status in {401, 403}:
-            self.pool.mark_exhausted(record)
-            self.metrics.rotation("auth")
+            if self.pool.mark_exhausted(record):
+                self.audit_key_transition(
+                    "upstream_key_auth_failure", record, status
+                )
+                self.metrics.rotation("auth")
             return True
         return False
 

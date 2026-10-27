@@ -116,6 +116,37 @@ class HiddenRetryDisabledTests(unittest.TestCase):
             )
         self.assertEqual(len(CaptureHandler.calls), 1)
 
+    def test_business_retry_has_stable_logical_id_and_unique_attempt_id(self) -> None:
+        CaptureHandler.responses = [
+            (429, {"error": {"message": "rate limited"}}),
+            (
+                200,
+                {
+                    "choices": [
+                        {
+                            "message": {"content": '{"facts":[]}'},
+                            "finish_reason": "stop",
+                        }
+                    ]
+                },
+            ),
+        ]
+        result = self.adapter(2).chat_result(
+            [{"role": "user", "content": "extract"}],
+            temperature=0,
+        )
+        self.assertEqual(result.attempts, 2)
+        self.assertEqual(len(CaptureHandler.calls), 2)
+        rows = [
+            json.loads(line)
+            for line in (Path(self.temporary.name) / "audit.jsonl")
+            .read_text(encoding="utf-8")
+            .splitlines()
+        ]
+        self.assertEqual([row["status"] for row in rows], ["error", "success"])
+        self.assertEqual(len({row["logical_request_id"] for row in rows}), 1)
+        self.assertEqual(len({row["business_attempt_id"] for row in rows}), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

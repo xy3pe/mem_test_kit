@@ -1,7 +1,10 @@
+import os
+from unittest.mock import patch
 import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 from template.evaluation.model_access.common_call import (
     CallPolicy,
@@ -14,16 +17,22 @@ from template.evaluation.model_access.common_call import (
     mark_content_policy_blocked,
     model_call_boundary,
     reset_content_policy_block,
+    sha256_text,
 )
 from template.evaluation.model_access.llm_call import LLMCall
 from template.evaluation.model_access.llm_request import LLMRequest
 from template.evaluation.model_access.llm_stage import LLMStage
 
 
-def response(status: int, payload: dict) -> HttpResponse:
+def response(
+    status: int,
+    payload: dict,
+    *,
+    headers: dict[str, str] | None = None,
+) -> HttpResponse:
     return HttpResponse(
         status_code=status,
-        headers={"Content-Type": "application/json"},
+        headers={"content-type": "application/json", **(headers or {})},
         body=json.dumps(payload).encode(),
     )
 
@@ -36,13 +45,18 @@ def raw_response(status: int, body: str) -> HttpResponse:
     )
 
 
-def success(content: str = '{"decision":"add"}') -> HttpResponse:
+def success(
+    content: str = '{"decision":"add"}',
+    *,
+    headers: dict[str, str] | None = None,
+) -> HttpResponse:
     return response(
         200,
         {
             "choices": [{"message": {"content": content}, "finish_reason": "stop"}],
             "usage": {"total_tokens": 3},
         },
+        headers=headers,
     )
 
 
@@ -209,6 +223,90 @@ class LLMCallTests(unittest.TestCase):
             with model_call_boundary(ModelCallContext(run_id="run")):
                 mark_content_policy_blocked()
         self.assertFalse(content_policy_was_blocked())
+
+    def test_lowercase_gateway_headers_are_audited_without_losing_metadata(self) -> None:
+        transport = FakeTransport(
+            [
+                success(
+                    headers={
+                        "x-mem2-cache-status": "hit",
+                        "x-mem2-key-id": "opaque-key",
+                        "x-mem2-key-state": "cache",
+                        "x-mem2-scheduler-reason": "cache_hit",
+                        "x-mem2-admission-wait-ms": "0",
+                        "x-mem2-upstream-elapsed-ms": "0",
+                    }
+                )
+            ]
+        )
+        self.call(transport).execute(
+            request(),
+            ModelCallContext(run_id="run", correlation_id="corr"),
+        )
+        row = json.loads(
+            (Path(self.temporary.name) / "audit.jsonl").read_text(encoding="utf-8")
+        )
+        self.assertEqual(row["cache_status"], "hit")
+        self.assertEqual(row["gateway_key_id"], "opaque-key")
+        self.assertEqual(row["gateway_key_state"], "cache")
+        self.assertEqual(row["gateway_scheduler_reason"], "cache_hit")
+        self.assertEqual(row["gateway_admission_wait_ms"], 0.0)
+        self.assertEqual(row["gateway_upstream_elapsed_ms"], 0.0)
+        self.assertEqual(row["logical_request_id"], "corr")
+        self.assertEqual(row["correlation_sha256"], sha256_text("corr"))
+        self.assertTrue(row["business_attempt_id"])
+
+    def test_retry_keeps_logical_id_and_changes_business_attempt_id(self) -> None:
+        transport = FakeTransport(
+            [
+                response(429, {"error": {"message": "rate limited"}}),
+                success(),
+            ]
+        )
+        with patch(
+            "template.evaluation.model_access.llm_call.uuid.uuid4",
+            side_effect=[
+                SimpleNamespace(hex="attempt-1"),
+                SimpleNamespace(hex="attempt-2"),
+            ],
+        ) as uuid4:
+            self.call(transport, max_attempts=2).execute(
+                request(),
+                ModelCallContext(run_id="run", correlation_id="logical"),
+            )
+        self.assertEqual(uuid4.call_count, 2)
+        rows = [
+            json.loads(line)
+            for line in (Path(self.temporary.name) / "audit.jsonl")
+            .read_text(encoding="utf-8")
+            .splitlines()
+        ]
+        self.assertEqual([row["logical_request_id"] for row in rows], ["logical", "logical"])
+        self.assertEqual(
+            [row["business_attempt_id"] for row in rows],
+            ["attempt-1", "attempt-2"],
+        )
+
+    def test_explicit_dedup_stage_capture_is_linked_to_success_audit(self) -> None:
+        transport = FakeTransport([success("[{\"decision\":\"add\"}]")])
+        env = {
+            "MODEL_IO_CAPTURE_ENABLED": "true",
+            "MODEL_IO_CAPTURE_STAGES": "dedup.batch",
+            "MODEL_IO_CAPTURE_MAX_CASES_PER_STAGE": "32",
+            "MODEL_IO_CAPTURE_MAX_CASE_BYTES": "262144",
+        }
+        with patch.dict(os.environ, env, clear=False):
+            self.call(transport, stage=LLMStage.DEDUP_BATCH).execute(
+                request(),
+                ModelCallContext(run_id="run", correlation_id="capture-corr"),
+            )
+        audit_path = Path(self.temporary.name) / "audit.jsonl"
+        audit_row = json.loads(audit_path.read_text(encoding="utf-8"))
+        capture_path = audit_path.parent / "diagnostics/model_io_capture.jsonl"
+        capture_row = json.loads(capture_path.read_text(encoding="utf-8"))
+        self.assertEqual(audit_row["io_capture_status"], "captured")
+        self.assertEqual(capture_row["request_sha256"], audit_row["input_sha256"])
+        self.assertEqual(capture_row["business_attempt_id"], audit_row["business_attempt_id"])
 
     def test_protocol_failure_is_audited_without_resending(self) -> None:
         transport = FakeTransport([success("not json")])
