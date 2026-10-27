@@ -146,8 +146,9 @@ def main():
 
     result = Path(state.get("result") or "")
     deploy = Path(state.get("deploy") or "")
-    if str(deploy) not in sys.path:
-        sys.path.insert(0, str(deploy))
+    module_root = kit / "template"
+    if str(module_root) not in sys.path:
+        sys.path.insert(0, str(module_root))
     from evaluation.control.audit_observability import aggregate_audit_observability
     run_env_path = deploy / "runtime_tools_nightly_lme500" / "run.env"
     run_env = parse_env(run_env_path) if run_env_path.exists() else {}
