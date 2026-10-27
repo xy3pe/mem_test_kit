@@ -20,18 +20,17 @@ import logging
 import os
 import sys
 from importlib import import_module
+from jiuwen_memory_entry.core.config_loader import load_layer as load_config_layer
 from typing import Callable
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-_BOOTSTRAP_CORE = os.path.join(_ROOT, "bootstrap", "core")
-for _p in (os.path.join(_ROOT, "src"), _ROOT, _BOOTSTRAP_CORE):
+for _p in (os.path.join(_ROOT, "src"), _ROOT):
     if _p not in sys.path:
         sys.path.append(_p)
 
 to_markdown = import_module("evaluation.core.report").to_markdown
 to_json = import_module("evaluation.core.report").to_json
 Config = import_module("jiuwen_memory.config.config").Config
-load_config_layer = import_module("config_loader").load_layer
 Runner = import_module("evaluation.core.runner").Runner
 ir_metrics = import_module("evaluation.metrics.ir_metrics").ir_metrics
 _llm_judge_module = import_module("evaluation.metrics.llm_judge")

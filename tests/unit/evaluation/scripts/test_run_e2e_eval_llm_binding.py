@@ -1,6 +1,5 @@
 import json
 import os
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,9 +8,6 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[4]
 
-_BOOTSTRAP_CORE = ROOT / "template" / "bootstrap_bootstrap" / "core"
-if str(_BOOTSTRAP_CORE) not in sys.path:
-    sys.path.insert(0, str(_BOOTSTRAP_CORE))
 
 from template.evaluation.model_access.common_call import CallPolicy, HttpResponse
 from template.evaluation.model_access.llm_adapter import LLMAdapter
