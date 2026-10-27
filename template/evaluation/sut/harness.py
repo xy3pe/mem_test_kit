@@ -9,13 +9,12 @@ from time import perf_counter
 from typing import Any, Mapping, Optional
 
 from jiuwen_memory.api import assemble
+from jiuwen_memory.common.security import internal_context
+from jiuwen_memory.common.security.authentication.authentication_impl.dev_authenticator import (
+    DevAuthenticator,
+)
 from jiuwen_memory.common.type_def import Context
 from jiuwen_memory.config.config import Config
-
-try:
-    from jiuwen_memory.common.security.legacy import legacy_request_context
-except ImportError:
-    legacy_request_context = None
 
 from ..model_access.sut_integration import install_evaluation_targets
 
@@ -67,11 +66,7 @@ class SUTAdapter:
     def security_kwargs(method, identity) -> dict:
         if "security" not in signature(method).parameters:
             return {"identity": identity}
-        if legacy_request_context is None:
-            raise RuntimeError(
-                "Mem2.0 requires security= but legacy_request_context is unavailable"
-            )
-        return {"security": legacy_request_context(identity)}
+        return {"security": internal_context(DevAuthenticator(actor=identity))}
 
     def _install_extraction_observer(self) -> None:
         assert self._observer is not None

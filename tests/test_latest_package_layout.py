@@ -13,12 +13,14 @@ class LatestPackageLayoutTests(unittest.TestCase):
         self.assertIn('import_module("jiuwen_memory.config.config")', source)
         self.assertNotIn('import_module("config.config")', source)
 
-    def test_sut_adapter_bridges_legacy_and_current_security_api(self) -> None:
+    def test_sut_adapter_uses_current_security_api(self) -> None:
         root = Path(__file__).resolve().parents[1]
         source = (root / "template/evaluation/sut/harness.py").read_text(
             encoding="utf-8"
         )
-        self.assertIn("legacy_request_context", source)
+        self.assertIn("from jiuwen_memory.common.security import internal_context", source)
+        self.assertIn("DevAuthenticator(actor=identity)", source)
+        self.assertNotIn("legacy_request_context", source)
         self.assertIn("def security_kwargs", source)
         self.assertIn('if "security" not in signature(method).parameters', source)
         self.assertIn("from jiuwen_memory.api import assemble", source)
