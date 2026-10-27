@@ -96,7 +96,7 @@ class Hybrid91p8ContractTests(unittest.TestCase):
             'rewrite_enabled: "${QUERY_REWRITE_ENABLED:-false}"', method_config
         )
         self.assertIn(
-            "FORMAL_BASE_COMMIT=6fd4a9bc6963cccdea0878d723f2f9cf35a87c76",
+            "FORMAL_BASE_COMMIT=e685df616bbe729335da3a357568c6347b036545",
             config,
         )
         start = (ROOT / "start_nightly.sh").read_text(encoding="utf-8")

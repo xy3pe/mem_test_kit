@@ -8,7 +8,7 @@
 - 实施计划：`docs/architecture/longmemeval-implementation-plan.md` Phase 2、3、6、7 的既有能力。
 - 工程结构：`docs/architecture/engineering-structure.md` 的 evaluation configs/model access/control 边界。
 - 前置能力：Phase 9 retained memory store 只读复用；Phase 10 可选 reasoning provider。
-- 上游 SUT：`openJiuwen/agent-memory` `mem2.0@6fd4a9b`，其中 `5a5c0db` 引入 query rewrite。
+- 上游 SUT：`openJiuwen/agent-memory` `mem2.0@e685df61`，其中 `63f11a57` 合并 context-aware query rewrite。
 
 ## 2. 目标与不变量
 
@@ -68,7 +68,7 @@ query_rewrite_llm_attempt_timeout_seconds=30
 query_rewrite_llm_backoff_seconds=[0]
 ```
 
-SUT parser 将模型返回内容直接作为 rewritten query，不要求 JSON。空输出由业务 attempt
+SUT parser 按 strict JSON 契约解析模型返回的 `rewritten` 字段；无效 JSON、空输出或超长输出会回退到 sanitized raw query，并记录 fallback 原因。业务 attempt
 协议检查拒绝；调用异常或超时由 retrieve Stage 按现有失败/恢复规则处理。
 业务 audit 记录 `stage=query_rewrite`、sample/query/correlation、输入和输出 hash。
 
@@ -154,7 +154,7 @@ Stage 恢复时不重新调用 LLM；failed retrieve 按现有 Stage 规则重�
 
 - 最新 SUT 将装配入口从私有 `memory_api_impl.build_kernel` 迁移到公开 `jiuwen_memory.api.assemble`；
   evaluation adapter 同步使用公开入口，并跟进 `StoreManagerProducer` 与新 evolver 构造契约。
-- `query_rewrite` 使用普通文本协议、单次业务 attempt、独立 stage profile，且不进入 response cache。
+- `query_rewrite` 使用 SUT strict JSON 协议、单次业务 attempt、独立 stage profile，且不进入 response cache。
 - `QUERY_REWRITE_ENABLED` 的 YAML 环境变量值是字符串，控制面在构造 SUT `Config` 前严格规范化为 bool。
 - 针对性测试 35 项通过；全量 unittest `248 passed, 9 skipped`；compileall、shell syntax 和
   `git diff --check` 通过。
