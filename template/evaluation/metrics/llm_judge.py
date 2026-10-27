@@ -19,8 +19,13 @@ import re
 from typing import Callable, Optional
 
 from ..model_access.common_call import (
+    FailureClass,
+    ModelCallError,
     ModelCallContext,
+    current_model_call_context,
     model_call_boundary,
+    record_protocol_failure,
+    sha256_text,
 )
 
 from .mem0_longmemeval_prompt import (
@@ -125,6 +130,29 @@ def _parse_longmemeval_correct(content: str) -> Optional[bool]:
     return None
 
 
+def _parsed_score(
+    verdict: str,
+    parsed: Optional[bool],
+    *,
+    prompt: str,
+    context: ModelCallContext,
+) -> float:
+    if parsed is None:
+        record_protocol_failure(
+            stage="judge",
+            context=context,
+            input_hash=sha256_text(prompt),
+            output=verdict,
+            reason="unparseable_judge_verdict",
+        )
+        raise ModelCallError(
+            FailureClass.PARSE_FAILURE,
+            "judge verdict is not parseable "
+            f"(output_chars={len(verdict)}, output_sha256={sha256_text(verdict)})",
+        )
+    return 1.0 if parsed else 0.0
+
+
 class LLMJudge:
     """两步 LLM judge：召回记忆 → 合成答案 → 比对参考答案 → 1.0/0.0。"""
 
@@ -194,6 +222,7 @@ class LLMJudge:
         answer_cutoff: int,
     ) -> tuple[float, dict[str, object]]:
         context = ModelCallContext.from_metric_metadata(metadata)
+        context = context.with_correlation_id()
         with model_call_boundary(context):
             return self._score_one_bound(
                 query,
@@ -213,6 +242,7 @@ class LLMJudge:
     ) -> dict[str, object]:
         """Execute only the answer model call for one cutoff Stage."""
         context = ModelCallContext.from_metric_metadata(metadata)
+        context = context.with_correlation_id()
         with model_call_boundary(context):
             return self._answer_cutoff_bound(
                 query, expected, contexts, metadata, answer_cutoff
@@ -285,6 +315,7 @@ class LLMJudge:
     ) -> tuple[float, dict[str, object]]:
         """Execute only the judge model call for one cutoff Stage."""
         context = ModelCallContext.from_metric_metadata(metadata)
+        context = context.with_correlation_id()
         with model_call_boundary(context):
             question = str(answer_record["question"])
             expected = str(answer_record["gold_answer"])
@@ -302,12 +333,17 @@ class LLMJudge:
                 verdict = self._judge_chat("", judge_prompt)
                 parsed = _parse_longmemeval_correct(verdict)
             else:
+                judge_prompt = _judge_user(
+                    question, expected, answer, self._strict
+                )
                 verdict = self._judge_chat(
                     _JUDGE_SYS,
-                    _judge_user(question, expected, answer, self._strict),
+                    judge_prompt,
                 )
                 parsed = _parse_correct(verdict)
-            score = 1.0 if parsed else 0.0
+            score = _parsed_score(
+                verdict, parsed, prompt=judge_prompt, context=context
+            )
             record = dict(answer_record)
             record.update({"judge_output": verdict, "judge_parsed": parsed, "score": score})
             return score, record
@@ -385,12 +421,20 @@ class LLMJudge:
                 _ANSWER_SYS,
                 _answer_user(query, memories, question_date),
             ).strip()
+            judge_prompt = _judge_user(
+                query, expected, answer, self._strict
+            )
             verdict = self._judge_chat(
                 _JUDGE_SYS,
-                _judge_user(query, expected, answer, self._strict),
+                judge_prompt,
             )
             parsed = _parse_correct(verdict)
-        score = 1.0 if parsed else 0.0
+        score = _parsed_score(
+            verdict,
+            parsed,
+            prompt=judge_prompt,
+            context=current_model_call_context(),
+        )
         record = {
             "question": query,
             "query_id": metadata.get("query_id", ""),

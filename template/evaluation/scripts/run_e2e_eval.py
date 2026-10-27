@@ -20,6 +20,7 @@ import logging
 import os
 import sys
 from importlib import import_module
+from typing import Callable
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _BOOTSTRAP_CORE = os.path.join(_ROOT, "bootstrap", "core")
@@ -76,6 +77,69 @@ def _parse_cutoffs(raw: str) -> list[int]:
     if not cutoffs:
         raise ValueError("--answer-cutoffs must not be empty")
     return cutoffs
+
+
+def _prompt_pair_chat(adapter: LLMAdapter) -> Callable[[str, str], str]:
+    """Bind LLMJudge's two-prompt contract to LLMAdapter's message-list contract."""
+
+    def chat(system_prompt: str, user_prompt: str) -> str:
+        messages: list[object] = []
+        if system_prompt:
+            messages.append({"role": "system", "content": system_prompt})
+        messages.append({"role": "user", "content": user_prompt})
+        return adapter.chat(messages)
+
+    return chat
+
+
+def _build_judge(args, get_config):
+    token_limit_enabled = bool_from_config(
+        get_config("llm_token_limit_enabled", False),
+        name="llm_token_limit_enabled",
+    )
+    reasoning_effort = os.getenv("ANSWER_JUDGE_REASONING_EFFORT", "high")
+    answer = LLMAdapter(
+        stage=LLMStage.ANSWER,
+        model=args.judge_model,
+        base_url=args.judge_base_url,
+        api_key=args.judge_api_key,
+        policy=resolve_stage_policy(
+            LLMStage.ANSWER,
+            get_config,
+            attempt_timeout_override=args.llm_timeout,
+        ).call,
+        default_temperature=args.answer_temperature,
+        default_max_tokens=args.answer_max_tokens,
+        token_limit_enabled=token_limit_enabled,
+        reasoning_effort=reasoning_effort,
+    )
+    judge = LLMAdapter(
+        stage=LLMStage.JUDGE,
+        model=args.judge_model,
+        base_url=args.judge_base_url,
+        api_key=args.judge_api_key,
+        policy=resolve_stage_policy(
+            LLMStage.JUDGE,
+            get_config,
+            attempt_timeout_override=args.llm_timeout,
+        ).call,
+        default_temperature=args.judge_temperature,
+        default_max_tokens=args.judge_max_tokens,
+        token_limit_enabled=token_limit_enabled,
+        reasoning_effort=reasoning_effort,
+    )
+    prompt_profile = (
+        LONGMEMEVAL_PROMPT_PROFILE
+        if args.dataset == "longmemeval"
+        else GENERIC_PROMPT_PROFILE
+    )
+    configured_judge = LLMJudge(
+        chat=_prompt_pair_chat(answer),
+        judge_chat=_prompt_pair_chat(judge),
+        strict=args.judge_strict,
+        prompt_profile=prompt_profile,
+    )
+    return configured_judge, token_limit_enabled, reasoning_effort
 
 
 def _load_memory_config(path: str | None) -> tuple[Config, dict]:
@@ -269,43 +333,8 @@ def main() -> int:
     if args.judge_model and args.judge_base_url and args.judge_api_key:
         globals_config = memory_config.get("globals", {})
         get_config = globals_config.get
-        token_limit_enabled = bool_from_config(
-            get_config("llm_token_limit_enabled", False),
-            name="llm_token_limit_enabled",
-        )
-        reasoning_effort = os.getenv("ANSWER_JUDGE_REASONING_EFFORT", "high")
-        answer_chat = LLMAdapter(
-            stage=LLMStage.ANSWER,
-            model=args.judge_model,
-            base_url=args.judge_base_url,
-            api_key=args.judge_api_key,
-            policy=resolve_stage_policy(LLMStage.ANSWER, get_config).call,
-            default_temperature=args.answer_temperature,
-            default_max_tokens=args.answer_max_tokens,
-            token_limit_enabled=token_limit_enabled,
-            reasoning_effort=reasoning_effort,
-        ).chat
-        judge_chat = LLMAdapter(
-            stage=LLMStage.JUDGE,
-            model=args.judge_model,
-            base_url=args.judge_base_url,
-            api_key=args.judge_api_key,
-            policy=resolve_stage_policy(LLMStage.JUDGE, get_config).call,
-            default_temperature=args.judge_temperature,
-            default_max_tokens=args.judge_max_tokens,
-            token_limit_enabled=token_limit_enabled,
-            reasoning_effort=reasoning_effort,
-        ).chat
-        prompt_profile = (
-            LONGMEMEVAL_PROMPT_PROFILE
-            if args.dataset == "longmemeval"
-            else GENERIC_PROMPT_PROFILE
-        )
-        judge = LLMJudge(
-            chat=answer_chat,
-            judge_chat=judge_chat,
-            strict=args.judge_strict,
-            prompt_profile=prompt_profile,
+        judge, token_limit_enabled, reasoning_effort = _build_judge(
+            args, get_config
         )
 
     ir_ks = (10, 40, 50) if args.dataset == "longmemeval" else (1, 3, 5, 10)
