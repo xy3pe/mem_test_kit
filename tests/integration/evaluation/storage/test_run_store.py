@@ -1,3 +1,4 @@
+import sqlite3
 import tempfile
 import unittest
 from dataclasses import replace
@@ -75,6 +76,13 @@ class RunStoreTests(unittest.TestCase):
         recovered_event = reopened.get_event("event-1")
         self.assertEqual(recovered_event.event_id, event.event_id)
         self.assertEqual(recovered_event.context, event.context)
+
+    def test_read_only_store_rejects_writes(self) -> None:
+        read_only = RunStore(self.path, read_only=True)
+        with self.assertRaises(sqlite3.OperationalError):
+            read_only.add_memory_store_reference(
+                "store-1", "run-1", "readonly-reuse"
+            )
 
     def test_active_lease_cannot_be_stolen(self) -> None:
         self.store.acquire_lease("exec-1", "worker-1", 30, now=NOW)

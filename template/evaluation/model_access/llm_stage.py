@@ -15,6 +15,7 @@ class LLMStage(str, Enum):
     DEDUP_SINGLE = "dedup.single"
     DEDUP_BATCH = "dedup.batch"
     MERGE = "merge"
+    QUERY_REWRITE = "query_rewrite"
     ANSWER = "answer"
     JUDGE = "judge"
 
@@ -31,12 +32,15 @@ _STAGE_PROFILE = {
     LLMStage.DEDUP_SINGLE: "construction",
     LLMStage.DEDUP_BATCH: "construction",
     LLMStage.MERGE: "construction",
+    LLMStage.QUERY_REWRITE: "query_rewrite",
     LLMStage.ANSWER: "qa",
     LLMStage.JUDGE: "qa",
 }
 
 _STAGE_CACHE_PROFILE = {
     LLMStage.EXTRACT: "extract-v1",
+    LLMStage.DEDUP_SINGLE: "dedup-single-v1",
+    LLMStage.DEDUP_BATCH: "dedup-batch-v1",
 }
 
 
@@ -63,7 +67,15 @@ def resolve_stage_policy(
     max_attempts_override: int | None = None,
 ) -> StagePolicy:
     profile = _STAGE_PROFILE[stage]
-    prefix = "construction_llm" if profile == "construction" else "qa_llm"
+    if profile == "construction":
+        prefix = "construction_llm"
+        default_attempts = 4
+    elif profile == "query_rewrite":
+        prefix = "query_rewrite_llm"
+        default_attempts = 1
+    else:
+        prefix = "qa_llm"
+        default_attempts = 6
     backoff_key = f"{prefix}_backoff_seconds"
     raw_backoff = get(backoff_key, (1.0, 2.0, 4.0, 8.0))
     if not isinstance(raw_backoff, (list, tuple)):
@@ -72,7 +84,7 @@ def resolve_stage_policy(
         max_attempts=int(
             max_attempts_override
             if max_attempts_override is not None
-            else get(f"{prefix}_max_attempts", 4 if profile == "construction" else 6)
+            else get(f"{prefix}_max_attempts", default_attempts)
         ),
         deadline_seconds=float(
             deadline_override
@@ -84,7 +96,11 @@ def resolve_stage_policy(
             if attempt_timeout_override is not None
             else get(f"{prefix}_attempt_timeout_seconds", 600.0)
         ),
-        empty_output_max_attempts=int(get("empty_output_max_attempts", 2)),
+        empty_output_max_attempts=(
+            1
+            if profile == "query_rewrite"
+            else int(get("empty_output_max_attempts", 2))
+        ),
         backoff_seconds=tuple(float(item) for item in raw_backoff),
     )
     return StagePolicy(stage=stage, profile=profile, call=policy)
@@ -95,6 +111,7 @@ def protocol_issue(stage: LLMStage, content: str) -> str:
     if not text:
         return "empty_output"
     if stage == LLMStage.MERGE:
+        return ""
         return ""
     if stage in {
         LLMStage.EXTRACT,

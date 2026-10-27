@@ -20,6 +20,11 @@ commands:
     --date YYYYMMDD     run date (default Asia/Shanghai today)
     --skip-preflight true|false
                         skip the isolated sample-0 preflight (default false)
+    --samples-file PATH  active sample index list
+    --memory-store-reuse-result PATH
+                        completed baseline result root
+    --memory-store-reuse-run-id ID
+                        completed baseline run id
   status                compact live progress
   metrics               one-shot main metrics and final gate
   report                write/print the current morning report
@@ -52,19 +57,34 @@ case "$command" in
     label=nightly
     run_date=$(TZ="${TIMEZONE:-Asia/Shanghai}" date +%Y%m%d)
     skip_preflight=false
+    samples_file=${SAMPLES_FILE:-$ROOT/template/runtime_tools/samples_full.txt}
+    memory_store_reuse_result=${MEMORY_STORE_REUSE_RESULT:-}
+    memory_store_reuse_run_id=${MEMORY_STORE_REUSE_RUN_ID:-}
     while [[ $# -gt 0 ]]; do
       case "$1" in
         --workers) workers=$2; shift 2 ;;
         --label) label=$2; shift 2 ;;
         --date) run_date=$2; shift 2 ;;
         --skip-preflight) skip_preflight=$2; shift 2 ;;
+        --samples-file) samples_file=$2; shift 2 ;;
+        --memory-store-reuse-result) memory_store_reuse_result=$2; shift 2 ;;
+        --memory-store-reuse-run-id) memory_store_reuse_run_id=$2; shift 2 ;;
         *) usage; exit 2 ;;
       esac
     done
     [[ "$skip_preflight" == true || "$skip_preflight" == false ]] || { usage; exit 2; }
     export MEM2_LME_CONFIG="$CONFIG"
-    exec "$ROOT/start_nightly.sh" --workers "$workers" --run-date "$run_date" \
-      --label "$label" --skip-preflight "$skip_preflight"
+    args=(
+      --workers "$workers" --run-date "$run_date" --label "$label"
+      --skip-preflight "$skip_preflight" --samples-file "$samples_file"
+    )
+    if [[ -n "$memory_store_reuse_result" || -n "$memory_store_reuse_run_id" ]]; then
+      args+=(
+        --memory-store-reuse-result "$memory_store_reuse_result"
+        --memory-store-reuse-run-id "$memory_store_reuse_run_id"
+      )
+    fi
+    exec "$ROOT/start_nightly.sh" "${args[@]}"
     ;;
   status) exec "$ROOT/status.sh" ;;
   metrics) exec "$ROOT/metrics.sh" ;;

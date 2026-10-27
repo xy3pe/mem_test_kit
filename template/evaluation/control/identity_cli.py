@@ -42,6 +42,7 @@ def _build(args: argparse.Namespace) -> int:
         deployment_root=args.deployment_root,
         sut_commit_sha=args.sut_commit,
         dataset_sha256=args.dataset_sha256,
+        sample_selection_sha256=args.sample_selection_sha256,
         env=os.environ,
     )
     write_identity(args.output, payload)
@@ -109,6 +110,7 @@ def _parser() -> argparse.ArgumentParser:
     build.add_argument("--deployment-root", required=True)
     build.add_argument("--sut-commit", required=True)
     build.add_argument("--dataset-sha256", required=True)
+    build.add_argument("--sample-selection-sha256", required=True)
     build.add_argument("--output", required=True)
     build.set_defaults(handler=_build)
 

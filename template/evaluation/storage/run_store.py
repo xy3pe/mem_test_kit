@@ -337,8 +337,15 @@ def _deserialize_stage_state(payload: Mapping[str, object]) -> StageState:
 class RunStore:
     """SQLite RunStore with append-only events and fenced Stage leases."""
 
-    def __init__(self, database_path: str | Path) -> None:
+    def __init__(self, database_path: str | Path, *, read_only: bool = False) -> None:
         self.database_path = Path(database_path).resolve()
+        self._read_only = read_only
+        if read_only:
+            if not self.database_path.is_file():
+                raise RunStoreError(
+                    f"read-only RunStore does not exist: {self.database_path}"
+                )
+            return
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         connection = sqlite3.connect(
             str(self.database_path), timeout=_SQLITE_TIMEOUT_SECONDS
@@ -353,13 +360,22 @@ class RunStore:
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
-        connection = sqlite3.connect(
-            str(self.database_path), timeout=_SQLITE_TIMEOUT_SECONDS
-        )
+        if self._read_only:
+            connection = sqlite3.connect(
+                f"{self.database_path.as_uri()}?mode=ro",
+                uri=True,
+                timeout=_SQLITE_TIMEOUT_SECONDS,
+            )
+        else:
+            connection = sqlite3.connect(
+                str(self.database_path), timeout=_SQLITE_TIMEOUT_SECONDS
+            )
         try:
             connection.row_factory = sqlite3.Row
             connection.execute("PRAGMA foreign_keys=ON")
             connection.execute(f"PRAGMA busy_timeout={_SQLITE_BUSY_TIMEOUT_MS}")
+            if self._read_only:
+                connection.execute("PRAGMA query_only=ON")
             yield connection
         finally:
             connection.close()

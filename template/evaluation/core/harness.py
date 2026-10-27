@@ -55,9 +55,15 @@ class EvalHarness:
         return self._list_persisted_units(scope)
 
     def write_scope_artifacts(
-        self, scope, query_ids: list[str], persisted_units: list[object]
+        self,
+        scope,
+        query_ids: list[str],
+        persisted_units: list[object],
+        extraction_snapshot: dict | None = None,
     ) -> None:
-        self._write_scope_artifacts(scope, query_ids, persisted_units)
+        self._write_scope_artifacts(
+            scope, query_ids, persisted_units, extraction_snapshot
+        )
 
     def ingest(self, seeds: List[MemorySeed]) -> None:
         """逐条写入语料，捕获每个数据集 key 对应的真实 unit_id（可为多条：规约/切分）。"""
@@ -220,10 +226,19 @@ class EvalHarness:
         scope,
         query_ids: list[str],
         persisted_units: list[object],
+        extraction_snapshot: dict | None = None,
     ) -> None:
         assert self._artifact_dir is not None
         assert self._observer is not None
-        extraction_observations = self._observer.extraction_observations
+        if extraction_snapshot is None:
+            extraction_observations = self._observer.extraction_observations
+        else:
+            extractions = extraction_snapshot.get("extractions")
+            if not isinstance(extractions, list):
+                raise ValueError(
+                    "extraction snapshot must contain an extractions array"
+                )
+            extraction_observations = snapshot_value(extractions)
         retrieval_observations = self._observer.retrieval_observations
         candidate_count = sum(
             len(item["observation"]["candidates"])

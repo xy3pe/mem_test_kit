@@ -57,6 +57,9 @@ RunStore = import_module("evaluation.storage.run_store").RunStore
 SamplePipeline = import_module(
     "evaluation.control.sample_pipeline"
 ).SamplePipeline
+memory_store_reuse_request = import_module(
+    "evaluation.control.memory_store_reuse"
+).memory_store_reuse_request
 logger = logging.getLogger(__name__)
 
 
@@ -68,6 +71,14 @@ def _parse_samples(raw: str | None) -> list[int] | None:
     except ValueError as exc:
         raise ValueError("--samples must contain comma-separated integer indices") from exc
 
+
+def _reuse_arguments(args) -> tuple[str | None, str | None]:
+    request = memory_store_reuse_request(
+        args.memory_store_reuse_result, args.memory_store_reuse_run_id
+    )
+    if request is None:
+        return (None, None)
+    return (str(request.result_root), request.source_run_id)
 
 def _parse_cutoffs(raw: str) -> list[int]:
     try:
@@ -97,7 +108,11 @@ def _build_judge(args, get_config):
         get_config("llm_token_limit_enabled", False),
         name="llm_token_limit_enabled",
     )
-    reasoning_effort = os.getenv("ANSWER_JUDGE_REASONING_EFFORT", "high")
+    reasoning_effort = os.environ.get("ANSWER_JUDGE_REASONING_EFFORT")
+    if reasoning_effort is None:
+        reasoning_effort = "high"
+    else:
+        reasoning_effort = reasoning_effort.strip() or None
     answer = LLMAdapter(
         stage=LLMStage.ANSWER,
         model=args.judge_model,
@@ -149,6 +164,15 @@ def _load_memory_config(path: str | None) -> tuple[Config, dict]:
     payload = raw.get("memory_api", raw) if isinstance(raw, dict) else raw
     if not isinstance(payload, dict):
         raise ValueError("config root (or memory_api) must be a mapping")
+    query_parser = payload.get("query_parser", {})
+    if isinstance(query_parser, dict):
+        default_parser = query_parser.get("default", {})
+        if isinstance(default_parser, dict):
+            params = default_parser.get("params", {})
+            if isinstance(params, dict) and "rewrite_enabled" in params:
+                params["rewrite_enabled"] = bool_from_config(
+                    params["rewrite_enabled"], name="rewrite_enabled"
+                )
     return Config.from_dict(payload), payload
 
 
@@ -294,6 +318,16 @@ def main() -> int:
     parser.add_argument("--method-fingerprint", default=None)
     parser.add_argument("--deployment-id", default=None)
     parser.add_argument("--memory-store-manifest", default=None)
+    parser.add_argument(
+        "--memory-store-reuse-result",
+        default=os.getenv("MEMORY_STORE_REUSE_RESULT"),
+        help="completed baseline result root for read-only memory-store reuse",
+    )
+    parser.add_argument(
+        "--memory-store-reuse-run-id",
+        default=os.getenv("MEMORY_STORE_REUSE_RUN_ID"),
+        help="completed baseline run id for read-only memory-store reuse",
+    )
     # judge（OpenAI 兼容；缺省读环境变量）；三者齐备才启用，否则 QA 跳过。
     parser.add_argument(
         "--judge-model",
@@ -317,6 +351,15 @@ def main() -> int:
     parser.add_argument("--llm-timeout", type=float, default=120.0)
     parser.add_argument("--judge-strict", action="store_true", help="用严格判分 prompt")
     args = parser.parse_args()
+
+    try:
+        reuse_result, reuse_run_id = _reuse_arguments(args)
+    except ValueError as exc:
+        logger.error("%s", exc)
+        return 2
+    if reuse_result and args.run_store is None:
+        logger.error("memory-store reuse is only supported in formal RunStore mode")
+        return 2
 
     try:
         dataset = _load_dataset(args.dataset, args.data, args)
@@ -384,6 +427,8 @@ def main() -> int:
                 manifest_path=args.memory_store_manifest,
                 report_metadata=report_metadata,
                 ir_ks=ir_ks,
+                memory_store_reuse_result=reuse_result,
+                memory_store_reuse_run_id=reuse_run_id,
             )
             pipeline_result = pipeline.run()
             result = pipeline_result.run_result

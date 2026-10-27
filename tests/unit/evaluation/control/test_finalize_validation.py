@@ -5,12 +5,30 @@ from pathlib import Path
 from unittest.mock import patch
 
 from template.evaluation.control.finalize import (
+    _reasoning_effort_configuration_valid,
     _reasoning_effort_matches,
     validate_sample_attempt,
 )
 
 
 class ReasoningEffortValidationTests(unittest.TestCase):
+    def test_accepts_explicitly_disabled_reasoning(self):
+        protocol = {
+            "answer_reasoning_effort": None,
+            "judge_reasoning_effort": None,
+        }
+        rows = [
+            {"category": "answer", "reasoning_effort": None},
+            {"category": "judge", "reasoning_effort": None},
+        ]
+        self.assertTrue(_reasoning_effort_matches(protocol, rows))
+        self.assertTrue(
+            _reasoning_effort_configuration_valid(protocol, "answer_reasoning_effort")
+        )
+        self.assertTrue(
+            _reasoning_effort_configuration_valid(protocol, "judge_reasoning_effort")
+        )
+
     def test_matches_configured_low_effort_for_each_stage(self):
         protocol = {
             "answer_reasoning_effort": "low",

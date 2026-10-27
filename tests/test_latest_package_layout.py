@@ -21,6 +21,8 @@ class LatestPackageLayoutTests(unittest.TestCase):
         self.assertIn("legacy_request_context", source)
         self.assertIn("def security_kwargs", source)
         self.assertIn('if "security" not in signature(method).parameters', source)
+        self.assertIn("from jiuwen_memory.api import assemble", source)
+        self.assertNotIn("memory_api_impl import build_kernel", source)
 
     def test_gitcode91p8_answer_prompt_keeps_rrf_formatter_order(self) -> None:
         root = Path(__file__).resolve().parents[1]

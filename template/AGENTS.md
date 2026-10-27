@@ -8,7 +8,7 @@
 | 路径 | 职责 | 状态 |
 | --- | --- | --- |
 | `evaluation/` | benchmark、SUT adapter、控制面、指标和评测 CLI | 当前与目标结构并存 |
-| `gateway/` | LLM/BGE 双进程 Gateway、key pool、admission、生命周期和 extraction response cache | Phase 4 implemented |
+| `gateway/` | LLM/BGE 双进程 Gateway、key pool、admission、生命周期和 response cache | Phase 4 implemented |
 | `runtime_tools/` | 尚未迁移的 scheduler、状态和发布工具 | 维护模式，只减不增 |
 
 ## 边界

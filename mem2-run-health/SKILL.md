@@ -34,6 +34,7 @@ The helper aggregates only current architecture paths:
 - `<result>/runtime/llm_gateway_audit.jsonl`
 - `<result>/runtime/embedding_gateway_audit.jsonl`
 - `<result>/runtime/run_store.sqlite3`
+- `<result>/runtime/gateway-manifest.json` (provider local tokens for metrics; never printed)
 
 Do not read `runtime/unified_chat_audit.jsonl`; it is obsolete.
 

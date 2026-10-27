@@ -15,10 +15,11 @@ authentication, admission, key lifecycle, one transparent upstream forward, and 
   drain lifecycle.
 - API keys, local tokens, prompt bodies, and response bodies never enter audit rows or metrics.
 - Hot reload accepts only each provider's own config file and a strictly increasing revision.
-- Extraction response cache is opt-in through the business-supplied `extract-v1` profile header.
-  Lookup happens before admission and key selection, and only a complete canonical cache key can hit.
-- Gateway never derives a cache profile from prompt content. UUID normalization is limited to declared
-  structural markers in user messages; upstream always receives the original payload bytes.
+- Response cache is opt-in through an allowlisted business-supplied profile header: `extract-v1`,
+  `dedup-single-v1`, or `dedup-batch-v1`. Lookup happens before admission and key selection, and only a
+  complete canonical cache key can hit.
+- Gateway never derives a cache profile from prompt content. UUID normalization is limited to profile-
+  declared structural markers in user messages; upstream always receives the original payload bytes.
 - Cache mode, path, reader/writer pool, codec, and timeout settings are immutable in one Gateway
   process. Change them only by draining and restarting with a new sealed runtime config.
 
@@ -31,8 +32,8 @@ authentication, admission, key lifecycle, one transparent upstream forward, and 
 | `runtime.py` | key pool, leases, admission, rolling rate windows, state, metrics, forwarding, HTTP base |
 | `llm_gateway.py` | LLM route and 429/quota/auth lifecycle |
 | `embedding_gateway.py` | embedding route, RPM/TPM estimation, 429/auth lifecycle |
-| `cache_profiles.py` | `extract-v1` canonical key, derived audit hashes, response validation |
-| `uuid_normalization.py` | structural `[ID: UUID]` normalization and per-request restoration |
+| `cache_profiles.py` | allowlisted cache profile canonical key, response contract and derived hashes |
+| `uuid_normalization.py` | profile-declared structural UUID normalization and per-request restoration |
 | `response_cache.py` | SQLite/WAL response store, reader pool, single writer, queue drain |
 | `cache_metrics.py` | hit/miss/write/drop/error counters and required-mode completeness |
 

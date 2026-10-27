@@ -6,7 +6,7 @@ TOOLS=$(cd "$(dirname "$0")" && pwd)
 source "$TOOLS/run.env"
 
 DATA="$REPO/evaluation/benchmark/data/longmemeval_s_cleaned.json"
-SAMPLES="$TOOLS/samples_full.txt"
+SAMPLES=${SAMPLES_FILE:-"$TOOLS/samples_active.txt"}
 RUN_STORE=${RUN_STORE:-"$EXP/runtime/run_store.sqlite3"}
 ARTIFACT_ROOT=${ARTIFACT_ROOT:-"$EXP/artifacts"}
 WORKERS=${WORKERS:-${SCHEDULER_MAX_WORKERS:-0}}

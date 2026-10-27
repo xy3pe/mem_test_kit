@@ -1,16 +1,27 @@
-"""Explicit Gateway cache profiles and canonical extraction request identity."""
+"""Explicit Gateway cache profiles and canonical request identity."""
 
 from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
-from .uuid_normalization import UUIDNormalization, normalize_messages, replace_response_source_ids
+from .uuid_normalization import (
+    EXTRACT_UUID_MARKER,
+    UUIDMarkerPattern,
+    UUIDNormalization,
+    UUID_VALUE,
+    canonical_uuid,
+    normalize_messages,
+    replace_response_source_ids,
+)
 
 
 CACHE_SCHEMA_VERSION = 1
+_DEDUP_DECISIONS = frozenset({"add", "update", "supersede", "noop"})
+_RESPONSE_CONTRACTS = frozenset({"extract", "dedup-single", "dedup-batch"})
 
 
 class CacheProfileError(ValueError):
@@ -27,15 +38,29 @@ class CacheResponseInvalid(ValueError):
 class CacheProfile:
     profile_id: str
     normalization_roles: tuple[str, ...]
+    normalization_patterns: tuple[UUIDMarkerPattern, ...]
     source_id_fields: tuple[str, ...]
+    response_contract: str
+    minimum_source_count: int = 0
+    candidate_id_pattern: re.Pattern[str] | None = None
 
     def __post_init__(self) -> None:
         if not self.profile_id:
             raise ValueError("cache profile_id must be non-empty")
         if not self.normalization_roles:
             raise ValueError("cache profile normalization roles must not be empty")
-        if not self.source_id_fields:
-            raise ValueError("cache profile source id fields must not be empty")
+        if not self.normalization_patterns:
+            raise ValueError("cache profile normalization patterns must not be empty")
+        if self.response_contract not in _RESPONSE_CONTRACTS:
+            raise ValueError(
+                f"unsupported cache response contract: {self.response_contract!r}"
+            )
+        if self.minimum_source_count < 0:
+            raise ValueError("cache profile minimum_source_count must be non-negative")
+        if self.candidate_id_pattern is not None and (
+            "id" not in self.candidate_id_pattern.groupindex
+        ):
+            raise ValueError("candidate ID pattern must contain a named 'id' group")
 
 
 @dataclass(frozen=True)
@@ -47,15 +72,56 @@ class CacheRequestIdentity:
     user_input_sha256: bytes
     request_semantics_sha256: bytes
     source_count: int
+    candidate_ids: frozenset[str]
     normalization: UUIDNormalization
 
 
 EXTRACT_V1 = CacheProfile(
     profile_id="extract-v1",
     normalization_roles=("user",),
+    normalization_patterns=(EXTRACT_UUID_MARKER,),
     source_id_fields=("source_id", "source_ids"),
+    response_contract="extract",
 )
-CACHE_PROFILES = {EXTRACT_V1.profile_id: EXTRACT_V1}
+DEDUP_SINGLE_V1 = CacheProfile(
+    profile_id="dedup-single-v1",
+    normalization_roles=("user",),
+    normalization_patterns=(
+        UUIDMarkerPattern(
+            pattern=re.compile(
+                rf"(?m)^\[Memory ID:\s*(?P<id>{UUID_VALUE})\]\s*$"
+            ),
+            replacement="[Memory ID: {placeholder}]",
+        ),
+    ),
+    source_id_fields=(),
+    response_contract="dedup-single",
+    minimum_source_count=1,
+)
+DEDUP_BATCH_V1 = CacheProfile(
+    profile_id="dedup-batch-v1",
+    normalization_roles=("user",),
+    normalization_patterns=(
+        UUIDMarkerPattern(
+            pattern=re.compile(rf"(?m)^\[(?P<id>{UUID_VALUE})\](?=:)"),
+            replacement="[{placeholder}]",
+        ),
+        UUIDMarkerPattern(
+            pattern=re.compile(rf"(?m)^  e\|(?P<id>{UUID_VALUE})(?=\|)"),
+            replacement="  e|{placeholder}",
+        ),
+    ),
+    source_id_fields=("candidate_id",),
+    response_contract="dedup-batch",
+    minimum_source_count=1,
+    candidate_id_pattern=re.compile(
+        rf"(?m)^\[(?P<id>{UUID_VALUE})\](?=:)"
+    ),
+)
+CACHE_PROFILES = {
+    profile.profile_id: profile
+    for profile in (EXTRACT_V1, DEDUP_SINGLE_V1, DEDUP_BATCH_V1)
+}
 
 
 def cache_profile(profile_id: str) -> CacheProfile:
@@ -89,7 +155,7 @@ def prepare_cache_request(
     *,
     provider_route: str,
 ) -> CacheRequestIdentity:
-    """Build the only legal cross-run extraction cache identity."""
+    """Build the only legal cross-run cache identity for an explicit profile."""
     profile = cache_profile(profile_id)
     if not provider_route.strip():
         raise CacheProfileError("provider route must be non-empty")
@@ -105,10 +171,22 @@ def prepare_cache_request(
     if any(not isinstance(item, dict) for item in messages):
         raise CacheProfileError("cacheable request messages must be objects")
 
+    candidate_ids = _collect_candidate_ids(
+        messages,
+        roles=profile.normalization_roles,
+        pattern=profile.candidate_id_pattern,
+    )
+
     normalized_messages, normalization = normalize_messages(
         messages,
         roles=profile.normalization_roles,
+        marker_patterns=profile.normalization_patterns,
     )
+    if normalization.source_count < profile.minimum_source_count:
+        raise CacheProfileError(
+            f"cache profile {profile.profile_id!r} requires at least "
+            f"{profile.minimum_source_count} structural UUID markers"
+        )
     normalized_payload = dict(payload)
     normalized_payload["messages"] = list(normalized_messages)
     semantics_payload = {
@@ -136,6 +214,7 @@ def prepare_cache_request(
             canonical_json_bytes(semantics_payload)
         ),
         source_count=normalization.source_count,
+        candidate_ids=candidate_ids,
         normalization=normalization,
     )
 
@@ -173,10 +252,22 @@ def validate_and_normalize_response(
         parsed_content = _first_json_value(content)
         if not isinstance(parsed_content, (dict, list)):
             raise CacheResponseInvalid("response_content_not_json_object_or_array")
-        source_ids = _collect_source_ids(
-            parsed_content,
-            source_id_fields=identity.profile.source_id_fields,
-        )
+        if identity.profile.response_contract == "dedup-single":
+            _validate_dedup_single(parsed_content)
+            source_ids = []
+        elif identity.profile.response_contract == "dedup-batch":
+            candidate_ids = _validate_dedup_batch(parsed_content)
+            for candidate_id in candidate_ids:
+                if candidate_id not in identity.candidate_ids:
+                    raise CacheResponseInvalid(
+                        "response_candidate_id_unknown"
+                    )
+            source_ids = []
+        else:
+            source_ids = _collect_source_ids(
+                parsed_content,
+                source_id_fields=identity.profile.source_id_fields,
+            )
         for source_id in source_ids:
             if identity.normalization.placeholder_for_source(source_id) is None:
                 raise CacheResponseInvalid("response_source_id_unknown")
@@ -188,6 +279,42 @@ def restore_cached_response(
     normalization: UUIDNormalization,
 ) -> bytes:
     return normalization.restore_bytes(normalized_body)
+
+
+def _validate_dedup_decision(value: object) -> None:
+    if not isinstance(value, str) or value not in _DEDUP_DECISIONS:
+        raise CacheResponseInvalid("response_dedup_decision_invalid")
+
+
+def _validate_dedup_single(value: object) -> None:
+    if not isinstance(value, Mapping):
+        raise CacheResponseInvalid("response_dedup_single_not_object")
+    _validate_dedup_decision(value.get("decision"))
+
+
+def _validate_dedup_batch(value: object) -> list[str]:
+    if not isinstance(value, list):
+        raise CacheResponseInvalid("response_dedup_batch_not_array")
+    if not value:
+        raise CacheResponseInvalid("response_dedup_batch_empty")
+    candidate_ids: list[str] = []
+    seen: set[str] = set()
+    for entry in value:
+        if not isinstance(entry, Mapping):
+            raise CacheResponseInvalid("response_dedup_entry_not_object")
+        candidate_id = entry.get("candidate_id")
+        if not isinstance(candidate_id, str) or not candidate_id:
+            raise CacheResponseInvalid("response_candidate_id_missing")
+        try:
+            canonical = canonical_uuid(candidate_id)
+        except ValueError as exc:
+            raise CacheResponseInvalid("response_candidate_id_invalid") from exc
+        if candidate_id in seen:
+            raise CacheResponseInvalid("response_candidate_id_duplicate")
+        seen.add(candidate_id)
+        _validate_dedup_decision(entry.get("decision"))
+        candidate_ids.append(candidate_id)
+    return candidate_ids
 
 
 def _collect_source_ids(value: Any, *, source_id_fields: tuple[str, ...]) -> list[str]:
@@ -247,3 +374,23 @@ def _first_json_value(text: str) -> object | None:
             return value
         except json.JSONDecodeError:
             start += 1
+
+
+def _collect_candidate_ids(
+    messages: Sequence[Mapping[str, object]],
+    *,
+    roles: tuple[str, ...],
+    pattern: re.Pattern[str] | None,
+) -> frozenset[str]:
+    if pattern is None:
+        return frozenset()
+    normalized_roles = frozenset(roles)
+    result: set[str] = set()
+    for message in messages:
+        if message.get("role") not in normalized_roles:
+            continue
+        content = message.get("content")
+        if not isinstance(content, str):
+            continue
+        result.update(match.group("id") for match in pattern.finditer(content))
+    return frozenset(result)

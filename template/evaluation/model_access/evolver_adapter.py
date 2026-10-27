@@ -19,7 +19,7 @@ from jiuwen_memory.construction.extractor import ExtractorProducer
 from jiuwen_memory.construction.index_builder import IndexBuilderProducer
 from jiuwen_memory.construction.layer_annotator import LayerAnnotatorProducer
 from jiuwen_memory.construction.router import optional_router
-from jiuwen_memory.storage.storage import StorageProducer
+from jiuwen_memory.storage.store_manager import StoreManagerProducer
 
 from .common_call import ContentPolicyRejected, content_policy_was_blocked
 
@@ -134,7 +134,7 @@ def _build(config):
             "index_builder",
             default=index_builder_default,
         ),
-        storage=StorageProducer.resolve(config),
+        storage=StoreManagerProducer.resolve(config),
         message_store=_resolve_message_store(config),
         dedup=DedupProducer.dep(config, default=dedup_default),
         dedup_single_llm=LlmProducer.dep(

@@ -30,10 +30,10 @@ class _API:
         self.storage = _Storage()
         self.add_calls = []
         self.search_calls = []
-        self.api = self
         self._engine = SimpleNamespace(
             _evolver=SimpleNamespace(_extractor=self.extractor),
             _retriever=SimpleNamespace(storage=self.storage),
+            _kv=SimpleNamespace(),
         )
 
     def add(self, content, scope, *, tags, occurred_at, metadata, identity):
@@ -62,9 +62,9 @@ class _API:
 
 class SUTAdapterObserverTests(unittest.TestCase):
     def test_observer_does_not_change_add_or_search(self) -> None:
-        with patch("template.evaluation.sut.harness.build_kernel") as build:
+        with patch("template.evaluation.sut.harness.assemble") as assemble:
             api = _API()
-            build.return_value = SimpleNamespace(api=api)
+            assemble.return_value = api
             observer = ArtifactObserver()
             adapter = SUTAdapter(observer=observer)
             adapter.set_extraction_context("q1", "seed-1")

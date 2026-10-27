@@ -24,6 +24,7 @@ import sys
 
 args = sys.argv[1:]
 value = lambda key: args[args.index(key) + 1]
+optional = lambda key: args[args.index(key) + 1] if key in args else ""
 exp = pathlib.Path(value("--exp"))
 exp.mkdir(parents=True, exist_ok=True)
 tools = pathlib.Path(__file__).parent
@@ -65,7 +66,11 @@ if "--resume" not in args:
         "EXTRACT_REASONING_EFFORT": os.environ["EXTRACT_REASONING_EFFORT"],
         "ANSWER_JUDGE_REASONING_EFFORT": os.environ["ANSWER_JUDGE_REASONING_EFFORT"],
         "CHAT_TOKEN_LIMIT_ENABLED": os.environ["CHAT_TOKEN_LIMIT_ENABLED"],
+        "QUERY_REWRITE_ENABLED": os.environ.get("QUERY_REWRITE_ENABLED", "false"),
         "SKIP_PREFLIGHT": value("--skip-preflight"),
+        "SAMPLES_FILE": value("--samples-file"),
+        "MEMORY_STORE_REUSE_RESULT": optional("--memory-store-reuse-result"),
+        "MEMORY_STORE_REUSE_RUN_ID": optional("--memory-store-reuse-run-id"),
         "EMBED_MODEL": os.environ["EMBED_MODEL"],
         "MILVUS_LOW": os.environ["MILVUS_LOW"],
         "MILVUS_HIGH": os.environ["MILVUS_HIGH"],
@@ -99,6 +104,9 @@ payload = {
     "embedding_policy_revision": identity["runtime_policy_revisions"]["embedding"],
     "identity_file": str(runtime / "identity.json"),
     "skip_preflight": value("--skip-preflight"),
+    "samples_file": value("--samples-file"),
+    "memory_store_reuse_result": optional("--memory-store-reuse-result"),
+    "memory_store_reuse_run_id": optional("--memory-store-reuse-run-id"),
     "args": args,
     "invocations": old.get("invocations", 0) + 1,
 }
@@ -155,6 +163,8 @@ class NightlyResumeTests(unittest.TestCase):
 
         self.data = self.root.parent / "dataset.json"
         self.data.write_text("[]")
+        self.samples = self.root.parent / "samples.txt"
+        self.samples.write_text("0\n1\n")
         self.chat_key = self.root.parent / "chat-key"
         self.embed_key = self.root.parent / "embed-key"
         self.chat_key.write_text("test-chat-key")
@@ -179,6 +189,7 @@ class NightlyResumeTests(unittest.TestCase):
             CHAT_KEY_FILE=str(self.chat_key),
             EMBED_KEY_FILE=str(self.embed_key),
             CHAT_MODEL="TestModel",
+            SAMPLES_FILE=str(self.samples),
             SCHEDULER_MAX_WORKERS="4",
         )
         self.write_config()
@@ -241,6 +252,14 @@ class NightlyResumeTests(unittest.TestCase):
         self.assertEqual(frozen, (tools / "run.env").read_bytes())
         self.assertEqual(identity, (Path(first["result"]) / "runtime/identity.json").read_bytes())
         self.assertEqual(sentinel.read_text(), "keep this result")
+
+    def test_sample_selection_changes_create_new_run(self):
+        first = self.start()
+        self.samples.write_text("1\n2\n")
+        second = self.start()
+        self.assertNotEqual(first["run_id"], second["run_id"])
+        self.assertNotIn("--resume", second["args"])
+        self.assertEqual(second["attempt_kind"], "new_run")
 
     def test_method_changes_create_new_runs(self):
         first = self.start()

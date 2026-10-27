@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 [--workers N] [--run-date YYYYMMDD] [--label LABEL] [--skip-preflight true|false]" >&2
+  echo "usage: $0 [--workers N] [--run-date YYYYMMDD] [--label LABEL] [--skip-preflight true|false] [--samples-file PATH] [--memory-store-reuse-result PATH --memory-store-reuse-run-id ID]" >&2
 }
 
 ROOT=$(cd "$(dirname "$0")" && pwd)
@@ -29,18 +29,44 @@ WORKERS=${SCHEDULER_MAX_WORKERS:-32}
 RUN_DATE=$(TZ="${TIMEZONE:-Asia/Shanghai}" date +%Y%m%d)
 LABEL=nightly
 SKIP_PREFLIGHT=false
+SAMPLES_FILE=${SAMPLES_FILE:-"$ROOT/template/runtime_tools/samples_full.txt"}
+MEMORY_STORE_REUSE_RESULT=${MEMORY_STORE_REUSE_RESULT:-}
+MEMORY_STORE_REUSE_RUN_ID=${MEMORY_STORE_REUSE_RUN_ID:-}
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --workers) WORKERS=$2; shift 2 ;;
     --run-date) RUN_DATE=$2; shift 2 ;;
     --label) LABEL=$2; shift 2 ;;
     --skip-preflight) SKIP_PREFLIGHT=$2; shift 2 ;;
+    --samples-file) SAMPLES_FILE=$2; shift 2 ;;
+    --memory-store-reuse-result) MEMORY_STORE_REUSE_RESULT=$2; shift 2 ;;
+    --memory-store-reuse-run-id) MEMORY_STORE_REUSE_RUN_ID=$2; shift 2 ;;
     *) usage; exit 2 ;;
   esac
 done
 [[ "$WORKERS" =~ ^[0-9]+$ && "$RUN_DATE" =~ ^[0-9]{8}$ && "$LABEL" =~ ^[A-Za-z0-9_-]+$ ]] || exit 2
 [[ "$SKIP_PREFLIGHT" == true || "$SKIP_PREFLIGHT" == false ]] || exit 2
+[[ -s "$SAMPLES_FILE" ]] || { echo "missing samples file: $SAMPLES_FILE" >&2; exit 2; }
+SAMPLES_SHA=$(sha256sum "$SAMPLES_FILE" | awk '{print $1}')
+if [[ -n "$MEMORY_STORE_REUSE_RESULT" || -n "$MEMORY_STORE_REUSE_RUN_ID" ]]; then
+  [[ -n "$MEMORY_STORE_REUSE_RESULT" && -n "$MEMORY_STORE_REUSE_RUN_ID" ]] || {
+    echo "memory-store reuse result and run id must be provided together" >&2
+    exit 2
+  }
+  [[ -d "$MEMORY_STORE_REUSE_RESULT" ]] || {
+    echo "missing memory-store reuse source: $MEMORY_STORE_REUSE_RESULT" >&2
+    exit 2
+  }
+fi
 (( WORKERS >= 1 && WORKERS <= 32 )) || exit 2
+
+REUSE_ARGS=()
+if [[ -n "$MEMORY_STORE_REUSE_RESULT" ]]; then
+  REUSE_ARGS=(
+    --memory-store-reuse-result "$MEMORY_STORE_REUSE_RESULT"
+    --memory-store-reuse-run-id "$MEMORY_STORE_REUSE_RUN_ID"
+  )
+fi
 
 TEMPLATE="$ROOT/template"
 STATE="$BASE/nightly/state.json"
@@ -107,6 +133,7 @@ if [[ -d "$TEMPLATE/bootstrap_bootstrap" ]]; then
   cp -a "$TEMPLATE/bootstrap_bootstrap/." "$STAGING/bootstrap/bootstrap/"
 fi
 cp -a "$TEMPLATE/runtime_tools" "$STAGING/runtime_tools_nightly_lme500"
+cp "$SAMPLES_FILE" "$STAGING/runtime_tools_nightly_lme500/samples_active.txt"
 cp -a "$TEMPLATE/gateway" "$STAGING/gateway"
 chmod +x "$STAGING/runtime_tools_nightly_lme500"/*.sh "$STAGING/runtime_tools_nightly_lme500"/*.py
 
@@ -115,6 +142,7 @@ chmod +x "$STAGING/runtime_tools_nightly_lme500"/*.sh "$STAGING/runtime_tools_ni
   exit 7
 }
 [[ "$(sha256sum "$STAGING/evaluation/benchmark/data/longmemeval_s_cleaned.json" | awk '{print $1}')" == "$EXPECTED_DATASET_SHA" ]] || exit 7
+[[ "$(sha256sum "$STAGING/runtime_tools_nightly_lme500/samples_active.txt" | awk '{print $1}')" == "$SAMPLES_SHA" ]] || exit 7
 
 IDENTITY_STAGED="$STAGING/.release/identity.json"
 PYTHONPATH="$ROOT/template" "$PY" -m evaluation.control.identity_cli build \
@@ -122,6 +150,7 @@ PYTHONPATH="$ROOT/template" "$PY" -m evaluation.control.identity_cli build \
   --deployment-root "$STAGING" \
   --sut-commit "$COMMIT" \
   --dataset-sha256 "$DATASET_SHA" \
+  --sample-selection-sha256 "$SAMPLES_SHA" \
   --output "$IDENTITY_STAGED"
 
 IFS=$'\t' read -r KIT_COMMIT SUT_COMMIT RELEASE_CONTRACT_SHA256 \
@@ -181,6 +210,7 @@ case "$DECISION" in
       --exp "$PREVIOUS_RESULT" --commit "$SUT_COMMIT" --run-date "$RUN_DATE" \
       --workers "$WORKERS" --identity-file "$IDENTITY_FILE" \
       --run-id "$RUN_ID" --attempt-id "$ATTEMPT_ID" \
+      --samples-file "$TOOLS/samples_active.txt" \
       --skip-preflight "$SKIP_PREFLIGHT" --resume \
       >"$TOOLS/launch.nohup.log" 2>&1 &
     echo $! >"$TOOLS/launch.pid"
@@ -233,6 +263,8 @@ nohup "$DEPLOY/runtime_tools_nightly_lme500/launch.sh" \
   --exp "$RESULT" --commit "$SUT_COMMIT" --run-date "$RUN_DATE" \
   --workers "$WORKERS" --identity-file "$IDENTITY_FILE" \
   --run-id "$RUN_ID" --attempt-id "$ATTEMPT_ID" \
+  --samples-file "$DEPLOY/runtime_tools_nightly_lme500/samples_active.txt" \
+  "${REUSE_ARGS[@]}" \
   --skip-preflight "$SKIP_PREFLIGHT" \
   >"$DEPLOY/runtime_tools_nightly_lme500/launch.nohup.log" 2>&1 &
 echo $! >"$DEPLOY/runtime_tools_nightly_lme500/launch.pid"

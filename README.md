@@ -304,7 +304,7 @@ Campaign Controller 只分配多个 run 的 worker budget，不启动 per-run Ga
 worker；未知 cache 覆盖率默认拒绝，cold-cache run 必须显式授权。所有 admitted run 必须共享同一组
 LLM/Embedding Gateway。总 worker 数小于候选 run 数时，只接纳能获得至少一个 worker 的 run。
 
-### Extraction cache 与 A/B 复跑
+### LLM response cache 与 A/B 复跑
 
 缓存 DB 是长期复现资产，不启用在线 LRU、TTL 或自动迁移。四种模式：
 
@@ -319,6 +319,13 @@ LLM/Embedding Gateway。总 worker 数小于候选 run 数时，只接纳能获�
 warm cache 下 extraction upstream 应为 0。模型、prompt、reasoning、sampling、route 或实际进入 prompt 的
 observation date 任一变化都会按设计 miss，旧版本缓存仍保留。
 
+同一 SQLite cache 也保存 `dedup-single-v1` 和 `dedup-batch-v1`。业务层通过显式 stage 选择
+profile，Gateway 不读取 prompt 猜测业务类型。key 包含完整 canonical request，只有 dedup 协议中
+的 candidate/existing MemoryUnit UUID 会按首次出现顺序替换为请求内占位符；content、similarity、tier、system prompt、模型、reasoning、temperature、max_tokens、route 和其它请求参数均保留。
+命中后返回当前请求 ID，batch 的 `candidate_id` 也会恢复。
+
+dedup 响应只有在 HTTP 2xx、非截断、decision 合法且 batch `candidate_id` 与当前 prompt 精确一致时才写入。空输出、非法 JSON、existing/未知 ID、大小写变体和 content filter 不缓存；answer、judge、merge 仍为 bypass。真实跨 run 收益和 20-sample A/B 门禁仍需用 complete capture 验证，synthetic protocol 测试不能替代该结论。
+
 `LLM_CACHE_MODE`、path、reader/writer 数、codec 和 timeout 属于当前 Gateway 进程的不可变部署参数。
 已有 run 不能热改；需要 drain LLM Gateway 后以其 sealed runtime config 重启，或由新 run 使用新配置。
 `LLM_CACHE_MODE` 和 reader 数进入 runtime policy revision，但不进入 `method_fingerprint`。
@@ -328,6 +335,8 @@ observation date 任一变化都会按设计 miss，旧版本缓存仍保留。
 `runtime/llm-gateway.json` 和 `runtime/embedding-gateway.json`，
 统一入口是同一目录下的 `runtime/gateway-manifest.json`。修改 `config.env`
 不会热更新当前 run；使用 `evalctl gateway` 读取 manifest 并等待 revision 生效：
+
+`gateway-manifest.json` 同时是 run health 查询 `/metrics` 的 local token 权威来源。provider config 不含 local token；健康检查只读取 manifest，不打印 token。
 
 ```bash
 source ./config.env
@@ -387,7 +396,7 @@ path、writer queue 和 codec 是 sealed deployment/runtime contract 的一部�
 
 当前身份分为四层：
 
-- `method_fingerprint`：数据集、评测协议、prompt、模型、reasoning effort 和有效 token 限制等会影响结果语义的输入。
+- `method_fingerprint`：数据集、sample 集合、评测协议、prompt、模型、reasoning effort 和有效 token 限制等会影响结果语义的输入。
 - `runtime_deployment_id`：kit commit、SUT commit、release contract、listener 和非热更新部署 schema。
 - `llm_policy_revision` / `embedding_policy_revision`：并发、rate limit、timeout、retry 和 opaque key-pool revision。
 - `runtime_state_snapshot`：key、queue 和 inflight 的瞬时审计快照，不参与 resume 判定。
@@ -512,6 +521,58 @@ REDIS_APPENDONLY=yes
 启动器要求 `REDIS_APPENDONLY=yes`，并以 `--appendonly yes --appendfsync everysec` 启动共享 Redis。
 AOF 目录位于 run/attempt cleanup 路径之外；删除单个 memory store 不会整体清理 AOF。
 
+### 60 题 query rewrite baseline/treatment
+
+`template/evaluation/benchmark/data/longmemeval_s_cleaned_sample60.json` 是非弃答题分层抽取的 60 题固定
+样本，六个题型各 10 题，SHA256 为
+`6d4061caf6783131c762d2567cdbf735c51e165a67935a643925b594582aa9e6`；对应索引清单为
+`template/runtime_tools/samples_sample60.txt`。数据集 JSON 被 Git 忽略，正式启动前必须从受控位置复制并
+校验，不得把 sample60 索引误用于完整 500 题文件。
+
+baseline 配置至少固定：
+
+```bash
+FROZEN_S_CLEANED_DATA=<path>/longmemeval_s_cleaned_sample60.json
+EXPECTED_S_CLEANED_SHA256=6d4061caf6783131c762d2567cdbf735c51e165a67935a643925b594582aa9e6
+SAMPLES_FILE=<repo>/template/runtime_tools/samples_sample60.txt
+```
+
+先在最新 SUT config 副本上确认 query rewrite 关闭，提交配置后启动 baseline：
+
+```bash
+./mem2-lme start --workers 20 --label rw-baseline --skip-preflight true
+./mem2-lme status
+```
+
+必须等 baseline 状态为 `complete`。60 个 store 由 sealed manifest 保留，不会随 sample 完成自动删除。
+启动 treatment 前先记下 baseline 路径和 run id：
+
+```bash
+source ./config.env
+BASELINE_RESULT=$("$PYTHON_BIN" -c 'import json,sys; print(json.load(open(sys.argv[1]))["result"])' "$BASE/nightly/state.json")
+BASELINE_RUN_ID=$("$PYTHON_BIN" -c 'import json,sys; print(json.load(open(sys.argv[1]))["run_id"])' "$BASE/nightly/state.json")
+```
+
+然后只修改 query rewrite 开关，保持同一 SUT commit、同一 sample60、同一模型/prompt/reasoning/token
+和其余 memory 配置，提交后启动 treatment：
+
+```bash
+./mem2-lme start --workers 20 --label rw-on --skip-preflight true \
+  --samples-file template/runtime_tools/samples_sample60.txt \
+  --memory-store-reuse-result "$BASELINE_RESULT" \
+  --memory-store-reuse-run-id "$BASELINE_RUN_ID"
+```
+
+treatment 的 ingest 不调用 SUT，不创建新 Redis/ES/Milvus scope；它恢复 baseline 的 sample `key2ids`、Scope
+和 locator，并用独立 RunStore 记录自己的 retrieve/answer/judge。resolver 要求 baseline 已完成、store 已 seal、
+SUT commit 一致，并在每次进入 retrieval 前实测三后端。
+
+query rewrite 通过 `QUERY_REWRITE_ENABLED` 控制最新 SUT 的 `rewrite_enabled`。`gpt-4o-mini` 不实现
+`reasoning_effort`，因此 `EXTRACT_REASONING_EFFORT` 和 `ANSWER_JUDGE_REASONING_EFFORT` 均留空；
+空值进入方法指纹，确保不会与带 reasoning 的 run 混用。`query_rewrite` 使用独立业务 stage 和
+`query_rewrite_llm_*` 超时/attempt 参数，但不进入 Gateway response cache；SUT 将业务调用异常后的失败
+交给调用方处理。
+
 ## 7. 设置每日起跑时间
 
 可直接在安装 cron 时指定时间和 scheduler worker 数：
@@ -578,7 +639,7 @@ cat "$RESULT/runtime/scheduler_status.json"
 - 状态：`work/nightly/state.json`
 - 代码部署：`work/deploy/`
 - 完整结果：`work/results/`
-- Extraction cache：`/home/agent-memory/cache/memory_eval/longmemeval/llm-response-v1/cache.sqlite3`
+- LLM response cache：`/home/agent-memory/cache/memory_eval/longmemeval/llm-response-v1/cache.sqlite3`
 - 结果目录命名：`YYYYMMDD_<label>_r1`，例如 `20260902_nightly_r1`；完整协议、模型与 commit 写入 manifest，不再堆进目录名。
 - RunStore：`<result>/runtime/run_store.sqlite3`
 - Stage artifacts 和 memory-store manifests：`<result>/artifacts/`
@@ -596,8 +657,8 @@ cat "$RESULT/runtime/scheduler_status.json"
   不与 worker 或业务阶段绑定。
 - `gateway.embedding_gateway`：接收 `mem2-local` 的 embedding 请求，独立维护 key pool、并发和
   RPM/TPM 窗口。
-- `gateway.response_cache`：LLM 进程内只对 `extract-v1` 生效；SQLite WAL、默认 2 个只读连接和
-  单 writer 串行写入。
+- `gateway.response_cache`：LLM 进程内对 `extract-v1`、`dedup-single-v1`、`dedup-batch-v1`
+  生效；SQLite WAL、默认 2 个只读连接和单 writer 串行写入。
 
 每个 result 下保存：
 
@@ -647,3 +708,14 @@ MODEL_IO_CAPTURE_MAX_CASE_BYTES=262144
 文件权限 `0600`。每个 stage 达到 case 上限，或单个 request canonical bytes 与 response body
 合计超过字节上限时整案跳过；不会截断。采样关闭时不会创建 diagnostics 目录或文件。
 配置在 run 启动时冻结到 `run.env`，resume 沿用同一策略；改变策略需要新建 attempt。
+
+对已有 audit/capture 做只读可行性分析时，显式指定 results root 或单个 run，并显式指定报告路径：
+
+```bash
+PYTHONPATH="$DEPLOY" "$PYTHON_BIN" -m evaluation.scripts.dedup_cache_feasibility \
+  /path/to/results-or-run --output /path/to/dedup-cache-feasibility-report.json
+```
+
+分析器只接受成功、HTTP 2xx、无协议错误的 dedup capture，并复算 request、组件、response 和
+assistant output hash。没有至少两个 run 的完整 capture 时固定输出
+`blocked_pending_capture`；`proceed_to_shadow` 只允许进入下一阶段 shadow key 验证，不启用 cache。

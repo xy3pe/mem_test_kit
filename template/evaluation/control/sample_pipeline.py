@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import uuid
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
@@ -26,6 +27,15 @@ from .memory_store_lifecycle import (
     MemoryStoreLifecycle,
     allocation_from_environment,
     apply_allocation_to_environment,
+)
+from .memory_store_reuse import (
+    READONLY_REUSE_PURPOSE,
+    ResolvedMemoryStoreReuse,
+    memory_store_reuse_request,
+    resolve_memory_store_reuse,
+    restore_source_scope,
+    verify_live_memory_store,
+    write_reuse_record,
 )
 from .stage_executor import StageExecutor
 from .stage_graph import StageGraph, longmemeval_stage_graph
@@ -117,9 +127,14 @@ class SamplePipeline:
         manifest_path: str | None = None,
         ir_ks: tuple[int, ...] = (10, 40, 50),
         report_metadata: Mapping[str, Any] | None = None,
+        memory_store_reuse_result: str | None = None,
+        memory_store_reuse_run_id: str | None = None,
         backend_factory: Callable[[Any], AbstractContextManager[MemoryStoreBackends]]
         | None = None,
     ) -> None:
+        self.reuse_request = memory_store_reuse_request(
+            memory_store_reuse_result, memory_store_reuse_run_id
+        )
         self.dataset = dataset
         self.sample_id = sample_id
         self.sample_attempt = sample_attempt
@@ -217,21 +232,74 @@ class SamplePipeline:
 
         allocation = None
         harness: EvalHarness | None = None
+        reuse: ResolvedMemoryStoreReuse | None = None
+        reference_active = False
         try:
-            allocation = self._allocation_for_attempt(case.scope)
-            harness = EvalHarness(
-                config=self.config,
-                artifact_dir=self.artifact_dir or str(self.artifact_store.root),
-            )
-            provenance = self._sut_provenance(harness)
-            ingest_hash = self._input_hash(snapshot_value(seeds), provenance)
-            ingest = self._stage(
-                "sample.ingest",
-                ingest_hash,
-                lambda: self._ingest(harness, seeds, case.scope),
-            )
+            if self.reuse_request is not None:
+                reuse = resolve_memory_store_reuse(
+                    self.reuse_request,
+                    sample_id=self.sample_id,
+                    sut_commit=os.getenv("SUT_COMMIT", ""),
+                )
+                apply_allocation_to_environment(reuse.allocation)
+                case.scope = restore_source_scope(case.scope, reuse.source_scope)
+                harness = EvalHarness(
+                    config=self.config,
+                    artifact_dir=self.artifact_dir or str(self.artifact_store.root),
+                )
+                provenance = self._sut_provenance(harness)
+                reuse.validate_current_provenance(provenance)
+                ingest_hash = self._input_hash(
+                    snapshot_value(seeds),
+                    snapshot_value(case),
+                    provenance,
+                    reuse.checkpoint_identity,
+                )
+
+                self.run_store.add_memory_store_reference(
+                    reuse.memory_store_id,
+                    self.run_id,
+                    READONLY_REUSE_PURPOSE,
+                    active=True,
+                )
+                reference_active = True
+
+                def import_ingest():
+                    live = verify_live_memory_store(reuse, self.backend_factory)
+                    return reuse.stage_payload(live)
+
+                ingest = self._stage(
+                    "sample.ingest", ingest_hash, import_ingest
+                )
+                live_measurements = ingest.payload["reuse"]["live_measurements"]
+                if ingest.skipped:
+                    live_measurements = verify_live_memory_store(
+                        reuse, self.backend_factory
+                    )
+                if self.manifest_path:
+                    write_reuse_record(
+                        self.manifest_path,
+                        reuse,
+                        run_id=self.run_id,
+                        sample_id=self.sample_id,
+                        sample_attempt=self.sample_attempt,
+                        live_measurements=live_measurements,
+                    )
+            else:
+                allocation = self._allocation_for_attempt(case.scope)
+                harness = EvalHarness(
+                    config=self.config,
+                    artifact_dir=self.artifact_dir or str(self.artifact_store.root),
+                )
+                provenance = self._sut_provenance(harness)
+                ingest_hash = self._input_hash(snapshot_value(seeds), provenance)
+                ingest = self._stage(
+                    "sample.ingest",
+                    ingest_hash,
+                    lambda: self._ingest(harness, seeds, case.scope),
+                )
+                self._seal_memory_store(allocation, ingest.payload, case.query_id)
             harness.hydrate_key2ids(ingest.payload)
-            self._seal_memory_store(allocation, ingest.payload, case.query_id)
 
             retrieve_hash = self._input_hash(ingest.payload, snapshot_value(case))
             retrieve = self._stage(
@@ -291,6 +359,7 @@ class SamplePipeline:
                 case.scope,
                 [case.query_id],
                 ingest.payload.get("persisted_units", []),
+                ingest.payload.get("observer"),
             )
             self.run_store.set_task_status(task_id, "pending_verification")
             report = finalized.payload["run_result"]
@@ -304,7 +373,7 @@ class SamplePipeline:
                 memory_store_manifest_path=self.manifest_path or "",
             )
         except Exception as exc:
-            if allocation is not None and harness is not None:
+            if reuse is None and allocation is not None and harness is not None:
                 self._seal_failed_attempt(
                     allocation, harness, case.scope, case.query_id, exc
                 )
@@ -316,12 +385,19 @@ class SamplePipeline:
             )
             self.run_store.set_task_status(task_id, status)
             raise
+        finally:
+            if reuse is not None and reference_active:
+                self.run_store.add_memory_store_reference(
+                    reuse.memory_store_id,
+                    self.run_id,
+                    READONLY_REUSE_PURPOSE,
+                    active=False,
+                )
 
     def _sut_provenance(
         self, harness: EvalHarness | None = None
     ) -> Mapping[str, Any]:
         from ..sut.harness import ADAPTER_CONTRACT_VERSION, PRIVATE_BOUNDARIES
-        import os
 
         actual: dict[str, Any] = {}
         if harness is not None:

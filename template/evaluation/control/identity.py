@@ -206,6 +206,13 @@ def _required_env(env: Mapping[str, str], name: str) -> str:
     return value
 
 
+def _optional_text_env(env: Mapping[str, str], name: str) -> str | None:
+    if name not in env:
+        raise IdentityError(f"missing required configuration: {name}")
+    value = env.get(name, "").strip()
+    return value or None
+
+
 def _required_int(env: Mapping[str, str], name: str, minimum: int = 1) -> int:
     raw = _required_env(env, name)
     try:
@@ -273,11 +280,26 @@ def build_method_manifest(
     deployment_root: str | Path,
     env: Mapping[str, str],
     dataset_sha256: str,
+    sample_selection_sha256: str,
 ) -> MethodManifest:
+    if (
+        len(sample_selection_sha256) != 64
+        or sample_selection_sha256.lower() != sample_selection_sha256
+    ):
+        raise IdentityError(
+            "sample selection sha256 must be a lowercase 64-character digest"
+        )
+    try:
+        int(sample_selection_sha256, 16)
+    except ValueError as exc:
+        raise IdentityError(
+            "sample selection sha256 must be hexadecimal"
+        ) from exc
     root = Path(deployment_root)
     sources = materialize_method_sources(root, read_method_sources(root / DEPLOYMENT_METHOD_SOURCES_PATH))
     code_sources = tuple(path for path in sources if path != METHOD_CONFIG_PATH)
     token_limit_enabled = _bool_env(env, "CHAT_TOKEN_LIMIT_ENABLED")
+    query_rewrite_enabled = _bool_env(env, "QUERY_REWRITE_ENABLED")
     answer_limit = (
         TokenLimit(True, _required_int(env, "ANSWER_MAX_TOKENS"))
         if token_limit_enabled
@@ -304,26 +326,45 @@ def build_method_manifest(
             "0804",
             _source_digest(sources, answer_judge_prompt_source),
         ),
+        "query_rewrite": _prompt_spec(
+            "jiuwen-query-rewrite",
+            "f08",
+            _source_digest(
+                sources,
+                "jiuwen_memory/retrieval/query_parser_impl/simple_query_parser.py",
+            ),
+        ),
     }
     chat_models = {
         "extract": ChatModelSpec(
             model=_required_env(env, "CHAT_MODEL"),
-            reasoning_effort=_required_env(env, "EXTRACT_REASONING_EFFORT"),
+            reasoning_effort=_optional_text_env(env, "EXTRACT_REASONING_EFFORT"),
             max_tokens=TokenLimit(False),
             parameters={"request_profile": "nightly-chat-v1"},
         ),
         "answer": ChatModelSpec(
             model=_required_env(env, "CHAT_MODEL"),
-            reasoning_effort=_required_env(env, "ANSWER_JUDGE_REASONING_EFFORT"),
+            reasoning_effort=_optional_text_env(
+                env, "ANSWER_JUDGE_REASONING_EFFORT"
+            ),
             temperature=0.0,
             max_tokens=answer_limit,
             parameters={"request_profile": "nightly-chat-v1"},
         ),
         "judge": ChatModelSpec(
             model=_required_env(env, "CHAT_MODEL"),
-            reasoning_effort=_required_env(env, "ANSWER_JUDGE_REASONING_EFFORT"),
+            reasoning_effort=_optional_text_env(
+                env, "ANSWER_JUDGE_REASONING_EFFORT"
+            ),
             temperature=0.0,
             max_tokens=judge_limit,
+            parameters={"request_profile": "nightly-chat-v1"},
+        ),
+        "query_rewrite": ChatModelSpec(
+            model=_required_env(env, "CHAT_MODEL"),
+            reasoning_effort=_optional_text_env(env, "EXTRACT_REASONING_EFFORT"),
+            temperature=0.0,
+            max_tokens=TokenLimit(False),
             parameters={"request_profile": "nightly-chat-v1"},
         ),
     }
@@ -347,10 +388,12 @@ def build_method_manifest(
                 "oracle_sessions": False,
                 "oversized_dialogue_turn": "sentence-fallback-with-bounded-prior-context",
                 "post_retrieval_time_sort": False,
+                "query_rewrite_enabled": query_rewrite_enabled,
                 "recall_top_k": 200,
                 "rerank": False,
                 "reported_cutoffs": [10, 20, 50],
                 "rrf": "vector2-keyword1-k20",
+                "sample_selection_sha256": sample_selection_sha256,
             },
         ),
         memory=MemorySpec(
@@ -365,6 +408,7 @@ def build_method_manifest(
             "extract": "extract-v1",
             "answer": "answer-v1",
             "judge": "judge-v1",
+            "query_rewrite": "query-rewrite-v1",
         },
         embedding_model=EmbeddingModelSpec(
             model=_required_env(env, "EMBED_MODEL"),
@@ -554,9 +598,12 @@ def build_identity(
     deployment_root: str | Path,
     sut_commit_sha: str,
     dataset_sha256: str,
+    sample_selection_sha256: str,
     env: Mapping[str, str],
 ) -> dict[str, Any]:
-    method = build_method_manifest(deployment_root, env, dataset_sha256)
+    method = build_method_manifest(
+        deployment_root, env, dataset_sha256, sample_selection_sha256
+    )
     deployment = build_deployment_contract(Path(kit_root) / DEPLOYMENT_CONTRACT_PATH, env)
     release = resolve_release_identity(
         kit_root,

@@ -276,12 +276,24 @@ def _reasoning_effort_matches(
         "answer": protocol.get("answer_reasoning_effort"),
         "judge": protocol.get("judge_reasoning_effort"),
     }
-    if any(not isinstance(value, str) or not value for value in expected.values()):
+    if not all(
+        _reasoning_effort_configuration_valid(protocol, f"{category}_reasoning_effort")
+        for category in expected
+    ):
         return False
     return all(
         row.get("reasoning_effort") == expected.get(str(row.get("category", "")))
         for row in qa_success_rows
     )
+
+
+def _reasoning_effort_configuration_valid(
+    protocol: Mapping[str, Any], key: str
+) -> bool:
+    if key not in protocol:
+        return False
+    value = protocol[key]
+    return value is None or (isinstance(value, str) and bool(value))
 
 
 def validate_sample_attempt(
@@ -419,14 +431,12 @@ def validate_sample_attempt(
         == "longmemeval_lossless_evidence_v1",
         "llm_token_limit_disabled": protocol.get("llm_token_limit_enabled")
         is False,
-        "answer_reasoning_effort": isinstance(
-            protocol.get("answer_reasoning_effort"), str
-        )
-        and bool(protocol.get("answer_reasoning_effort")),
-        "judge_reasoning_effort": isinstance(
-            protocol.get("judge_reasoning_effort"), str
-        )
-        and bool(protocol.get("judge_reasoning_effort")),
+        "answer_reasoning_effort": _reasoning_effort_configuration_valid(
+            protocol, "answer_reasoning_effort"
+        ),
+        "judge_reasoning_effort": _reasoning_effort_configuration_valid(
+            protocol, "judge_reasoning_effort"
+        ),
         "stage_contract": protocol.get("model_access_stage_contract")
         == "explicit_v1",
         "candidate_count": pre_dedup.get("candidate_count", 0) > 0,

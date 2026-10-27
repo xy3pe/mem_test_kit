@@ -14,6 +14,7 @@ scheduler、attempt 校验和 canonical freeze 已迁移到 `template/gateway/` 
 | `package_completed_run.py`、`publish_completed_result.sh` | canonical result 打包与发布 | `evaluation.storage` 或发布 CLI |
 | `reasoning_mode_probe.py` | reasoning 参数探测 | 控制面诊断 CLI 或测试工具 |
 | `samples*.txt` | 固定样本清单输入 | scheduler enqueue 数据文件 |
+| `samples_sample60.txt` | 固定 sample60 的 0..59 索引 | 60 题快速对比的 scheduler enqueue 输入 |
 
 ## 维护规则
 

@@ -133,7 +133,9 @@ class _Harness:
             relevant_key_unit_ids={"s1": ["unit-1"]},
         )
 
-    def write_scope_artifacts(self, scope, query_ids, persisted_units):
+    def write_scope_artifacts(
+        self, scope, query_ids, persisted_units, extraction_snapshot=None
+    ):
         self.calls["artifacts"] += 1
 
 

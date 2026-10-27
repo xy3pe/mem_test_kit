@@ -38,11 +38,17 @@ def read_json(path):
         return {"_error": f"{type(exc).__name__}: {exc}"}
 
 
-def local_token(path):
-    config = read_json(path)
-    if not isinstance(config, dict) or "_error" in config:
+def manifest_local_token(path, provider_name):
+    manifest = read_json(path)
+    if not isinstance(manifest, dict) or "_error" in manifest:
         return None
-    tokens = config.get("local_tokens")
+    providers = manifest.get("providers")
+    if not isinstance(providers, dict):
+        return None
+    provider = providers.get(provider_name)
+    if not isinstance(provider, dict):
+        return None
+    tokens = provider.get("local_tokens")
     if not isinstance(tokens, list) or not tokens:
         return None
     token = str(tokens[0]).strip()
@@ -337,8 +343,9 @@ def main():
 
     llm_port = run_env.get("QA_CHAT_PORT") or run_env.get("EXTRACT_CHAT_PORT")
     bge_port = run_env.get("BGE_PORT")
-    llm_token = local_token(result / "runtime" / "llm-gateway.json")
-    bge_token = local_token(result / "runtime" / "embedding-gateway.json")
+    manifest_path = result / "runtime" / "gateway-manifest.json"
+    llm_token = manifest_local_token(manifest_path, "llm")
+    bge_token = manifest_local_token(manifest_path, "embedding")
     llm_metrics, llm_metrics_error = (
         fetch_metrics(int(llm_port), llm_token)
         if llm_port

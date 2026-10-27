@@ -1,4 +1,4 @@
-"""Thread-safe counters for extraction response cache behavior."""
+"""Thread-safe counters for response cache behavior."""
 
 from __future__ import annotations
 

@@ -1,6 +1,9 @@
 import unittest
+import re
 
 from template.gateway.uuid_normalization import (
+    UUIDMarkerPattern,
+    UUID_VALUE,
     canonical_uuid,
     normalize_messages,
     replace_response_source_ids,
@@ -10,6 +13,7 @@ from template.gateway.uuid_normalization import (
 UUID_A = "11111111-1111-4111-8111-111111111111"
 UUID_B = "22222222-2222-4222-8222-222222222222"
 UUID_SYSTEM_EXAMPLE = "33333333-3333-4333-8333-333333333333"
+UUID_LITERAL = "44444444-4444-4444-8444-444444444444"
 
 
 class UUIDNormalizationTests(unittest.TestCase):
@@ -50,6 +54,36 @@ class UUIDNormalizationTests(unittest.TestCase):
         self.assertEqual(normalized[0]["content"].count("__MEM2_SOURCE_000001__"), 2)
         self.assertEqual(mapping.source_count, 1)
         self.assertNotIn("__MEM2_SOURCE_000002__", normalized[0]["content"])
+
+    def test_profile_declared_structural_markers_preserve_content_uuids(self) -> None:
+        messages = [
+            {
+                "role": "user",
+                "content": (
+                    f"[{UUID_A}]: free text keeps {UUID_LITERAL}\n"
+                    f"  e|{UUID_B}|0.840: existing"
+                ),
+            }
+        ]
+        patterns = (
+            UUIDMarkerPattern(
+                re.compile(rf"(?m)^\[(?P<id>{UUID_VALUE})\](?=:)"),
+                "[{placeholder}]",
+            ),
+            UUIDMarkerPattern(
+                re.compile(rf"(?m)^  e\|(?P<id>{UUID_VALUE})(?=\|)"),
+                "  e|{placeholder}",
+            ),
+        )
+
+        normalized, mapping = normalize_messages(
+            messages, roles=("user",), marker_patterns=patterns
+        )
+        content = normalized[0]["content"]
+        self.assertIn("[__MEM2_SOURCE_000001__]:", content)
+        self.assertIn("  e|__MEM2_SOURCE_000002__|0.840:", content)
+        self.assertIn(f"free text keeps {UUID_LITERAL}", content)
+        self.assertEqual(mapping.source_count, 2)
 
     def test_response_source_ids_can_be_moved_to_placeholders_and_restored(self) -> None:
         messages = [

@@ -9,6 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
 HASH = "a" * 64
+SAMPLE_HASH = "b" * 64
 
 
 def git(root: Path, *args: str) -> str:
@@ -52,6 +53,7 @@ class IdentityCliIntegrationTests(unittest.TestCase):
                 "evaluation/configs/longmemeval_0804.yml",
                 "evaluation/metrics/mem0_longmemeval_prompt.py",
                 "jiuwen_memory/construction/extractor_impl/llm_extractor.py",
+                "jiuwen_memory/retrieval/query_parser_impl/simple_query_parser.py",
             )
         ) + "\n"
         write_file(
@@ -73,6 +75,11 @@ class IdentityCliIntegrationTests(unittest.TestCase):
         write_file(
             self.deployment / "jiuwen_memory/construction/extractor_impl/llm_extractor.py",
             "PROMPT = 'extract'\n",
+        )
+        write_file(
+            self.deployment
+            / "jiuwen_memory/retrieval/query_parser_impl/simple_query_parser.py",
+            "PROMPT = 'query rewrite'\n",
         )
         write_file(
             self.deployment / "evaluation/configs/longmemeval_0804.yml",
@@ -113,6 +120,7 @@ class IdentityCliIntegrationTests(unittest.TestCase):
             "EXTRACT_REASONING_EFFORT": "low",
             "ANSWER_JUDGE_REASONING_EFFORT": "high",
             "CHAT_TOKEN_LIMIT_ENABLED": "false",
+            "QUERY_REWRITE_ENABLED": "false",
             "ANSWER_MAX_TOKENS": "16384",
             "JUDGE_MAX_TOKENS": "4096",
             "EMBED_MODEL": "test-embedding",
@@ -150,6 +158,8 @@ class IdentityCliIntegrationTests(unittest.TestCase):
             self.sut_commit,
             "--dataset-sha256",
             HASH,
+            "--sample-selection-sha256",
+            SAMPLE_HASH,
             "--output",
             str(self.identity),
         )

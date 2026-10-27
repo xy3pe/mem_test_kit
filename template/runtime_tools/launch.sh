@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 --exp PATH --commit SHA --run-date YYYYMMDD --identity-file PATH --run-id ID --attempt-id N [--workers N] [--skip-preflight true|false] [--resume]" >&2
+  echo "usage: $0 --exp PATH --commit SHA --run-date YYYYMMDD --identity-file PATH --run-id ID --attempt-id N [--samples-file PATH] [--memory-store-reuse-result PATH --memory-store-reuse-run-id ID] [--workers N] [--skip-preflight true|false] [--resume]" >&2
 }
 
 EXP=
@@ -13,6 +13,9 @@ SKIP_PREFLIGHT=false
 IDENTITY_FILE=
 RUN_ID=
 ATTEMPT_ID=1
+SAMPLES_FILE=
+MEMORY_STORE_REUSE_RESULT=${MEMORY_STORE_REUSE_RESULT:-}
+MEMORY_STORE_REUSE_RUN_ID=${MEMORY_STORE_REUSE_RUN_ID:-}
 RUN_LABEL=${RUN_LABEL:-nightly}
 ATTEMPT_KIND=${ATTEMPT_KIND:-new_run}
 RESUME=0
@@ -25,6 +28,9 @@ while [[ $# -gt 0 ]]; do
     --identity-file) IDENTITY_FILE=$2; shift 2 ;;
     --run-id) RUN_ID=$2; shift 2 ;;
     --attempt-id) ATTEMPT_ID=$2; shift 2 ;;
+    --samples-file) SAMPLES_FILE=$2; shift 2 ;;
+    --memory-store-reuse-result) MEMORY_STORE_REUSE_RESULT=$2; shift 2 ;;
+    --memory-store-reuse-run-id) MEMORY_STORE_REUSE_RUN_ID=$2; shift 2 ;;
     --skip-preflight) SKIP_PREFLIGHT=$2; shift 2 ;;
     --resume) RESUME=1; shift ;;
     *) usage; exit 2 ;;
@@ -38,6 +44,18 @@ done
 
 TOOLS=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$TOOLS/.." && pwd)
+SAMPLES_FILE=${SAMPLES_FILE:-"$TOOLS/samples_full.txt"}
+[[ -s "$SAMPLES_FILE" ]] || { echo "samples file is missing: $SAMPLES_FILE" >&2; exit 2; }
+if [[ -n "$MEMORY_STORE_REUSE_RESULT" || -n "$MEMORY_STORE_REUSE_RUN_ID" ]]; then
+  [[ -n "$MEMORY_STORE_REUSE_RESULT" && -n "$MEMORY_STORE_REUSE_RUN_ID" ]] || {
+    echo "memory-store reuse result and run id must be provided together" >&2
+    exit 2
+  }
+  [[ -d "$MEMORY_STORE_REUSE_RESULT" ]] || {
+    echo "memory-store reuse source is missing: $MEMORY_STORE_REUSE_RESULT" >&2
+    exit 2
+  }
+fi
 RUNTIME_CONFIG=${MEM2_LME_CONFIG:-}
 [[ -n "$RUNTIME_CONFIG" && -f "$RUNTIME_CONFIG" ]] || {
   echo "MEM2_LME_CONFIG is missing" >&2
@@ -105,6 +123,7 @@ export KIT_COMMIT SUT_COMMIT RELEASE_CONTRACT_SHA256 METHOD_FINGERPRINT
 export RUNTIME_DEPLOYMENT_ID LLM_POLICY_REVISION EMBEDDING_POLICY_REVISION
 export RUN_ID ATTEMPT_ID IDENTITY_FILE
 export RUN_DATE RUN_LABEL ATTEMPT_KIND
+export SAMPLES_FILE MEMORY_STORE_REUSE_RESULT MEMORY_STORE_REUSE_RUN_ID
 
 if (( RESUME )); then
   [[ -d "$EXP" && -s "$TOOLS/run.env" && -s "$EXP/runtime/manifest.txt" \
@@ -142,6 +161,26 @@ if (( RESUME )); then
     --identity-file "$EXP/runtime/identity.json" || exit 3
 else
   [[ ! -e "$EXP" ]] || { echo "fresh result exists: $EXP" >&2; exit 3; }
+  if [[ "$SAMPLES_FILE" != "$TOOLS/samples_active.txt" ]]; then
+    cp "$SAMPLES_FILE" "$TOOLS/samples_active.txt"
+    SAMPLES_FILE="$TOOLS/samples_active.txt"
+  fi
+  [[ -s "$SAMPLES_FILE" ]] || { echo "frozen sample list is empty" >&2; exit 3; }
+fi
+
+[[ -s "$SAMPLES_FILE" ]] || { echo "samples file is missing: $SAMPLES_FILE" >&2; exit 3; }
+if [[ -n "$MEMORY_STORE_REUSE_RESULT" || -n "$MEMORY_STORE_REUSE_RUN_ID" ]]; then
+  [[ -n "$MEMORY_STORE_REUSE_RESULT" && -n "$MEMORY_STORE_REUSE_RUN_ID" ]] || {
+    echo "frozen memory-store reuse values are incomplete" >&2
+    exit 3
+  }
+fi
+REUSE_ARGS=()
+if [[ -n "$MEMORY_STORE_REUSE_RESULT" ]]; then
+  REUSE_ARGS=(
+    --memory-store-reuse-result "$MEMORY_STORE_REUSE_RESULT"
+    --memory-store-reuse-run-id "$MEMORY_STORE_REUSE_RUN_ID"
+  )
 fi
 
 # Sample processes enter through the local unified Gateways. Keep these values
@@ -228,6 +267,9 @@ MODEL_IO_CAPTURE_STAGES='$MODEL_IO_CAPTURE_STAGES'
 MODEL_IO_CAPTURE_MAX_CASES_PER_STAGE='$MODEL_IO_CAPTURE_MAX_CASES_PER_STAGE'
 MODEL_IO_CAPTURE_MAX_CASE_BYTES='$MODEL_IO_CAPTURE_MAX_CASE_BYTES'
 SKIP_PREFLIGHT='$SKIP_PREFLIGHT'
+SAMPLES_FILE='$SAMPLES_FILE'
+MEMORY_STORE_REUSE_RESULT='$MEMORY_STORE_REUSE_RESULT'
+MEMORY_STORE_REUSE_RUN_ID='$MEMORY_STORE_REUSE_RUN_ID'
 EMBED_MODEL='$EMBED_MODEL'
 MILVUS_LOW='$MILVUS_LOW'
 MILVUS_HIGH='$MILVUS_HIGH'
@@ -311,6 +353,10 @@ EOF
     echo model_io_capture_max_cases_per_stage="$MODEL_IO_CAPTURE_MAX_CASES_PER_STAGE"
     echo model_io_capture_max_case_bytes="$MODEL_IO_CAPTURE_MAX_CASE_BYTES"
     echo skip_preflight_sample0="$SKIP_PREFLIGHT"
+    echo samples_file="$SAMPLES_FILE"
+    echo samples_file_sha256="$(sha256sum "$SAMPLES_FILE" | awk '{print $1}')"
+    echo memory_store_reuse_result="$MEMORY_STORE_REUSE_RESULT"
+    echo memory_store_reuse_run_id="$MEMORY_STORE_REUSE_RUN_ID"
     if [[ "$CHAT_TOKEN_LIMIT_ENABLED" == false ]]; then
       echo chat_output_token_limit=upstream-default
     fi
@@ -456,7 +502,9 @@ for _ in $(seq 1 180); do
 done
 [[ "$healthy" == 1 ]] || { touch "$EXP/EXPERIMENT_FAILED"; exit 6; }
 
-"$PY" "$TOOLS/reasoning_mode_probe.py" "$QA_CHAT_PORT" "$EXP/runtime/reasoning_mode_probe.json" "$CHAT_MODEL"
+if [[ -n "$EXTRACT_REASONING_EFFORT" || -n "$ANSWER_JUDGE_REASONING_EFFORT" ]]; then
+  "$PY" "$TOOLS/reasoning_mode_probe.py" "$QA_CHAT_PORT" "$EXP/runtime/reasoning_mode_probe.json" "$CHAT_MODEL"
+fi
 curl -fsS -X POST -H 'Authorization: Bearer mem2-qa' "http://127.0.0.1:$QA_CHAT_PORT/metrics/reset" >/dev/null
 
 scheduler_init() {
@@ -537,6 +585,7 @@ if [[ "$SKIP_PREFLIGHT" == false ]] && ! sample_succeeded 0; then
     --answer-max-tokens "$ANSWER_MAX_TOKENS" \
     --judge-max-tokens "$JUDGE_MAX_TOKENS" \
     --llm-timeout 1800 \
+    "${REUSE_ARGS[@]}" \
     >>"$EXP/runtime/preflight_sample0.log" 2>&1 || true
   sample_succeeded 0 || {
     echo "sample-0 scheduler preflight failed" >&2
@@ -557,7 +606,7 @@ resume_scheduler_if_needed
 "$PY" "$EVALCTL" scheduler enqueue \
   --run-store "$RUN_STORE" --run-id "$RUN_ID" \
   --data "$REPO/evaluation/benchmark/data/longmemeval_s_cleaned.json" \
-  --samples-file "$TOOLS/samples_full.txt" \
+  --samples-file "$SAMPLES_FILE" \
   --scope-org "nightly-$RUN_ID" >/dev/null
 
 nohup "$PY" "$WORKER" \
@@ -571,6 +620,7 @@ nohup "$PY" "$WORKER" \
   --answer-max-tokens "$ANSWER_MAX_TOKENS" \
   --judge-max-tokens "$JUDGE_MAX_TOKENS" \
   --llm-timeout 1800 \
+  "${REUSE_ARGS[@]}" \
   >>"$EXP/runtime/scheduler_worker.log" 2>&1 &
 echo $! >"$EXP/runtime/scheduler_worker.pid"
 nohup "$TOOLS/finalize.sh" >>"$EXP/runtime/finalizer.nohup.log" 2>&1 &

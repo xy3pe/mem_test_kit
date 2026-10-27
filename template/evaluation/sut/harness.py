@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from inspect import signature
 from time import perf_counter
 from typing import Any, Mapping, Optional
 
-from jiuwen_memory.api.memory_api_impl import build_kernel
+from jiuwen_memory.api import assemble
 from jiuwen_memory.common.type_def import Context
 from jiuwen_memory.config.config import Config
 
@@ -47,8 +48,7 @@ class SUTAdapter:
         observer: ArtifactObserver | None = None,
     ) -> None:
         install_evaluation_targets()
-        self._kernel = build_kernel(config=config)
-        self._api = self._kernel.api
+        self._api = assemble(config=config)
         self._observer = observer
         self._extraction_context: dict[str, str] = {
             "sample_id": "",
@@ -59,9 +59,6 @@ class SUTAdapter:
             self._install_extraction_observer()
 
     @property
-    def kernel(self) -> Any:
-        return self._kernel
-
     @property
     def api(self) -> Any:
         return self._api
@@ -239,11 +236,11 @@ class SUTAdapter:
         return no_source_extraction()
 
     def assert_no_source(self, scope: Any, returned_units: list[Any]) -> None:
-        assert_no_source(self._kernel, scope, returned_units)
+        assert_no_source(self._api, scope, returned_units)
 
     def provenance(self) -> Mapping[str, Any]:
         return {
-            "sut_commit": getattr(self._kernel, "commit", ""),
+            "sut_commit": os.getenv("SUT_COMMIT", ""),
             "adapter_contract_version": ADAPTER_CONTRACT_VERSION,
             "private_boundaries": list(PRIVATE_BOUNDARIES),
         }

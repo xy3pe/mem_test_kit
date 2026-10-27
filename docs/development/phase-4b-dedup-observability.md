@@ -15,6 +15,7 @@
 
 - 目标：修复新架构下 run health 和 business audit 的统计缺口，并为后续 dedup cache 可行性分析
   提供完整、限量、可重放的 request/response 诊断样本。
+  在完成真实协议采样门禁后，用独立 cache profile 实现 dedup.batch/dedup.single response cache。
 - 必须保持的不变量：
   - `api_audit.jsonl` 和 Gateway audit 是 append-only 运行证据，不是 RunStore 状态真源。
   - 普通 business audit 继续只保存 hash、长度、usage、状态和关联字段，不保存完整 prompt/response。
@@ -30,11 +31,14 @@
     `runtime/unified_chat_audit.jsonl`，也不保留双读兼容层。
   - health 查询只读，不启动、停止、恢复、重配或发布 run。
 - 非目标：
-  - 本 Phase 不实现 dedup response cache，不增加 dedup cache profile，不缓存整个 dedup batch。
+  - synthetic real-protocol case 只验证缓存 key、响应复原和失败闭合，不替代两个真实 run 的
+    `>= 30%` 跨 run 收益门禁，也不替代 20-sample A/B。
+  - 不缓存整个 dedup stage、Recall 结果、threshold 决策、最终 MemoryUnits 或 merge/answer/judge。
   - 不采集 answer、judge、extract、merge 的完整 prompt/response。
   - 不把完整 I/O capture 做成 Gateway 功能。
   - 不根据 prompt 文本推断 dedup、merge 或其他 stage。
-  - 不在本 Phase 生成或修改正式测评结果、marker、RunStore 状态或 method identity。
+  - 不修改已有正式 run 的 identity、结果、marker 或 RunStore 状态；stage mapping 变化只影响由新
+    sealed release 创建的新 run，并按现有 method manifest 重新计算 fingerprint。
 
 ## 3. 当前事实
 
@@ -55,10 +59,15 @@
   unavailable。
 - `dedup.single` 和 `dedup.batch` 已有显式 `LLMStage`；`LLMCall` 能看到最终 `LLMRequest` 和原始
   Gateway response，不需要读取或解析 prompt 来判断 stage。
-- 当前 response cache 只对 `extract-v1` 生效，dedup 明确为 bypass。后续是否加入 dedup cache 仍需
-  Phase 4b feasibility report 的 go/no-go。
 - 历史 `api_audit.jsonl` 没有完整 dedup prompt/response。该事实不可从现有 hash 恢复，也不为本
   Phase 之前的 run 伪造 fixture。
+- 新架构 smoke 已有真实 dedup business attempt 和 Gateway request 记录，调用、状态、耗时及关联字段
+  可用于证明日志链路正常；但 `MODEL_IO_CAPTURE_ENABLED=false` 时不存在完整 fixture，不能据此
+  计算规范化 shadow key 或直接放行 dedup cache。
+- Phase 4b 基线完成时 response cache 只对 `extract-v1` 生效，dedup 为 bypass；后续 workstream
+  增加显式 `dedup-single-v1` 和 `dedup-batch-v1` profile。
+- 当前真实 feasibility 快照仍缺少 complete capture，因此真实跨 run 收益门禁尚未完成；实现和
+  synthetic protocol validation 不得被报告为已经通过该门禁。
 
 ## 4. 设计与契约
 
@@ -221,6 +230,49 @@ MODEL_IO_CAPTURE_MAX_CASE_BYTES=262144
 - 后续 feasibility report 必须分开报告 `dedup.single`、`dedup.batch`、batch candidate 数和
   prompt version，并执行 Phase 4b 的 30% 收益门禁。
 
+### 4.4.1 Feasibility analyzer
+
+新增只读分析器 `evaluation.control.dedup_feasibility`，入口为
+`python -m evaluation.scripts.dedup_cache_feasibility`。输入是一个 results root 或单个 run 目录，
+输出显式 `--output` 指定的 JSON report。
+
+分析分两层：
+
+1. 全量 business audit：按 `stage + input_sha256` 统计 raw 唯一 key、run 内重复和跨 run 重复；
+   该层覆盖所有 dedup 调用，但只代表未做结构 ID 规范化的下界。
+2. 完整 diagnostic capture：仅接受 `protocol_issue=""` 的 dedup case，把 prompt 结构中的
+   candidate/existing MemoryUnit ID 按首次出现顺序替换为稳定占位符，再对整个 canonical request
+   计算 shadow key。占位符只用于 feasibility，不改变上游请求，也不启用 Gateway cache profile。
+
+报告必须分别给出 raw、shadow normalized 和缺失证据，并固定以下结论：
+
+- `proceed_to_shadow`：至少两个 run 有 eligible capture，shadow 跨 run 可节省请求比例
+  `>= 0.30`，malformed/invalid capture 为零。
+- `no_go`：已有足够 capture，但 shadow 比例低于门槛，或 capture/key 校验失败。
+- `blocked_pending_capture`：raw audit 可统计，但没有足够的跨 run complete capture，不能证明
+  shadow key 收益。
+
+`proceed_to_shadow` 只允许进入 shadow key 开发，不等于允许启用 dedup cache。read-only、read-write
+仍必须依次通过 shadow invalid-hit 和 20-sample A/B 门禁。
+
+分析契约：
+
+- run 按结果子目录排序；每个 run 内按 `stage + input_sha256` 统计 raw key。
+- cross-run reuse 定义为某 run 的 raw/shadow key 已出现在更早 run；分母为全部 eligible attempts，
+  避免把同一 run 内首次出现的请求算成跨 run 收益。
+- capture 必须能按 `stage + business_attempt_id` 关联到成功 business audit，并逐项复算 request、组件、
+  response body、assistant output hash；任一不一致即 invalid，不进入 shadow 统计。
+- dedup prompt 只规范化 user message 行首的 candidate/existing MemoryUnit ID；content、similarity、模型
+  和其它语义参数均保留。确定性占位符按 ID 首次出现顺序分配。
+  batch 格式覆盖 `[id]:` 与 `e|id|score:`；single 格式覆盖 `[Memory ID: id]`，均以固定 SUT
+  commit `88ebf7b6a5f7cd28fbb0dd03cff4e15cd7a2a0f` 的真实 prompt 构造为准。
+- shadow invalid-hit 比较使用 response 内同一 ID 映射规范化后的 assistant content；batch 响应中的
+  `candidate_id` 不因随机 MemoryUnit ID 变化而制造假冲突，decision/reason 等语义变化仍会冲突。
+- candidate 数量分布和 prompt version 从 eligible capture 与 `system_context_sha256` 分别报告；raw
+  audit 无法恢复 candidate 数量时显式写 unavailable，不从 `run.log` 反推。
+- analyzer 不写 RunStore、不改 cache profile、不改变 fingerprint；报告由显式 `--output` 写入，通常放在
+  `.assistant-artifacts/`，不进入正式 run artifact。
+
 ### 4.5 Run health 聚合
 
 Gateway lifecycle event 只在 key 状态真实转换时追加，沿用请求已有的 opaque key id 和
@@ -246,8 +298,9 @@ correlation hash；不写 prompt、request body、upstream response body 或上�
 - `parse_failures`：business `protocol_failure` event 数。
 - `rate_limit_429`、`quota`、`auth`、`transient`：Gateway key lifecycle event 数。
 - `BGE requests/429`：Embedding Gateway metrics；查询 token 从当前
-  `runtime/embedding-gateway.json.local_tokens` 读取，不打印 token。
-- `LLM metrics`：查询 token 从当前 `runtime/llm-gateway.json.local_tokens` 读取。
+- Gateway metrics 查询 token 只从 `runtime/gateway-manifest.json` 的
+  `providers.<llm|embedding>.local_tokens` 读取，不打印 token。
+- provider 配置文件只保存转发、key pool、限流和 cache 参数，不作为 local token 来源。
 - window 按 collect time 向前计算；business ISO-8601 timestamp 和 Gateway Unix timestamp 统一
   转为 epoch 后过滤。
 - 当前 active attempt 的 audit 仍实时读取；完成 attempt 不复制到新的统一日志文件。
@@ -278,6 +331,52 @@ correlation hash；不写 prompt、request body、upstream response body 或上�
   consumer。
 - health 聚合只读；不修复 audit、不重写 RunStore、不迁移历史 run 日志。
 
+### 4.8 Dedup response cache
+
+业务 wiring 只通过显式 `LLMStage` 选择 profile，不从 prompt 文本推断 stage：
+
+```text
+dedup.single -> dedup-single-v1
+dedup.batch  -> dedup-batch-v1
+```
+
+两个 profile 共用现有 SQLite response cache；不新增数据库、服务或配置开关。`cache_mode` 仍是唯一
+读写模式控制，`bypass`、`read-only`、`read-write`、`read-write-required` 的语义不变。
+
+缓存身份：
+
+- 输入是完整 OpenAI-compatible request payload；模型名、system/user 全文、reasoning effort、
+  temperature、max_tokens、response_format 和其他扩展参数的任一变化都改变 key。
+- provider route 和 profile id 进入 canonical key。
+- 只规范化 dedup 协议中的结构 MemoryUnit UUID，不规范化正文 UUID、content、similarity、tier、
+  分隔符或任何其他语义文本。
+- batch user prompt 只匹配固定 SUT commit 产生的行首 `[UUID]:` 和 `  e|UUID|score:`；single user
+  prompt 只匹配行首 `[Memory ID: UUID]`。
+- 每次请求按 UUID 首次出现顺序建立独立 placeholder 映射，命中后恢复为当前请求的 UUID。
+- 请求没有至少一个合法结构 UUID 时 fail closed，返回 invalid cache request，不写缓存。
+
+响应写入门禁：
+
+- 仅 HTTP 2xx、`finish_reason` 不是 `length`/`content_filter`、assistant content 非空。
+- `dedup.batch` content 必须是 JSON array；每项是 object，`decision` 属于
+  `add|update|supersede|noop`，`candidate_id` 必须与当前 batch prompt 的 candidate ID 精确一致；
+  existing ID、未知 ID、非法 UUID、大小写变体和重复项均拒绝。
+- `dedup.single` content 必须是 JSON object，`decision` 属于同一枚举。
+- 空输出、非法 JSON、未知 candidate id、截断和 content filter 不进入 cache writer。
+- cache hit 只替换响应中的已映射结构 ID；decision、reason、usage 和其余 body 原样返回。
+
+真实协议样本由固定 SUT commit
+`88ebf7b6a5f7cd28fbb0dd03cff4e15cd7a2a0f` 的 `EvaluationEvolver` 生成，不手写替代 prompt：
+
+- `dedup.batch` 覆盖 add、update、supersede、noop，并验证相同 content/similarity 在不同 UUID 下命中。
+- `dedup.single` 覆盖 batch fallback 的 update。
+- 变化 content、similarity、single 的 tier、system prompt、模型、reasoning、temperature 或 max_tokens
+  必须 miss；batch 实际 prompt 不包含 tier，因此 tier 不作为 batch key 输入。
+- 非法 JSON、未知 candidate id、截断、空输出和错误 HTTP 状态不得产生可命中的 cache row。
+
+这些 synthetic case 证明业务 wiring、canonical key 和响应复原一致；正式启用前仍须用 real capture 完成
+跨 run 收益统计和 20-sample A/B。
+
 ## 5. 文件变更
 
 | 动作 | 路径 | 职责 |
@@ -291,20 +390,31 @@ correlation hash；不写 prompt、request body、upstream response body 或上�
 | 修改 | `tests/integration/gateway/test_llm_gateway.py` | 验证 lifecycle event 与 key 状态转换一致 |
 | 修改 | `tests/integration/gateway/test_embedding_gateway.py` | 验证 BGE lifecycle event 与 key 状态转换一致 |
 | 新增 | `template/evaluation/control/audit_observability.py` | business/Gateway audit 的标准库只读聚合 |
+| 新增 | `template/evaluation/control/dedup_feasibility.py` | raw audit、完整 capture 校验、shadow key 和 go/no-go 判定 |
+| 新增 | `template/evaluation/scripts/dedup_cache_feasibility.py` | 薄 CLI，解析输入/输出并写 feasibility JSON report |
 | 修改 | `mem2-run-health/scripts/check_mem2_run.py` | 使用新 audit 路径和聚合模块、ISO timestamp、metrics local token |
 | 修改 | `mem2-run-health/SKILL.md` | 新指标定义、日志路径和 stale 判定 |
 | 修改 | `template/runtime_tools/launch.sh` | export 并冻结 `MODEL_IO_CAPTURE_*`，写入 run.env |
 | 修改 | `config.env.example` | capture 默认值和配置说明 |
-| 修改 | `README.md` | dedup diagnostic capture 开关、输出位置、规模和清理方式 |
+| 修改 | `README.md` | dedup capture 与只读 feasibility analyzer 入口、判定语义 |
 | 修改 | `template/evaluation/model_access/AGENTS.md` | capture 属于 business diagnostic，Gateway 不保存正文 |
-| 修改 | `template/evaluation/control/AGENTS.md` | audit observability 只读、Report 不成为状态源 |
+| 修改 | `template/evaluation/control/AGENTS.md` | audit/feasibility 只读，不启用 cache 或改动 fingerprint |
 | 修改 | `template/runtime_tools/AGENTS.md` | capture 配置冻结和 run.env 约束 |
 | 新增 | `tests/unit/evaluation/model_access/test_model_io_capture.py` | stage、预算、完整性和权限 |
 | 修改 | `tests/unit/evaluation/model_access/test_llm_call.py` | cache header、关联字段、capture status |
 | 修改 | `tests/unit/evaluation/model_access/test_embedding_call.py` | cache header 和 Gateway metadata |
 | 新增 | `tests/unit/evaluation/control/test_audit_observability.py` | 当前路径、attempt 聚合、时间窗口和错误分类 |
+| 新增 | `tests/unit/evaluation/control/test_dedup_feasibility.py` | raw/shadow 统计、capture 校验、门槛和 blocked 语义 |
 | 修改 | `tests/integration/evaluation/model_access/test_hidden_retry_disabled.py` | retry 共享 logical id、attempt 唯一 id |
 | 修改 | `tests/integration/evaluation/control/test_launch_resume_contract.py` | capture 配置冻结、export 和 resume |
+| 修改 | `template/gateway/cache_profiles.py` | 新增 dedup profile、协议校验和响应 ID 复原 |
+| 修改 | `template/gateway/uuid_normalization.py` | 支持 profile 声明的多种结构 UUID marker，同时共享映射 |
+| 修改 | `template/evaluation/model_access/llm_stage.py` | dedup stage 显式映射到对应 cache profile |
+| 修改 | `tests/unit/gateway/test_cache_profile.py` | 真实 dedup request/response 格式、miss 条件和失败闭合 |
+| 修改 | `tests/unit/gateway/test_uuid_normalization.py` | 多 marker 格式、正文 UUID 保持和响应恢复 |
+| 修改 | `tests/unit/evaluation/model_access/test_stage_mapping.py` | dedup stage 到 profile 的显式映射 |
+| 新增 | `tests/integration/evaluation/model_access/test_dedup_cache_contract.py` | 固定 SUT 生成真实 prompt，经业务 adapter 和 Gateway 验证 miss/hit |
+| 修改 | `tests/integration/gateway/test_llm_response_cache.py` | dedup cache 命中跳过 upstream 和 UUID 复原 |
 
 ## 6. 实施步骤
 
@@ -319,6 +429,18 @@ correlation hash；不写 prompt、request body、upstream response body 或上�
 8. 跑 model-access、observability、launch/resume 直接测试，再跑 Phase 收尾最小回归。
 9. 在新 sealed smoke attempt 中验证至少一个 dedup case 被完整 capture，并验证关闭配置时
    diagnostics 文件不存在。
+10. 先用临时 audit/capture fixture 为 raw 下界、cross-run 统计、hash/关联校验、ID 规范化和三态
+    结论编写失败测试。
+11. 实现只读 analyzer 和薄 CLI；不增加配置、热更新、RunStore 或 Gateway 依赖。
+12. 将远端真实 smoke 的 audit 与 diagnostic 文件只读复制到临时目录，生成 feasibility report；
+    缺少 capture 时必须输出 `blocked_pending_capture`。
+13. 从固定 SUT commit 的 `EvaluationEvolver` 生成 batch/single prompt，并记录 add/update/
+    supersede/noop 以及 fallback 真实结构。
+14. 为 batch/single profile 写失败测试：不同 UUID 命中、语义参数 miss、非法协议和未知 ID 不写。
+15. 实现 profile 声明的结构 UUID marker 规范化、dedup response contract 和当前请求 ID 恢复。
+16. 将 `dedup.single`/`dedup.batch` 显式映射到 profile；answer、judge、merge 保持 bypass。
+17. 通过真实 SUT prompt 到 `LLMAdapter`、Gateway、fake upstream 的最小集成路径验证 miss/hit。
+18. 跑直接测试、Gateway 全量、model-access 全量、全量 unittest 和 shell/doc 检查，再记录结果。
 
 ## 7. 最小充分测试
 
@@ -331,14 +453,28 @@ correlation hash；不写 prompt、request body、upstream response body 或上�
 | capture 不含 credentials/header | unit | 同上 | 输入包含 fake Authorization，断言输出不含 secret |
 | 多 attempt audit 和时间窗口统计正确 | unit | `uv_test python -m unittest tests.unit.evaluation.control.test_audit_observability -v` | 临时 audit tree 可覆盖目录发现和解析 |
 | capture 配置冻结且 resume 一致 | integration | `uv_test python -m unittest tests.integration.evaluation.control.test_launch_resume_contract -v` | shell、run.env 和子进程环境边界 |
+| raw 统计不把 run 内重复误报为跨 run 收益 | unit | `uv_test python -m unittest tests.unit.evaluation.control.test_dedup_feasibility -v` | 临时多 run audit 足以验证 key 和排序规则 |
+| 完整 capture 必须与 audit 和响应 hash 一致 | unit | 同上 | invalid capture 直接进入 no-go，不能用错误 fixture 证明收益 |
+| MemoryUnit ID 规范化后只消除结构性随机值 | unit | 同上 | 同一内容不同 ID 应同 shadow key，content/model 参数变化不得碰撞 |
+| 缺 capture 不得误判为可行 | unit | 同上 | raw 0% 和 capture 缺失分别报告，结论固定为 blocked |
+| dedup 结构 UUID 规范化只消除随机 ID | unit | `uv_test python -m unittest tests.unit.gateway.test_uuid_normalization -v` | 直接断言正文 UUID、content、score、tier 和 system 不变 |
+| dedup profile 只缓存合法 decision | unit | `uv_test python -m unittest tests.unit.gateway.test_cache_profile -v` | full canonical key、响应 shape 和写入拒绝均为纯函数 |
+| dedup stage 映射显式且互不混用 | unit | `uv_test python -m unittest tests.unit.evaluation.model_access.test_stage_mapping -v` | stage enum 到 profile header 的单一映射 |
+| 真实 SUT prompt 命中不调用 upstream | integration | `uv_test python -m unittest tests.integration.evaluation.model_access.test_dedup_cache_contract -v` | 必须同时覆盖业务 prompt、HTTP header、SQLite 和 fake upstream 边界 |
+| 所有 cache profile 共用完整 key 和原子写 | integration | `uv_test python -m unittest tests.integration.gateway.test_llm_response_cache -v` | 真实 loopback Gateway 证明 hit 不占 key/upstream |
 | Markdown 路径和命令有效 | docs | `uv_test python -m unittest tests.test_latest_package_layout -v` | 防止 package/doc 入口漂移 |
 
 Phase 收尾验证：
 
 ```bash
 uv_test python -m unittest tests.unit.evaluation.model_access.test_llm_call -v
+uv_test python -m unittest tests.unit.evaluation.model_access.test_stage_mapping -v
 uv_test python -m unittest tests.unit.evaluation.model_access.test_model_io_capture -v
+uv_test python -m unittest tests.unit.gateway.test_cache_profile -v
+uv_test python -m unittest tests.unit.gateway.test_uuid_normalization -v
+uv_test python -m unittest tests.integration.evaluation.model_access.test_dedup_cache_contract -v
 uv_test python -m unittest tests.unit.evaluation.control.test_audit_observability -v
+uv_test python -m unittest tests.unit.evaluation.control.test_dedup_feasibility -v
 uv_test python -m unittest tests.integration.evaluation.control.test_launch_resume_contract -v
 uv_test python -m unittest discover -s tests/unit/gateway -v
 uv_test python -m unittest discover -s tests/integration/gateway -v
@@ -354,6 +490,13 @@ for f in template/runtime_tools/*.sh start_nightly.sh mem2-lme; do bash -n "$f" 
   - run health 对 active/stale/unavailable 给出明确状态，不把缺失指标报告为 0。
   - capture enabled 时，`dedup.batch` 和 `dedup.single` 产生完整可重放 JSONL case。
   - capture disabled 时，不创建 diagnostics 文件。
+  - feasibility analyzer 在缺少跨 run capture 时输出 `blocked_pending_capture`，不把 raw hash
+    的 0% 复用率解释为 dedup cache no-go，也不把间接日志迹象解释为 go。
+  - 固定 SUT 的真实 dedup prompt 在 UUID 变化、content 不变时命中，并恢复当前响应 candidate_id。
+  - content、similarity、single 的 tier、system prompt、模型、reasoning、temperature、max_tokens 或
+    route 变化 miss；batch tier 不在实际 prompt 中，不作为 key 输入。
+  - 非法 decision、非法 JSON、未知 candidate id、空输出、截断和 non-2xx 不写 cache。
+  - answer、judge、merge 继续 bypass；dedup hit 不申请 key、不占并发、不访问 upstream。
 - 数据/状态验收：
   - capture request 的 `request_sha256` 与对应 `api_audit.jsonl.input_sha256` 一致。
   - capture response body hash、assistant content hash 和 usage 可从 row 独立复算。
@@ -366,6 +509,7 @@ for f in template/runtime_tools/*.sh start_nightly.sh mem2-lme; do bash -n "$f" 
   - run health 在单 run 24 小时窗口内只读取必要文件，不加载完整 run.log 到内存。
 - 回滚：
   - 新 release 前回退 logging commit 即可；不迁移、不删除历史 audit。
+  - dedup cache 可先把对应 stage mapping 回退为 bypass 并发布新 sealed release；不删除 SQLite row。
   - 运行中不热改 capture 配置；如需关闭，停止该 run 后从未启用 capture 的新 attempt 启动。
   - 不删除已有 diagnostic capture；人工清理按 run 资产流程执行。
 
@@ -385,6 +529,9 @@ for f in template/runtime_tools/*.sh start_nightly.sh mem2-lme; do bash -n "$f" 
 
 - 状态：implemented。
 - 实际偏离：
+  - 本轮新增在 Phase 4b 基线之后；analyzer 把 raw 统计限定为显式 dedup business attempt，并以
+    complete capture 的规范化 full canonical request 计算 shadow key。
+  - 同一 shadow key 出现不同 assistant output 时直接判 `no_go`，不进入 shadow 开发。
   - LLM 和 embedding 在每个本地 Gateway attempt 发送前生成一次
     `business_attempt_id`，成功与失败 audit 共用同一个 ID。
   - Key lifecycle event 和 rotation metric 只在 key 首次进入 `cooling`、`quota_exceeded`、
@@ -393,10 +540,24 @@ for f in template/runtime_tools/*.sh start_nightly.sh mem2-lme; do bash -n "$f" 
   - Capture row 在创建文件前完成 JSON 序列化；序列化失败按 `io_capture_status=write_error`
     处理，不改变业务响应。
 - 测试结果：
-  - Phase 4b 直接测试：37 tests passed。
-  - Gateway unit：30 tests passed；Gateway integration：25 tests passed。
-  - 全量 unittest：206 tests passed，8 skipped（当前平台不支持的 Linux nightly launcher 测试）。
-  - `tests.test_latest_package_layout`：7 tests passed。
-  - `bash -n`、`py_compile`、`git diff --check` 通过。
+  - Phase 4b 直达测试：37 tests passed。
+  - 最终限定范围回归：Gateway unit 37、相关 Gateway/model-access integration 19、model-access unit 34、run-health/package 9 tests passed。
+  - 实现检查点全量 unittest：232 tests passed，8 skipped（当前平台不支持的 Linux nightly launcher 测试）。
+  - 最终全量复跑被工作区中并发出现的未完成 Phase 9 `run_store.py` SyntaxError 阻断；该文件不属于本 Phase 改动。限定范围回归全部通过。
+  - `bash -n`、目标文件 `py_compile`、任务范围 `git diff --check`、Markdown 结构检查通过。
+- 真实 feasibility 快照（2026-10-27）：
+  - 输入为 `20261026_deploy-smoke3_r1`、`20261027_deploy-smoke4_r1`、
+    `20261027_deploy-smoke5_r1` 的只读 audit 快照；共 8 个 audit 文件。
+  - 1,785 次 dedup business attempt（`dedup.batch=1777`、`dedup.single=8`），全部
+    `status=success` 且 HTTP 200，1,785 个 raw 唯一 key。其中 smoke5 的 132 条具备完整新关联
+    字段且 `protocol_issue` 为空；较早的 1,653 条没有这些新增字段，不能补造或反推。
+  - 当前 raw 跨 run 复用为 0；这不是 normalized shadow 复用率，不能据此否定 dedup cache。
+  - 3 个 run 均无 `diagnostics/model_io_capture.jsonl`，complete capture 为 0；正式结论为
+    `blocked_pending_capture`。
+  - 快照复制时 smoke5 为 132 条 dedup business attempt；之后对远端当前 smoke5 做只读复核时为 152
+    条，均能按 `correlation_sha256` join 到 152 条 Gateway `proxy_request`，且该 run 仍为 0 capture。
+    日志关联正常，但 Gateway 不保存正文，不能替代 diagnostic capture。
+- 报告：`.assistant-artifacts/dedup-cache-feasibility-report.json`（未跟踪的本地分析产物）。
 - 遗留项：尚未部署新 sealed release，因此未执行远端 smoke 中的 capture 开启/关闭实测；
-  未启动、停止或修改任何远端 run。该项需要在下一次发布后按第 6 节步骤 9 验证。
+  未启动、停止或修改任何远端 run。下一步需用新 release 在两个可比较 run 中开启完整 capture，再重跑
+  analyzer；即使得到 `proceed_to_shadow`，仍不得直接启用 dedup cache，必须继续 shadow 和 A/B 门禁。

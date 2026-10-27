@@ -83,6 +83,71 @@ def _judge_args() -> SimpleNamespace:
 
 
 class AnswerJudgeAdapterBindingTests(unittest.TestCase):
+    def test_judge_factory_omits_reasoning_when_configuration_is_empty(self) -> None:
+        config = {
+            "llm_token_limit_enabled": False,
+            "qa_llm_attempt_timeout_seconds": 600,
+            "qa_llm_deadline_seconds": 1800,
+            "qa_llm_max_attempts": 6,
+            "qa_llm_backoff_seconds": [0],
+            "empty_output_max_attempts": 2,
+        }
+        with patch.object(run_e2e_eval, "LLMAdapter", _CapturingAdapter), patch.dict(
+            os.environ,
+            {"ANSWER_JUDGE_REASONING_EFFORT": ""},
+        ):
+            _judge, _token_limit_enabled, reasoning_effort = run_e2e_eval._build_judge(
+                _judge_args(), config.get
+            )
+        self.assertIsNone(reasoning_effort)
+        self.assertEqual(
+            [adapter.reasoning_effort for adapter in _CapturingAdapter.instances],
+            [None, None],
+        )
+
+    def test_memory_store_reuse_arguments_must_be_paired(self) -> None:
+        paired = run_e2e_eval._reuse_arguments(
+            SimpleNamespace(
+                memory_store_reuse_result="/tmp/baseline",
+                memory_store_reuse_run_id="baseline-run",
+            )
+        )
+        self.assertEqual(Path(paired[0]).resolve(), Path("/tmp/baseline").resolve())
+        self.assertEqual(paired[1], "baseline-run")
+
+        with self.assertRaisesRegex(ValueError, "provided together"):
+            run_e2e_eval._reuse_arguments(
+                SimpleNamespace(
+                    memory_store_reuse_result="/tmp/baseline",
+                    memory_store_reuse_run_id="",
+                )
+            )
+
+    def test_query_rewrite_switch_is_normalized_to_boolean(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            config = Path(temporary) / "config.yml"
+            config.write_text(
+                "memory_api:\n"
+                "  query_parser:\n"
+                "    default:\n"
+                "      params:\n"
+                '        rewrite_enabled: "${QUERY_REWRITE_ENABLED:-false}"\n',
+                encoding="utf-8",
+            )
+            with patch.dict(os.environ, {"QUERY_REWRITE_ENABLED": "false"}):
+                _config, payload = run_e2e_eval._load_memory_config(str(config))
+            self.assertIs(
+                payload["query_parser"]["default"]["params"]["rewrite_enabled"],
+                False,
+            )
+
+            with patch.dict(os.environ, {"QUERY_REWRITE_ENABLED": "true"}):
+                _config, payload = run_e2e_eval._load_memory_config(str(config))
+            self.assertIs(
+                payload["query_parser"]["default"]["params"]["rewrite_enabled"],
+                True,
+            )
+
     def setUp(self) -> None:
         _CapturingAdapter.instances.clear()
 

@@ -15,6 +15,7 @@ from template.evaluation.contracts.runtime_identity import runtime_policy_revisi
 ROOT = Path(__file__).resolve().parents[4]
 
 HASH = "a" * 64
+SAMPLE_HASH = "b" * 64
 
 
 def environment(**overrides: str) -> dict[str, str]:
@@ -23,6 +24,7 @@ def environment(**overrides: str) -> dict[str, str]:
         "EXTRACT_REASONING_EFFORT": "low",
         "ANSWER_JUDGE_REASONING_EFFORT": "high",
         "CHAT_TOKEN_LIMIT_ENABLED": "false",
+        "QUERY_REWRITE_ENABLED": "false",
         "ANSWER_MAX_TOKENS": "16384",
         "JUDGE_MAX_TOKENS": "4096",
         "EMBED_MODEL": "test-embedding",
@@ -39,6 +41,7 @@ def materialize_method_root(root: Path) -> None:
                 "evaluation/configs/longmemeval_0804.yml",
                 "evaluation/metrics/mem0_longmemeval_prompt.py",
                 "jiuwen_memory/construction/extractor_impl/llm_extractor.py",
+                "jiuwen_memory/retrieval/query_parser_impl/simple_query_parser.py",
             )
         )
         + "\n",
@@ -55,6 +58,9 @@ def materialize_method_root(root: Path) -> None:
         ),
         "evaluation/metrics/mem0_longmemeval_prompt.py": "ANSWER = 'answer'\n",
         "jiuwen_memory/construction/extractor_impl/llm_extractor.py": "PROMPT = 'extract'\n",
+        "jiuwen_memory/retrieval/query_parser_impl/simple_query_parser.py": (
+            "PROMPT = 'query rewrite'\n"
+        ),
     }
     for relative, content in files.items():
         path = root / relative
@@ -63,18 +69,59 @@ def materialize_method_root(root: Path) -> None:
 
 
 class MethodIdentityTests(unittest.TestCase):
+    def test_empty_reasoning_is_explicit_and_changes_fingerprint(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            materialize_method_root(root)
+            disabled = environment(
+                EXTRACT_REASONING_EFFORT="",
+                ANSWER_JUDGE_REASONING_EFFORT="",
+            )
+            manifest = build_method_manifest(root, disabled, HASH, SAMPLE_HASH)
+            self.assertIsNone(manifest.chat_models["extract"].reasoning_effort)
+            self.assertIsNone(manifest.chat_models["answer"].reasoning_effort)
+            self.assertIsNone(manifest.chat_models["judge"].reasoning_effort)
+            self.assertNotEqual(
+                method_fingerprint(manifest),
+                method_fingerprint(
+                    build_method_manifest(root, environment(), HASH, SAMPLE_HASH)
+                ),
+            )
+
+    def test_query_rewrite_switch_changes_method_fingerprint(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            materialize_method_root(root)
+            disabled = build_method_manifest(
+                root, environment(QUERY_REWRITE_ENABLED="false"), HASH, SAMPLE_HASH
+            )
+            enabled = build_method_manifest(
+                root, environment(QUERY_REWRITE_ENABLED="true"), HASH, SAMPLE_HASH
+            )
+            self.assertFalse(disabled.protocol.parameters["query_rewrite_enabled"])
+            self.assertTrue(enabled.protocol.parameters["query_rewrite_enabled"])
+            self.assertEqual(
+                enabled.chat_models["query_rewrite"].reasoning_effort, "low"
+            )
+            self.assertNotEqual(method_fingerprint(disabled), method_fingerprint(enabled))
+
     def test_reasoning_and_prompt_change_fingerprint_but_disabled_token_values_do_not(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             materialize_method_root(root)
             baseline = method_fingerprint(
-                build_method_manifest(root, environment(), HASH)
+                build_method_manifest(root, environment(), HASH, SAMPLE_HASH)
             )
+            changed_samples = method_fingerprint(
+                build_method_manifest(root, environment(), HASH, "c" * 64)
+            )
+            self.assertNotEqual(baseline, changed_samples)
             changed_limit = method_fingerprint(
                 build_method_manifest(
                     root,
                     environment(ANSWER_MAX_TOKENS="1", JUDGE_MAX_TOKENS="2"),
                     HASH,
+                    SAMPLE_HASH,
                 )
             )
             self.assertEqual(baseline, changed_limit)
@@ -84,6 +131,7 @@ class MethodIdentityTests(unittest.TestCase):
                     root,
                     environment(ANSWER_JUDGE_REASONING_EFFORT="low"),
                     HASH,
+                    SAMPLE_HASH,
                 )
             )
             self.assertNotEqual(baseline, changed_reasoning)
@@ -99,7 +147,7 @@ class MethodIdentityTests(unittest.TestCase):
                 encoding="utf-8",
             )
             changed_runtime = method_fingerprint(
-                build_method_manifest(root, environment(), HASH)
+                build_method_manifest(root, environment(), HASH, SAMPLE_HASH)
             )
             self.assertEqual(baseline, changed_runtime)
 
@@ -107,7 +155,7 @@ class MethodIdentityTests(unittest.TestCase):
                 "ANSWER = 'changed'\n", encoding="utf-8"
             )
             changed_prompt = method_fingerprint(
-                build_method_manifest(root, environment(), HASH)
+                build_method_manifest(root, environment(), HASH, SAMPLE_HASH)
             )
             self.assertNotEqual(baseline, changed_prompt)
 
@@ -160,8 +208,12 @@ class ProviderPolicyIdentityTests(unittest.TestCase):
             )
 
             self.assertEqual(
-                method_fingerprint(build_method_manifest(root, base, HASH)),
-                method_fingerprint(build_method_manifest(root, changed, HASH)),
+                method_fingerprint(
+                    build_method_manifest(root, base, HASH, SAMPLE_HASH)
+                ),
+                method_fingerprint(
+                    build_method_manifest(root, changed, HASH, SAMPLE_HASH)
+                ),
             )
             contract_path = ROOT / "template/evaluation/configs/deployment_contract.json"
             self.assertEqual(
@@ -234,8 +286,12 @@ class ProviderPolicyIdentityTests(unittest.TestCase):
                 runtime_policy_revision(changed_policies["embedding"]),
             )
             self.assertEqual(
-                method_fingerprint(build_method_manifest(root, base, HASH)),
-                method_fingerprint(build_method_manifest(root, changed, HASH)),
+                method_fingerprint(
+                    build_method_manifest(root, base, HASH, SAMPLE_HASH)
+                ),
+                method_fingerprint(
+                    build_method_manifest(root, changed, HASH, SAMPLE_HASH)
+                ),
             )
 
 

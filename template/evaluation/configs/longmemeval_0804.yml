@@ -17,7 +17,7 @@ memory_api:
     llm_temperature: 0.01
     llm_max_tokens: 4096
     llm_token_limit_enabled: false
-    llm_reasoning_effort: "${EXTRACT_REASONING_EFFORT:-low}"
+    llm_reasoning_effort: "${EXTRACT_REASONING_EFFORT:-}"
     construction_llm_max_attempts: 4
     construction_llm_deadline_seconds: 1800
     construction_llm_attempt_timeout_seconds: 600
@@ -26,6 +26,10 @@ memory_api:
     qa_llm_deadline_seconds: 1800
     qa_llm_attempt_timeout_seconds: 600
     qa_llm_backoff_seconds: [1, 2, 4, 8]
+    query_rewrite_llm_max_attempts: 1
+    query_rewrite_llm_deadline_seconds: 60
+    query_rewrite_llm_attempt_timeout_seconds: 30
+    query_rewrite_llm_backoff_seconds: [0]
     empty_output_max_attempts: 2
     embedding_max_attempts: 4
     embedding_deadline_seconds: 900
@@ -64,6 +68,9 @@ memory_api:
     merge:
       target: evaluation_llm
       params: {stage: merge}
+    rewrite:
+      target: evaluation_llm
+      params: {stage: query_rewrite}
   embedder:
     default:
       target: evaluation_embedding
@@ -188,8 +195,8 @@ memory_api:
         tokenizer: default
         embedder: default
         feature_extractor: default
-        llm:
-          target: echo
+        llm: rewrite
+        rewrite_enabled: "${QUERY_REWRITE_ENABLED:-false}"
   retriever:
     default:
       target: pipeline

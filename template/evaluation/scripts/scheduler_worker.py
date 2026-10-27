@@ -22,6 +22,7 @@ from evaluation.control.finalize import (
     check_attempt_health,
     validate_sample_attempt,
 )
+from evaluation.control.memory_store_reuse import memory_store_reuse_request
 from evaluation.control.run_status import (
     prepare_completed_sample,
     publish_completed_sample,
@@ -156,6 +157,15 @@ class SampleExecutor:
             "--memory-store-manifest",
             str(attempt / "memory_store_manifest.json"),
         ]
+        if self.args.memory_store_reuse_result:
+            command.extend(
+                [
+                    "--memory-store-reuse-result",
+                    self.args.memory_store_reuse_result,
+                    "--memory-store-reuse-run-id",
+                    self.args.memory_store_reuse_run_id,
+                ]
+            )
         timeout = self.args.worker_timeout_seconds or None
         with (attempt / "run.log").open("w", encoding="utf-8") as log:
             try:
@@ -277,7 +287,26 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--judge-max-tokens", type=int, required=True)
     parser.add_argument("--llm-timeout", type=float, default=1800)
     parser.add_argument("--worker-timeout-seconds", type=float, default=0)
-    return parser.parse_args()
+    parser.add_argument(
+        "--memory-store-reuse-result",
+        default=os.getenv("MEMORY_STORE_REUSE_RESULT"),
+    )
+    parser.add_argument(
+        "--memory-store-reuse-run-id",
+        default=os.getenv("MEMORY_STORE_REUSE_RUN_ID"),
+    )
+    args = parser.parse_args()
+    try:
+        request = memory_store_reuse_request(
+            args.memory_store_reuse_result,
+            args.memory_store_reuse_run_id,
+        )
+    except ValueError as exc:
+        parser.error(str(exc))
+    if request is not None:
+        args.memory_store_reuse_result = str(request.result_root)
+        args.memory_store_reuse_run_id = request.source_run_id
+    return args
 
 
 def main() -> int:

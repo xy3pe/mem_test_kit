@@ -80,11 +80,23 @@ class Hybrid91p8ContractTests(unittest.TestCase):
         ):
             self.assertIn(export, launch)
         self.assertIn("echo reported_cutoffs=10,20,50", launch)
+        self.assertIn(
+            'if [[ -n "$EXTRACT_REASONING_EFFORT" || -n "$ANSWER_JUDGE_REASONING_EFFORT" ]]; then',
+            launch,
+        )
         self.assertIn("echo answer_call_order=50,10,20", launch)
         self.assertIn("ANSWER_MAX_TOKENS=16384", config)
+        self.assertIn("QUERY_REWRITE_ENABLED=false", config)
         self.assertIn("JUDGE_MAX_TOKENS=4096", config)
+        method_config = (
+            ROOT / "template/evaluation/configs/longmemeval_0804.yml"
+        ).read_text(encoding="utf-8")
+        self.assertIn("params: {stage: query_rewrite}", method_config)
         self.assertIn(
-            "FORMAL_BASE_COMMIT=88ebf7b6a5f7cdd28fbb0dd03cff4e15cd7a2a0f",
+            'rewrite_enabled: "${QUERY_REWRITE_ENABLED:-false}"', method_config
+        )
+        self.assertIn(
+            "FORMAL_BASE_COMMIT=6fd4a9bc6963cccdea0878d723f2f9cf35a87c76",
             config,
         )
         start = (ROOT / "start_nightly.sh").read_text(encoding="utf-8")

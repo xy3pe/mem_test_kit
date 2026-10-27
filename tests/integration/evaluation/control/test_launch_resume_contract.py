@@ -21,6 +21,7 @@ class LaunchResumeContractTests(unittest.TestCase):
             tools.mkdir()
             launch = tools / "launch.sh"
             shutil.copy2(ROOT / "template/runtime_tools/launch.sh", launch)
+            (tools / "samples_full.txt").write_text("0\n", encoding="utf-8")
             eval_config = root / "evaluation/configs/longmemeval_0804.yml"
             eval_config.parent.mkdir(parents=True)
             shutil.copy2(

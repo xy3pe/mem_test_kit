@@ -4,6 +4,7 @@ evaluation/core/harness.py
 evaluation/sut/harness.py
 evaluation/sut/no_source.py
 evaluation/core/runner.py
+evaluation/control/memory_store_reuse.py
 evaluation/core/types.py
 evaluation/metrics/ir_metrics.py
 evaluation/metrics/llm_judge.py

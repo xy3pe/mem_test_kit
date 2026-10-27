@@ -12,6 +12,9 @@ from template.gateway.cache_profiles import (
 UUID_A = "11111111-1111-4111-8111-111111111111"
 UUID_B = "22222222-2222-4222-8222-222222222222"
 UUID_C = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+UUID_D = "44444444-4444-4444-8444-444444444444"
+UUID_E = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+UUID_F = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
 ROUTE = "http://127.0.0.1:9000/v1/chat/completions"
 
 
@@ -52,6 +55,68 @@ def chat_response(source_id=UUID_A, finish_reason="stop", content=None):
         ]
     }
     return json.dumps(payload, ensure_ascii=False).encode()
+
+
+def dedup_batch_payload(
+    *,
+    candidate_id=UUID_A,
+    existing_id=UUID_B,
+    content="Alice likes green tea.",
+    existing_content="Alice likes tea.",
+    similarity="0.840",
+    tier="episodic",
+    system_prompt="Return dedup decisions as JSON.",
+    model="GLM-test",
+    reasoning_effort="high",
+    temperature=0.0,
+    max_tokens=1024,
+):
+    user_content = (
+        f"[{candidate_id}]: {content}\n"
+        f"  e|{existing_id}|{similarity}: {existing_content}"
+    )
+    return {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_content},
+        ],
+        "reasoning_effort": reasoning_effort,
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+    }
+
+
+def dedup_single_payload(
+    *,
+    candidate_id=UUID_A,
+    existing_id=UUID_B,
+    content="Alice likes green tea.",
+    existing_content="Alice likes tea.",
+    similarity="0.840",
+    tier="episodic",
+):
+    user_content = (
+        "Candidate memory to check:\n"
+        f"[Memory ID: {candidate_id}]\n"
+        f"Content: {content}\n"
+        f"Tier: {tier}\n\n"
+        "Existing similar memories:\n"
+        f"[Memory ID: {existing_id}]\n"
+        f"Content: {existing_content}\n"
+        f"Tier: {tier}\n"
+        f"Similarity: {similarity}"
+    )
+    return {
+        "model": "GLM-test",
+        "messages": [
+            {"role": "system", "content": "Return one dedup decision as JSON."},
+            {"role": "user", "content": user_content},
+        ],
+        "reasoning_effort": "high",
+        "temperature": 0.0,
+        "max_tokens": 256,
+    }
 
 
 class CacheProfileTests(unittest.TestCase):
@@ -208,6 +273,182 @@ class CacheProfileTests(unittest.TestCase):
                         status_code=200,
                         body=chat_response(content=content),
                     )
+
+    def dedup_identity(self, profile: str, payload: dict[str, object]):
+        return prepare_cache_request(
+            profile,
+            body(payload),
+            provider_route=ROUTE,
+        )
+
+    def test_dedup_batch_normalizes_only_structural_ids_and_restores_current_ids(self) -> None:
+        first = self.dedup_identity(
+            "dedup-batch-v1",
+            dedup_batch_payload(candidate_id=UUID_A, existing_id=UUID_B),
+        )
+        second = self.dedup_identity(
+            "dedup-batch-v1",
+            dedup_batch_payload(candidate_id=UUID_D, existing_id=UUID_E),
+        )
+        self.assertEqual(first.cache_key, second.cache_key)
+        self.assertNotIn(UUID_A, first.canonical_payload["messages"][1]["content"])
+        self.assertNotIn(UUID_B, first.canonical_payload["messages"][1]["content"])
+        self.assertIn("Alice likes green tea.", first.canonical_payload["messages"][1]["content"])
+        self.assertIn("|0.840: Alice likes tea.", first.canonical_payload["messages"][1]["content"])
+
+        content = json.dumps(
+            [{"candidate_id": UUID_A, "decision": "update", "reason": "adds tea preference"}]
+        )
+        normalized = validate_and_normalize_response(
+            first,
+            status_code=200,
+            body=chat_response(content=content),
+        )
+        self.assertNotIn(UUID_A.encode(), normalized)
+        restored = restore_cached_response(normalized, second.normalization)
+        self.assertIn(UUID_D.encode(), restored)
+        self.assertNotIn(UUID_A.encode(), restored)
+
+    def test_dedup_batch_accepts_all_real_decisions(self) -> None:
+        identity = self.dedup_identity(
+            "dedup-batch-v1",
+            dedup_batch_payload(),
+        )
+        for decision in ("add", "update", "supersede", "noop"):
+            with self.subTest(decision=decision):
+                content = json.dumps(
+                    [{"candidate_id": UUID_A, "decision": decision, "reason": "real"}]
+                )
+                normalized = validate_and_normalize_response(
+                    identity,
+                    status_code=200,
+                    body=chat_response(content=content),
+                )
+                self.assertIn(decision.encode(), normalized)
+
+    def test_dedup_batch_semantic_changes_miss(self) -> None:
+        baseline = self.dedup_identity(
+            "dedup-batch-v1",
+            dedup_batch_payload(),
+        )
+        changes = {
+            "candidate_id": {"candidate_id": UUID_D, "existing_id": UUID_E},
+            "content": {"content": "Alice prefers jasmine tea."},
+            "existing_content": {"existing_content": "Alice drinks coffee."},
+            "similarity": {"similarity": "0.841"},
+            "system_prompt": {"system_prompt": "Changed dedup prompt."},
+            "model": {"model": "other-model"},
+            "reasoning_effort": {"reasoning_effort": "low"},
+            "temperature": {"temperature": 0.5},
+            "max_tokens": {"max_tokens": 2048},
+        }
+        for name, kwargs in changes.items():
+            with self.subTest(field=name):
+                changed = self.dedup_identity(
+                    "dedup-batch-v1",
+                    dedup_batch_payload(**kwargs),
+                )
+                if name == "candidate_id":
+                    self.assertEqual(baseline.cache_key, changed.cache_key)
+                else:
+                    self.assertNotEqual(baseline.cache_key, changed.cache_key)
+
+    def test_dedup_single_normalizes_memory_ids_and_accepts_real_update(self) -> None:
+        first = self.dedup_identity(
+            "dedup-single-v1",
+            dedup_single_payload(candidate_id=UUID_A, existing_id=UUID_B),
+        )
+        second = self.dedup_identity(
+            "dedup-single-v1",
+            dedup_single_payload(candidate_id=UUID_D, existing_id=UUID_E),
+        )
+        self.assertEqual(first.cache_key, second.cache_key)
+        for kwargs in (
+            {"content": "Alice prefers jasmine tea."},
+            {"similarity": "0.841"},
+            {"tier": "semantic"},
+        ):
+            changed = self.dedup_identity(
+                "dedup-single-v1",
+                dedup_single_payload(candidate_id=UUID_A, existing_id=UUID_B, **kwargs),
+            )
+            self.assertNotEqual(first.cache_key, changed.cache_key)
+        content = json.dumps({"decision": "update", "reason": "adds detail"})
+        normalized = validate_and_normalize_response(
+            first,
+            status_code=200,
+            body=chat_response(content=content),
+        )
+        self.assertEqual(restore_cached_response(normalized, second.normalization), chat_response(content=content))
+
+    def test_dedup_invalid_protocol_is_not_cacheable(self) -> None:
+        batch = self.dedup_identity(
+            "dedup-batch-v1",
+            dedup_batch_payload(),
+        )
+        single = self.dedup_identity(
+            "dedup-single-v1",
+            dedup_single_payload(),
+        )
+        batch_with_letter_candidate = self.dedup_identity(
+            "dedup-batch-v1",
+            dedup_batch_payload(candidate_id=UUID_C),
+        )
+        cases = (
+            (batch, "{}", "dedup_batch_not_array"),
+            (batch, "[]", "dedup_batch_empty"),
+            (
+                batch,
+                json.dumps([{"candidate_id": UUID_F, "decision": "add"}]),
+                "candidate_id_unknown",
+            ),
+            (
+                batch,
+                json.dumps([{"candidate_id": UUID_B, "decision": "add"}]),
+                "candidate_id_unknown",
+            ),
+            (
+                batch_with_letter_candidate,
+                json.dumps(
+                    [
+                        {"candidate_id": UUID_C.upper(), "decision": "add"},
+                    ]
+                ),
+                "candidate_id_unknown",
+            ),
+            (
+                batch,
+                json.dumps(
+                    [
+                        {"candidate_id": UUID_A, "decision": "add"},
+                        {"candidate_id": UUID_A, "decision": "noop"},
+                    ]
+                ),
+                "candidate_id_duplicate",
+            ),
+            (
+                batch,
+                json.dumps([{"candidate_id": "not-a-uuid", "decision": "add"}]),
+                "candidate_id_invalid",
+            ),
+            (batch, json.dumps([{"candidate_id": UUID_A, "decision": "merge"}]), "decision_invalid"),
+            (single, "[]", "dedup_single_not_object"),
+            (single, json.dumps({"decision": "merge"}), "decision_invalid"),
+        )
+        for identity, content, reason in cases:
+            with self.subTest(reason=reason):
+                with self.assertRaisesRegex(CacheResponseInvalid, reason):
+                    validate_and_normalize_response(
+                        identity,
+                        status_code=200,
+                        body=chat_response(content=content),
+                    )
+
+    def test_dedup_payload_without_structural_id_fails_closed(self) -> None:
+        payload = dedup_batch_payload()
+        payload["messages"][1]["content"] = "candidate without protocol metadata"
+        with self.assertRaisesRegex(ValueError, "structural UUID markers"):
+            self.dedup_identity("dedup-batch-v1", payload)
 
 
 if __name__ == "__main__":

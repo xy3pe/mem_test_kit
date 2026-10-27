@@ -1,4 +1,4 @@
-"""Persistent extraction response cache with one writer and multiple readers."""
+"""Persistent response cache with one writer and multiple readers."""
 
 from __future__ import annotations
 

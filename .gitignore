@@ -1,4 +1,5 @@
 config.env
+docs/az-api.txt
 .env
 work/secrets/
 work/
