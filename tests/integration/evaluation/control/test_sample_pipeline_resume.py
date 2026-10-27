@@ -221,6 +221,12 @@ class SamplePipelineResumeTests(unittest.TestCase):
                 {"ingest": 0, "search": 0, "artifacts": 1},
             ],
         )
+        self.assertEqual(len(first.qa_records), 1)
+        self.assertEqual(
+            set(first.qa_records[0]["cutoffs"]),
+            {"10", "20"},
+        )
+        self.assertEqual(first.qa_records[0]["answer_cutoff"], 10)
         self.assertEqual(second.qa_records, first.qa_records)
         self.assertEqual(
             [task.status for task in self.run_store.list_tasks("run-1")],

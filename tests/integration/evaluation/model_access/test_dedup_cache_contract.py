@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import threading
 import time
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 from jiuwen_memory.common.type_def import (
     DedupDecision,
@@ -256,6 +258,67 @@ class DedupCacheContractTests(unittest.TestCase):
         self.assertEqual(len(self.upstream.requests), 2)
         self.assertEqual(self.cache_statuses(), ["miss", "miss"])
         self.assertEqual(self.runtime.snapshot()["cache"]["write_eligible"], 0)
+
+    def test_real_batch_dedup_capture_records_complete_io(self) -> None:
+        items = [
+            (
+                memory(CANDIDATE_A, "Alice likes green tea."),
+                [(memory(EXISTING_A, "Alice likes tea."), 0.84)],
+            )
+        ]
+        content = json.dumps(
+            [
+                {
+                    "candidate_id": CANDIDATE_A,
+                    "decision": "update",
+                    "reason": "The candidate is more specific.",
+                }
+            ]
+        )
+        response = chat_response(content)
+        self.upstream.reply(200, response)
+
+        with patch.dict(
+            os.environ,
+            {
+                "MODEL_IO_CAPTURE_ENABLED": "true",
+                "MODEL_IO_CAPTURE_STAGES": "dedup.batch",
+                "MODEL_IO_CAPTURE_MAX_CASES_PER_STAGE": "1",
+                "MODEL_IO_CAPTURE_MAX_CASE_BYTES": "262144",
+            },
+            clear=False,
+        ):
+            decisions = self.evolver()._llm_dedup_decide_batch(items)
+
+        self.assertEqual(decisions[CANDIDATE_A], DedupDecision.UPDATE)
+        capture_path = (
+            self.root
+            / "samples/attempt/diagnostics/model_io_capture.jsonl"
+        )
+        self.assertTrue(capture_path.is_file())
+        rows = [
+            json.loads(line)
+            for line in capture_path.read_text(encoding="utf-8").splitlines()
+        ]
+        self.assertEqual(len(rows), 1)
+        captured = rows[0]
+        self.assertEqual(captured["event"], "model_io_capture")
+        self.assertEqual(captured["stage"], "dedup.batch")
+        self.assertEqual(captured["protocol_issue"], "")
+        self.assertEqual(captured["assistant_content"], content)
+        self.assertEqual(json.loads(captured["response_body"]), response)
+        self.assertEqual(captured["request"]["model"], MODEL)
+        self.assertEqual(captured["request"]["reasoning_effort"], "high")
+        self.assertTrue(captured["request_sha256"])
+        self.assertTrue(captured["output_sha256"])
+
+        audit_rows = [
+            json.loads(line)
+            for line in (
+                self.root / "samples/attempt/api_audit.jsonl"
+            ).read_text(encoding="utf-8").splitlines()
+        ]
+        self.assertEqual(audit_rows[0]["io_capture_status"], "captured")
 
     def test_real_single_prompt_hits_on_uuid_change(self) -> None:
         candidate_a = memory(CANDIDATE_A, "Alice likes green tea.")

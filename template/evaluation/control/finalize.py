@@ -350,6 +350,17 @@ def validate_sample_attempt(
     persisted = _read_json(artifact_dir / "persisted_memory_units.json")
     retrieval = _read_json(artifact_dir / "retrieval_audit.json")
     artifact_manifest = _read_json(artifact_dir / "artifact_manifest.json")
+    retrieval_queries = retrieval.get("queries", [])
+    retrieval_query = (
+        retrieval_queries[0]
+        if isinstance(retrieval_queries, list) and len(retrieval_queries) == 1
+        else {}
+    )
+    retrieval_observation = (
+        retrieval_query.get("observation", {})
+        if isinstance(retrieval_query, Mapping)
+        else {}
+    )
     manifest_hashes_valid = all(
         (attempt / relative).is_file()
         and sha256_file(attempt / relative) == info.get("sha256")
@@ -446,12 +457,11 @@ def validate_sample_attempt(
         "persisted_units": persisted.get("count")
         == len(persisted.get("memory_units", [])),
         "one_retrieval_query": len(retrieval.get("queries", [])) == 1,
-        "storage_recall_calls": retrieval.get("queries")
-        and retrieval["queries"][0].get("storage_recall_call_count") == 1,
-        "storage_recall_wall": retrieval.get("queries")
-        and retrieval["queries"][0].get("storage_recall_wall_ms", 0) > 0,
-        "retrieval_e2e_wall": retrieval.get("queries")
-        and retrieval["queries"][0].get("memory_retrieval_e2e_wall_ms", 0) > 0,
+        "storage_recall_calls": retrieval_observation.get("storage_recall_call_count")
+        == 1,
+        "storage_recall_wall": retrieval_observation.get("storage_recall_wall_ms", 0)
+        > 0,
+        "retrieval_e2e_wall": retrieval_observation.get("public_wall_ms", 0) > 0,
         "artifact_storage_recall_calls": artifact_manifest.get(
             "storage_recall_call_count"
         )

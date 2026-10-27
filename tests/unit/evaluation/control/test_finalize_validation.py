@@ -153,9 +153,11 @@ class ReasoningEffortValidationTests(unittest.TestCase):
                 },
                 "retrieval_audit.json": {
                     "queries": [{
-                        "storage_recall_call_count": 1,
-                        "storage_recall_wall_ms": 1.0,
-                        "memory_retrieval_e2e_wall_ms": 2.0,
+                        "observation": {
+                            "storage_recall_call_count": 1,
+                            "storage_recall_wall_ms": 1.0,
+                            "public_wall_ms": 2.0,
+                        }
                     }]
                 },
                 "artifact_manifest.json": {"storage_recall_call_count": 1},

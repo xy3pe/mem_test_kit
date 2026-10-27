@@ -13,6 +13,7 @@ from ..contracts.events import Event, EventActor, EventContext
 from ..contracts.specs import canonical_sha256
 from ..core.harness import EvalHarness
 from ..core.types import CaseOutcome, Dataset, MetricResult, RunResult
+from ..core.report import to_json
 from ..metrics.ir_metrics import ir_metrics
 from ..metrics.perf_metrics import perf_metrics
 from ..metrics.qa_metrics import qa_accuracy
@@ -362,7 +363,7 @@ class SamplePipeline:
                 ingest.payload.get("observer"),
             )
             self.run_store.set_task_status(task_id, "pending_verification")
-            report = finalized.payload["run_result"]
+            report = finalized.payload
             run_result = self._run_result(report)
             return SamplePipelineResult(
                 run_result=run_result,
@@ -488,32 +489,70 @@ class SamplePipeline:
             per_case=[outcome],
             config_summary={},
         )
-        return {
-            "run_result": snapshot_value(run_result),
-            "qa_records": [records[key] for key in sorted(records)],
-            "query_id": query_id,
-            "evaluation_protocol": {
-                **self.report_metadata,
-                "run_store_mode": "stage",
-                "stage_ids": dict(
-                    self.graph.execution_ids(
-                        self.run_id, self.sample_id, self.sample_attempt
-                    )
-                ),
-            },
+        cutoff_records = {
+            str(cutoff): dict(record)
+            for cutoff, record in sorted(records.items())
         }
+        primary_cutoff = str(int(outcome.metadata["answer_cutoff"]))
+        if primary_cutoff not in cutoff_records:
+            raise ValueError(
+                f"primary answer cutoff {primary_cutoff} has no QA record"
+            )
+        qa_record = dict(cutoff_records[primary_cutoff])
+        qa_record["cutoffs"] = cutoff_records
+        payload = to_json(run_result)
+        payload["qa_records"] = [qa_record]
+        payload["query_id"] = query_id
+        payload["evaluation_protocol"] = {
+            **self.report_metadata,
+            "run_store_mode": "stage",
+            "stage_ids": dict(
+                self.graph.execution_ids(
+                    self.run_id, self.sample_id, self.sample_attempt
+                )
+            ),
+        }
+        return payload
 
     @staticmethod
     def _run_result(payload: Mapping[str, Any]) -> RunResult:
         metrics = [
             MetricResult(
-                name=str(item["name"]),
+                name=str(name),
                 value=float(item["value"]),
-                detail={str(key): float(value) for key, value in item.get("detail", {}).items()},
+                detail={
+                    str(key): float(value)
+                    for key, value in item.get("detail", {}).items()
+                },
             )
-            for item in payload.get("metrics", [])
+            for name, item in payload.get("metrics", {}).items()
         ]
-        cases = [_case_outcome(item) for item in payload.get("per_case", [])]
+        cases = [
+            CaseOutcome(
+                query_id=str(item["query_id"]),
+                query_text="",
+                ranked_unit_ids=[str(value) for value in item.get("ranked", [])],
+                relevant_unit_ids={
+                    str(value) for value in item.get("relevant", [])
+                },
+                contents=[],
+                context_dates=[],
+                trajectory=[],
+                memory_retrieval_e2e_wall_ms=float(
+                    item.get("memory_retrieval_e2e_wall_ms", 0.0)
+                ),
+                storage_recall_wall_ms=float(
+                    item.get("storage_recall_wall_ms", 0.0)
+                ),
+                relevant_key_unit_ids={
+                    str(key): [str(value) for value in values]
+                    for key, values in item.get(
+                        "relevant_key_units", {}
+                    ).items()
+                },
+            )
+            for item in payload.get("cases", [])
+        ]
         return RunResult(
             dataset=str(payload["dataset"]),
             n_queries=int(payload["n_queries"]),
@@ -521,7 +560,7 @@ class SamplePipeline:
             per_case=cases,
             config_summary={
                 str(key): str(value)
-                for key, value in payload.get("config_summary", {}).items()
+                for key, value in payload.get("config", {}).items()
             },
         )
 
