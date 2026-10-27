@@ -48,6 +48,7 @@ class SamplePipelineResult:
     qa_records: tuple[Mapping[str, Any], ...]
     stage_ids: Mapping[str, str]
     memory_store_manifest_path: str
+    result_payload: Mapping[str, Any]
 
 
 class _StageJudge:
@@ -372,6 +373,7 @@ class SamplePipeline:
                     self.run_id, self.sample_id, self.sample_attempt
                 ),
                 memory_store_manifest_path=self.manifest_path or "",
+                result_payload=report,
             )
         except Exception as exc:
             if reuse is None and allocation is not None and harness is not None:

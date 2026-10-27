@@ -24,7 +24,6 @@ from template.evaluation.control.run_status import (
     verify_completed_run,
 )
 from template.evaluation.control.sample_pipeline import SamplePipeline
-from template.evaluation.core.report import to_json
 from template.evaluation.core.types import (
     CaseOutcome,
     Dataset,
@@ -487,11 +486,16 @@ class FormalSampleChainTests(unittest.TestCase):
                 backend_factory=_backend_factory,
             ).run()
 
-        payload = to_json(pipeline_result.run_result)
-        payload["evaluation_protocol"] = protocol
-        payload["qa_records"] = [
-            dict(record) for record in pipeline_result.qa_records
-        ]
+        payload = dict(pipeline_result.result_payload)
+        self.assertEqual(
+            payload["evaluation_protocol"]["answer_cutoffs"],
+            [50, 10, 20],
+        )
+        self.assertEqual(payload["evaluation_protocol"]["run_store_mode"], "stage")
+        self.assertEqual(
+            payload["qa_records"],
+            [dict(record) for record in pipeline_result.qa_records],
+        )
         (self.attempt / "result.json").write_text(
             json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",

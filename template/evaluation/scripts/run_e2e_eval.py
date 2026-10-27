@@ -21,7 +21,7 @@ import os
 import sys
 from importlib import import_module
 from jiuwen_memory_entry.core.config_loader import load_layer as load_config_layer
-from typing import Callable
+from typing import Callable, Mapping
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 for _p in (os.path.join(_ROOT, "src"), _ROOT):
@@ -388,7 +388,7 @@ def main() -> int:
         else {}
     )
     qa_records: list[dict[str, object]] = []
-    stage_ids: dict[str, str] = {}
+    pipeline_payload: Mapping[str, object] | None = None
     if args.run_store is not None:
         required = {
             "--artifact-root": args.artifact_root,
@@ -431,8 +431,7 @@ def main() -> int:
             )
             pipeline_result = pipeline.run()
             result = pipeline_result.run_result
-            qa_records = [dict(item) for item in pipeline_result.qa_records]
-            stage_ids = dict(pipeline_result.stage_ids)
+            pipeline_payload = pipeline_result.result_payload
         except ContentPolicyRejected as exc:
             logger.error("sample blocked by upstream content policy: %s", exc)
             return 86
@@ -457,15 +456,14 @@ def main() -> int:
         qa_records = [dict(item) for item in judge.records] if judge is not None else []
     logger.info(to_markdown(result))
     if args.json:
-        payload = to_json(result)
-        if report_metadata:
-            protocol = dict(report_metadata)
-            if stage_ids:
-                protocol["run_store_mode"] = "stage"
-                protocol["stage_ids"] = stage_ids
-            payload["evaluation_protocol"] = protocol
-        if qa_records:
-            payload["qa_records"] = qa_records
+        if pipeline_payload is not None:
+            payload = dict(pipeline_payload)
+        else:
+            payload = to_json(result)
+            if report_metadata:
+                payload["evaluation_protocol"] = dict(report_metadata)
+            if qa_records:
+                payload["qa_records"] = qa_records
         with open(args.json, "w", encoding="utf-8") as fh:
             json.dump(payload, fh, ensure_ascii=False, indent=2)
         logger.info("\n[json] %s", args.json)
