@@ -980,9 +980,14 @@ tests/integration/evaluation/sut/test_memory_store_redis_restart.py
 
 在稳定 artifact 基础上，支持低成本的检索和 prompt 调优模式。
 
+Phase 6 的第一交付门禁是 retrieval adapter parity：`EmbeddingAdapter` 必须实现固定 SUT 的官方
+`Embedder` 契约，使 `SimpleQueryParser` 能通过 `embed_query()` 执行查询向量化。该兼容修复不改变
+parser、retriever、top-k、ranking 或 Gateway 语义；通过后才能继续 retrieval-first、hybrid 和 replay。
+
 ### 11.2 新增/修改文件
 
 ```text
+template/evaluation/model_access/embedding_adapter.py
 template/evaluation/metrics/retrieval_source_metrics.py
 template/evaluation/control/run_modes.py
 template/evaluation/scripts/run_e2e_eval.py
@@ -1042,12 +1047,14 @@ off
 ### 11.7 测试
 
 ```text
+tests/integration/evaluation/model_access/test_embedding_adapter_retrieval.py
 tests/unit/evaluation/metrics/test_retrieval_source_metrics.py
 tests/integration/evaluation/control/test_retrieval_gate.py
 tests/integration/evaluation/control/test_hybrid_oracle.py
 tests/integration/evaluation/control/test_qa_replay.py
 ```
 
+- retrieval parser 可通过官方 `Embedder.embed_query()` 调用 evaluation adapter。
 - session id 指标正确。
 - 检索 gate 不影响 formal。
 - hybrid 只重抽 answer session。

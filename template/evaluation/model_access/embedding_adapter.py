@@ -6,12 +6,15 @@ import os
 from pathlib import Path
 from typing import Any
 
+from jiuwen_memory.common.base import PluginType
+from jiuwen_memory.common.embedder.base import Embedder
+
 from .common_call import CallPolicy, HttpxTransport, current_model_call_context
 from .embedding_call import EmbeddingCall
 from .embedding_request import EmbeddingRequest
 
 
-class EmbeddingAdapter:
+class EmbeddingAdapter(Embedder):
     def __init__(
         self,
         *,
@@ -42,9 +45,7 @@ class EmbeddingAdapter:
         raw_audit = os.getenv("LME_CLIENT_API_AUDIT_PATH", "").strip()
         self._audit_file = audit_file or (Path(raw_audit) if raw_audit else None)
 
-    def plugin_type(self):
-        from jiuwen_memory.common.base import PluginType
-
+    def plugin_type(self) -> PluginType:
         return PluginType.EMBEDDER
 
     def health(self) -> None:

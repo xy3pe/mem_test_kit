@@ -6,6 +6,8 @@ business-side model-call auditing.
 - One business attempt sends one request to the local Gateway.
 - The Gateway owns key selection, admission, cache lookup, and a single upstream forward.
 - Stage is supplied by explicit business wiring, never inferred from prompt text.
+- `EmbeddingAdapter` must inherit the fixed SUT `Embedder` contract; query retrieval uses the official
+  inherited `embed_query()` path and must not rely on duck typing or local fallbacks.
 - SDK retry and operator-internal retry stay disabled; retry decisions happen here.
 - Audit rows contain hashes, lengths, status, usage, and correlation fields, never API keys or full
   prompts/responses.
