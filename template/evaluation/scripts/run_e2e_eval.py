@@ -320,12 +320,12 @@ def main() -> int:
     parser.add_argument(
         "--memory-store-reuse-result",
         default=os.getenv("MEMORY_STORE_REUSE_RESULT"),
-        help="completed baseline result root for read-only memory-store reuse",
+        help="terminal source result root for read-only memory-store reuse",
     )
     parser.add_argument(
         "--memory-store-reuse-run-id",
         default=os.getenv("MEMORY_STORE_REUSE_RUN_ID"),
-        help="completed baseline run id for read-only memory-store reuse",
+        help="terminal source run id for read-only memory-store reuse",
     )
     # judge（OpenAI 兼容；缺省读环境变量）；三者齐备才启用，否则 QA 跳过。
     parser.add_argument(

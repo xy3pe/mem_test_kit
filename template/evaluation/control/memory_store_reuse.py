@@ -1,4 +1,4 @@
-"""Fail-closed reuse of a completed run's sealed memory stores."""
+"""Fail-closed reuse of successful samples from a terminal run."""
 
 from __future__ import annotations
 
@@ -66,6 +66,7 @@ class ResolvedMemoryStoreReuse:
     manifest_artifact_path: str
     manifest_sha256: str
     source_sample_attempt: int
+    source_run_status: str
     source_task_id: str
     source_stage_execution_id: str
     source_stage_input_sha256: str
@@ -85,6 +86,7 @@ class ResolvedMemoryStoreReuse:
         return {
             "schema_version": 1,
             "source_run_id": self.request.source_run_id,
+            "source_run_status": self.source_run_status,
             "source_sample_attempt": self.source_sample_attempt,
             "source_task_id": self.source_task_id,
             "source_stage_execution_id": self.source_stage_execution_id,
@@ -238,9 +240,9 @@ def resolve_memory_store_reuse(
         raise MemoryStoreReuseError(
             f"source run does not exist: {request.source_run_id}"
         )
-    if source_run.status != "completed":
+    if source_run.status not in {"completed", "failed"}:
         raise MemoryStoreReuseError(
-            f"source run must be completed, got {source_run.status}"
+            f"source run must be terminal completed or failed, got {source_run.status}"
         )
 
     succeeded_tasks = [
@@ -332,6 +334,7 @@ def resolve_memory_store_reuse(
         manifest_artifact_path=record.manifest_artifact_path,
         manifest_sha256=_manifest_sha256(manifest_path),
         source_sample_attempt=source_attempt,
+        source_run_status=source_run.status,
         source_task_id=source_task.task_id,
         source_stage_execution_id=ingest_state.stage_execution_id,
         source_stage_input_sha256=ingest_state.input_sha256,

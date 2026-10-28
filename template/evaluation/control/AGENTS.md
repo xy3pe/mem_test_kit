@@ -19,8 +19,8 @@
 - `doctor.py` 校验 artifact 和 projection，只从 append-only terminal events 修复派生 state。
 - `memory_store_lifecycle.py` 记录 allocation、seal、active reference、人工删除 intent 和逐 backend
   结果；不能自动删除 retained store。
-- `memory_store_reuse.py` 只读解析 completed source run 的 sealed store/ingest 证据，恢复 scope/locator
-  并实时校验三后端；验证失败必须 fail closed，不得回退重新 ingest。
+- `memory_store_reuse.py` 只读解析 terminal `completed|failed` source run 中被选 sample 的 sealed
+  store/ingest 证据，恢复 scope/locator 并实时校验三后端；验证失败必须 fail closed，不得回退重新 ingest。
 - `audit_observability.py` 只读聚合 per-attempt business audit、Gateway audit 和 diagnostic capture；
   聚合结果不是 RunStore 状态源，不得修复或重写 audit。
 - `dedup_feasibility.py` 只读分析 raw audit 和完整 diagnostic capture，生成 dedup cache 的
@@ -41,7 +41,7 @@
 - `finalize.py`：attempt validation、Gateway/cache 门禁和 run terminal finalize。
 - `doctor.py`：artifact integrity、projection 对账和 event replay。
 - `memory_store_lifecycle.py`：memory store allocation/seal/inventory record/delete audit。
-- `memory_store_reuse.py`：completed run 的 source resolver、read-only reuse provenance 和 live backends gate。
+- `memory_store_reuse.py`：terminal run 的逐样本 source resolver、read-only reuse provenance 和 live backends gate。
 - `audit_observability.py`：run health 的 append-only audit 只读聚合和窗口统计。
 - `dedup_feasibility.py`：raw/shadow key 复用统计、capture/audit/hash 校验和 feasibility 决策。
 

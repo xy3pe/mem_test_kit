@@ -22,9 +22,9 @@ commands:
                         skip the isolated sample-0 preflight (default false)
     --samples-file PATH  active sample index list
     --memory-store-reuse-result PATH
-                        completed baseline result root
+                        terminal source result root
     --memory-store-reuse-run-id ID
-                        completed baseline run id
+                        terminal source run id
   status                compact live progress
   metrics               one-shot main metrics and final gate
   report                write/print the current morning report

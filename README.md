@@ -571,8 +571,14 @@ BASELINE_RUN_ID=$("$PYTHON_BIN" -c 'import json,sys; print(json.load(open(sys.ar
 ```
 
 treatment 的 ingest 不调用 SUT，不创建新 Redis/ES/Milvus scope；它恢复 baseline 的 sample `key2ids`、Scope
-和 locator，并用独立 RunStore 记录自己的 retrieve/answer/judge。resolver 要求 baseline 已完成、store 已 seal、
-SUT commit 一致，并在每次进入 retrieval 前实测三后端。
+和 locator，并用独立 RunStore 记录自己的 retrieve/answer/judge。resolver 要求 source run 为 terminal
+`completed|failed`、逐个被选 sample 已成功、store 已 seal、SUT commit 一致，并在每次进入 retrieval 前实测三后端。
+
+若 baseline 只因部分样本失败而整体为 `failed`，可以继续利用其中成功的样本，但必须先按 sample 事实生成
+一份只包含 succeeded sample 的清单，并同时传入 `--samples-file`。resolver 接受 terminal
+`completed|failed` source run，但仍逐样本要求恰好一个 succeeded task、唯一 `sample.ingest`、included
+sealed manifest，并在 retrieval 前实测三后端；failed/blocked sample 不得进入清单。该模式不会把 source
+run 改成 `completed`，报告中的 reuse 证据会记录 `source_run_status=failed`。
 
 query rewrite 通过 `QUERY_REWRITE_ENABLED` 控制最新 SUT 的 `rewrite_enabled`。`gpt-4o-mini` 不实现
 `reasoning_effort`，因此 `EXTRACT_REASONING_EFFORT` 和 `ANSWER_JUDGE_REASONING_EFFORT` 均留空；

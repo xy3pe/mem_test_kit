@@ -18,7 +18,8 @@
 
 目标：
 
-- 允许一个 treatment run 按 `sample_id` 只读复用另一个 completed baseline run 的
+- 允许一个 treatment run 按 `sample_id` 只读复用另一个 terminal baseline run（`completed` 或
+  `failed`）中已经成功的
   sealed memory store。
 - treatment 的 `sample.ingest` 不调用 SUT `add/write`，而是导入 baseline 的
   `key2ids`、persisted units、extraction observation 和 ingest provenance。
@@ -31,8 +32,8 @@
 必须保持的不变量：
 
 - sealed manifest 是三后端成员真源；不能根据 source run 目录猜测 locator。
-- source run 必须为 `completed`，source sample 必须恰有一个 `succeeded` task，manifest 状态必须
-  为 `included`。
+- source run 必须为 terminal `completed|failed`，source sample 必须恰有一个 `succeeded` task，
+  manifest 状态必须为 `included`。
 - source manifest 的 SUT commit 必须等于 treatment 当前 `SUT_COMMIT`；否则拒绝复用。
 - source manifest 的 adapter contract version 必须等于 treatment 当前 adapter provenance；否则拒绝复用。
 - 导入的 persisted unit ids 必须与 manifest `expected_unit_ids` 完全一致。
@@ -114,7 +115,7 @@ artifacts/
 
 resolver 按以下顺序验证：
 
-1. source run 存在且状态为 `completed`。
+1. source run 存在且状态为 terminal `completed|failed`。
 2. 该 sample 恰好有一个 succeeded `longmemeval.sample` task。
 3. 该 task 的 sample attempt 恰好对应一个 sealed memory-store record。
 4. manifest 存在、状态为 `included`、SUT commit 等于当前 `SUT_COMMIT`。
@@ -253,6 +254,11 @@ MEMORY_STORE_REUSE_RUN_ID
 5. treatment 的 preflight（若启用）也必须携带同一 reuse 参数，不能对 sample 0 误做重新 ingest。
 6. 两臂启动前都要核对 query rewrite 之外的方法参数；source 只校验 SUT commit/adapter contract 和 store
    完整性，不能证明任意配置项等价。
+
+若 source run 因其他样本失败而整体为 `failed`，仍可按 sample 只读复用其中成功且已 sealed 的 store：
+treatment 样本清单必须排除所有 failed/blocked sample，resolver 继续逐样本要求 succeeded task、唯一
+`sample.ingest`、included manifest 和 live store 校验全部通过。该模式不能把 source run 改写成
+`completed`，也不改变正式完整 baseline 仍应先达到 strict-complete 的要求。
 
 基线结果完成后再启动 treatment；resolver 会拒绝未完成 baseline。正式命令和 60 题配置切换步骤记录在
 `README.md`，本 Phase 不固定 query rewrite 的模型、prompt、reasoning 或 token 参数。

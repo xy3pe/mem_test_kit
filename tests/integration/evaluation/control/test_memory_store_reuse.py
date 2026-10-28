@@ -424,6 +424,7 @@ class MemoryStoreReuseTests(unittest.TestCase):
             payload["reuse"]["source_ingest_artifact_sha256"],
             self._source_artifact_sha256(),
         )
+        self.assertEqual(payload["reuse"]["source_run_status"], "completed")
         reuse_record = manifest_path.read_text(encoding="utf-8")
         self.assertIn('"kind": "readonly_reuse"', reuse_record)
         self.assertEqual(
@@ -541,6 +542,42 @@ class MemoryStoreReuseTests(unittest.TestCase):
             "template.evaluation.control.sample_pipeline.EvalHarness",
             _TreatmentHarness,
         ), self.assertRaisesRegex(MemoryStoreReuseError, "SUT commit"):
+            self._pipeline().run()
+
+        self.assertEqual(_TreatmentHarness.instances, [])
+
+    def test_failed_source_run_can_reuse_its_succeeded_sample(self):
+        self.source_store.set_run_status(self.source_run_id, "failed")
+        self._treatment_stores()
+        self._treatment_environment()
+
+        with patch(
+            "template.evaluation.control.sample_pipeline.EvalHarness",
+            _TreatmentHarness,
+        ):
+            result = self._pipeline().run()
+
+        self.assertEqual(len(result.run_result.per_case), 1)
+        self.assertEqual(_TreatmentHarness.instances[-1].calls["ingest"], 0)
+        staged_ingest = next(
+            state
+            for state in self.treatment_store.list_stage_states("treatment-run")
+            if state.stage_name == "sample.ingest"
+        )
+        payload = self.treatment_artifacts.read_json(
+            staged_ingest.result.artifacts[0]
+        )
+        self.assertEqual(payload["reuse"]["source_run_status"], "failed")
+
+    def test_non_terminal_source_run_is_rejected(self):
+        self.source_store.set_run_status(self.source_run_id, "running")
+        self._treatment_stores()
+        self._treatment_environment()
+
+        with patch(
+            "template.evaluation.control.sample_pipeline.EvalHarness",
+            _TreatmentHarness,
+        ), self.assertRaisesRegex(MemoryStoreReuseError, "terminal completed or failed"):
             self._pipeline().run()
 
         self.assertEqual(_TreatmentHarness.instances, [])

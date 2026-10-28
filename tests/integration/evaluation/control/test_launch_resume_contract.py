@@ -169,6 +169,104 @@ printf 'LISTEN 0 4096 127.0.0.1:16379\\n'
             )
             self.assertLess(launch_text.index('source "$TOOLS/run.env"'), restore_at)
 
+    def test_new_run_samples_file_argument_overrides_runtime_config(self) -> None:
+        commit = "a" * 40
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw).resolve()
+            tools = root / "tools"
+            tools.mkdir()
+            launch = tools / "launch.sh"
+            shutil.copy2(ROOT / "template/runtime_tools/launch.sh", launch)
+            requested_samples = root / "requested-samples.txt"
+            configured_samples = root / "configured-samples.txt"
+            requested_samples.write_text("0\n4\n", encoding="utf-8")
+            configured_samples.write_text("0\n1\n2\n", encoding="utf-8")
+            eval_config = root / "evaluation/configs/longmemeval_0804.yml"
+            eval_config.parent.mkdir(parents=True)
+            shutil.copy2(
+                ROOT / "template/evaluation/configs/longmemeval_0804.yml",
+                eval_config,
+            )
+
+            identity = root / "identity.json"
+            identity.write_text("{}\n", encoding="utf-8")
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            fake_python = bin_dir / "python"
+            fake_python.write_text(
+                """#!/usr/bin/env bash
+set -euo pipefail
+if [[ "$*" == *"identity_cli fields"* ]]; then
+  printf 'kit\\t%s\\trelease\\tmethod\\tdeployment\\tllm-policy,embedding-policy\\n' "$LAUNCH_TEST_COMMIT"
+fi
+exit 0
+""",
+                encoding="utf-8",
+            )
+            fake_python.chmod(0o755)
+
+            config = root / "config.env"
+            config.write_text(
+                "\n".join(
+                    [
+                        f"PYTHON_BIN={shlex.quote(str(fake_python))}",
+                        f"BASE={shlex.quote(str(root / 'base'))}",
+                        f"CACHE_ROOT={shlex.quote(str(root / 'cache'))}",
+                        f"SAMPLES_FILE={shlex.quote(str(configured_samples))}",
+                        f"CHAT_KEY_FILE={shlex.quote(str(root / 'missing-chat.key'))}",
+                        f"EMBED_KEY_FILE={shlex.quote(str(root / 'missing-embed.key'))}",
+                        "REDIS_PORT=16379",
+                        "BGE_PORT=16380",
+                        "QA_CHAT_PORT=16381",
+                        "CHAT_MODEL=test-chat",
+                        "EMBED_MODEL=test-embedding",
+                        "EXTRACT_REASONING_EFFORT=low",
+                        "ANSWER_JUDGE_REASONING_EFFORT=low",
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            env = {
+                **os.environ,
+                "LAUNCH_TEST_COMMIT": commit,
+                "MEM2_LME_CONFIG": str(config),
+            }
+            result = subprocess.run(
+                [
+                    "bash",
+                    str(launch),
+                    "--exp",
+                    str(root / "result"),
+                    "--commit",
+                    commit,
+                    "--run-date",
+                    "20261028",
+                    "--identity-file",
+                    str(identity),
+                    "--run-id",
+                    "partial-reuse-test",
+                    "--attempt-id",
+                    "1",
+                    "--samples-file",
+                    str(requested_samples),
+                    "--workers",
+                    "2",
+                    "--skip-preflight",
+                    "true",
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+
+            self.assertEqual(result.returncode, 4, result.stdout + result.stderr)
+            self.assertEqual(
+                (tools / "samples_active.txt").read_text(encoding="utf-8"),
+                "0\n4\n",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
