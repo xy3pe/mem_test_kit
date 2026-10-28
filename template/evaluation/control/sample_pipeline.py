@@ -40,6 +40,7 @@ from .memory_store_reuse import (
     READONLY_REUSE_PURPOSE,
     ResolvedMemoryStoreReuse,
     memory_store_reuse_request,
+    persisted_unit_content,
     resolve_memory_store_reuse,
     restore_source_scope,
     verify_live_memory_store,
@@ -585,7 +586,7 @@ class SamplePipeline:
                     provenance.get("adapter_contract_version", "")
                 ),
                 unit_ids=[str(item.get("id", "")) for item in persisted],
-                unit_contents=[str(item.get("content", "")) for item in persisted],
+                unit_contents=[persisted_unit_content(item) for item in persisted],
                 index_manifest={
                     "elasticsearch": list(allocation.elasticsearch.indexes),
                     "milvus": list(allocation.milvus.collections),

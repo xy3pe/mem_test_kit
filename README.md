@@ -581,6 +581,8 @@ treatment 的 ingest 不调用 SUT，不创建新 Redis/ES/Milvus scope；它恢
 测量全部成功且非空时才可使用。failed/blocked sample 不得进入清单。该模式不会把 source
 run 改成 `completed`，报告中的 reuse 证据会记录 `source_run_status=failed`。
 
+resolver 从正式 MemoryUnit snapshot 的 `segments[].content` 提取正文并校验 manifest content hash。对历史版本已生成的“所有 unit 都是 segmented snapshot，但 manifest hash 精确等于空字符串数组”artifact，允许一次精确兼容并在 reuse evidence 记录 `content_hash_compatibility=legacy-segmented-empty-hash`；其他 hash 不匹配仍拒绝复用。新 store seal 已使用同一正文规则，不再产生这类空 hash。
+
 query rewrite 通过 `QUERY_REWRITE_ENABLED` 控制最新 SUT 的 `rewrite_enabled`。`gpt-4o-mini` 不实现
 `reasoning_effort`，因此 `EXTRACT_REASONING_EFFORT` 和 `ANSWER_JUDGE_REASONING_EFFORT` 均留空；
 空值进入方法指纹，确保不会与带 reasoning 的 run 混用。`query_rewrite` 使用独立业务 stage 和

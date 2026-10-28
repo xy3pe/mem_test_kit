@@ -43,6 +43,7 @@ source run 状态只表示整轮汇总；实际复用资格由 task 级事实决
 | --- | --- | --- |
 | 新增 | `docs/development/phase-12-partial-source-memory-store-reuse.md` | 本阶段契约与验收 |
 | 修改 | `template/evaluation/control/memory_store_reuse.py` | 允许 terminal failed source，记录 source status |
+| 修改 | `template/evaluation/control/sample_pipeline.py` | 使用正式 MemoryUnit segments 正文生成未来 seal content hash |
 | 修改 | `tests/integration/evaluation/control/test_memory_store_reuse.py` | failed source 正向、非 terminal source 反向测试 |
 | 修改 | `template/runtime_tools/launch.sh` | 命令行 samples file 不被 runtime config 同名变量覆盖 |
 | 修改 | `tests/integration/evaluation/control/test_launch_resume_contract.py` | 启动器 samples file 优先级回归测试 |
@@ -85,5 +86,8 @@ source run 状态只表示整轮汇总；实际复用资格由 task 级事实决
 - 启动器修复：`launch.sh` 在加载 runtime config 前保存命令行 `--samples-file`，加载后恢复；避免 config 中
   的默认样本清单覆盖 partial source 的 52 项显式清单。
 - 测试结果：`tests/integration/evaluation/control/test_memory_store_reuse.py` 9 项通过。
+- Content schema 修复：resolver 支持正式 MemoryUnit snapshot 的 `segments[].content`；sealer 对未来 store 使用同一正文提取规则，避免继续生成空字符串 content hash。
+- 历史兼容：只接受全部 unit 均为 segmented snapshot 且 manifest hash 精确等于同数量空字符串数组 hash 的旧 artifact，并记录 `content_hash_compatibility=legacy-segmented-empty-hash`；其他 hash 不匹配继续 fail closed。
+- 测试结果：`tests/integration/evaluation/control/test_memory_store_reuse.py` 14 项通过，覆盖 canonical segmented hash、旧空 hash 精确兼容和非法 hash 拒绝。
 - 启动器测试：`tests/integration/evaluation/control/test_launch_resume_contract.py` 2 项通过。
 - 回归结果：`uv` 管理环境下全量 unittest 通过，`259 passed, 9 skipped`。

@@ -3,6 +3,7 @@ import os
 import tempfile
 import unittest
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -11,13 +12,16 @@ from jiuwen_memory.common.type_def import Scope
 
 from template.evaluation.control.memory_store_lifecycle import MemoryStoreLifecycle
 from template.evaluation.control.memory_store_reuse import (
+    _validate_ingest_payload,
     MemoryStoreReuseError,
     MemoryStoreReuseRequest,
+    persisted_unit_content,
     resolve_memory_store_reuse,
 )
 from template.evaluation.control.sample_pipeline import SamplePipeline
 from template.evaluation.control.stage_executor import StageExecutor
 from template.evaluation.control.stage_graph import longmemeval_stage_graph
+from template.evaluation.contracts.memory_store import manifest_content_sha256
 from template.evaluation.core.types import CaseOutcome, Dataset, MemorySeed, QueryCase
 from template.evaluation.storage.artifact_store import ArtifactStore
 from template.evaluation.storage.run_store import RunStore
@@ -219,6 +223,25 @@ class _Judge:
             "judge_parsed": True,
             "score": 1.0,
         }
+
+
+def _ingest_payload(persisted_units, source_commit):
+    return {
+        "key2ids": {"seed-1": ["unit-1"]},
+        "persisted_units": persisted_units,
+        "observer": {
+            "schema_version": 1,
+            "extraction_count": 0,
+            "retrieval_count": 0,
+            "extractions": [],
+            "retrievals": [],
+        },
+        "provenance": {
+            "sut_commit": source_commit,
+            "adapter_contract_version": "test-v1",
+            "private_boundaries": [],
+        },
+    }
 
 
 class MemoryStoreReuseTests(unittest.TestCase):
@@ -524,6 +547,59 @@ class MemoryStoreReuseTests(unittest.TestCase):
             self.treatment_store.list_events("treatment-run", "memory_store.allocated"),
             (),
         )
+
+    def test_segmented_persisted_content_matches_canonical_manifest_hash(self):
+        segmented = [
+            {
+                "id": "unit-1",
+                "segments": [{"content": "memory", "source": "text"}],
+            }
+        ]
+
+        payload, compatibility = _validate_ingest_payload(
+            _ingest_payload(segmented, self.source_commit), self.manifest
+        )
+
+        self.assertEqual(compatibility, "canonical")
+        self.assertEqual(
+            persisted_unit_content(payload["persisted_units"][0]), "memory"
+        )
+
+    def test_legacy_segmented_empty_hash_is_accepted_exactly(self):
+        segmented = [
+            {
+                "id": "unit-1",
+                "segments": [{"content": "memory", "source": "text"}],
+            }
+        ]
+        legacy_manifest = replace(
+            self.manifest,
+            content_sha256=manifest_content_sha256([""]),
+        )
+
+        _, compatibility = _validate_ingest_payload(
+            _ingest_payload(segmented, self.source_commit), legacy_manifest
+        )
+
+        self.assertEqual(compatibility, "legacy-segmented-empty-hash")
+
+    def test_segmented_content_hash_mismatch_remains_fail_closed(self):
+        segmented = [
+            {
+                "id": "unit-1",
+                "segments": [{"content": "memory", "source": "text"}],
+            }
+        ]
+        mismatched_manifest = replace(
+            self.manifest,
+            content_sha256=manifest_content_sha256(["different"]),
+        )
+
+        with self.assertRaisesRegex(MemoryStoreReuseError, "contents do not match"):
+            _validate_ingest_payload(
+                _ingest_payload(segmented, self.source_commit),
+                mismatched_manifest,
+            )
 
     def test_incomplete_manifest_requires_successful_live_measurement(self):
         lifecycle = MemoryStoreLifecycle(self.source_store, self.source_artifacts)

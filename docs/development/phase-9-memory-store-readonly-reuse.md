@@ -123,7 +123,9 @@ resolver 按以下顺序验证：
 5. source `sample.ingest` Stage 为 succeeded，且恰有一个 artifact。
 6. ingest payload 含 `key2ids`、`persisted_units`、`observer` 和 `provenance`。
 7. persisted unit ids 与 manifest `expected_unit_ids` 完全一致。
-8. 在 Stage 执行期间用三后端只读测量确认 Redis/ES/Milvus object count 均大于零。
+8. persisted unit 正文优先读取顶层 `content`，正式 SUT snapshot 则按 `segments[].content` 以换行连接；ids 和正文 hash 必须与 manifest 一致。
+9. 为已生成的旧 artifact 只兼容一种精确历史格式：全部 unit 均为 segmented snapshot，且 manifest hash 正好等于同数量空字符串的 canonical hash。该兼容写入 `content_hash_compatibility=legacy-segmented-empty-hash`；其他 hash 漂移继续 fail closed。
+10. 在 Stage 执行期间用三后端只读测量确认 Redis/ES/Milvus object count 均大于零。
 
 任何不一致都抛出 `MemoryStoreReuseError`，不退回重新 ingest。
 

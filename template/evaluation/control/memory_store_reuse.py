@@ -75,6 +75,7 @@ class ResolvedMemoryStoreReuse:
     source_stage_input_sha256: str
     source_artifact: ArtifactRef
     ingest_payload: Mapping[str, Any]
+    content_hash_compatibility: str
 
     @property
     def memory_store_id(self) -> str:
@@ -99,6 +100,7 @@ class ResolvedMemoryStoreReuse:
             "memory_store_id": self.memory_store_id,
             "manifest_artifact_path": self.manifest_artifact_path,
             "manifest_sha256": self.manifest_sha256,
+            "content_hash_compatibility": self.content_hash_compatibility,
             "effective_allocation": snapshot_value(self.allocation),
         }
 
@@ -163,10 +165,35 @@ def _validate_observer(value: Any) -> Mapping[str, Any]:
     return observer
 
 
+def persisted_unit_content(unit: Mapping[str, Any]) -> str:
+    """Return canonical unit content from the current or legacy snapshot shape."""
+    direct = unit.get("content")
+    if isinstance(direct, str) and direct:
+        return direct
+    segments = unit.get("segments")
+    if isinstance(segments, list) and segments:
+        contents = []
+        for segment in segments:
+            if not isinstance(segment, Mapping):
+                raise MemoryStoreReuseError(
+                    "source persisted unit segment must be an object"
+                )
+            content = segment.get("content")
+            if not isinstance(content, str):
+                raise MemoryStoreReuseError(
+                    "source persisted unit segment content is missing"
+                )
+            contents.append(content)
+        return "\n".join(contents)
+    if isinstance(direct, str):
+        return direct
+    raise MemoryStoreReuseError("source persisted unit content is missing")
+
+
 def _validate_ingest_payload(
     payload: Any,
     manifest: MemoryStoreManifest,
-) -> Mapping[str, Any]:
+) -> tuple[Mapping[str, Any], str]:
     mapping = _required_mapping(payload, "artifact")
     key2ids = _required_mapping(mapping.get("key2ids"), "key2ids")
     for key, values in key2ids.items():
@@ -179,22 +206,28 @@ def _validate_ingest_payload(
         raise MemoryStoreReuseError("source ingest persisted_units must be an array")
     unit_ids: list[str] = []
     unit_contents: list[str] = []
+    legacy_unit_shapes = True
     for item in persisted:
         if not isinstance(item, Mapping):
             raise MemoryStoreReuseError("source persisted unit must be an object")
         unit_id = item.get("id")
-        content = item.get("content")
         if not isinstance(unit_id, str) or not unit_id:
             raise MemoryStoreReuseError("source persisted unit id is missing")
-        if not isinstance(content, str):
-            raise MemoryStoreReuseError("source persisted unit content is missing")
+        if "content" in item or not isinstance(item.get("segments"), list):
+            legacy_unit_shapes = False
         unit_ids.append(unit_id)
-        unit_contents.append(content)
+        unit_contents.append(persisted_unit_content(item))
     if tuple(unit_ids) != manifest.expected_unit_ids:
         raise MemoryStoreReuseError(
             "source persisted unit ids do not exactly match the sealed manifest"
         )
-    if manifest_content_sha256(unit_contents) != manifest.content_sha256:
+    if manifest_content_sha256(unit_contents) == manifest.content_sha256:
+        content_hash_compatibility = "canonical"
+    elif legacy_unit_shapes and manifest.content_sha256 == manifest_content_sha256(
+        [""] * len(unit_contents)
+    ):
+        content_hash_compatibility = "legacy-segmented-empty-hash"
+    else:
         raise MemoryStoreReuseError(
             "source persisted unit contents do not match the sealed manifest"
         )
@@ -211,7 +244,7 @@ def _validate_ingest_payload(
         raise MemoryStoreReuseError(
             "source ingest provenance does not match the sealed adapter contract"
         )
-    return mapping
+    return mapping, content_hash_compatibility
 
 
 def _manifest_sha256(path: Path) -> str:
@@ -368,7 +401,9 @@ def resolve_memory_store_reuse(
         raise MemoryStoreReuseError(
             "sealed manifest identity does not match the source task"
         )
-    payload = _validate_ingest_payload(ingest_payload, manifest)
+    payload, content_hash_compatibility = _validate_ingest_payload(
+        ingest_payload, manifest
+    )
     manifest_path = source_artifacts.root / record.manifest_artifact_path
     effective_allocation, locator_adjustments = _effective_reuse_allocation(
         record.allocation, manifest
@@ -388,6 +423,7 @@ def resolve_memory_store_reuse(
         source_stage_input_sha256=ingest_state.input_sha256,
         source_artifact=source_artifact,
         ingest_payload=payload,
+        content_hash_compatibility=content_hash_compatibility,
     )
 
 
