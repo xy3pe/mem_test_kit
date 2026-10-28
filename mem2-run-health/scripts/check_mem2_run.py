@@ -76,6 +76,16 @@ def parse_env(path):
     return values
 
 
+def state_path_for_config(kit, config_path):
+    if not config_path:
+        return kit / "work" / "nightly" / "state.json", None
+    config = parse_env(Path(config_path))
+    base = config.get("BASE")
+    if not base:
+        return None, f"config BASE is missing: {config_path}"
+    return Path(base) / "nightly" / "state.json", None
+
+
 def fetch_metrics(port, token, timeout=3.0):
     if not token:
         return None, "gateway config has no local token"
@@ -139,6 +149,16 @@ def main():
     cutoff = now - window_seconds
     collected_at = datetime.now().isoformat(timespec="seconds")
     state_path = kit / "work" / "nightly" / "state.json"
+    config_path = sys.argv[3] if len(sys.argv) > 3 else ""
+    state_path, state_path_error = state_path_for_config(kit, config_path)
+    if state_path_error:
+        print(json.dumps({
+            "collected_at": collected_at,
+            "ok": False,
+            "error": "state_path_unresolved",
+            "state_error": state_path_error,
+        }, ensure_ascii=True))
+        return 2
     state = read_json(state_path)
     if not isinstance(state, dict) or "_error" in state:
         print(json.dumps({
@@ -351,11 +371,24 @@ def main():
         if llm_port
         else (None, "run.env has no chat port")
     )
+    llm_config = read_json(result / "runtime" / "llm-gateway.json")
+    if not isinstance(llm_config, dict) or "_error" in llm_config:
+        llm_config = {}
     bge_metrics, bge_metrics_error = (
         fetch_metrics(int(bge_port), bge_token)
         if bge_port
         else (None, "run.env has no BGE port")
     )
+
+    live_llm_policy = dict(llm_metrics.get("policy") or {}) if llm_metrics else {}
+    if live_llm_policy and llm_config.get("revision") == live_llm_policy.get("revision"):
+        live_llm_policy["rate_limit_cooldown_seconds"] = llm_config.get(
+            "rate_limit_cooldown_seconds"
+        )
+        live_llm_policy["config_file_revision_matches"] = True
+    elif live_llm_policy:
+        live_llm_policy["config_file_revision_matches"] = False
+        live_llm_policy["config_file_revision"] = llm_config.get("revision")
 
     llm = {
         "available": llm_metrics is not None,
@@ -370,6 +403,7 @@ def main():
         "rotation": llm_metrics.get("rotation") if llm_metrics else None,
         "probe": llm_metrics.get("probe") if llm_metrics else None,
         "config": llm_metrics.get("config") if llm_metrics else None,
+        "policy": live_llm_policy or None,
     }
 
     bge = {
@@ -532,6 +566,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--window-hours", type=float, default=24.0)
     parser.add_argument("--timeout", type=float, default=30.0)
     parser.add_argument("--json", action="store_true", help="print raw JSON")
+    parser.add_argument(
+        "--config",
+        default="",
+        help="remote config.env selecting the run via BASE",
+    )
     return parser.parse_args()
 
 
@@ -631,12 +670,22 @@ def print_report(data: dict[str, Any]) -> None:
         f"active={llm_pool.get('active')} cooling={llm_pool.get('cooling')} "
         f"quota={llm_pool.get('quota_exceeded')} exhausted={llm_pool.get('exhausted')}"
     )
+    llm_policy = llm.get("policy") or {}
+    print(
+        f"LLM policy revision={llm_policy.get('revision')} "
+        f"global={llm_policy.get('max_upstream_concurrency')} "
+        f"per_key={llm_policy.get('max_inflight_per_key')} "
+        f"rpm={llm_policy.get('rpm_limit')} "
+        f"cooldown_seconds={llm_policy.get('rate_limit_cooldown_seconds')}"
+        f" config_revision_matches={llm_policy.get('config_file_revision_matches')}"
+    )
     print(
         "LLM cumulative rotations rate_limit={rate_limit} quota={quota} auth={auth} "
         "transient={transient} empty={empty}".format(
-            rate_limit=rotation.get("rate_limit_rotations"),
-            quota=rotation.get("quota_rotations"),
-            auth=rotation.get("auth_rotations"),
+            # Gateway metrics expose the short rotation names.
+            rate_limit=rotation.get("rate_limit"),
+            quota=rotation.get("quota"),
+            auth=rotation.get("auth"),
             transient=llm.get("transient_retries_cumulative"),
             empty=llm.get("empty_retries_cumulative"),
         )
@@ -665,6 +714,7 @@ def main() -> int:
     if args.window_hours <= 0:
         raise SystemExit("--window-hours must be positive")
     remote_command = "python3 - " + shlex.quote(args.kit) + " " + shlex.quote(str(args.window_hours))
+    remote_command += " " + shlex.quote(args.config)
     try:
         process = subprocess.run(
             ["ssh", args.host, remote_command],

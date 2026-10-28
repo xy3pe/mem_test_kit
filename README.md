@@ -66,6 +66,13 @@ failed/invalid/missing，并生成 `EXPERIMENT_COMPLETE` 与
 python3 mem2-run-health/scripts/check_mem2_run.py
 ```
 
+隔离配置使用 `--config` 显式指定远端配置，避免读取默认 `work/nightly/state.json`：
+
+```bash
+python3 mem2-run-health/scripts/check_mem2_run.py \
+  --config /home/agent-memory/benchmark/longmemeval/mem2-lme-ssh-nightly-kit/work/sample60-rewrite-r2/config/baseline.env
+```
+
 它直接聚合当前 run 的 per-attempt `api_audit.jsonl`、LLM/BGE Gateway audit 和 RunStore；
 不再读取已废弃的 `runtime/unified_chat_audit.jsonl`。
 

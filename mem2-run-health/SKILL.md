@@ -20,8 +20,17 @@ Useful options:
 
 - `--host HOST`: SSH host; default `mem2-lme`.
 - `--kit PATH`: remote kit root; default `/home/agent-memory/benchmark/longmemeval/mem2-lme-ssh-nightly-kit`.
+- `--config PATH`: remote `config.env` used to resolve `BASE/nightly/state.json`; pass this for
+  isolated runs.
 - `--window-hours N`: rolling audit window; default `24`.
 - `--json`: print the raw structured result for debugging or further analysis.
+
+For the sample60 baseline:
+
+```bash
+python3 mem2-run-health/scripts/check_mem2_run.py \
+  --config /home/agent-memory/benchmark/longmemeval/mem2-lme-ssh-nightly-kit/work/sample60-rewrite-r2/config/baseline.env
+```
 
 The helper is read-only. It does not stop, resume, restart, reconfigure, or publish the run.
 

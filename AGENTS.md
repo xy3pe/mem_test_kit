@@ -180,6 +180,9 @@ current evaluation progress, or recent LLM proxy request/retry statistics:
 2. Run `python3 mem2-run-health/scripts/check_mem2_run.py` from the repository root.
 3. Use the skill's combined report as the source for the response.
 
+For non-default/isolated runs, pass the remote config explicitly with
+`--config <remote config.env>`. The helper resolves `BASE/nightly/state.json` from it.
+
 The check is read-only. Do not start, stop, resume, restart, reconfigure, or publish
 a run unless the user separately asks for that action.
 

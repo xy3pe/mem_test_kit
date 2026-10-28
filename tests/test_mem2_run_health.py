@@ -3,6 +3,7 @@ from __future__ import annotations
 import ast
 import importlib.util
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -26,26 +27,26 @@ class Mem2RunHealthScriptTests(unittest.TestCase):
         spec.loader.exec_module(module)
         cls.remote_script = module.REMOTE_SCRIPT
 
-    def remote_function(self, name: str):
+
+    def remote_function(self, name: str, *dependencies: str):
         tree = ast.parse(self.remote_script)
-        functions = [
-            node
-            for node in tree.body
-            if isinstance(node, ast.FunctionDef) and node.name == name
-        ]
-        self.assertEqual(len(functions), 1)
+        required = {"read_json", name, *dependencies}
         nodes = [
             node
             for node in tree.body
-            if isinstance(node, ast.FunctionDef)
-            and node.name in {"read_json", name}
+            if isinstance(node, ast.FunctionDef) and node.name in required
         ]
+        self.assertIn(name, {node.name for node in nodes})
         compiled = compile(
             ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[])),
             SCRIPT_PATH.as_posix(),
             "exec",
         )
-        namespace: dict[str, object] = {"json": json}
+        namespace: dict[str, object] = {
+            "json": json,
+            "Path": Path,
+            "re": re,
+        }
         exec(compiled, namespace)
         return namespace[name]
 
@@ -74,6 +75,26 @@ class Mem2RunHealthScriptTests(unittest.TestCase):
         self.assertIn("if str(module_root) not in sys.path:", self.remote_script)
         self.assertIn("sys.path.insert(0, str(module_root))", self.remote_script)
         self.assertNotIn("if str(deploy) not in sys.path:", self.remote_script)
+
+    def test_state_path_uses_explicit_config_base(self) -> None:
+        state_path_for = self.remote_function(
+            "state_path_for_config", "parse_env"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = root / "baseline.env"
+            config.write_text(
+                f"BASE='{root / 'sample60'}'\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                state_path_for(root / "kit", str(config)),
+                (root / "sample60" / "nightly" / "state.json", None),
+            )
+            self.assertEqual(
+                state_path_for(root / "kit", ""),
+                (root / "kit" / "work" / "nightly" / "state.json", None),
+            )
 
 
 if __name__ == "__main__":
