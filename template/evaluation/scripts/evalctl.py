@@ -395,10 +395,23 @@ def _sample_payload_hashes(
         infer=True,
         dialogue_turn_max_chars=4096,
     )
-    return {
-        sample_id: sample_task_payload_sha256(dataset, sample_id)
-        for sample_id in sample_ids
-    }
+    queries = dataset.queries()
+    if len(queries) != len(sample_ids):
+        raise ValueError("sample query count does not match scheduler sample count")
+
+    seeds_by_scope: dict[tuple[str, str], list] = {}
+    for seed in dataset.seeds():
+        seeds_by_scope.setdefault(
+            (seed.scope.org, seed.scope.user), []
+        ).append(seed)
+
+    hashes: dict[int, str] = {}
+    for sample_id, query in zip(sample_ids, queries, strict=True):
+        seeds = seeds_by_scope.get((query.scope.org, query.scope.user), [])
+        if not seeds:
+            raise ValueError(f"sample payload hash found no seeds for sample {sample_id}")
+        hashes[sample_id] = sample_task_payload_sha256(sample_id, query, seeds)
+    return hashes
 
 
 def _find_memory_store(

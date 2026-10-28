@@ -7,12 +7,19 @@ import uuid
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Sequence
 
 from ..contracts.events import Event, EventActor, EventContext
 from ..contracts.specs import canonical_sha256
 from ..core.harness import EvalHarness
-from ..core.types import CaseOutcome, Dataset, MetricResult, RunResult
+from ..core.types import (
+    CaseOutcome,
+    Dataset,
+    MemorySeed,
+    MetricResult,
+    QueryCase,
+    RunResult,
+)
 from ..core.report import to_json
 from ..metrics.ir_metrics import ir_metrics
 from ..metrics.perf_metrics import perf_metrics
@@ -59,22 +66,17 @@ class _StageJudge:
         return dict(self._scores)
 
 
-def sample_task_payload_sha256(dataset: Dataset, sample_id: int) -> str:
-    cases = dataset.queries()
-    if len(cases) != 1:
-        raise ValueError("sample payload hash requires exactly one sample query")
-    case = cases[0]
-    seeds = [
-        seed
-        for seed in dataset.seeds()
-        if (seed.scope.org, seed.scope.user) == (case.scope.org, case.scope.user)
-    ]
+def sample_task_payload_sha256(
+    sample_id: int,
+    query: QueryCase,
+    seeds: Sequence[MemorySeed],
+) -> str:
     return canonical_sha256(
         {
             "schema_version": 1,
             "sample_id": sample_id,
             "seeds": snapshot_value(seeds),
-            "query": snapshot_value(case),
+            "query": snapshot_value(query),
         }
     )
 
@@ -228,7 +230,7 @@ class SamplePipeline:
             self.sample_id,
             self.sample_attempt,
             "longmemeval.sample",
-            sample_task_payload_sha256(self.dataset, self.sample_id),
+            sample_task_payload_sha256(self.sample_id, case, seeds),
             status="running",
         )
 
