@@ -10,7 +10,11 @@ from unittest.mock import patch
 from jiuwen_memory.common.type_def import Scope
 
 from template.evaluation.control.memory_store_lifecycle import MemoryStoreLifecycle
-from template.evaluation.control.memory_store_reuse import MemoryStoreReuseError
+from template.evaluation.control.memory_store_reuse import (
+    MemoryStoreReuseError,
+    MemoryStoreReuseRequest,
+    resolve_memory_store_reuse,
+)
 from template.evaluation.control.sample_pipeline import SamplePipeline
 from template.evaluation.control.stage_executor import StageExecutor
 from template.evaluation.control.stage_graph import longmemeval_stage_graph
@@ -33,10 +37,13 @@ class _Redis:
 
 
 class _Indices:
-    def __init__(self, count=1):
+    def __init__(self, count=1, error=""):
         self.count = count
+        self.error = error
 
     def stats(self, index):
+        if self.error:
+            raise RuntimeError(self.error)
         return {
             "_all": {
                 "total": {
@@ -516,6 +523,67 @@ class MemoryStoreReuseTests(unittest.TestCase):
         self.assertEqual(
             self.treatment_store.list_events("treatment-run", "memory_store.allocated"),
             (),
+        )
+
+    def test_incomplete_manifest_requires_successful_live_measurement(self):
+        lifecycle = MemoryStoreLifecycle(self.source_store, self.source_artifacts)
+        lifecycle.seal(
+            self.allocation,
+            sut_commit=self.source_commit,
+            adapter_contract_version="test-v1",
+            unit_ids=["unit-1"],
+            unit_contents=["memory"],
+            index_manifest={"indexes": ["baseline"]},
+            redis_client=_Redis(),
+            elasticsearch_client=SimpleNamespace(
+                indices=_Indices(error="index is temporarily unavailable")
+            ),
+            milvus_client=_Milvus(),
+        )
+        self._treatment_stores()
+        self._treatment_environment()
+        with patch(
+            "template.evaluation.control.sample_pipeline.EvalHarness",
+            _TreatmentHarness,
+        ):
+            result = self._pipeline().run()
+        self.assertEqual(len(result.run_result.per_case), 1)
+        self.assertEqual(_TreatmentHarness.instances[-1].calls["ingest"], 0)
+
+    def test_incomplete_manifest_uses_runtime_elasticsearch_endpoint(self):
+        lifecycle = MemoryStoreLifecycle(self.source_store, self.source_artifacts)
+        lifecycle.seal(
+            self.allocation,
+            sut_commit=self.source_commit,
+            adapter_contract_version="test-v1",
+            unit_ids=["unit-1"],
+            unit_contents=["memory"],
+            index_manifest={"indexes": ["baseline"]},
+            redis_client=_Redis(),
+            elasticsearch_client=SimpleNamespace(
+                indices=_Indices(error="index is temporarily unavailable")
+            ),
+            milvus_client=_Milvus(),
+        )
+        os.environ["ES_URL"] = "http://127.0.0.1:9300"
+
+        reuse = resolve_memory_store_reuse(
+            MemoryStoreReuseRequest(self.baseline_root, self.source_run_id),
+            sample_id=1,
+            sut_commit=self.source_commit,
+        )
+
+        self.assertEqual(
+            reuse.manifest.allocation.elasticsearch.endpoint_identity,
+            "http://127.0.0.1:9200",
+        )
+        self.assertEqual(
+            reuse.allocation.elasticsearch.endpoint_identity,
+            "http://127.0.0.1:9300",
+        )
+        self.assertEqual(
+            reuse.locator_adjustments["elasticsearch"]["from"],
+            "http://127.0.0.1:9200",
         )
 
     def test_retrieval_failure_releases_readonly_reference(self):

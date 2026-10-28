@@ -17,6 +17,7 @@ from ..contracts.memory_store import (
     MemoryStoreStatus,
     ScopeIdentity,
     manifest_content_sha256,
+    sanitize_backend_url,
 )
 from ..contracts.specs import ArtifactRef, StageStatus
 from ..storage.artifact_store import ArtifactStore
@@ -62,7 +63,9 @@ def memory_store_reuse_request(
 class ResolvedMemoryStoreReuse:
     request: MemoryStoreReuseRequest
     allocation: MemoryStoreAllocation
+    source_allocation: MemoryStoreAllocation
     manifest: MemoryStoreManifest
+    locator_adjustments: Mapping[str, Any]
     manifest_artifact_path: str
     manifest_sha256: str
     source_sample_attempt: int
@@ -96,6 +99,7 @@ class ResolvedMemoryStoreReuse:
             "memory_store_id": self.memory_store_id,
             "manifest_artifact_path": self.manifest_artifact_path,
             "manifest_sha256": self.manifest_sha256,
+            "effective_allocation": snapshot_value(self.allocation),
         }
 
     @property
@@ -107,7 +111,10 @@ class ResolvedMemoryStoreReuse:
             "source_adapter_contract_version": (
                 self.manifest.adapter_contract_version
             ),
-            "source_allocation": snapshot_value(self.allocation),
+            "source_allocation": snapshot_value(self.source_allocation),
+            "source_manifest_allocation": snapshot_value(self.manifest.allocation),
+            "effective_allocation": snapshot_value(self.allocation),
+            "locator_adjustments": snapshot_value(self.locator_adjustments),
         }
 
     def validate_current_provenance(self, provenance: Mapping[str, Any]) -> None:
@@ -216,6 +223,38 @@ def _manifest_sha256(path: Path) -> str:
         ) from exc
 
 
+def _effective_reuse_allocation(
+    allocation: MemoryStoreAllocation,
+    manifest: MemoryStoreManifest,
+) -> tuple[MemoryStoreAllocation, Mapping[str, Any]]:
+    if (
+        manifest.status() != MemoryStoreStatus.INCOMPLETE
+        or manifest.measurements.elasticsearch.status != MeasurementStatus.ERROR
+    ):
+        return allocation, {}
+    configured_endpoint = os.getenv("ES_URL", "").strip()
+    if not configured_endpoint:
+        return allocation, {}
+    endpoint = sanitize_backend_url(configured_endpoint)
+    if endpoint == allocation.elasticsearch.endpoint_identity:
+        return allocation, {}
+    adjusted = replace(
+        allocation,
+        elasticsearch=replace(
+            allocation.elasticsearch,
+            endpoint_identity=endpoint,
+        ),
+    )
+    adjustment = {
+        "elasticsearch": {
+            "from": allocation.elasticsearch.endpoint_identity,
+            "to": endpoint,
+            "reason": "sealed measurement failed; reuse requires live verification",
+        }
+    }
+    return adjusted, adjustment
+
+
 def resolve_memory_store_reuse(
     request: MemoryStoreReuseRequest,
     *,
@@ -307,9 +346,13 @@ def resolve_memory_store_reuse(
             f"source sample {sample_id} must have exactly one sealed memory store"
         )
     record = store_records[0]
-    if record.manifest is None or record.manifest.status() != MemoryStoreStatus.INCLUDED:
+    if record.manifest is None or record.manifest.status() in {
+        MemoryStoreStatus.EMPTY,
+        MemoryStoreStatus.MISSING,
+    }:
         raise MemoryStoreReuseError(
-            f"source memory store is not included: {record.allocation.memory_store_id}"
+            f"source memory store is not reusable: {record.allocation.memory_store_id} "
+            f"status={record.manifest.status().value if record.manifest else 'missing'}"
         )
     manifest = record.manifest
     if manifest.sut_commit != sut_commit:
@@ -327,10 +370,15 @@ def resolve_memory_store_reuse(
         )
     payload = _validate_ingest_payload(ingest_payload, manifest)
     manifest_path = source_artifacts.root / record.manifest_artifact_path
+    effective_allocation, locator_adjustments = _effective_reuse_allocation(
+        record.allocation, manifest
+    )
     return ResolvedMemoryStoreReuse(
         request=request,
-        allocation=manifest.allocation,
+        allocation=effective_allocation,
+        source_allocation=record.allocation,
         manifest=manifest,
+        locator_adjustments=locator_adjustments,
         manifest_artifact_path=record.manifest_artifact_path,
         manifest_sha256=_manifest_sha256(manifest_path),
         source_sample_attempt=source_attempt,

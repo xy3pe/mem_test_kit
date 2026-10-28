@@ -14,6 +14,7 @@
 目标：允许 treatment 从 terminal `failed` 的 source run 复用其中已明确成功的样本 store。选择集合仍由
 treatment `samples_active.txt` 决定；每个被选样本必须恰好有一个 succeeded task，并满足 Phase 9 已有的
 sealed manifest、SUT commit、adapter contract、artifact hash 和三后端 live measurement 校验。
+seal 时 backend measurement 为 `incomplete` 不构成永久失效；复用前 live measurement 必须全部成功且非空。
 
 非目标：
 
@@ -30,7 +31,7 @@ sealed manifest、SUT commit、adapter contract、artifact hash 和三后端 liv
 source run 状态只表示整轮汇总；实际复用资格由 task 级事实决定：
 
 1. 当前 sample 恰有一个 succeeded `longmemeval.sample` task。
-2. 对应 attempt 恰有一个 succeeded `sample.ingest` Stage 和 sealed included store。
+2. 对应 attempt 恰有一个 succeeded `sample.ingest` Stage 和 sealed non-empty/non-missing store。
 3. source manifest SUT commit 与 adapter contract 与当前 treatment 一致。
 4. ingestion artifact、persisted unit ids、content hash 和三后端 live measurement 全部通过现有校验。
 
@@ -76,10 +77,13 @@ source run 状态只表示整轮汇总；实际复用资格由 task 级事实决
 ## 8. 完成记录
 
 - 状态：implemented（2026-10-28）。
+- Locator 修复：seal 时 Elasticsearch measurement 报错且当前 runtime `ES_URL` 不同时，resolver 使用当前
+  endpoint 做实跑校验；source manifest locator、effective locator 和调整原因进入 reuse evidence。
+- 接线修复：scheduler worker 同时传播 `ES_HOSTS` 与 `ES_URL`，避免 SUT 写索引和 retained locator 记录不同 endpoint。
 - 实现：source run 允许 terminal `completed|failed`；sample/task/Stage/manifest/SUT/adapter/三后端校验保持不变；reuse
   evidence 和 ingest Stage artifact 记录 `source_run_status`。
 - 启动器修复：`launch.sh` 在加载 runtime config 前保存命令行 `--samples-file`，加载后恢复；避免 config 中
   的默认样本清单覆盖 partial source 的 52 项显式清单。
 - 测试结果：`tests/integration/evaluation/control/test_memory_store_reuse.py` 9 项通过。
 - 启动器测试：`tests/integration/evaluation/control/test_launch_resume_contract.py` 2 项通过。
-- 回归结果：`uv` 管理环境下全量 unittest 通过，`257 passed, 9 skipped`。
+- 回归结果：`uv` 管理环境下全量 unittest 通过，`259 passed, 9 skipped`。

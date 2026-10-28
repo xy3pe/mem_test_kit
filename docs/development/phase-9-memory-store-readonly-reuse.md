@@ -33,7 +33,7 @@
 
 - sealed manifest 是三后端成员真源；不能根据 source run 目录猜测 locator。
 - source run 必须为 terminal `completed|failed`，source sample 必须恰有一个 `succeeded` task，
-  manifest 状态必须为 `included`。
+  manifest 不得为 `empty|missing`；`incomplete` 必须在复用前通过三后端 live measurement。
 - source manifest 的 SUT commit 必须等于 treatment 当前 `SUT_COMMIT`；否则拒绝复用。
 - source manifest 的 adapter contract version 必须等于 treatment 当前 adapter provenance；否则拒绝复用。
 - 导入的 persisted unit ids 必须与 manifest `expected_unit_ids` 完全一致。
@@ -118,13 +118,18 @@ resolver 按以下顺序验证：
 1. source run 存在且状态为 terminal `completed|failed`。
 2. 该 sample 恰好有一个 succeeded `longmemeval.sample` task。
 3. 该 task 的 sample attempt 恰好对应一个 sealed memory-store record。
-4. manifest 存在、状态为 `included`、SUT commit 等于当前 `SUT_COMMIT`。
+4. manifest 存在且不为 `empty|missing`；seal 时测量为 `incomplete` 时允许继续到 live 校验；
+   SUT commit 等于当前 `SUT_COMMIT`。
 5. source `sample.ingest` Stage 为 succeeded，且恰有一个 artifact。
 6. ingest payload 含 `key2ids`、`persisted_units`、`observer` 和 `provenance`。
 7. persisted unit ids 与 manifest `expected_unit_ids` 完全一致。
 8. 在 Stage 执行期间用三后端只读测量确认 Redis/ES/Milvus object count 均大于零。
 
 任何不一致都抛出 `MemoryStoreReuseError`，不退回重新 ingest。
+
+sealed measurement 是 seal 时刻的观测，不是永久可用性缓存。若 seal 时 Elasticsearch 测量失败，
+resolver 使用当前 runtime `ES_URL` 作为 effective endpoint，并在 reuse evidence 中同时记录 source
+manifest locator、effective locator 和调整原因；任一 backend live measurement 失败或为空仍 fail closed。
 
 ### 4.2 导入 Stage
 
@@ -226,7 +231,7 @@ MEMORY_STORE_REUSE_RUN_ID
 
 ### 4.8 错误和恢复
 
-- source run 未完成、task 不唯一、store incomplete/missing、SUT commit/adapter contract 不匹配、ingest artifact
+- source run 未完成、task 不唯一、store empty/missing、SUT commit/adapter contract 不匹配、ingest artifact
   hash/内容错误：fail closed，sample 失败。
 - 三后端只读测量失败或 count 为零：fail closed，不回退 ingest。
 - treatment `sample.ingest` completed 后恢复：使用当前 Stage artifact，不读取 source ingest 内容重建。
@@ -257,7 +262,7 @@ MEMORY_STORE_REUSE_RUN_ID
 
 若 source run 因其他样本失败而整体为 `failed`，仍可按 sample 只读复用其中成功且已 sealed 的 store：
 treatment 样本清单必须排除所有 failed/blocked sample，resolver 继续逐样本要求 succeeded task、唯一
-`sample.ingest`、included manifest 和 live store 校验全部通过。该模式不能把 source run 改写成
+`sample.ingest`、非 `empty|missing` manifest 和 live store 校验全部通过。该模式不能把 source run 改写成
 `completed`，也不改变正式完整 baseline 仍应先达到 strict-complete 的要求。
 
 基线结果完成后再启动 treatment；resolver 会拒绝未完成 baseline。正式命令和 60 题配置切换步骤记录在
