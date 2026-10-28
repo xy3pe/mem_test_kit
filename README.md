@@ -585,6 +585,10 @@ resolver 从正式 MemoryUnit snapshot 的 `segments[].content` 提取正文并�
 
 Redis 连接始终以 manifest 的 `database` 为权威并只生成一个 `/N` path；即使历史 `url_identity` 已包含数据库 path，也不会重复追加成 `/N/N`。
 
+复用分支先应用 source store 的 Redis/ES/Milvus locator，再按当前进程环境重新装载 memory config，然后创建
+SUT。这样 query rewrite 等配置沿用 treatment，而 Redis database、ES indexes、Milvus collections 与 Scope 均指向
+source store；不得复用 worker 启动时已解析好的新 run config。
+
 query rewrite 通过 `QUERY_REWRITE_ENABLED` 控制最新 SUT 的 `rewrite_enabled`。`gpt-4o-mini` 不实现
 `reasoning_effort`，因此 `EXTRACT_REASONING_EFFORT` 和 `ANSWER_JUDGE_REASONING_EFFORT` 均留空；
 空值进入方法指纹，确保不会与带 reasoning 的 run 混用。`query_rewrite` 使用独立业务 stage 和

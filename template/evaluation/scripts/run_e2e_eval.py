@@ -423,6 +423,11 @@ def main() -> int:
                 owner_id=f"sample:{args.sample_id}:{args.sample_attempt}:{os.getpid()}",
                 artifact_dir=args.artifact_dir,
                 config=config,
+                config_factory=(
+                    (lambda: _load_memory_config(args.config)[0])
+                    if reuse_result is not None
+                    else None
+                ),
                 manifest_path=args.memory_store_manifest,
                 report_metadata=report_metadata,
                 ir_ks=ir_ks,

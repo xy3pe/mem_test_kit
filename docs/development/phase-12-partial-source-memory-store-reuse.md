@@ -39,13 +39,16 @@ Redis locator 的 `database` 字段是数据库编号唯一权威。`url_identit
 
 复用证据新增 `source_run_status`，使报告能区分“完整 baseline 复用”与“失败 run 的部分成功 store 复用”。
 
+storage locator 的应用必须先于 SUT config 解析。复用分支恢复 source allocation 后重新装载当前 treatment 的
+memory config，使 query rewrite 等 treatment 参数保留，同时 Redis/ES/Milvus 地址和集合使用 source store。
+
 ## 4. 文件变更
 
 | 动作 | 路径 | 职责 |
 | --- | --- | --- |
 | 新增 | `docs/development/phase-12-partial-source-memory-store-reuse.md` | 本阶段契约与验收 |
 | 修改 | `template/evaluation/control/memory_store_reuse.py` | 允许 terminal failed source，记录 source status |
-| 修改 | `template/evaluation/control/sample_pipeline.py` | 使用正式 MemoryUnit segments 正文生成未来 seal content hash |
+| 修改 | `template/evaluation/control/sample_pipeline.py` | 使用正式 MemoryUnit segments 正文生成未来 seal content hash；应用 source locator 后重载 SUT config |
 | 修改 | `tests/integration/evaluation/control/test_memory_store_reuse.py` | failed source 正向、非 terminal source 反向测试 |
 | 修改 | `template/runtime_tools/launch.sh` | 命令行 samples file 不被 runtime config 同名变量覆盖 |
 | 修改 | `tests/integration/evaluation/control/test_launch_resume_contract.py` | 启动器 samples file 优先级回归测试 |
@@ -57,8 +60,9 @@ Redis locator 的 `database` 字段是数据库编号唯一权威。`url_identit
 1. 修改 resolver，仅允许 terminal `completed|failed`；sample 级校验保持不变。
 2. 在 reuse evidence 与 Stage artifact 中记录 `source_run_status`。
 3. 增加 failed source 成功复用和非 terminal source 拒绝测试。
-4. 跑直接集成测试与全量回归。
-5. 同步远端，生成当前 baseline 的成功 sample 清单，启动 query rewrite treatment。
+4. 增加 source locator 应用后重载 SUT config 的回归测试，防止查询落到新 run 的空索引。
+5. 跑直接集成测试与全量回归。
+6. 同步远端，生成当前 baseline 的成功 sample 清单，启动 query rewrite treatment。
 
 ## 6. 最小充分测试
 
@@ -68,6 +72,7 @@ Redis locator 的 `database` 字段是数据库编号唯一权威。`url_identit
 | 非 terminal run 被误用 | integration | `running` source 测试 | resolver 明确拒绝 |
 | sample 事实被 run 级状态绕过 | integration | 既有 sample/task/store 校验 | 任一 sample 不成功仍 fail closed |
 | 证据无法区分部分复用 | integration | Stage artifact 断言 | 记录 `source_run_status=failed` |
+| 查询仍使用新 run 空索引 | integration | config factory 测试 | factory 在 source locator 应用后执行 |
 | 回归 | full | `uv_test python -m unittest discover -s tests -v` | 全部通过 |
 
 ## 7. 验收与回滚
@@ -87,10 +92,10 @@ Redis locator 的 `database` 字段是数据库编号唯一权威。`url_identit
   evidence 和 ingest Stage artifact 记录 `source_run_status`。
 - 启动器修复：`launch.sh` 在加载 runtime config 前保存命令行 `--samples-file`，加载后恢复；避免 config 中
   的默认样本清单覆盖 partial source 的 52 项显式清单。
-- 测试结果：`tests/integration/evaluation/control/test_memory_store_reuse.py` 9 项通过。
 - Content schema 修复：resolver 支持正式 MemoryUnit snapshot 的 `segments[].content`；sealer 对未来 store 使用同一正文提取规则，避免继续生成空字符串 content hash。
 - Redis locator 修复：历史 manifest 的 `url_identity` 可含数据库 path，连接与恢复环境统一使用 `database` 权威字段生成唯一 `/N`，避免 `/N/N` 被 redis-py 解析成错误 DB。
 - 历史兼容：只接受全部 unit 均为 segmented snapshot 且 manifest hash 精确等于同数量空字符串数组 hash 的旧 artifact，并记录 `content_hash_compatibility=legacy-segmented-empty-hash`；其他 hash 不匹配继续 fail closed。
-- 测试结果：`tests/integration/evaluation/control/test_memory_store_reuse.py` 14 项通过，覆盖 canonical segmented hash、旧空 hash 精确兼容和非法 hash 拒绝。
+- Config 装载修复：复用分支在应用 source locator 后重新装载 SUT config；防止 worker 启动时解析的新 run ES indexes/Milvus collections 被继续用于 source store 查询。
 - 启动器测试：`tests/integration/evaluation/control/test_launch_resume_contract.py` 2 项通过。
-- 回归结果：`uv` 管理环境下全量 unittest 通过，`259 passed, 9 skipped`。
+- 测试结果：`tests/integration/evaluation/control/test_memory_store_reuse.py` 15 项通过，覆盖 canonical segmented hash、旧空 hash 精确兼容、非法 hash 拒绝和 source locator 应用后重载 SUT config。
+- 回归结果：`uv` 管理环境下全量 unittest 通过，`265 tests OK, 9 skipped`。

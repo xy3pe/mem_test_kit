@@ -129,6 +129,7 @@ class SamplePipeline:
         owner_id: str,
         artifact_dir: str | None = None,
         config: Any = None,
+        config_factory: Callable[[], Any] | None = None,
         manifest_path: str | None = None,
         ir_ks: tuple[int, ...] = (10, 40, 50),
         report_metadata: Mapping[str, Any] | None = None,
@@ -140,6 +141,8 @@ class SamplePipeline:
         self.reuse_request = memory_store_reuse_request(
             memory_store_reuse_result, memory_store_reuse_run_id
         )
+        if self.reuse_request is not None and config_factory is None:
+            raise ValueError("memory store reuse requires config_factory")
         self.dataset = dataset
         self.sample_id = sample_id
         self.sample_attempt = sample_attempt
@@ -150,6 +153,7 @@ class SamplePipeline:
         self.run_store = run_store
         self.artifact_store = artifact_store
         self.config = config
+        self.config_factory = config_factory
         self.judge = judge
         self.owner_id = owner_id
         self.artifact_dir = artifact_dir
@@ -249,7 +253,7 @@ class SamplePipeline:
                 apply_allocation_to_environment(reuse.allocation)
                 case.scope = restore_source_scope(case.scope, reuse.source_scope)
                 harness = EvalHarness(
-                    config=self.config,
+                    config=self.config_factory(),
                     artifact_dir=self.artifact_dir or str(self.artifact_store.root),
                 )
                 provenance = self._sut_provenance(harness)

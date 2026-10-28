@@ -148,6 +148,7 @@ class _TreatmentHarness:
     instances = []
 
     def __init__(self, config=None, artifact_dir=None):
+        self.config = config
         self.calls = {"ingest": 0, "search": 0, "artifacts": 0}
         self.sut = _SUT()
         self._observer = _Observer()
@@ -383,7 +384,10 @@ class MemoryStoreReuseTests(unittest.TestCase):
             }
         )
 
-    def _pipeline(self, backend_factory=None, manifest_path=None):
+    def _pipeline(
+        self, backend_factory=None, manifest_path=None, config_factory=None
+    ):
+        config_factory = config_factory or (lambda: None)
         return SamplePipeline(
             dataset=_Dataset(),
             sample_id=1,
@@ -396,6 +400,7 @@ class MemoryStoreReuseTests(unittest.TestCase):
             artifact_store=self.treatment_artifacts,
             judge=_Judge(),
             owner_id="worker-1",
+            config_factory=config_factory,
             backend_factory=backend_factory or _backend_factory(),
             manifest_path=manifest_path,
             memory_store_reuse_result=str(self.baseline_root),
@@ -465,6 +470,33 @@ class MemoryStoreReuseTests(unittest.TestCase):
             len(self.source_store.list_stage_states(self.source_run_id)),
             self.source_stage_count,
         )
+
+    def test_reuse_reloads_sut_config_after_source_locators_are_applied(self):
+        self._treatment_stores()
+        self._treatment_environment()
+        sentinel = object()
+        observed = {}
+
+        def config_factory():
+            observed.update(
+                {
+                    "redis": os.environ["REDIS_URL"],
+                    "es": os.environ["ES_FULLTEXT_INDEX"],
+                    "milvus": os.environ["MEM2_MILVUS_COLLECTION"],
+                }
+            )
+            return sentinel
+
+        with patch(
+            "template.evaluation.control.sample_pipeline.EvalHarness",
+            _TreatmentHarness,
+        ):
+            self._pipeline(config_factory=config_factory).run()
+
+        self.assertIn("127.0.0.1:6379/3", observed["redis"])
+        self.assertEqual(observed["es"], "baseline_l2")
+        self.assertEqual(observed["milvus"], "baseline_c2")
+        self.assertIs(_TreatmentHarness.instances[-1].config, sentinel)
 
     def test_resume_revalidates_live_store_without_reingest(self):
         self._treatment_stores()
