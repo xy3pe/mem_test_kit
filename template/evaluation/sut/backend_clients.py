@@ -21,7 +21,7 @@ def _redis_url(allocation: MemoryStoreAllocation) -> str:
     override = os.getenv("REDIS_URL", "").strip()
     if override:
         return override
-    return f"{allocation.redis.url_identity.rstrip('/')}/{allocation.redis.database}"
+    return allocation.redis.connection_url
 
 
 def _elasticsearch_url(allocation: MemoryStoreAllocation) -> str:

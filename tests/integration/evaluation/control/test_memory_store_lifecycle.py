@@ -1,6 +1,9 @@
+import os
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 from template.evaluation.contracts.memory_store import (
     ElasticsearchMemoryLocator,
@@ -13,6 +16,7 @@ from template.evaluation.contracts.memory_store import (
 from template.evaluation.control.memory_store_lifecycle import (
     MemoryStoreLifecycle,
     MemoryStoreLifecycleError,
+    apply_allocation_to_environment,
 )
 from template.evaluation.storage.artifact_store import ArtifactStore
 from template.evaluation.storage.run_store import RunStore
@@ -95,6 +99,22 @@ def allocation(run_id="run-1", sample_id=7, sample_attempt=1):
 
 
 class MemoryStoreLifecycleTests(unittest.TestCase):
+    def test_allocation_environment_uses_manifest_database_once(self):
+        allocation = replace(
+            self.allocation,
+            redis=RedisMemoryLocator(
+                "redis://127.0.0.1:6379/8",
+                2,
+                self.allocation.scope.redis_prefix,
+            ),
+        )
+
+        with patch.dict(os.environ, {}, clear=False):
+            apply_allocation_to_environment(allocation)
+            self.assertEqual(
+                os.environ["REDIS_URL"], "redis://127.0.0.1:6379/2"
+            )
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         root = Path(self.temporary.name)

@@ -149,8 +149,7 @@ def allocation_from_environment(
 
 
 def apply_allocation_to_environment(allocation: MemoryStoreAllocation) -> None:
-    redis = allocation.redis.url_identity
-    os.environ["REDIS_URL"] = f"{redis.rstrip('/')}/{allocation.redis.database}"
+    os.environ["REDIS_URL"] = allocation.redis.connection_url
     os.environ["ES_URL"] = allocation.elasticsearch.endpoint_identity
     (
         os.environ["ES_FULLTEXT_INDEX_L0"],

@@ -30,6 +30,8 @@ seal 时 backend measurement 为 `incomplete` 不构成永久失效；复用前 
 
 source run 状态只表示整轮汇总；实际复用资格由 task 级事实决定：
 
+Redis locator 的 `database` 字段是数据库编号唯一权威。`url_identity` 可能因历史 `sanitize_backend_url` 已含 `/N`，连接时必须替换该 path 而不是再次追加，否则会出现 `/19/19` 并被 redis-py 解析为 DB 1919。
+
 1. 当前 sample 恰有一个 succeeded `longmemeval.sample` task。
 2. 对应 attempt 恰有一个 succeeded `sample.ingest` Stage 和 sealed non-empty/non-missing store。
 3. source manifest SUT commit 与 adapter contract 与当前 treatment 一致。
@@ -87,6 +89,7 @@ source run 状态只表示整轮汇总；实际复用资格由 task 级事实决
   的默认样本清单覆盖 partial source 的 52 项显式清单。
 - 测试结果：`tests/integration/evaluation/control/test_memory_store_reuse.py` 9 项通过。
 - Content schema 修复：resolver 支持正式 MemoryUnit snapshot 的 `segments[].content`；sealer 对未来 store 使用同一正文提取规则，避免继续生成空字符串 content hash。
+- Redis locator 修复：历史 manifest 的 `url_identity` 可含数据库 path，连接与恢复环境统一使用 `database` 权威字段生成唯一 `/N`，避免 `/N/N` 被 redis-py 解析成错误 DB。
 - 历史兼容：只接受全部 unit 均为 segmented snapshot 且 manifest hash 精确等于同数量空字符串数组 hash 的旧 artifact，并记录 `content_hash_compatibility=legacy-segmented-empty-hash`；其他 hash 不匹配继续 fail closed。
 - 测试结果：`tests/integration/evaluation/control/test_memory_store_reuse.py` 14 项通过，覆盖 canonical segmented hash、旧空 hash 精确兼容和非法 hash 拒绝。
 - 启动器测试：`tests/integration/evaluation/control/test_launch_resume_contract.py` 2 项通过。

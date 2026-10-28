@@ -80,6 +80,19 @@ def manifest(redis_measurement=None) -> MemoryStoreManifest:
 
 
 class MemoryStoreManifestTests(unittest.TestCase):
+    def test_redis_connection_url_has_exactly_one_database_path(self):
+        scope = ScopeIdentity("org", "", "question-1", "", "")
+        locator = RedisMemoryLocator(
+            "redis://127.0.0.1:6379/0?ssl=true",
+            19,
+            scope.redis_prefix,
+        )
+
+        self.assertEqual(
+            locator.connection_url,
+            "redis://127.0.0.1:6379/19?ssl=true",
+        )
+
     def test_backend_identity_removes_credentials_and_secret_queries(self):
         identity = sanitize_backend_url(
             "redis://user:password@Redis.Example:6379/0"

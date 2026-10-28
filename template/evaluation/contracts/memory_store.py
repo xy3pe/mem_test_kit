@@ -136,6 +136,19 @@ class RedisMemoryLocator:
     database: int
     scope_prefix: str
 
+    @property
+    def connection_url(self) -> str:
+        parsed = urlsplit(self.url_identity)
+        return urlunsplit(
+            (
+                parsed.scheme,
+                parsed.netloc,
+                f"/{self.database}",
+                parsed.query,
+                "",
+            )
+        )
+
     def __post_init__(self) -> None:
         _require_text(self.url_identity, "redis url_identity")
         _require_nonnegative_int(self.database, "redis database")
