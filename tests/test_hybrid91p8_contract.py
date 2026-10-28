@@ -77,15 +77,18 @@ class Hybrid91p8ContractTests(unittest.TestCase):
             'export EMBED_BASE_URL="http://127.0.0.1:${BGE_PORT}/v1"',
             "export EXTRACT_REASONING_EFFORT",
             "export ANSWER_JUDGE_REASONING_EFFORT",
+            "export ANSWER_JUDGE_THINKING_ENABLED",
         ):
             self.assertIn(export, launch)
         self.assertIn("echo reported_cutoffs=10,20,50", launch)
         self.assertIn(
-            'if [[ -n "$EXTRACT_REASONING_EFFORT" || -n "$ANSWER_JUDGE_REASONING_EFFORT" ]]; then',
+            '|| "$ANSWER_JUDGE_THINKING_ENABLED" == false ]]; then',
             launch,
         )
         self.assertIn("echo answer_call_order=50,10,20", launch)
         self.assertIn("ANSWER_MAX_TOKENS=16384", config)
+        self.assertIn("ANSWER_JUDGE_MODEL=", config)
+        self.assertIn("ANSWER_JUDGE_THINKING_ENABLED=true", config)
         self.assertIn("QUERY_REWRITE_ENABLED=false", config)
         self.assertIn("JUDGE_MAX_TOKENS=4096", config)
         method_config = (

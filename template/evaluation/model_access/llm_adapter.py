@@ -33,6 +33,7 @@ class LLMAdapter:
         default_max_tokens: int = 4096,
         token_limit_enabled: bool = False,
         reasoning_effort: str | None = None,
+        thinking_enabled: bool = True,
         transport: Any | None = None,
         audit_file: Path | None = None,
     ) -> None:
@@ -45,6 +46,9 @@ class LLMAdapter:
         self._default_max_tokens = default_max_tokens
         self._token_limit_enabled = token_limit_enabled
         self._reasoning_effort = reasoning_effort
+        if not isinstance(thinking_enabled, bool):
+            raise ValueError("thinking_enabled must be boolean")
+        self._thinking_enabled = thinking_enabled
         self._transport = transport or HttpxTransport()
         self._audit_file = audit_file or _audit_file_from_environment()
 
@@ -72,6 +76,9 @@ class LLMAdapter:
         max_tokens = (
             int(requested_max_tokens) if self._token_limit_enabled else None
         )
+        extra = {str(key): value for key, value in options.items()}
+        if not self._thinking_enabled:
+            extra["thinking"] = {"type": "disabled"}
         request = LLMRequest(
             model=self._model,
             messages=messages_from_chat_messages(messages),
@@ -80,7 +87,7 @@ class LLMAdapter:
                 float(temperature) if temperature is not None else None
             ),
             max_tokens=max_tokens,
-            extra={str(key): value for key, value in options.items()},
+            extra=extra,
         )
         return LLMCall(
             endpoint=self._base_url,

@@ -300,6 +300,18 @@ def build_method_manifest(
     code_sources = tuple(path for path in sources if path != METHOD_CONFIG_PATH)
     token_limit_enabled = _bool_env(env, "CHAT_TOKEN_LIMIT_ENABLED")
     query_rewrite_enabled = _bool_env(env, "QUERY_REWRITE_ENABLED")
+    answer_judge_thinking_enabled = _bool_env(
+        env, "ANSWER_JUDGE_THINKING_ENABLED"
+    )
+    answer_judge_reasoning_effort = _optional_text_env(
+        env, "ANSWER_JUDGE_REASONING_EFFORT"
+    )
+    if not answer_judge_thinking_enabled and answer_judge_reasoning_effort is not None:
+        raise IdentityError(
+            "ANSWER_JUDGE_REASONING_EFFORT must be empty when "
+            "ANSWER_JUDGE_THINKING_ENABLED=false"
+        )
+    answer_judge_model = _required_env(env, "ANSWER_JUDGE_MODEL")
     answer_limit = (
         TokenLimit(True, _required_int(env, "ANSWER_MAX_TOKENS"))
         if token_limit_enabled
@@ -343,22 +355,28 @@ def build_method_manifest(
             parameters={"request_profile": "nightly-chat-v1"},
         ),
         "answer": ChatModelSpec(
-            model=_required_env(env, "CHAT_MODEL"),
-            reasoning_effort=_optional_text_env(
-                env, "ANSWER_JUDGE_REASONING_EFFORT"
-            ),
+            model=answer_judge_model,
+            reasoning_effort=answer_judge_reasoning_effort,
             temperature=0.0,
             max_tokens=answer_limit,
-            parameters={"request_profile": "nightly-chat-v1"},
+            parameters={
+                "request_profile": "nightly-chat-v1",
+                "thinking": (
+                    "provider-default" if answer_judge_thinking_enabled else "disabled"
+                ),
+            },
         ),
         "judge": ChatModelSpec(
-            model=_required_env(env, "CHAT_MODEL"),
-            reasoning_effort=_optional_text_env(
-                env, "ANSWER_JUDGE_REASONING_EFFORT"
-            ),
+            model=answer_judge_model,
+            reasoning_effort=answer_judge_reasoning_effort,
             temperature=0.0,
             max_tokens=judge_limit,
-            parameters={"request_profile": "nightly-chat-v1"},
+            parameters={
+                "request_profile": "nightly-chat-v1",
+                "thinking": (
+                    "provider-default" if answer_judge_thinking_enabled else "disabled"
+                ),
+            },
         ),
         "query_rewrite": ChatModelSpec(
             model=_required_env(env, "CHAT_MODEL"),

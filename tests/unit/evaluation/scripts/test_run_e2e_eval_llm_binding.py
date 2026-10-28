@@ -22,6 +22,7 @@ class _CapturingAdapter:
         self.stage = kwargs["stage"]
         self.policy = kwargs["policy"]
         self.reasoning_effort = kwargs["reasoning_effort"]
+        self.thinking_enabled = kwargs["thinking_enabled"]
         self.calls: list[list[dict[str, str]]] = []
         type(self).instances.append(self)
 
@@ -90,16 +91,64 @@ class AnswerJudgeAdapterBindingTests(unittest.TestCase):
         }
         with patch.object(run_e2e_eval, "LLMAdapter", _CapturingAdapter), patch.dict(
             os.environ,
-            {"ANSWER_JUDGE_REASONING_EFFORT": ""},
+            {
+                "ANSWER_JUDGE_REASONING_EFFORT": "",
+                "ANSWER_JUDGE_THINKING_ENABLED": "true",
+            },
         ):
-            _judge, _token_limit_enabled, reasoning_effort = run_e2e_eval._build_judge(
-                _judge_args(), config.get
-            )
+            (
+                _judge,
+                _token_limit_enabled,
+                reasoning_effort,
+                thinking_enabled,
+            ) = run_e2e_eval._build_judge(_judge_args(), config.get)
         self.assertIsNone(reasoning_effort)
+        self.assertTrue(thinking_enabled)
         self.assertEqual(
             [adapter.reasoning_effort for adapter in _CapturingAdapter.instances],
             [None, None],
         )
+        self.assertEqual(
+            [adapter.thinking_enabled for adapter in _CapturingAdapter.instances],
+            [True, True],
+        )
+
+    def test_judge_factory_disables_thinking_for_both_stages(self) -> None:
+        config = {
+            "llm_token_limit_enabled": False,
+            "qa_llm_attempt_timeout_seconds": 600,
+            "qa_llm_deadline_seconds": 1800,
+            "qa_llm_max_attempts": 6,
+            "qa_llm_backoff_seconds": [0],
+            "empty_output_max_attempts": 2,
+        }
+        with patch.object(run_e2e_eval, "LLMAdapter", _CapturingAdapter), patch.dict(
+            os.environ,
+            {
+                "ANSWER_JUDGE_REASONING_EFFORT": "",
+                "ANSWER_JUDGE_THINKING_ENABLED": "false",
+            },
+        ):
+            (_judge, _token_limit_enabled, _reasoning_effort,
+             thinking_enabled) = run_e2e_eval._build_judge(
+                _judge_args(), config.get
+            )
+        self.assertFalse(thinking_enabled)
+        self.assertEqual(
+            [adapter.thinking_enabled for adapter in _CapturingAdapter.instances],
+            [False, False],
+        )
+
+    def test_disabled_thinking_rejects_reasoning_effort(self) -> None:
+        config = {"llm_token_limit_enabled": False}
+        with patch.dict(
+            os.environ,
+            {
+                "ANSWER_JUDGE_REASONING_EFFORT": "high",
+                "ANSWER_JUDGE_THINKING_ENABLED": "false",
+            },
+        ), self.assertRaisesRegex(ValueError, "must be empty"):
+            run_e2e_eval._build_judge(_judge_args(), config.get)
 
     def test_memory_store_reuse_arguments_must_be_paired(self) -> None:
         paired = run_e2e_eval._reuse_arguments(
@@ -158,10 +207,13 @@ class AnswerJudgeAdapterBindingTests(unittest.TestCase):
         }
         with patch.object(run_e2e_eval, "LLMAdapter", _CapturingAdapter), patch.dict(
             os.environ,
-            {"ANSWER_JUDGE_REASONING_EFFORT": "high"},
+            {
+                "ANSWER_JUDGE_REASONING_EFFORT": "high",
+                "ANSWER_JUDGE_THINKING_ENABLED": "true",
+            },
         ):
-            judge, token_limit_enabled, reasoning_effort = run_e2e_eval._build_judge(
-                _judge_args(), config.get
+            judge, token_limit_enabled, reasoning_effort, thinking_enabled = (
+                run_e2e_eval._build_judge(_judge_args(), config.get)
             )
             answer = judge.answer_cutoff(
                 "question",
@@ -187,6 +239,7 @@ class AnswerJudgeAdapterBindingTests(unittest.TestCase):
 
         self.assertFalse(token_limit_enabled)
         self.assertEqual(reasoning_effort, "high")
+        self.assertTrue(thinking_enabled)
         self.assertEqual(score, 1.0)
         self.assertEqual(
             [adapter.stage for adapter in _CapturingAdapter.instances],
@@ -195,6 +248,7 @@ class AnswerJudgeAdapterBindingTests(unittest.TestCase):
         for adapter in _CapturingAdapter.instances:
             self.assertEqual(adapter.policy.attempt_timeout_seconds, 17.0)
             self.assertEqual(adapter.reasoning_effort, "high")
+            self.assertTrue(adapter.thinking_enabled)
         self.assertEqual(
             [message["role"] for message in _CapturingAdapter.instances[0].calls[0]],
             ["user"],
@@ -236,7 +290,38 @@ class AnswerJudgeAdapterBindingTests(unittest.TestCase):
         )
         self.assertEqual(transport.calls[0]["headers"]["X-Mem2-Stage"], "judge")
         self.assertEqual(transport.calls[0]["payload"]["reasoning_effort"], "high")
+        self.assertNotIn("thinking", transport.calls[0]["payload"])
         self.assertEqual(transport.calls[0]["timeout"], 17.0)
+
+    def test_prompt_pair_bridge_injects_disabled_thinking(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            transport = _FakeTransport("answer")
+            adapter = LLMAdapter(
+                stage=LLMStage.ANSWER,
+                model="glm-5.2",
+                base_url="http://127.0.0.1:4000/v1",
+                api_key="local-token",
+                policy=CallPolicy(
+                    max_attempts=1,
+                    deadline_seconds=30,
+                    attempt_timeout_seconds=17,
+                    empty_output_max_attempts=1,
+                    backoff_seconds=(0,),
+                ),
+                thinking_enabled=False,
+                transport=transport,
+                audit_file=Path(temporary) / "api_audit.jsonl",
+            )
+
+            self.assertEqual(
+                run_e2e_eval._prompt_pair_chat(adapter)("", "user"),
+                "answer",
+            )
+
+        self.assertEqual(
+            transport.calls[0]["payload"]["thinking"],
+            {"type": "disabled"},
+        )
 
     def test_prompt_pair_bridge_omits_empty_system_message(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -266,6 +351,7 @@ class AnswerJudgeAdapterBindingTests(unittest.TestCase):
             transport.calls[0]["payload"]["messages"],
             [{"role": "user", "content": "user"}],
         )
+        self.assertNotIn("thinking", transport.calls[0]["payload"])
 
 
 if __name__ == "__main__":

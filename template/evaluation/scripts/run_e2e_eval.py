@@ -107,11 +107,23 @@ def _build_judge(args, get_config):
         get_config("llm_token_limit_enabled", False),
         name="llm_token_limit_enabled",
     )
+    thinking_raw = os.environ.get("ANSWER_JUDGE_THINKING_ENABLED")
+    if thinking_raw is None:
+        raise ValueError("missing required configuration: ANSWER_JUDGE_THINKING_ENABLED")
+    thinking_enabled = bool_from_config(
+        thinking_raw,
+        name="ANSWER_JUDGE_THINKING_ENABLED",
+    )
     reasoning_effort = os.environ.get("ANSWER_JUDGE_REASONING_EFFORT")
     if reasoning_effort is None:
         reasoning_effort = "high"
     else:
         reasoning_effort = reasoning_effort.strip() or None
+    if not thinking_enabled and reasoning_effort is not None:
+        raise ValueError(
+            "ANSWER_JUDGE_REASONING_EFFORT must be empty when "
+            "ANSWER_JUDGE_THINKING_ENABLED=false"
+        )
     answer = LLMAdapter(
         stage=LLMStage.ANSWER,
         model=args.judge_model,
@@ -126,6 +138,7 @@ def _build_judge(args, get_config):
         default_max_tokens=args.answer_max_tokens,
         token_limit_enabled=token_limit_enabled,
         reasoning_effort=reasoning_effort,
+        thinking_enabled=thinking_enabled,
     )
     judge = LLMAdapter(
         stage=LLMStage.JUDGE,
@@ -141,6 +154,7 @@ def _build_judge(args, get_config):
         default_max_tokens=args.judge_max_tokens,
         token_limit_enabled=token_limit_enabled,
         reasoning_effort=reasoning_effort,
+        thinking_enabled=thinking_enabled,
     )
     prompt_profile = (
         LONGMEMEVAL_PROMPT_PROFILE
@@ -153,7 +167,7 @@ def _build_judge(args, get_config):
         strict=args.judge_strict,
         prompt_profile=prompt_profile,
     )
-    return configured_judge, token_limit_enabled, reasoning_effort
+    return configured_judge, token_limit_enabled, reasoning_effort, thinking_enabled
 
 
 def _load_memory_config(path: str | None) -> tuple[Config, dict]:
@@ -208,6 +222,7 @@ def _evaluation_protocol(
     memory_config: dict,
     token_limit_enabled: bool | None,
     reasoning_effort: str | None,
+    thinking_enabled: bool | None,
 ) -> dict[str, object]:
     return {
         "version": "0804",
@@ -246,6 +261,8 @@ def _evaluation_protocol(
         "llm_token_limit_enabled": token_limit_enabled,
         "answer_reasoning_effort": reasoning_effort,
         "judge_reasoning_effort": reasoning_effort,
+        "answer_thinking_enabled": thinking_enabled,
+        "judge_thinking_enabled": thinking_enabled,
         "model_access_stage_contract": "explicit_v1",
         "llm_timeout": args.llm_timeout,
         "artifact_schema": "longmemeval_lossless_evidence_v1",
@@ -372,17 +389,26 @@ def main() -> int:
     judge = None
     token_limit_enabled: bool | None = None
     reasoning_effort: str | None = None
+    thinking_enabled: bool | None = None
     if args.judge_model and args.judge_base_url and args.judge_api_key:
         globals_config = memory_config.get("globals", {})
         get_config = globals_config.get
-        judge, token_limit_enabled, reasoning_effort = _build_judge(
-            args, get_config
-        )
+        try:
+            judge, token_limit_enabled, reasoning_effort, thinking_enabled = _build_judge(
+                args, get_config
+            )
+        except ValueError as exc:
+            logger.error("%s", exc)
+            return 2
 
     ir_ks = (10, 40, 50) if args.dataset == "longmemeval" else (1, 3, 5, 10)
     report_metadata = (
         _evaluation_protocol(
-            args, memory_config, token_limit_enabled, reasoning_effort
+            args,
+            memory_config,
+            token_limit_enabled,
+            reasoning_effort,
+            thinking_enabled,
         )
         if args.dataset == "longmemeval"
         else {}

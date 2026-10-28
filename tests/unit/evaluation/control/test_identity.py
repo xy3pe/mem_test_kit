@@ -7,6 +7,7 @@ from template.evaluation.control.identity import (
     build_deployment_contract,
     build_provider_policies,
     decide_resume,
+    IdentityError,
     materialize_distribution,
 )
 from template.evaluation.contracts.method_manifest import method_fingerprint
@@ -21,8 +22,10 @@ SAMPLE_HASH = "b" * 64
 def environment(**overrides: str) -> dict[str, str]:
     values = {
         "CHAT_MODEL": "test-model",
+        "ANSWER_JUDGE_MODEL": "test-qa-model",
         "EXTRACT_REASONING_EFFORT": "low",
         "ANSWER_JUDGE_REASONING_EFFORT": "high",
+        "ANSWER_JUDGE_THINKING_ENABLED": "true",
         "CHAT_TOKEN_LIMIT_ENABLED": "false",
         "QUERY_REWRITE_ENABLED": "false",
         "ANSWER_MAX_TOKENS": "16384",
@@ -87,6 +90,55 @@ class MethodIdentityTests(unittest.TestCase):
                     build_method_manifest(root, environment(), HASH, SAMPLE_HASH)
                 ),
             )
+
+    def test_qa_model_and_thinking_change_method_fingerprint(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            materialize_method_root(root)
+            baseline = build_method_manifest(root, environment(), HASH, SAMPLE_HASH)
+            changed_model = build_method_manifest(
+                root,
+                environment(ANSWER_JUDGE_MODEL="other-qa-model"),
+                HASH,
+                SAMPLE_HASH,
+            )
+            disabled = build_method_manifest(
+                root,
+                environment(
+                    ANSWER_JUDGE_REASONING_EFFORT="",
+                    ANSWER_JUDGE_THINKING_ENABLED="false",
+                ),
+                HASH,
+                SAMPLE_HASH,
+            )
+            self.assertEqual(baseline.chat_models["extract"].model, "test-model")
+            self.assertEqual(
+                baseline.chat_models["answer"].model, "test-qa-model"
+            )
+            self.assertEqual(
+                disabled.chat_models["judge"].parameters["thinking"], "disabled"
+            )
+            self.assertNotEqual(
+                method_fingerprint(baseline), method_fingerprint(changed_model)
+            )
+            self.assertNotEqual(
+                method_fingerprint(baseline), method_fingerprint(disabled)
+            )
+
+    def test_disabled_qa_thinking_rejects_reasoning_effort(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            materialize_method_root(root)
+            with self.assertRaisesRegex(IdentityError, "must be empty"):
+                build_method_manifest(
+                    root,
+                    environment(
+                        ANSWER_JUDGE_REASONING_EFFORT="high",
+                        ANSWER_JUDGE_THINKING_ENABLED="false",
+                    ),
+                    HASH,
+                    SAMPLE_HASH,
+                )
 
     def test_query_rewrite_switch_changes_method_fingerprint(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

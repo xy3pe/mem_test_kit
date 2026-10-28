@@ -63,8 +63,10 @@ if "--resume" not in args:
         "EXTRACT_CHAT_PORT": os.environ["EXTRACT_CHAT_PORT"],
         "QA_CHAT_PORT": os.environ["QA_CHAT_PORT"],
         "CHAT_MODEL": os.environ["CHAT_MODEL"],
+        "ANSWER_JUDGE_MODEL": os.environ["ANSWER_JUDGE_MODEL"],
         "EXTRACT_REASONING_EFFORT": os.environ["EXTRACT_REASONING_EFFORT"],
         "ANSWER_JUDGE_REASONING_EFFORT": os.environ["ANSWER_JUDGE_REASONING_EFFORT"],
+        "ANSWER_JUDGE_THINKING_ENABLED": os.environ["ANSWER_JUDGE_THINKING_ENABLED"],
         "CHAT_TOKEN_LIMIT_ENABLED": os.environ["CHAT_TOKEN_LIMIT_ENABLED"],
         "QUERY_REWRITE_ENABLED": os.environ.get("QUERY_REWRITE_ENABLED", "false"),
         "SKIP_PREFLIGHT": value("--skip-preflight"),
@@ -265,8 +267,10 @@ class NightlyResumeTests(unittest.TestCase):
         first = self.start()
         runs = [first]
         for key, value in (
-            ("ANSWER_JUDGE_REASONING_EFFORT", "low"),
+            ("ANSWER_JUDGE_REASONING_EFFORT", ""),
             ("CHAT_MODEL", "DifferentModel"),
+            ("ANSWER_JUDGE_MODEL", "DifferentQaModel"),
+            ("ANSWER_JUDGE_THINKING_ENABLED", "false"),
             ("CHAT_TOKEN_LIMIT_ENABLED", "true"),
         ):
             self.config[key] = value
@@ -274,7 +278,7 @@ class NightlyResumeTests(unittest.TestCase):
             runs.append(self.start())
         self.assertEqual(
             [run["run_id"] for run in runs],
-            [f"20261014_nightly_r{index}" for index in range(1, 5)],
+            [f"20261014_nightly_r{index}" for index in range(1, 7)],
         )
         self.assertEqual(len({run["result"] for run in runs}), len(runs))
         for run in runs[1:]:

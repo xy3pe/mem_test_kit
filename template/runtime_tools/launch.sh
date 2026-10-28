@@ -105,6 +105,15 @@ CAMPAIGN_TOTAL_WORKERS=${CAMPAIGN_TOTAL_WORKERS:-32}
 [[ "$REDIS_APPENDONLY" == yes ]] || {
   echo "REDIS_APPENDONLY must be yes for retained memory stores" >&2; exit 2;
 }
+[[ -n "${ANSWER_JUDGE_MODEL:-}" ]] || {
+  echo "ANSWER_JUDGE_MODEL is required" >&2; exit 2;
+}
+[[ "${ANSWER_JUDGE_THINKING_ENABLED:-}" == true || "${ANSWER_JUDGE_THINKING_ENABLED:-}" == false ]] || {
+  echo "ANSWER_JUDGE_THINKING_ENABLED must be true or false" >&2; exit 2;
+}
+if [[ "$ANSWER_JUDGE_THINKING_ENABLED" == false && -n "$ANSWER_JUDGE_REASONING_EFFORT" ]]; then
+  echo "ANSWER_JUDGE_REASONING_EFFORT must be empty when thinking is disabled" >&2; exit 2;
+fi
 [[ "$MODEL_IO_CAPTURE_ENABLED" == true || "$MODEL_IO_CAPTURE_ENABLED" == false ]] || {
   echo "MODEL_IO_CAPTURE_ENABLED must be true or false" >&2; exit 2;
 }
@@ -196,7 +205,7 @@ fi
 export MODEL_NAME="$CHAT_MODEL"
 export API_BASE="http://127.0.0.1:${QA_CHAT_PORT}/v1"
 export API_KEY="mem2-extract"
-export JUDGE_MODEL="$CHAT_MODEL"
+export JUDGE_MODEL="$ANSWER_JUDGE_MODEL"
 export JUDGE_BASE_URL="$API_BASE"
 export JUDGE_API_KEY="mem2-qa"
 export EMBED_MODEL_NAME="$EMBED_MODEL"
@@ -204,6 +213,7 @@ export EMBED_BASE_URL="http://127.0.0.1:${BGE_PORT}/v1"
 export EMBED_API_KEY="mem2-local"
 export EXTRACT_REASONING_EFFORT
 export ANSWER_JUDGE_REASONING_EFFORT
+export ANSWER_JUDGE_THINKING_ENABLED
 export MODEL_IO_CAPTURE_ENABLED MODEL_IO_CAPTURE_STAGES
 export MODEL_IO_CAPTURE_MAX_CASES_PER_STAGE MODEL_IO_CAPTURE_MAX_CASE_BYTES
 
@@ -254,6 +264,7 @@ MEMORY_STORE_ROOTS='$MEMORY_STORE_ROOTS'
 BGE_PORT='$BGE_PORT'
 QA_CHAT_PORT='$QA_CHAT_PORT'
 CHAT_MODEL='$CHAT_MODEL'
+ANSWER_JUDGE_MODEL='$ANSWER_JUDGE_MODEL'
 CHAT_MAX_INFLIGHT_PER_KEY='${CHAT_MAX_INFLIGHT_PER_KEY:-10}'
 CHAT_RPM_LIMIT='${CHAT_RPM_LIMIT:-60}'
 CHAT_RATE_LIMIT_COOLDOWN_SECONDS='${CHAT_RATE_LIMIT_COOLDOWN_SECONDS:-60}'
@@ -262,6 +273,7 @@ CHAT_QUOTA_RESET_TIMEZONE='${CHAT_QUOTA_RESET_TIMEZONE:-Asia/Shanghai}'
 CHAT_QUOTA_FALLBACK_PROBE_INTERVAL_SECONDS='${CHAT_QUOTA_FALLBACK_PROBE_INTERVAL_SECONDS:-3600}'
 EXTRACT_REASONING_EFFORT='$EXTRACT_REASONING_EFFORT'
 ANSWER_JUDGE_REASONING_EFFORT='$ANSWER_JUDGE_REASONING_EFFORT'
+ANSWER_JUDGE_THINKING_ENABLED='$ANSWER_JUDGE_THINKING_ENABLED'
 CHAT_TOKEN_LIMIT_ENABLED='$CHAT_TOKEN_LIMIT_ENABLED'
 LLM_CACHE_MODE='${LLM_CACHE_MODE:-read-write}'
 LLM_CACHE_PATH='${LLM_CACHE_PATH:-/home/agent-memory/cache/memory_eval/longmemeval/llm-response-v1/cache.sqlite3}'
@@ -347,6 +359,7 @@ EOF
     echo rerank=false
     echo metric=IP
     echo llm_model="$CHAT_MODEL"
+    echo answer_judge_llm_model="$ANSWER_JUDGE_MODEL"
     echo extraction_thinking=enabled
     echo extraction_reasoning_effort="$EXTRACT_REASONING_EFFORT"
     echo chat_token_limit_enabled="$CHAT_TOKEN_LIMIT_ENABLED"
@@ -370,8 +383,8 @@ EOF
     fi
     echo extraction_fidelity_mode=false
     echo retain_source=false
-    echo answer_thinking=enabled
-    echo judge_thinking=enabled
+    echo answer_thinking="$ANSWER_JUDGE_THINKING_ENABLED"
+    echo judge_thinking="$ANSWER_JUDGE_THINKING_ENABLED"
     echo answer_reasoning_effort="$ANSWER_JUDGE_REASONING_EFFORT"
     echo judge_reasoning_effort="$ANSWER_JUDGE_REASONING_EFFORT"
     echo answer_temperature=0.0
@@ -510,8 +523,11 @@ for _ in $(seq 1 180); do
 done
 [[ "$healthy" == 1 ]] || { touch "$EXP/EXPERIMENT_FAILED"; exit 6; }
 
-if [[ -n "$EXTRACT_REASONING_EFFORT" || -n "$ANSWER_JUDGE_REASONING_EFFORT" ]]; then
-  "$PY" "$TOOLS/reasoning_mode_probe.py" "$QA_CHAT_PORT" "$EXP/runtime/reasoning_mode_probe.json" "$CHAT_MODEL"
+if [[ -n "$EXTRACT_REASONING_EFFORT" || -n "$ANSWER_JUDGE_REASONING_EFFORT" \
+  || "$ANSWER_JUDGE_THINKING_ENABLED" == false ]]; then
+  "$PY" "$TOOLS/reasoning_mode_probe.py" \
+    "$QA_CHAT_PORT" "$EXP/runtime/reasoning_mode_probe.json" \
+    "$CHAT_MODEL" "$ANSWER_JUDGE_MODEL"
 fi
 curl -fsS -X POST -H 'Authorization: Bearer mem2-qa' "http://127.0.0.1:$QA_CHAT_PORT/metrics/reset" >/dev/null
 

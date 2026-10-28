@@ -85,9 +85,11 @@ printf 'LISTEN 0 4096 127.0.0.1:16379\\n'
                         "BGE_PORT=16380",
                         "QA_CHAT_PORT=16381",
                         "CHAT_MODEL=test-chat",
+                        "ANSWER_JUDGE_MODEL=test-qa-chat",
                         "EMBED_MODEL=test-embedding",
                         "EXTRACT_REASONING_EFFORT=low",
                         "ANSWER_JUDGE_REASONING_EFFORT=low",
+                        "ANSWER_JUDGE_THINKING_ENABLED=true",
                     ]
                 )
                 + "\n",
@@ -219,9 +221,11 @@ exit 0
                         "BGE_PORT=16380",
                         "QA_CHAT_PORT=16381",
                         "CHAT_MODEL=test-chat",
+                        "ANSWER_JUDGE_MODEL=test-qa-chat",
                         "EMBED_MODEL=test-embedding",
                         "EXTRACT_REASONING_EFFORT=low",
                         "ANSWER_JUDGE_REASONING_EFFORT=low",
+                        "ANSWER_JUDGE_THINKING_ENABLED=true",
                     ]
                 )
                 + "\n",

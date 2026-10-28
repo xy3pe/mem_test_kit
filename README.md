@@ -31,7 +31,7 @@ prompt SHA256 为
 `c4dc2f6e34e92f9958b62222a0ed520b3ce80dede68bba164dc7961c27dae515`；
 Answer temperature 为 0、Answer max tokens 沿用 16384；Judge temperature 为
 0、Judge max tokens 为 4096；Answer/Judge thinking 开启且
-`ANSWER_JUDGE_REASONING_EFFORT=low`，memory thinking 关闭。
+Answer/Judge thinking 由 `ANSWER_JUDGE_THINKING_ENABLED` 显式控制；关闭时 reasoning 必须为空。
 
 本框架使用官方 LongMemEval-S-cleaned 500 题文件，冻结 SHA256
 `d6f21ea9d60a0d56f34a05b609c79c88a451d2ae03597821ea3d5a9678c3a442`。启动器会在
@@ -81,7 +81,7 @@ python3 mem2-run-health/scripts/check_mem2_run.py \
 - LongMemEval-S-cleaned 500 题，完整 haystack 全会话构建，`dialogue_turn`，`chunk_size=1024`。
 - 超过 4096 字符的 dialogue turn 按句切分并携带有界前文；不启用 Extraction
   fidelity，不持久化原始 `/messages`、`source_ref` 或 evidence。
-- DeepSeek-V4.1-Flash-1017：抽取与 dedup 使用 `EXTRACT_REASONING_EFFORT=low`；Answer/Judge 共用代理，使用 `ANSWER_JUDGE_REASONING_EFFORT=low`。当前上游路由不支持关闭思考。
+- `CHAT_MODEL` 用于抽取与 dedup，`ANSWER_JUDGE_MODEL` 独立用于 Answer/Judge；两种角色的 reasoning effort 和 Answer/Judge thinking 开关分别配置。`ANSWER_JUDGE_THINKING_ENABLED=true` 沿用 provider 默认，`false` 显式发送 disabled thinking 且 reasoning effort 必须为空。
 - Chat key 池按轮询选择；429 限流后冷却并切换 key，额度耗尽等待重置点探测，
   认证失败才永久排除；无本地 LLM TPM 桶。
 - `CHAT_TOKEN_LIMIT_ENABLED=false`：业务层不发送 `max_tokens` /
@@ -242,6 +242,8 @@ SCHEDULER_PRIORITY=100
 CAMPAIGN_MAX_ACTIVE_RUNS=4
 CAMPAIGN_TOTAL_WORKERS=32
 CHAT_CONCURRENCY=20
+ANSWER_JUDGE_MODEL=DeepSeek-V4.1-Flash-1017
+ANSWER_JUDGE_THINKING_ENABLED=true
 CHAT_MAX_INFLIGHT_PER_KEY=10
 CHAT_RPM_LIMIT=60
 BGE_CONCURRENCY=128
@@ -404,6 +406,7 @@ path、writer queue 和 codec 是 sealed deployment/runtime contract 的一部�
 当前身份分为四层：
 
 - `method_fingerprint`：数据集、sample 集合、评测协议、prompt、模型、reasoning effort 和有效 token 限制等会影响结果语义的输入。
+- Answer/Judge 模型、reasoning effort 和 thinking 开关都是方法语义，改变任一项都创建新 run。
 - `runtime_deployment_id`：kit commit、SUT commit、release contract、listener 和非热更新部署 schema。
 - `llm_policy_revision` / `embedding_policy_revision`：并发、rate limit、timeout、retry 和 opaque key-pool revision。
 - `runtime_state_snapshot`：key、queue 和 inflight 的瞬时审计快照，不参与 resume 判定。
@@ -418,7 +421,8 @@ path、writer queue 和 codec 是 sealed deployment/runtime contract 的一部�
 启动日志会分别打印 kit commit、SUT commit、method fingerprint、runtime deployment id 和两个 policy revision。`resume` 只重新校验 identity，不覆盖 `run.env`、`runtime/identity.json`、`runtime/manifest.txt` 或 `runtime/code_hashes.txt`。修改推理强度、token 限制开关、模型、数据集或评测方法代码会创建新 run；scheduler worker budget、queue/lease/priority、`--skip-preflight`、代理并发、key 内容/状态和 BGE 速率参数属于运维参数，不进入 method/deployment 身份。`status` 给紧凑进度，`metrics` 给主要结果和门禁。
 
 推理强度还会冻结到 `run.env`，并在 manifest 中分别记录
-`answer_reasoning_effort`、`judge_reasoning_effort`。
+`answer_reasoning_effort`、`judge_reasoning_effort`、`answer_thinking` 和 `judge_thinking`。
+`CHAT_MODEL` 仍服务 SUT extraction/query rewrite；`ANSWER_JUDGE_MODEL` 独立服务 Answer/Judge。
 
 最终成功必须同时满足：
 
@@ -590,8 +594,19 @@ SUT。这样 query rewrite 等配置沿用 treatment，而 Redis database、ES i
 source store；不得复用 worker 启动时已解析好的新 run config。
 
 query rewrite 通过 `QUERY_REWRITE_ENABLED` 控制最新 SUT 的 `rewrite_enabled`。`gpt-4o-mini` 不实现
-`reasoning_effort`，因此 `EXTRACT_REASONING_EFFORT` 和 `ANSWER_JUDGE_REASONING_EFFORT` 均留空；
-空值进入方法指纹，确保不会与带 reasoning 的 run 混用。`query_rewrite` 使用独立业务 stage 和
+`reasoning_effort`。需要关闭 Answer/Judge thinking 时配置：
+
+```bash
+ANSWER_JUDGE_MODEL=glm-5.2
+ANSWER_JUDGE_THINKING_ENABLED=false
+ANSWER_JUDGE_REASONING_EFFORT=
+```
+
+启动器会向 QA Gateway 发送 `thinking={"type":"disabled"}`，并在 sample 调度前探测 QA 模型，
+要求返回非空正文且 reasoning token 为 0。模型、thinking 开关和空 reasoning 都会进入方法指纹。
+先用 rewrite off 启动一轮，再只切换 `QUERY_REWRITE_ENABLED=true` 启动第二轮；两轮都传入同一
+`--memory-store-reuse-result`、source run id 和 52 项成功样本清单。
+`query_rewrite` 使用独立业务 stage 和
 `query_rewrite_llm_*` 超时/attempt 参数，但不进入 Gateway response cache；SUT 将业务调用异常后的失败
 交给调用方处理。
 

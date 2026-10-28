@@ -404,6 +404,7 @@ class FormalSampleChainTests(unittest.TestCase):
                 "MEM2_MILVUS_COLLECTION_L1": "c1",
                 "SUT_COMMIT": "b" * 40,
                 "ANSWER_JUDGE_REASONING_EFFORT": "low",
+                "ANSWER_JUDGE_THINKING_ENABLED": "true",
                 "LME_CLIENT_API_AUDIT_PATH": str(
                     self.attempt / "api_audit.jsonl"
                 ),
@@ -451,7 +452,7 @@ class FormalSampleChainTests(unittest.TestCase):
             }
         }
         get_config = memory_config["globals"].get
-        judge, token_limit_enabled, reasoning_effort = _build_judge(
+        judge, token_limit_enabled, reasoning_effort, thinking_enabled = _build_judge(
             args,
             get_config,
         )
@@ -460,6 +461,7 @@ class FormalSampleChainTests(unittest.TestCase):
             memory_config,
             token_limit_enabled,
             reasoning_effort,
+            thinking_enabled,
         )
 
         with patch(
