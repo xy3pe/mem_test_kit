@@ -28,6 +28,14 @@ from ..sut.observer import ArtifactObserver, snapshot_value
 from .types import CaseOutcome, Dataset, MemorySeed, QueryCase
 
 
+def _metadata_session_ids(metadata: dict[str, str]) -> tuple[str, ...]:
+    return tuple(
+        item.strip()
+        for item in str(metadata.get("answer_session_ids", "")).split(",")
+        if item.strip()
+    )
+
+
 class EvalHarness:
     """装配内核 → 灌语料 → 跑查询 → 采集观测。"""
 
@@ -39,6 +47,8 @@ class EvalHarness:
         self._observer = ArtifactObserver() if artifact_dir is not None else None
         self._sut = SUTAdapter(config=config, observer=self._observer)
         self._key2ids: Dict[str, List[str]] = {}
+        self._key_sessions: Dict[str, List[str]] = {}
+        self._unit_sessions: Dict[str, set[str]] = {}
         self._artifact_dir = Path(artifact_dir) if artifact_dir else None
 
     @property
@@ -50,6 +60,21 @@ class EvalHarness:
             str(key): [str(item) for item in values]
             for key, values in payload.get("key2ids", {}).items()
         }
+        self._rebuild_unit_sessions()
+
+    def prepare_seed_provenance(self, seeds: List[MemorySeed]) -> None:
+        self._key_sessions = {
+            seed.key: ([seed.source_session_id] if seed.source_session_id else [])
+            for seed in seeds
+        }
+        self._rebuild_unit_sessions()
+
+    def _rebuild_unit_sessions(self) -> None:
+        self._unit_sessions = {}
+        for key, unit_ids in self._key2ids.items():
+            for session_id in self._key_sessions.get(key, []):
+                for unit_id in unit_ids:
+                    self._unit_sessions.setdefault(unit_id, set()).add(session_id)
 
     def persisted_units(self, scope) -> list[object]:
         return self._list_persisted_units(scope)
@@ -67,11 +92,17 @@ class EvalHarness:
 
     def ingest(self, seeds: List[MemorySeed]) -> None:
         """逐条写入语料，捕获每个数据集 key 对应的真实 unit_id（可为多条：规约/切分）。"""
+        self.prepare_seed_provenance(seeds)
         for seed in seeds:
             seed_context = ModelCallContext.from_environment(
                 sample_id=seed.scope.user,
-                session_id=seed.tags[0] if seed.tags else "",
+                session_id=seed.source_session_id,
+                context_session_ids=(
+                    (seed.source_session_id,) if seed.source_session_id else ()
+                ),
+                answer_session_ids=seed.answer_session_ids,
                 seed_key=seed.key,
+                metadata={"question_type": seed.question_type},
             )
             self._sut.set_extraction_context(seed.scope.user, seed.key)
             with model_call_boundary(seed_context):
@@ -83,14 +114,15 @@ class EvalHarness:
                     metadata=seed.metadata,
                 )
             self._key2ids[seed.key] = [u.id for u in units]
+        self._rebuild_unit_sessions()
 
     def run_query(self, case: QueryCase) -> CaseOutcome:
         """执行一次 recall，把相关性标注 key 映射为物理 id，连同轨迹打包为观测。"""
         query_context = ModelCallContext.from_environment(
             sample_id=case.scope.user,
             query_id=case.query_id,
-            candidate_session_ids=tuple(case.relevant_source_keys),
-            is_answer_session=bool(case.relevant_source_keys),
+            context_session_ids=(),
+            answer_session_ids=_metadata_session_ids(case.metadata),
             metadata=dict(case.metadata),
         )
         with model_call_boundary(query_context):
@@ -153,6 +185,10 @@ class EvalHarness:
             ],
             context_event_dates=[
                 unit_event_dates.get(item.unit_id, "") for item in result.items
+            ],
+            context_session_ids=[
+                sorted(self._unit_sessions.get(item.unit_id, set()))
+                for item in result.items
             ],
             memory_retrieval_e2e_wall_ms=memory_retrieval_e2e_wall_ms,
             storage_recall_wall_ms=storage_recall_wall_ms,

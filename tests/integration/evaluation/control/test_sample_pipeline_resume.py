@@ -54,7 +54,15 @@ class _Dataset(Dataset):
 
     def __init__(self):
         self.scope = Scope(org="org", user="question-1")
-        self._seed = MemorySeed("seed-1", "memory", self.scope, tags=["s1"])
+        self._seed = MemorySeed(
+            "seed-1",
+            "memory",
+            self.scope,
+            tags=["s1"],
+            source_session_id="s1",
+            answer_session_ids=("s1",),
+            question_type="single-session-user",
+        )
         self._query = QueryCase(
             query_id="question-1",
             text="question",
@@ -64,6 +72,8 @@ class _Dataset(Dataset):
             top_k=50,
             metadata={
                 "query_id": "question-1",
+                "question_type": "single-session-user",
+                "answer_session_ids": "s1",
                 "answer_cutoffs": "10,20",
                 "answer_cutoff": "10",
             },
@@ -116,6 +126,9 @@ class _Harness:
     def hydrate_key2ids(self, payload):
         self._key2ids = dict(payload["key2ids"])
 
+    def prepare_seed_provenance(self, seeds):
+        return None
+
     def run_query(self, case):
         self.calls["search"] += 1
         return CaseOutcome(
@@ -126,6 +139,7 @@ class _Harness:
             contents=["memory"],
             context_dates=[""],
             trajectory=[],
+            context_session_ids=[["s1"]],
             memory_retrieval_e2e_wall_ms=1.0,
             storage_recall_wall_ms=0.5,
             expected_answer="answer",

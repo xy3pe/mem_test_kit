@@ -10,7 +10,11 @@ from template.evaluation.metrics.llm_judge import (
     LONGMEMEVAL_PROMPT_PROFILE,
     LLMJudge,
 )
-from template.evaluation.model_access.common_call import FailureClass, ModelCallError
+from template.evaluation.model_access.common_call import (
+    FailureClass,
+    ModelCallError,
+    current_model_call_context,
+)
 
 
 class _ScriptedChat:
@@ -81,6 +85,36 @@ class LLMJudgeTests(unittest.TestCase):
             self.assertIn("output_sha256", rows[0])
             self.assertTrue(rows[0]["correlation_id"])
             self.assertNotIn("unreadable verdict", audit.read_text(encoding="utf-8"))
+
+    def test_answer_cutoff_binds_only_sessions_sent_to_model(self) -> None:
+        contexts = []
+
+        def answer_chat(_system: str, _user: str) -> str:
+            contexts.append(current_model_call_context())
+            return "model answer"
+
+        judge = LLMJudge(
+            chat=answer_chat,
+            judge_chat=lambda _system, _user: '{"label": "CORRECT"}',
+            prompt_profile=GENERIC_PROMPT_PROFILE,
+        )
+        judge.answer_cutoff(
+            "question",
+            "gold",
+            ["s1 memory", "s2 memory", "s3 memory"],
+            {
+                "query_id": "q1",
+                "question_type": "multi-session",
+                "answer_session_ids": "s2,s3",
+                "context_session_ids": [["s1"], ["s2"], ["s3"]],
+            },
+            2,
+        )
+        self.assertEqual(len(contexts), 1)
+        self.assertEqual(contexts[0].context_session_ids, ("s1", "s2"))
+        self.assertEqual(contexts[0].answer_session_ids, ("s2", "s3"))
+        self.assertEqual(contexts[0].session_attribution, "context_candidates")
+        self.assertTrue(contexts[0].context_contains_answer_session)
 
     def test_longmemeval_unparseable_verdict_fails_without_retry(self) -> None:
         judge_chat = _ScriptedChat("neither a verdict nor valid JSON")

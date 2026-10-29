@@ -58,7 +58,7 @@ if [[ -n "$MEMORY_STORE_REUSE_RESULT" || -n "$MEMORY_STORE_REUSE_RUN_ID" ]]; the
     exit 2
   }
 fi
-(( WORKERS >= 1 && WORKERS <= 32 )) || exit 2
+(( WORKERS >= 1 && WORKERS <= 40 )) || exit 2
 
 REUSE_ARGS=()
 if [[ -n "$MEMORY_STORE_REUSE_RESULT" ]]; then

@@ -44,6 +44,7 @@ def qa_accuracy(judge: JudgeFn | None = None, concurrency: int = 1):
                 "context_dates": outcome.context_dates,
                 "context_message_dates": outcome.context_message_dates,
                 "context_event_dates": outcome.context_event_dates,
+                "context_session_ids": outcome.context_session_ids,
             }
             score_cutoffs = getattr(judge, "score_cutoffs", None)
             if callable(score_cutoffs):

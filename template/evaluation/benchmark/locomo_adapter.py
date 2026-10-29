@@ -35,7 +35,7 @@ from datetime import datetime, timedelta
 from typing import List, Optional, Sequence
 
 from jiuwen_memory.common.type_def import Scope
-from evaluation.core.types import Dataset, MemorySeed, QueryCase
+from ..core.types import Dataset, MemorySeed, QueryCase
 
 _DEFAULT_DATA = "evaluation/benchmark/data/locomo10.json"
 _DATE_FMT = "%I:%M %p on %d %B, %Y"  # 如 "1:56 pm on 8 May, 2023"

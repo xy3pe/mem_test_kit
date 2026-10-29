@@ -130,6 +130,28 @@ def _parse_longmemeval_correct(content: str) -> Optional[bool]:
     return None
 
 
+def _session_ids_for_cutoff(
+    metadata: dict, cutoff: int
+) -> tuple[str, ...]:
+    raw = metadata.get("context_session_ids", ())
+    rows = raw[:cutoff] if isinstance(raw, list) else ()
+    result: list[str] = []
+    for row in rows:
+        values = row if isinstance(row, (list, tuple)) else (row,)
+        for value in values:
+            session_id = str(value).strip()
+            if session_id and session_id not in result:
+                result.append(session_id)
+    return tuple(result)
+
+
+def _context_for_cutoff(metadata: dict, cutoff: int) -> ModelCallContext:
+    return ModelCallContext.from_metric_metadata(
+        metadata,
+        context_session_ids=_session_ids_for_cutoff(metadata, cutoff),
+    )
+
+
 def _parsed_score(
     verdict: str,
     parsed: Optional[bool],
@@ -221,7 +243,7 @@ class LLMJudge:
         metadata,
         answer_cutoff: int,
     ) -> tuple[float, dict[str, object]]:
-        context = ModelCallContext.from_metric_metadata(metadata)
+        context = _context_for_cutoff(metadata, answer_cutoff)
         context = context.with_correlation_id()
         with model_call_boundary(context):
             return self._score_one_bound(
@@ -241,7 +263,7 @@ class LLMJudge:
         answer_cutoff: int,
     ) -> dict[str, object]:
         """Execute only the answer model call for one cutoff Stage."""
-        context = ModelCallContext.from_metric_metadata(metadata)
+        context = _context_for_cutoff(metadata, answer_cutoff)
         context = context.with_correlation_id()
         with model_call_boundary(context):
             return self._answer_cutoff_bound(
@@ -253,6 +275,9 @@ class LLMJudge:
     ) -> dict[str, object]:
         question_date = metadata.get("question_date", "")
         answer_contexts = contexts[:answer_cutoff]
+        selected_context_session_ids = list(
+            metadata.get("context_session_ids", ())[:answer_cutoff]
+        )
         prompt_context_dates = []
         prompt_message_dates = []
         prompt_event_dates = []
@@ -306,6 +331,7 @@ class LLMJudge:
             "context_dates": prompt_context_dates,
             "context_message_dates": prompt_message_dates,
             "context_event_dates": prompt_event_dates,
+            "context_session_ids": selected_context_session_ids,
             "context_retrieval_ranks": prompt_retrieval_ranks,
             "context_order": "rrf_retrieval_order_after_cutoff",
         }
@@ -314,7 +340,14 @@ class LLMJudge:
         self, answer_record: dict[str, object], metadata: dict
     ) -> tuple[float, dict[str, object]]:
         """Execute only the judge model call for one cutoff Stage."""
-        context = ModelCallContext.from_metric_metadata(metadata)
+        cutoff = int(answer_record.get("answer_cutoff", 0))
+        judge_metadata = {
+            **metadata,
+            "context_session_ids": answer_record.get(
+                "context_session_ids", metadata.get("context_session_ids", ())
+            ),
+        }
+        context = _context_for_cutoff(judge_metadata, cutoff)
         context = context.with_correlation_id()
         with model_call_boundary(context):
             question = str(answer_record["question"])
@@ -358,6 +391,9 @@ class LLMJudge:
     ) -> tuple[float, dict[str, object]]:
         question_date = metadata.get("question_date", "")
         answer_contexts = contexts[:answer_cutoff]
+        selected_context_session_ids = list(
+            metadata.get("context_session_ids", ())[:answer_cutoff]
+        )
         prompt_context_dates = []
         prompt_message_dates = []
         prompt_event_dates = []
@@ -453,6 +489,7 @@ class LLMJudge:
             "context_dates": prompt_context_dates,
             "context_message_dates": prompt_message_dates,
             "context_event_dates": prompt_event_dates,
+            "context_session_ids": selected_context_session_ids,
             "context_retrieval_ranks": prompt_retrieval_ranks,
             "context_order": "rrf_retrieval_order_after_cutoff",
         }

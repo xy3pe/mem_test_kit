@@ -158,6 +158,9 @@ class _Dataset(Dataset):
             "[user]: I graduated with a degree in Business Administration.",
             self.scope,
             tags=["s1"],
+            source_session_id="s1",
+            answer_session_ids=("s1",),
+            question_type="single-session-user",
         )
         self._query = QueryCase(
             query_id="e47becba",
@@ -169,6 +172,7 @@ class _Dataset(Dataset):
             metadata={
                 "query_id": "e47becba",
                 "question_type": "single-session-user",
+                "answer_session_ids": "s1",
                 "question_date": "2023/05/30 (Tue) 17:27",
                 "answer_cutoff": "50",
                 "answer_cutoffs": "50,10,20",
@@ -238,6 +242,9 @@ class _Harness:
     def hydrate_key2ids(self, payload):
         self._key2ids = dict(payload["key2ids"])
 
+    def prepare_seed_provenance(self, seeds):
+        return None
+
     def run_query(self, case):
         self.calls["search"] += 1
         contents = [
@@ -246,6 +253,7 @@ class _Harness:
         ]
         dates = [f"2023-05-{day:02d}T17:27:04" for day in range(1, 31)]
         dates.extend([f"2023-04-{day:02d}T17:27:04" for day in range(1, 31)])
+        context_session_ids = [["s1"], *[[f"d{index}"] for index in range(1, 60)]]
         return CaseOutcome(
             query_id=case.query_id,
             query_text=case.text,
@@ -256,6 +264,7 @@ class _Harness:
             trajectory=[],
             context_message_dates=dates,
             context_event_dates=["2023-05-30T00:00:00"] * len(contents),
+            context_session_ids=context_session_ids,
             memory_retrieval_e2e_wall_ms=12.5,
             storage_recall_wall_ms=2.5,
             expected_answer=case.expected_answer,
@@ -530,6 +539,10 @@ class FormalSampleChainTests(unittest.TestCase):
         self.assertEqual(
             set(projected["qa_records"][0]["cutoffs"]),
             {"10", "20", "50"},
+        )
+        self.assertEqual(
+            projected["cases"][0]["context_session_ids"][0],
+            ["s1"],
         )
 
         dataset_path = self.root / "runtime/dataset.json"

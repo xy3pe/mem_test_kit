@@ -7,7 +7,7 @@ memory_api:
     vector_enabled: true
     graph_enabled: false
     rerank_enabled: false
-    layers_index_enabled: true
+    layers_index_enabled: false
     embedder_dim: 1024
     chunk_size: 1024
 

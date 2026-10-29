@@ -255,6 +255,11 @@ class NightlyResumeTests(unittest.TestCase):
         self.assertEqual(identity, (Path(first["result"]) / "runtime/identity.json").read_bytes())
         self.assertEqual(sentinel.read_text(), "keep this result")
 
+    def test_worker_limit_accepts_40_and_rejects_41(self):
+        state = self.start(workers="40")
+        self.assertEqual(state["scheduler_max_workers"], 40)
+        self.start(date="20261015", workers="41", expected=2)
+
     def test_sample_selection_changes_create_new_run(self):
         first = self.start()
         self.samples.write_text("1\n2\n")

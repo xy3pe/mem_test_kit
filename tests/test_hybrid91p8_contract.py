@@ -102,6 +102,11 @@ class Hybrid91p8ContractTests(unittest.TestCase):
             "FORMAL_BASE_COMMIT=e685df616bbe729335da3a357568c6347b036545",
             config,
         )
+        self.assertIn("layers_index_enabled: false", method_config)
+        self.assertIn("WORKERS <= 40", launch)
+        self.assertIn("SCHEDULER_MAX_WORKERS=40", config)
+        self.assertIn("CHAT_CONCURRENCY=40", config)
+        self.assertIn("CHAT_RPM_LIMIT=240", config)
         start = (ROOT / "start_nightly.sh").read_text(encoding="utf-8")
         self.assertIn("EXPECTED_S_CLEANED_SHA256", start)
         self.assertIn('cp "$DATASET_SOURCE"', start)

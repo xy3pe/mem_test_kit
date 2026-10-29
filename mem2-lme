@@ -15,7 +15,7 @@ commands:
   storage status        show Docker/containerd/cache locations and disk use
   storage migrate       move Docker/containerd data and root caches under /home
   start [options]       start a fresh Oracle-500 run
-    --workers N         scheduler worker slots (1..32; config default otherwise)
+    --workers N         scheduler worker slots (1..40; config default otherwise)
     --label NAME        run label (default nightly)
     --date YYYYMMDD     run date (default Asia/Shanghai today)
     --skip-preflight true|false

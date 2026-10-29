@@ -21,6 +21,7 @@ def to_json(run: RunResult) -> Dict[str, Any]:
                 "relevant": sorted(c.relevant_unit_ids),
                 "relevant_key_units": c.relevant_key_unit_ids,
                 "n_returned": len(c.ranked_unit_ids),
+                "context_session_ids": c.context_session_ids,
                 "memory_retrieval_e2e_wall_ms": c.memory_retrieval_e2e_wall_ms,
                 "storage_recall_wall_ms": c.storage_recall_wall_ms,
             }

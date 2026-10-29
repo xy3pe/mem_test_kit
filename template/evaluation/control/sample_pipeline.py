@@ -97,6 +97,10 @@ def _case_outcome(payload: Mapping[str, Any]) -> CaseOutcome:
         context_event_dates=[
             str(item) for item in payload.get("context_event_dates", [])
         ],
+        context_session_ids=[
+            [str(session_id) for session_id in session_ids]
+            for session_ids in payload["context_session_ids"]
+        ],
         memory_retrieval_e2e_wall_ms=float(
             payload.get("memory_retrieval_e2e_wall_ms", 0.0)
         ),
@@ -308,6 +312,7 @@ class SamplePipeline:
                     lambda: self._ingest(harness, seeds, case.scope),
                 )
                 self._seal_memory_store(allocation, ingest.payload, case.query_id)
+            harness.prepare_seed_provenance(seeds)
             harness.hydrate_key2ids(ingest.payload)
 
             retrieve_hash = self._input_hash(ingest.payload, snapshot_value(case))
@@ -322,6 +327,7 @@ class SamplePipeline:
                 "context_dates": outcome.context_dates,
                 "context_message_dates": outcome.context_message_dates,
                 "context_event_dates": outcome.context_event_dates,
+                "context_session_ids": outcome.context_session_ids,
             }
             answers: dict[int, dict[str, Any]] = {}
             scores: dict[int, float] = {}
@@ -547,6 +553,10 @@ class SamplePipeline:
                 contents=[],
                 context_dates=[],
                 trajectory=[],
+                context_session_ids=[
+                    [str(session_id) for session_id in session_ids]
+                    for session_ids in item.get("context_session_ids", [])
+                ],
                 memory_retrieval_e2e_wall_ms=float(
                     item.get("memory_retrieval_e2e_wall_ms", 0.0)
                 ),

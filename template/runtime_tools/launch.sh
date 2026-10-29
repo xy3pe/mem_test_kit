@@ -91,7 +91,7 @@ SCHEDULER_PRIORITY=${SCHEDULER_PRIORITY:-100}
 CAMPAIGN_MAX_ACTIVE_RUNS=${CAMPAIGN_MAX_ACTIVE_RUNS:-4}
 CAMPAIGN_TOTAL_WORKERS=${CAMPAIGN_TOTAL_WORKERS:-32}
 [[ "$WORKERS" =~ ^[0-9]+$ ]] || { echo "workers must be an integer" >&2; exit 2; }
-(( WORKERS >= 1 && WORKERS <= 32 )) || { echo "workers must be 1..32" >&2; exit 2; }
+(( WORKERS >= 1 && WORKERS <= 40 )) || { echo "workers must be 1..40" >&2; exit 2; }
 [[ "$SCHEDULER_QUEUE_LIMIT" =~ ^[0-9]+$ ]] && (( SCHEDULER_QUEUE_LIMIT >= 1 )) || {
   echo "SCHEDULER_QUEUE_LIMIT must be positive" >&2; exit 2;
 }

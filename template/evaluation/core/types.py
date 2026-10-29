@@ -29,6 +29,9 @@ class MemorySeed:
     tags: List[str] = field(default_factory=list)
     metadata: dict[str, str] = field(default_factory=dict)
     occurred_at: Optional[datetime] = None
+    source_session_id: str = ""
+    answer_session_ids: tuple[str, ...] = ()
+    question_type: str = ""
 
 
 @dataclass
@@ -64,6 +67,8 @@ class CaseOutcome:
     trajectory: List[object]  # list[TrajectoryStep]：阶段耗时/候选数/降级
     context_message_dates: List[str] = field(default_factory=list)  # PR197 t_message
     context_event_dates: List[str] = field(default_factory=list)  # PR197 t_event
+    # 与 contents/ranked_unit_ids 对齐；一个 unit 可由多个 source session 派生。
+    context_session_ids: List[List[str]] = field(default_factory=list)
     # Primary user-facing retrieval latency: wall time from immediately before
     # the public MemoryAPI search/recall call until that call returns. It
     # excludes only evaluator-side temporal inspect plus Answer/Judge.

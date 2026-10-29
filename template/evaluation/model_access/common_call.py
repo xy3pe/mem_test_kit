@@ -20,6 +20,25 @@ from typing import Any, Iterator, Mapping
 import httpx
 
 
+def _metadata_session_ids(
+    metadata: Mapping[str, object], name: str
+) -> tuple[str, ...]:
+    raw = metadata.get(name, ())
+    values = raw if isinstance(raw, (list, tuple)) else (raw,)
+    result: list[str] = []
+    for value in values:
+        nested = value if isinstance(value, (list, tuple)) else (value,)
+        for item in nested:
+            text = str(item).strip()
+            if not text:
+                continue
+            for part in text.split(","):
+                session_id = part.strip()
+                if session_id and session_id not in result:
+                    result.append(session_id)
+    return tuple(result)
+
+
 class FailureClass(str, Enum):
     RATE_LIMITED = "rate_limited"
     QUOTA_EXCEEDED = "quota_exceeded"
@@ -42,9 +61,9 @@ class ModelCallContext:
     query_id: str = ""
     stage_execution_id: str = ""
     session_id: str = ""
-    candidate_session_ids: tuple[str, ...] = ()
+    context_session_ids: tuple[str, ...] = ()
+    answer_session_ids: tuple[str, ...] = ()
     seed_key: str = ""
-    is_answer_session: bool = False
     correlation_id: str = ""
     metadata: dict[str, str] = field(default_factory=dict)
 
@@ -66,16 +85,13 @@ class ModelCallContext:
         metadata: Mapping[str, object],
         **overrides: Any,
     ) -> "ModelCallContext":
-        candidate_sessions = tuple(
-            item.strip()
-            for item in str(metadata.get("answer_session_ids", "")).split(",")
-            if item.strip()
-        )
+        answer_sessions = _metadata_session_ids(metadata, "answer_session_ids")
+        context_sessions = _metadata_session_ids(metadata, "context_session_ids")
         values = {
             "query_id": str(metadata.get("query_id", "")),
             "sample_id": str(metadata.get("query_id", "")),
-            "candidate_session_ids": candidate_sessions,
-            "is_answer_session": bool(candidate_sessions),
+            "context_session_ids": context_sessions,
+            "answer_session_ids": answer_sessions,
             **overrides,
         }
         return cls.from_environment(**values)
@@ -85,6 +101,26 @@ class ModelCallContext:
             return self
         return replace(self, correlation_id=uuid.uuid4().hex)
 
+    @property
+    def causal_session_is_answer_session(self) -> bool:
+        return bool(
+            self.session_id and self.session_id in self.answer_session_ids
+        )
+
+    @property
+    def context_contains_answer_session(self) -> bool:
+        return bool(
+            set(self.context_session_ids).intersection(self.answer_session_ids)
+        )
+
+    @property
+    def session_attribution(self) -> str:
+        if self.session_id:
+            return "exact"
+        if self.context_session_ids:
+            return "context_candidates"
+        return "sample_only"
+
     def audit_fields(self) -> dict[str, Any]:
         return {
             "run_id": self.run_id,
@@ -93,9 +129,16 @@ class ModelCallContext:
             "query_id": self.query_id,
             "stage_execution_id": self.stage_execution_id,
             "session": self.session_id,
-            "candidate_session_ids": list(self.candidate_session_ids),
+            "context_session_ids": list(self.context_session_ids),
+            "answer_session_ids": list(self.answer_session_ids),
             "seed_key": self.seed_key,
-            "is_answer_session": self.is_answer_session,
+            "session_attribution": self.session_attribution,
+            "causal_session_is_answer_session": (
+                self.causal_session_is_answer_session
+            ),
+            "context_contains_answer_session": (
+                self.context_contains_answer_session
+            ),
             "metadata": dict(self.metadata),
         }
 
@@ -422,6 +465,16 @@ def record_content_policy_incident(
     marker_hash: str,
     audit_file: Path | None = None,
 ) -> None:
+    attribution = (
+        "exact"
+        if stage == "extract" and context.session_id
+        else (
+            "context_candidates"
+            if context.context_session_ids
+            else "sample_only"
+        )
+    )
+    causal_session = context.session_id if attribution == "exact" else "unknown"
     row = {
         "event": "content_policy_rejected",
         "category": stage,
@@ -431,7 +484,14 @@ def record_content_policy_incident(
         "input_sha256": input_hash,
         "status_code": status_code,
         "marker_sha256": marker_hash,
-        "causal_session": context.session_id or "unknown",
+        "causal_session": causal_session,
+        "session_attribution": attribution,
+        "causal_session_is_answer_session": (
+            context.causal_session_is_answer_session
+            if attribution == "exact"
+            else False
+        ),
+        "question_type": context.metadata.get("question_type", ""),
     }
     append_audit(row, audit_file)
     raw_path = os.getenv("LME_CONTENT_POLICY_INCIDENTS_PATH", "").strip()

@@ -44,7 +44,7 @@ from datetime import datetime, timedelta
 from typing import Any, Literal
 
 from jiuwen_memory.common.type_def import Scope
-from evaluation.core.types import Dataset, MemorySeed, QueryCase
+from ..core.types import Dataset, MemorySeed, QueryCase
 from jiuwen_memory.retrieval.types import DisclosureLevel
 
 _DATA_DIR = os.path.join(os.path.dirname(__file__), "data")
@@ -182,6 +182,8 @@ class LongMemEvalDataset(Dataset):
                 f"({len(sessions)}/{len(session_ids)}/{len(dates)})"
             )
         answer_session_ids = {str(sid) for sid in sample.get("answer_session_ids", [])}
+        answer_sessions = tuple(sorted(answer_session_ids))
+        qtype = str(sample.get("question_type", ""))
         selected_session_count = 0
 
         evidence_keys: set[str] = set()
@@ -207,6 +209,9 @@ class LongMemEvalDataset(Dataset):
                         tags=[sid],
                         metadata=self._seed_metadata(sid, "session", date_text),
                         occurred_at=base_dt,
+                        source_session_id=sid,
+                        answer_session_ids=answer_sessions,
+                        question_type=qtype,
                     )
                 )
                 if any(bool(turn.get("has_answer")) for turn in turns):
@@ -247,6 +252,9 @@ class LongMemEvalDataset(Dataset):
                             occurred_at=(
                                 base_dt + timedelta(seconds=start_idx) if base_dt else None
                             ),
+                            source_session_id=sid,
+                            answer_session_ids=answer_sessions,
+                            question_type=qtype,
                         )
                     )
                     if any(bool(turn.get("has_answer")) for turn in dialogue_turn):
@@ -266,6 +274,9 @@ class LongMemEvalDataset(Dataset):
                             sid, str(turn.get("role", "")), date_text
                         ),
                         occurred_at=(base_dt + timedelta(seconds=t_idx) if base_dt else None),
+                        source_session_id=sid,
+                        answer_session_ids=answer_sessions,
+                        question_type=qtype,
                     )
                 )
                 if turn.get("has_answer"):  # turn 级证据标注（更精确）
@@ -276,7 +287,6 @@ class LongMemEvalDataset(Dataset):
             for sid in answer_session_ids:
                 evidence_keys.update(session_keys.get(sid, []))
 
-        qtype = str(sample.get("question_type", ""))
         is_abstention = qid.endswith("_abs")
         # Official abstention cases can retain evidence labels from the source
         # question used to construct the negative.  Those labels are not

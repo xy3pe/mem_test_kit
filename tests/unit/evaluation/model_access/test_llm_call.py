@@ -16,6 +16,7 @@ from template.evaluation.model_access.common_call import (
     content_policy_was_blocked,
     mark_content_policy_blocked,
     model_call_boundary,
+    record_content_policy_incident,
     reset_content_policy_block,
     sha256_text,
 )
@@ -203,10 +204,81 @@ class LLMCallTests(unittest.TestCase):
             }
         }
         transport = FakeTransport([response(400, body), success()])
-        with self.assertRaises(ContentPolicyRejected):
-            self.call(transport).execute(request(), ModelCallContext(run_id="run"))
+        incident_path = Path(self.temporary.name) / "content_policy_incidents.jsonl"
+        with patch.dict(
+            os.environ,
+            {"LME_CONTENT_POLICY_INCIDENTS_PATH": str(incident_path)},
+        ), self.assertRaises(ContentPolicyRejected):
+            self.call(transport).execute(
+                request(),
+                ModelCallContext(
+                    run_id="run",
+                    sample_id="q1",
+                    session_id="s2",
+                    context_session_ids=("s2",),
+                    answer_session_ids=("s2",),
+                    metadata={"question_type": "multi-session"},
+                ),
+            )
         self.assertEqual(len(transport.calls), 1)
         self.assertTrue(content_policy_was_blocked())
+        incident = json.loads(incident_path.read_text(encoding="utf-8"))
+        self.assertEqual(incident["causal_session"], "s2")
+        self.assertEqual(incident["session_attribution"], "exact")
+        self.assertEqual(incident["context_session_ids"], ["s2"])
+        self.assertEqual(incident["answer_session_ids"], ["s2"])
+        self.assertTrue(incident["causal_session_is_answer_session"])
+        self.assertTrue(incident["context_contains_answer_session"])
+        self.assertEqual(incident["question_type"], "multi-session")
+
+    def test_content_policy_incident_records_context_candidates(self) -> None:
+        incident_path = Path(self.temporary.name) / "context-incidents.jsonl"
+        record_content_policy_incident(
+            stage="answer",
+            context=ModelCallContext(
+                run_id="run",
+                sample_id="q1",
+                query_id="q1",
+                context_session_ids=("s1", "s2"),
+                answer_session_ids=("s2",),
+                correlation_id="answer-call",
+                metadata={"question_type": "multi-session"},
+            ),
+            input_hash="a" * 64,
+            status_code=400,
+            marker_hash="b" * 64,
+            audit_file=incident_path,
+        )
+        incident = json.loads(incident_path.read_text(encoding="utf-8"))
+        self.assertEqual(incident["causal_session"], "unknown")
+        self.assertEqual(incident["session_attribution"], "context_candidates")
+        self.assertEqual(incident["context_session_ids"], ["s1", "s2"])
+        self.assertFalse(incident["causal_session_is_answer_session"])
+        self.assertTrue(incident["context_contains_answer_session"])
+
+    def test_dedup_incident_does_not_claim_exact_seed_session(self) -> None:
+        incident_path = Path(self.temporary.name) / "dedup-incidents.jsonl"
+        record_content_policy_incident(
+            stage="dedup.batch",
+            context=ModelCallContext(
+                run_id="run",
+                sample_id="q1",
+                session_id="s1",
+                context_session_ids=("s1",),
+                answer_session_ids=("s1",),
+                correlation_id="dedup-call",
+                metadata={"question_type": "single-session-user"},
+            ),
+            input_hash="a" * 64,
+            status_code=400,
+            marker_hash="b" * 64,
+            audit_file=incident_path,
+        )
+        incident = json.loads(incident_path.read_text(encoding="utf-8"))
+        self.assertEqual(incident["causal_session"], "unknown")
+        self.assertEqual(incident["session_attribution"], "context_candidates")
+        self.assertFalse(incident["causal_session_is_answer_session"])
+        self.assertTrue(incident["context_contains_answer_session"])
 
     def test_other_400_is_not_retried(self) -> None:
         transport = FakeTransport(
