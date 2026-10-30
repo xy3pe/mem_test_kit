@@ -30,6 +30,10 @@ def _build_llm(config):
             name="llm_token_limit_enabled",
         ),
         reasoning_effort=_optional(config.get("llm_reasoning_effort")),
+        thinking_enabled=bool_from_config(
+            config.get("llm_thinking_enabled", True),
+            name="llm_thinking_enabled",
+        ),
     )
 
 

@@ -77,12 +77,18 @@ class LLMAdapter:
             int(requested_max_tokens) if self._token_limit_enabled else None
         )
         extra = {str(key): value for key, value in options.items()}
+        reasoning_effort = self._reasoning_effort
         if not self._thinking_enabled:
-            extra["thinking"] = {"type": "disabled"}
+            if self._model.casefold().startswith("qwen"):
+                extra["enable_thinking"] = False
+                reasoning_effort = None
+            else:
+                extra["thinking"] = {"type": "disabled"}
+                reasoning_effort = self._reasoning_effort
         request = LLMRequest(
             model=self._model,
             messages=messages_from_chat_messages(messages),
-            reasoning_effort=self._reasoning_effort,
+            reasoning_effort=reasoning_effort,
             temperature=(
                 float(temperature) if temperature is not None else None
             ),

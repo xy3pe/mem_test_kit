@@ -53,6 +53,27 @@ class EvolverStageRoutingTests(unittest.TestCase):
 
         policy = adapter.call_args.kwargs["policy"]
         self.assertIsInstance(policy, CallPolicy)
+        self.assertIs(adapter.call_args.kwargs["thinking_enabled"], True)
+
+    def test_registered_llm_builder_passes_disabled_thinking(self) -> None:
+        from template.evaluation.model_access import sut_integration
+
+        class Config:
+            values = {
+                "stage": "extract",
+                "llm_model": "Qwen3.8-Flash",
+                "llm_base_url": "http://127.0.0.1:1/v1",
+                "llm_api_key": "test-token",
+                "llm_thinking_enabled": "false",
+            }
+
+            def get(self, name, default=None):
+                return self.values.get(name, default)
+
+        with mock.patch.object(sut_integration, "LLMAdapter") as adapter:
+            sut_integration._build_llm(Config())
+
+        self.assertIs(adapter.call_args.kwargs["thinking_enabled"], False)
 
     def test_batch_failure_falls_back_to_single_dedup_stage(self) -> None:
         single = RecordingLLM(

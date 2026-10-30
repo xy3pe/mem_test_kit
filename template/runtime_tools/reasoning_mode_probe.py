@@ -17,6 +17,12 @@ port, output, extract_model, answer_judge_model = sys.argv[1:]
 records = []
 
 
+def disabled_thinking_extra(model):
+    if model.casefold().startswith("qwen"):
+        return {"enable_thinking": False}
+    return {"thinking": {"type": "disabled"}}
+
+
 def probe(mode, local_token, model, extra, expected_reasoning):
     payload = {
         "model": model,
@@ -77,6 +83,14 @@ if extract_reasoning:
         {"reasoning_effort": extract_reasoning},
         None,
     )
+elif os.environ.get("EXTRACT_THINKING_ENABLED", "true") == "false":
+    probe(
+        "extract_thinking_disabled",
+        "mem2-extract",
+        extract_model,
+        disabled_thinking_extra(extract_model),
+        0,
+    )
 
 answer_reasoning = os.environ.get("ANSWER_JUDGE_REASONING_EFFORT", "").strip()
 thinking_enabled = os.environ.get("ANSWER_JUDGE_THINKING_ENABLED", "").strip()
@@ -93,7 +107,7 @@ elif thinking_enabled == "false":
         "answer_judge_thinking_disabled",
         "mem2-qa",
         answer_judge_model,
-        {"thinking": {"type": "disabled"}},
+        disabled_thinking_extra(answer_judge_model),
         0,
     )
 

@@ -272,6 +272,18 @@ def _bool_env(env: Mapping[str, str], name: str) -> bool:
     return value == "true"
 
 
+def _bool_with_default(
+    env: Mapping[str, str], name: str, default: bool
+) -> bool:
+    raw = env.get(name)
+    if raw is None:
+        return default
+    value = raw.strip()
+    if value not in {"true", "false"}:
+        raise IdentityError(f"{name} must be true or false")
+    return value == "true"
+
+
 def _prompt_spec(prompt_id: str, version: str, digest: str) -> PromptSpec:
     return PromptSpec(prompt_id=prompt_id, version=version, template_sha256=digest)
 
@@ -300,6 +312,15 @@ def build_method_manifest(
     code_sources = tuple(path for path in sources if path != METHOD_CONFIG_PATH)
     token_limit_enabled = _bool_env(env, "CHAT_TOKEN_LIMIT_ENABLED")
     query_rewrite_enabled = _bool_env(env, "QUERY_REWRITE_ENABLED")
+    extract_thinking_enabled = _bool_with_default(
+        env, "EXTRACT_THINKING_ENABLED", True
+    )
+    extract_reasoning_effort = _optional_text_env(env, "EXTRACT_REASONING_EFFORT")
+    if not extract_thinking_enabled and extract_reasoning_effort is not None:
+        raise IdentityError(
+            "EXTRACT_REASONING_EFFORT must be empty when "
+            "EXTRACT_THINKING_ENABLED=false"
+        )
     answer_judge_thinking_enabled = _bool_env(
         env, "ANSWER_JUDGE_THINKING_ENABLED"
     )
@@ -350,9 +371,16 @@ def build_method_manifest(
     chat_models = {
         "extract": ChatModelSpec(
             model=_required_env(env, "CHAT_MODEL"),
-            reasoning_effort=_optional_text_env(env, "EXTRACT_REASONING_EFFORT"),
+            reasoning_effort=extract_reasoning_effort,
             max_tokens=TokenLimit(False),
-            parameters={"request_profile": "nightly-chat-v1"},
+            parameters={
+                "request_profile": "nightly-chat-v1",
+                **(
+                    {}
+                    if extract_thinking_enabled
+                    else {"thinking": "disabled"}
+                ),
+            },
         ),
         "answer": ChatModelSpec(
             model=answer_judge_model,
@@ -380,10 +408,17 @@ def build_method_manifest(
         ),
         "query_rewrite": ChatModelSpec(
             model=_required_env(env, "CHAT_MODEL"),
-            reasoning_effort=_optional_text_env(env, "EXTRACT_REASONING_EFFORT"),
+            reasoning_effort=extract_reasoning_effort,
             temperature=0.0,
             max_tokens=TokenLimit(False),
-            parameters={"request_profile": "nightly-chat-v1"},
+            parameters={
+                "request_profile": "nightly-chat-v1",
+                **(
+                    {}
+                    if extract_thinking_enabled
+                    else {"thinking": "disabled"}
+                ),
+            },
         ),
     }
     manifest = MethodManifest(

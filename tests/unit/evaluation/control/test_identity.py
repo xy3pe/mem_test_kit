@@ -24,6 +24,7 @@ def environment(**overrides: str) -> dict[str, str]:
         "CHAT_MODEL": "test-model",
         "ANSWER_JUDGE_MODEL": "test-qa-model",
         "EXTRACT_REASONING_EFFORT": "low",
+        "EXTRACT_THINKING_ENABLED": "true",
         "ANSWER_JUDGE_REASONING_EFFORT": "high",
         "ANSWER_JUDGE_THINKING_ENABLED": "true",
         "CHAT_TOKEN_LIMIT_ENABLED": "false",
@@ -135,6 +136,45 @@ class MethodIdentityTests(unittest.TestCase):
                     environment(
                         ANSWER_JUDGE_REASONING_EFFORT="high",
                         ANSWER_JUDGE_THINKING_ENABLED="false",
+                    ),
+                    HASH,
+                    SAMPLE_HASH,
+                )
+
+    def test_disabled_extract_thinking_changes_fingerprint(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            materialize_method_root(root)
+            baseline = build_method_manifest(
+                root, environment(), HASH, SAMPLE_HASH
+            )
+            disabled = build_method_manifest(
+                root,
+                environment(
+                    EXTRACT_REASONING_EFFORT="",
+                    EXTRACT_THINKING_ENABLED="false",
+                ),
+                HASH,
+                SAMPLE_HASH,
+            )
+            self.assertEqual(
+                disabled.chat_models["extract"].parameters["thinking"],
+                "disabled",
+            )
+            self.assertNotEqual(
+                method_fingerprint(baseline), method_fingerprint(disabled)
+            )
+
+    def test_disabled_extract_thinking_rejects_reasoning_effort(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            materialize_method_root(root)
+            with self.assertRaisesRegex(IdentityError, "must be empty"):
+                build_method_manifest(
+                    root,
+                    environment(
+                        EXTRACT_REASONING_EFFORT="low",
+                        EXTRACT_THINKING_ENABLED="false",
                     ),
                     HASH,
                     SAMPLE_HASH,

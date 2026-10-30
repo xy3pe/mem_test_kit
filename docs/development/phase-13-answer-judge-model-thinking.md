@@ -18,7 +18,8 @@ thinking：
 
 - `ANSWER_JUDGE_MODEL` 同时配置 answer 和 judge，二者仍共用同一个 QA Gateway。
 - `ANSWER_JUDGE_THINKING_ENABLED=false` 时，answer 和 judge 的 chat-completions payload
-  都发送 `"thinking": {"type": "disabled"}`。
+  对 Qwen 发送 `"enable_thinking": false`，对其他模型发送
+  `"thinking": {"type": "disabled"}`。
 - `ANSWER_JUDGE_THINKING_ENABLED=true` 时不发送 `thinking`，沿用 provider 默认行为。
 - 模型和 thinking 选择都属于方法语义，必须进入 `method_fingerprint`。
 - 当前实验可将 Answer/Judge 设为 `glm-5.2` 并关闭 thinking，同时保持
@@ -49,6 +50,7 @@ ANSWER_JUDGE_THINKING_ENABLED=false
 | 值 | payload | 方法 manifest |
 | --- | --- | --- |
 | `false` | `{"thinking": {"type": "disabled"}}` | `parameters.thinking=disabled` |
+| `false` (Qwen) | `{"enable_thinking": false}` | `parameters.thinking=disabled` |
 | `true` | 不发送 `thinking` | `parameters.thinking=provider-default` |
 
 `ANSWER_JUDGE_THINKING_ENABLED=false` 时 `ANSWER_JUDGE_REASONING_EFFORT` 必须为空，避免同时
@@ -120,6 +122,6 @@ Provider endpoint、key pool、concurrency、worker、RPM、cooldown、cache rea
 - 实现已覆盖 adapter payload、run_e2e 配置接线、MethodManifest/fingerprint、launcher 冻结环境和 reasoning probe。
 - `ANSWER_JUDGE_THINKING_ENABLED=false` 时，Answer/Judge payload 均发送 `thinking={"type":"disabled"}`；同时设置非空 `ANSWER_JUDGE_REASONING_EFFORT` 会在身份构建、worker 构造和 launcher 校验处 fail closed。
 - Answer/Judge model、thinking 和 reasoning 已进入 `method_fingerprint`；部署、key、并发、RPM、cooldown 和 cache policy 未进入。
-- 真实 provider 探测通过：`glm-5.2` 返回 HTTP 200 和非空正文，`reasoning_content=null`，reasoning tokens 为 0；`enable_thinking=false` 不能达到该效果，最终采用 `thinking.type=disabled`。
+- 真实 provider 探测通过：`glm-5.2` 返回 HTTP 200 和非空正文，`reasoning_content=null`，reasoning tokens 为 0；该模型不识别 `enable_thinking=false`，因此采用 `thinking.type=disabled`。Qwen 模型使用 `enable_thinking=false`。
 - 直接相关测试全部通过；全量 `uv` unittest 结果为 `Ran 270 tests`、`OK (skipped=9)`，跳过项均为 macOS 上不执行的 Linux launcher 测试。
 - `compileall`、shell 语法检查和 `git diff --check` 通过。无遗留实现项；远端 A/B run 属于本 Phase 验收中的运行操作，按独立执行记录跟踪。
