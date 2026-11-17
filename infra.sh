@@ -46,10 +46,10 @@ case "$action" in
     done
     [[ "$ready" == 1 ]] || { echo "Elasticsearch did not become ready: $es_url" >&2; exit 6; }
     curl -fsS -X PUT "$es_url/_index_template/mem2-evaluation-no-replicas" \
-      -H 'Content-Type: application/json'
+      -H 'Content-Type: application/json' \
       --data-binary @"$ROOT/infra/elasticsearch-index-template.json" >/dev/null
     curl -fsS -X PUT "$es_url/_all/_settings?expand_wildcards=all&ignore_unavailable=true" \
-      -H 'Content-Type: application/json'
+      -H 'Content-Type: application/json' \
       -d '{"index":{"number_of_replicas":0}}' >/dev/null
     echo "Started Elasticsearch :19200 and Milvus :19539/:19540."
     echo "Wait until './mem2-lme infra status' shows all containers running, then run setup/doctor."
