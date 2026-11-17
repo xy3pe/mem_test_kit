@@ -1,23 +1,29 @@
 """JiuwenMemory adapter, observer hooks, and memory-store inventory."""
 
-from .harness import ADAPTER_CONTRACT_VERSION, PRIVATE_BOUNDARIES, SUTAdapter, SearchExecution
-from .no_source import assert_no_source, no_source_extraction
-from .observer import (
-    ArtifactObserver,
-    EvaluationObserver,
-    ObservationContext,
-    snapshot_value,
-)
+from importlib import import_module
+from typing import Any
 
-__all__ = [
-    "ADAPTER_CONTRACT_VERSION",
-    "ArtifactObserver",
-    "EvaluationObserver",
-    "ObservationContext",
-    "PRIVATE_BOUNDARIES",
-    "SUTAdapter",
-    "SearchExecution",
-    "assert_no_source",
-    "no_source_extraction",
-    "snapshot_value",
-]
+_EXPORTS = {
+    "ADAPTER_CONTRACT_VERSION": ("harness", "ADAPTER_CONTRACT_VERSION"),
+    "SUTAdapter": ("harness", "SUTAdapter"),
+    "SearchExecution": ("harness", "SearchExecution"),
+    "PRIVATE_BOUNDARIES": ("harness", "PRIVATE_BOUNDARIES"),
+    "assert_no_source": ("no_source", "assert_no_source"),
+    "no_source_extraction": ("no_source", "no_source_extraction"),
+    "ArtifactObserver": ("observer", "ArtifactObserver"),
+    "EvaluationObserver": ("observer", "EvaluationObserver"),
+    "ObservationContext": ("observer", "ObservationContext"),
+    "snapshot_value": ("observer", "snapshot_value"),
+}
+
+__all__ = tuple(_EXPORTS)
+
+
+def __getattr__(name: str) -> Any:
+    try:
+        module_name, attribute = _EXPORTS[name]
+    except KeyError as exc:
+        raise AttributeError(name) from exc
+    value = getattr(import_module(f".{module_name}", __name__), attribute)
+    globals()[name] = value
+    return value
