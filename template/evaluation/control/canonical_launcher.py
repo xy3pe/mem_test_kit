@@ -55,6 +55,7 @@ class CanonicalLauncherError(RuntimeError):
 
 
 DAILY_V1_SOURCE_VERSIONS = {
+    "beam": "b2da22eac88bb0874c64665f13457eb99835774a",
     "locomo_refined": "887091190789e8d6760e70b9edd696539923dc4f",
     "personamem": "d29d91d016add354e459dfeb0d24af08bc402e2a",
 }
@@ -500,7 +501,6 @@ def build_daily_source_registry(
     long_hash = str(
         raw_inputs["longmemeval"]["longmemeval_s_cleaned_sha256"]
     )
-    beam_hash = str(raw_inputs["beam"]["100k_parquet_sha256"])
     locomo_hash = DAILY_V1_SOURCE_VERSIONS["locomo_refined"]
     personamem_hash = DAILY_V1_SOURCE_VERSIONS["personamem"]
 
@@ -547,6 +547,7 @@ def build_daily_source_registry(
     registry.register("locomo_refined", locomo)
     registry.register("personamem", personamem)
     registry.register("beam", beam)
+    beam_hash = DAILY_V1_SOURCE_VERSIONS["beam"]
     return registry
 
 
