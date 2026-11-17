@@ -17,6 +17,7 @@ from ..contracts.benchmark import (
     TaskFamily,
 )
 from ..core.types import Dataset
+from ..contracts.specs import canonical_json_bytes
 from .source import (
     Capability,
     SourceRegistryError,
@@ -108,21 +109,22 @@ class LongMemEvalSource:
     def _bundle(self, dataset: Dataset, profile: ContextProfile) -> BenchmarkBundle:
         seeds = list(dataset.seeds())
         queries = list(dataset.queries())
-        events_by_history: dict[str, list[HistoryEvent]] = defaultdict(list)
+        events_by_history: dict[str, dict[str, HistoryEvent]] = defaultdict(dict)
         history_metadata: dict[str, dict[str, Any]] = {}
         for seed in seeds:
             history_id = str(seed.scope.user)
-            events_by_history[history_id].append(
-                HistoryEvent(
-                    event_id=seed.key,
-                    turn_id=seed.key,
-                    session_id=seed.source_session_id or "unknown",
-                    role=str(seed.metadata.get("role", "unknown")),
-                    content=seed.content,
-                    timestamp=seed.occurred_at.isoformat() if seed.occurred_at else None,
-                    metadata=dict(seed.metadata),
-                )
+            event = HistoryEvent(
+                event_id=seed.key,
+                turn_id=seed.key,
+                session_id=seed.source_session_id or "unknown",
+                role=str(seed.metadata.get("role", "unknown")),
+                content=seed.content,
+                timestamp=(seed.occurred_at.isoformat() if seed.occurred_at else None),
+                metadata=dict(seed.metadata),
             )
+            existing = events_by_history[history_id].get(event.event_id)
+            if existing is None or canonical_json_bytes(event) < canonical_json_bytes(existing):
+                events_by_history[history_id][event.event_id] = event
             history_metadata.setdefault(
                 history_id,
                 {
@@ -139,7 +141,7 @@ class LongMemEvalSource:
                 context_profile_id=profile.profile_id,
                 scope_org=str(history_metadata[history_id]["scope_org"]),
                 scope_user=history_id,
-                events=tuple(sorted(events, key=lambda item: item.event_id)),
+                events=tuple(sorted(events.values(), key=lambda item: item.event_id)),
                 metadata=history_metadata[history_id],
             )
             for history_id, events in sorted(events_by_history.items())
