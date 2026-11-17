@@ -173,7 +173,7 @@ fi
   'setuptools<81' \
   'pymilvus==2.4.13' 'redis>=5,<6' 'elasticsearch>=8,<9' \
   'httpx>=0.27' 'fastapi>=0.115' 'uvicorn>=0.30' 'tiktoken>=0.7' \
-  'openai>=1.50' 'pyyaml>=6' 'pyarrow>=15,<22'
+  'openai>=1.50' 'pyyaml>=6' 'pyarrow==23.0.1'
 
 chmod +x "$ROOT"/*.sh "$ROOT/mem2-lme" "$ROOT/template/runtime_tools"/*.sh "$ROOT/template/runtime_tools"/*.py
 echo "For a host using Docker, run once as root: ./mem2-lme storage migrate"

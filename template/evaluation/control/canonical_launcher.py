@@ -510,11 +510,9 @@ def build_daily_source_registry(
         dataset = LongMemEvalDataset(
             path=str(paths.longmemeval_data),
             samples=None,
-            granularity="dialogue_turn",
             top_k=longmemeval_top_k,
             answer_cutoff=longmemeval_answer_cutoffs[0],
             answer_cutoffs=longmemeval_answer_cutoffs,
-            infer=True,
             dialogue_turn_max_chars=longmemeval_dialogue_turn_max_chars,
         )
         return LongMemEvalSource(
