@@ -105,6 +105,13 @@ class PromptedTaskProtocol(TaskProtocol):
 
     def parse_judge(self, raw_output: str) -> JudgeResult:
         text = raw_output.strip()
+        if text.startswith("```"):
+            lines = text.splitlines()
+            if lines and lines[-1].strip() == "```":
+                lines = lines[1:-1]
+            else:
+                lines = lines[1:]
+            text = "\n".join(lines).strip()
         try:
             payload = json.loads(text)
         except json.JSONDecodeError:

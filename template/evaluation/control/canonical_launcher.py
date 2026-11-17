@@ -10,7 +10,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -566,6 +566,78 @@ def materialize_daily_selection(
     return selections
 
 
+def smoke_selection(
+    selections: Mapping[str, SelectedBenchmarkBundle],
+    *,
+    source_id: str,
+    history_events: int,
+    queries: int,
+) -> dict[str, SelectedBenchmarkBundle]:
+    """Keep one deterministic query path while exercising the full run chain."""
+    if history_events <= 0 or queries <= 0:
+        raise ValueError("smoke history events and queries must be positive")
+    bundle = selections.get(source_id)
+    if bundle is None:
+        raise ValueError(f"smoke source is not selected: {source_id}")
+
+    for history in sorted(bundle.histories, key=lambda item: item.history_id):
+        history_queries = sorted(
+            (
+                query
+                for query in bundle.queries
+                if query.history_id == history.history_id
+            ),
+            key=lambda item: item.query_id,
+        )
+        if not history_queries:
+            continue
+        event_by_id = {event.event_id: event for event in history.events}
+        selected_query = next(
+            (
+                query
+                for query in history_queries
+                if query.evidence_event_ids
+                and all(
+                    event_id in event_by_id
+                    for event_id in query.evidence_event_ids
+                )
+            ),
+            None,
+        )
+        if selected_query is None:
+            continue
+        evidence = [
+            event_by_id[event_id]
+            for event_id in selected_query.evidence_event_ids
+            if event_id in event_by_id
+        ]
+        evidence_ids = {event.event_id for event in evidence}
+        remaining = [
+            event
+            for event in history.events
+            if event.event_id not in evidence_ids
+        ]
+        kept_events = tuple((evidence + remaining)[:history_events])
+        kept_event_ids = {event.event_id for event in kept_events}
+        kept_queries = tuple(
+            query
+            for query in history_queries
+            if set(query.evidence_event_ids) <= kept_event_ids
+        )[:queries]
+        if not kept_queries:
+            continue
+        return {
+            source_id: replace(
+                bundle,
+                histories=(replace(history, events=kept_events),),
+                queries=kept_queries,
+            )
+        }
+    raise ValueError(
+        f"no query with in-history evidence is available for smoke source: {source_id}"
+    )
+
+
 class CanonicalLauncher:
     def __init__(
         self,
@@ -745,6 +817,7 @@ class CanonicalLauncher:
         env = os.environ.copy()
         env.update(
             self._job_environment(
+                run_id=self.identity.run_id,
                 history_id=job.history_id,
                 sample_id=self.artifacts.history_sample_ids[job.history_id],
                 attempt=1,
@@ -783,10 +856,15 @@ class CanonicalLauncher:
 
     @staticmethod
     def _job_environment(
-        *, history_id: str, sample_id: int, attempt: int
+        *,
+        run_id: str,
+        history_id: str,
+        sample_id: int,
+        attempt: int,
     ) -> dict[str, str]:
         digest = hashlib.sha256(history_id.encode("utf-8")).hexdigest()
-        name = f"canon_{digest[:20]}"
+        run_digest = hashlib.sha256(run_id.encode("utf-8")).hexdigest()
+        name = f"canon_{run_digest[:10]}_{digest[:10]}"
         redis_port = os.getenv("REDIS_PORT", "6379")
         es_hosts = os.getenv("ES_HOSTS", "").strip() or os.getenv("ES_URL", "").strip()
         milvus_uri = (

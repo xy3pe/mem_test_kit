@@ -22,6 +22,7 @@ from evaluation.control.canonical_launcher import (
     CanonicalSourcePaths,
     build_daily_source_registry,
     materialize_daily_selection,
+    smoke_selection,
 )
 from evaluation.storage.artifact_store import ArtifactStore
 from evaluation.storage.run_store import RunStore
@@ -64,6 +65,9 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--poll-seconds", type=float, default=1.0)
     parser.add_argument("--allow-partial", action="store_true")
     parser.add_argument("--prepare-only", action="store_true")
+    parser.add_argument("--smoke-history-events", type=int, default=0)
+    parser.add_argument("--smoke-queries", type=int, default=0)
+    parser.add_argument("--smoke-source-id", default="longmemeval")
     return parser.parse_args()
 
 
@@ -113,6 +117,15 @@ def main() -> int:
         source_registry=registry,
         frozen_manifest=frozen_manifest,
     )
+    if (args.smoke_history_events == 0) != (args.smoke_queries == 0):
+        raise ValueError("--smoke-history-events and --smoke-queries must be set together")
+    if args.smoke_history_events:
+        selections = smoke_selection(
+            selections,
+            source_id=args.smoke_source_id,
+            history_events=args.smoke_history_events,
+            queries=args.smoke_queries,
+        )
     manifest_sha = _sha256_file(manifest_path)
     os.environ["CANONICAL_MEMORY_CONFIG"] = str(memory_config)
     identity = CanonicalRunIdentity(

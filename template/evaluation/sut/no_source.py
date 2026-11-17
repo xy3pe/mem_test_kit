@@ -27,7 +27,20 @@ def no_source_extraction() -> Iterator[None]:
 
     def _evolve_extract_without_source(self: Any, units: list[Any]):
         if self._is_procedural(units):
-            return original(self, units)
+            persist = self._persist
+
+            def persist_without_source(extracted: list[Any]):
+                for unit in extracted:
+                    unit.system_metadata.pop("evidence", None)
+                    unit.source_ref = None
+                    unit.system_metadata["source_retained"] = "false"
+                return persist(extracted)
+
+            self._persist = persist_without_source
+            try:
+                return original(self, units)
+            finally:
+                self._persist = persist
         context_texts = [
             str(unit.system_metadata.pop(LONG_TURN_CONTEXT_KEY, "")).strip()
             for unit in units

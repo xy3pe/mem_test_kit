@@ -7,6 +7,7 @@ import argparse
 import json
 import os
 import sys
+import traceback
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Mapping
@@ -127,6 +128,7 @@ def _seeds_from_history(
                 "session_id": event.session_id,
                 "turn_id": event.turn_id,
                 "role": event.role,
+                "infer": "true",
             }
         )
         seeds.append(
@@ -199,6 +201,7 @@ def _history_job(args: argparse.Namespace) -> int:
         for seed in seeds
     }
     provenance = harness.sut.provenance()
+    persisted_payloads = [snapshot_value(item) for item in persisted]
     with open_memory_store_backends(allocation) as backends:
         manifest = lifecycle.seal(
             allocation,
@@ -207,7 +210,9 @@ def _history_job(args: argparse.Namespace) -> int:
                 provenance.get("adapter_contract_version", "")
             ),
             unit_ids=[str(item.id) for item in persisted],
-            unit_contents=[persisted_unit_content(item) for item in persisted],
+            unit_contents=[
+                persisted_unit_content(item) for item in persisted_payloads
+            ],
             index_manifest={
                 "source_id": class_payload["source_id"],
                 "history_id": history.history_id,
@@ -220,7 +225,7 @@ def _history_job(args: argparse.Namespace) -> int:
             milvus_client=backends.milvus_client,
         )
     _write_json(
-        output_dir / "history_build.json",
+        Path(args.artifact_root) / history_build_path(history.history_id),
         {
             "schema_version": 1,
             "history_id": history.history_id,
@@ -319,18 +324,25 @@ def _inverse_units(key2ids: Mapping[str, list[str]]) -> dict[str, list[str]]:
     return inverse
 
 
-def _ranked_events(
+def _ranked_event_sessions(
     ranked_unit_ids: list[str],
     inverse: Mapping[str, list[str]],
-) -> tuple[str, ...]:
-    result: list[str] = []
+    key_sessions: Mapping[str, list[str]],
+) -> tuple[tuple[str, ...], tuple[tuple[str, ...], ...]]:
+    events: list[str] = []
+    sessions: list[tuple[str, ...]] = []
     seen: set[str] = set()
     for unit_id in ranked_unit_ids:
         for event_id in inverse.get(unit_id, ()):
-            if event_id not in seen:
-                seen.add(event_id)
-                result.append(event_id)
-    return tuple(result)
+            if event_id in seen:
+                continue
+            seen.add(event_id)
+            events.append(event_id)
+            sessions.append(
+                tuple(sorted(set(key_sessions.get(event_id, ()))))
+                or (event_id,)
+            )
+    return tuple(events), tuple(sessions)
 
 
 def _query_job(args: argparse.Namespace) -> int:
@@ -412,9 +424,10 @@ def _query_job(args: argparse.Namespace) -> int:
         outcome.contents,
         context_session_ids=outcome.context_session_ids,
     )
-    ranked_events = _ranked_events(
+    ranked_events, ranked_event_sessions = _ranked_event_sessions(
         list(outcome.ranked_unit_ids),
         _inverse_units(retrieval_key2ids),
+        key_sessions,
     )
     evaluation = QueryEvaluation(
         query_id=query.query_id,
@@ -429,10 +442,7 @@ def _query_job(args: argparse.Namespace) -> int:
         status="succeeded",
         ranked_event_ids=ranked_events,
         relevant_event_ids=query.evidence_event_ids,
-        returned_session_ids=tuple(
-            tuple(str(value) for value in row)
-            for row in outcome.context_session_ids
-        ),
+        returned_session_ids=ranked_event_sessions,
         gold_session_ids=query.answer_session_ids,
         judge_score=execution.judge.score,
         judge_passed=execution.judge.passed,
@@ -535,6 +545,7 @@ def main() -> int:
                 "status": "failed",
                 "failure_class": type(exc).__name__,
                 "error": str(exc)[:4000],
+                "traceback": traceback.format_exc()[-12000:],
             },
         )
         return 1

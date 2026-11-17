@@ -11,6 +11,7 @@ from template.evaluation.control.canonical_launcher import (
     history_build_path,
     query_manifest_sha256,
     selection_digest,
+    smoke_selection,
     validate_frozen_selection,
 )
 from template.evaluation.contracts.benchmark import (
@@ -27,6 +28,11 @@ from template.evaluation.contracts.specs import canonical_sha256
 from template.evaluation.storage.artifact_store import ArtifactStore
 from template.evaluation.storage.evaluation_jobs import EvaluationJobStore
 from template.evaluation.storage.run_store import RunStore
+from template.evaluation.scripts.canonical_job_worker import (
+    _ranked_event_sessions,
+    _seeds_from_history,
+)
+from jiuwen_memory.common.type_def import Scope
 
 
 def _selection(source_id: str) -> SelectedBenchmarkBundle:
@@ -103,11 +109,95 @@ class CanonicalLauncherTests(unittest.TestCase):
             ],
         )
 
+    def test_smoke_selection_keeps_one_evidence_turn_and_query(self):
+        source = _selection("source_a")
+        history = source.histories[0]
+        noise = replace(
+            history.events[0],
+            event_id="source_a:h1:e2",
+            turn_id="e2",
+            content="Ada also likes tea.",
+        )
+        source = replace(
+            source,
+            histories=(replace(history, events=(noise, history.events[0])),),
+        )
+
+        selected = smoke_selection(
+            {"source_a": source},
+            source_id="source_a",
+            history_events=1,
+            queries=1,
+        )
+
+        self.assertEqual(len(selected["source_a"].histories), 1)
+        self.assertEqual(
+            selected["source_a"].histories[0].events[0].event_id,
+            "source_a:h1:e1",
+        )
+        self.assertEqual(len(selected["source_a"].queries), 1)
+
+    def test_job_store_names_are_isolated_by_run(self):
+        first = CanonicalLauncher._job_environment(
+            run_id="run-a", history_id="history-1", sample_id=0, attempt=1
+        )
+        second = CanonicalLauncher._job_environment(
+            run_id="run-b", history_id="history-1", sample_id=0, attempt=1
+        )
+
+        self.assertNotEqual(
+            first["ES_FULLTEXT_INDEX"], second["ES_FULLTEXT_INDEX"]
+        )
+        self.assertNotEqual(
+            first["MEM2_MILVUS_COLLECTION"], second["MEM2_MILVUS_COLLECTION"]
+        )
+
+    def test_history_seed_enables_infer_for_every_turn(self):
+        payload = {
+            "history": {
+                "history_id": "history-1",
+                "dataset_id": "source_a",
+                "source_version": "source-v1",
+                "context_profile_id": "full",
+                "scope_org": "source_a",
+                "scope_user": "history-1",
+                "events": [
+                    {
+                        "event_id": "event-1",
+                        "turn_id": "turn-1",
+                        "session_id": "session-1",
+                        "role": "user",
+                        "content": "Paris is the capital of France.",
+                        "metadata": {"retain_source": "false"},
+                    }
+                ],
+                "metadata": {},
+            },
+            "queries": [],
+        }
+        seeds = _seeds_from_history(
+            payload, Scope(org="run", user="history-1")
+        )
+
+        self.assertEqual(seeds[0].metadata["infer"], "true")
+        self.assertEqual(seeds[0].metadata["retain_source"], "false")
+
+    def test_ranked_sessions_align_with_deduplicated_events(self):
+        events, sessions = _ranked_event_sessions(
+            ["unit-1", "unit-2"],
+            {"unit-1": ["event-1"], "unit-2": ["event-1", "event-2"]},
+            {"event-1": ["session-1"], "event-2": ["session-2"]},
+        )
+
+        self.assertEqual(events, ("event-1", "event-2"))
+        self.assertEqual(sessions, (("session-1",), ("session-2",)))
+
     def test_prepare_enqueues_history_and_query_jobs_idempotently(self):
         selections = {
             "source_a": _selection("source_a"),
             "source_b": _selection("source_b"),
         }
+
         manifest = {
             "selection_key": "daily-v1",
             "selection_digest": selection_digest(selections),

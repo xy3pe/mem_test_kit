@@ -13,7 +13,7 @@ services:
       xpack.security.enabled: "false"
       ES_JAVA_OPTS: -Xms1g -Xmx1g
     ports:
-      - "127.0.0.1:19200:9200"
+      - "127.0.0.1:${INFRA_ES_PORT:-19200}:9200"
     volumes:
       - ${INFRA_DATA_ROOT:-../work/infra-data}/elasticsearch:/usr/share/elasticsearch/data
     restart: unless-stopped
@@ -55,7 +55,7 @@ services:
       - etcd-low
       - minio-low
     ports:
-      - "127.0.0.1:19539:19530"
+      - "127.0.0.1:${INFRA_MILVUS_LOW_PORT:-19539}:19530"
     restart: unless-stopped
 
   etcd-high:
@@ -95,5 +95,5 @@ services:
       - etcd-high
       - minio-high
     ports:
-      - "127.0.0.1:19540:19530"
+      - "127.0.0.1:${INFRA_MILVUS_HIGH_PORT:-19540}:19530"
     restart: unless-stopped

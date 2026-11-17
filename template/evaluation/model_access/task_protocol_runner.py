@@ -187,6 +187,12 @@ class TaskProtocolRunner:
             answer_result
         )
         judge_prompt_tokens, judge_completion_tokens = _usage_tokens(judge_result)
+        answer_upstream_requests = (
+            0 if answer_result.cache_status == "hit" else answer_result.attempts
+        )
+        judge_upstream_requests = (
+            0 if judge_result.cache_status == "hit" else judge_result.attempts
+        )
         return ProtocolExecution(
             protocol_id=self.protocol.protocol_id,
             binding=self.binding,
@@ -201,7 +207,7 @@ class TaskProtocolRunner:
             completion_tokens=(
                 answer_completion_tokens + judge_completion_tokens
             ),
-            upstream_requests=answer_result.attempts + judge_result.attempts,
+            upstream_requests=answer_upstream_requests + judge_upstream_requests,
             answer_latency_ms=answer_latency_ms,
             judge_latency_ms=judge_latency_ms,
         )

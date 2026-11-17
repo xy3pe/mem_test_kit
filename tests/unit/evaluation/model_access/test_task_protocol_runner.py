@@ -88,6 +88,7 @@ class TaskProtocolRunnerTests(unittest.TestCase):
         self.assertTrue(execution.judge.passed)
         self.assertEqual(execution.judge.score, 1.0)
         self.assertEqual(execution.cache_status, "unknown")
+        self.assertEqual(execution.upstream_requests, 1)
         self.assertEqual(execution.prompt_tokens, 30)
         self.assertEqual(execution.completion_tokens, 5)
         self.assertNotIn("Paris", str(answer.calls[0][0][1]["content"]))
@@ -127,6 +128,7 @@ class TaskProtocolRunnerTests(unittest.TestCase):
         ).execute(query, ["blue"])
 
         self.assertEqual(execution.cache_status, "hit")
+        self.assertEqual(execution.upstream_requests, 0)
 
 
 if __name__ == "__main__":
