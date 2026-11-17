@@ -14,10 +14,23 @@ from .embedding_request import EmbeddingRequest
 from .llm_adapter import LLMAdapter
 from .llm_request import LLMRequest
 from .llm_stage import LLMStage, StagePolicy, parse_stage, resolve_stage_policy
+from .task_protocols import (
+    DEFAULT_PROTOCOL_BINDINGS,
+    DEFAULT_TASK_PROTOCOLS,
+    DEFAULT_TASK_PROTOCOL_RESOLVER,
+    PromptedTaskProtocol,
+    TaskProtocolRegistry,
+    TaskProtocolRegistryError,
+    TaskProtocolResolver,
+)
+from .task_protocol_runner import ProtocolExecution, TaskProtocolRunner
 
 __all__ = [
     "CallPolicy",
     "ContentPolicyRejected",
+    "DEFAULT_PROTOCOL_BINDINGS",
+    "DEFAULT_TASK_PROTOCOLS",
+    "DEFAULT_TASK_PROTOCOL_RESOLVER",
     "EmbeddingAdapter",
     "EmbeddingRequest",
     "FailureClass",
@@ -26,7 +39,13 @@ __all__ = [
     "LLMStage",
     "ModelCallContext",
     "ModelCallError",
+    "PromptedTaskProtocol",
+    "ProtocolExecution",
     "StagePolicy",
+    "TaskProtocolRunner",
+    "TaskProtocolRegistry",
+    "TaskProtocolRegistryError",
+    "TaskProtocolResolver",
     "bind_model_call_context",
     "model_call_boundary",
     "parse_stage",

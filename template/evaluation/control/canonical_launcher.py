@@ -1,0 +1,907 @@
+"""Canonical multi-dataset launcher for history/query evaluation jobs."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from ..benchmark.source import (
+    DatasetSource,
+    SourceRegistry,
+    SourceSelectionRequest,
+    parse_sampling_config,
+)
+from ..benchmark.task_family import DEFAULT_TASK_FAMILY_MAP
+from ..contracts.benchmark import (
+    ContextProfile,
+    HistoryCase,
+    HistoryEvent,
+    QueryCase,
+    SelectedBenchmarkBundle,
+    SelectionDiagnostics,
+    TaskFamily,
+)
+from ..contracts.benchmark import ResponseContract
+from ..contracts.specs import ArtifactRef, canonical_json_bytes, canonical_sha256
+from ..metrics.evaluation_report import QueryEvaluation
+from ..storage.artifact_store import ArtifactStore
+from ..storage.evaluation_jobs import (
+    EvaluationJob,
+    EvaluationJobSnapshot,
+    EvaluationJobStore,
+)
+from ..storage.run_store import RunStore
+from ..sut.observer import snapshot_value
+from .history_query_scheduler import (
+    HistoryQueryScheduler,
+    HistoryQueryWorkerOutcome,
+    HistoryQueryWorkerPool,
+    HistoryQueryWorkerResult,
+)
+
+
+class CanonicalLauncherError(RuntimeError):
+    """Canonical run preparation or execution failed."""
+
+
+DAILY_V1_SOURCE_VERSIONS = {
+    "locomo_refined": "887091190789e8d6760e70b9edd696539923dc4f",
+    "personamem": "d29d91d016add354e459dfeb0d24af08bc402e2a",
+}
+
+
+@dataclass(frozen=True)
+class CanonicalRunIdentity:
+    run_id: str
+    attempt_id: str
+    method_fingerprint: str
+    deployment_id: str
+
+    def __post_init__(self) -> None:
+        if not all(
+            (
+                self.run_id,
+                self.attempt_id,
+                self.method_fingerprint,
+                self.deployment_id,
+            )
+        ):
+            raise ValueError("canonical run identity fields are required")
+
+
+@dataclass(frozen=True)
+class CanonicalSourcePaths:
+    longmemeval_data: Path
+    locomo_questions: Path
+    locomo_conversations: Path
+    personamem_root: Path
+    beam_parquet: Path
+
+
+@dataclass(frozen=True)
+class CanonicalArtifacts:
+    selection_path: str
+    history_paths: Mapping[str, str]
+    query_paths: Mapping[str, str]
+    history_sample_ids: Mapping[str, int]
+
+
+@dataclass(frozen=True)
+class CanonicalPreparation:
+    artifacts: CanonicalArtifacts
+    enqueued: int
+
+
+@dataclass(frozen=True)
+class CanonicalRunResult:
+    jobs: HistoryQueryWorkerResult
+    snapshot: EvaluationJobSnapshot
+    report_json: str
+    report_markdown: str
+    complete: bool
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _atomic_write_json(path: Path, payload: Mapping[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
+    )
+    temporary = Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            json.dump(
+                snapshot_value(payload),
+                handle,
+                ensure_ascii=False,
+                indent=2,
+                sort_keys=True,
+            )
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+        directory_fd = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    except Exception:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
+def _history_artifact_path(history_id: str) -> str:
+    return (
+        "canonical/histories/"
+        + canonical_sha256({"schema_version": 1, "history_id": history_id})
+        + ".json"
+    )
+
+
+def _query_artifact_path(query_id: str) -> str:
+    return (
+        "canonical/queries/"
+        + canonical_sha256({"schema_version": 1, "query_id": query_id})
+        + ".json"
+    )
+
+
+def history_build_path(history_id: str) -> str:
+    return (
+        "canonical/history-builds/"
+        + canonical_sha256({"schema_version": 1, "history_id": history_id})
+        + ".json"
+    )
+
+
+def query_result_path(query_id: str) -> str:
+    return (
+        "canonical/query-results/"
+        + canonical_sha256({"schema_version": 1, "query_id": query_id})
+        + ".json"
+    )
+
+
+def selection_index_path() -> str:
+    return "canonical/selection.json"
+
+
+def _source_queries(
+    selections: Mapping[str, SelectedBenchmarkBundle],
+) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for source_id in sorted(selections):
+        bundle = selections[source_id]
+        for query in bundle.queries:
+            rows.append(
+                {
+                    "source_id": bundle.source_id,
+                    "source_version": bundle.source_version,
+                    "context_profile_id": bundle.context_profile.profile_id,
+                    **snapshot_value(query),
+                }
+            )
+    return rows
+
+
+def selection_digest(selections: Mapping[str, SelectedBenchmarkBundle]) -> str:
+    return canonical_sha256(
+        {
+            source_id: canonical_sha256(bundle)
+            for source_id, bundle in sorted(selections.items())
+        }
+    )
+
+
+def query_manifest_sha256(
+    selections: Mapping[str, SelectedBenchmarkBundle],
+) -> str:
+    return canonical_sha256(_source_queries(selections))
+
+
+def _require_equal(actual: str, expected: object, name: str) -> None:
+    if actual != str(expected):
+        raise CanonicalLauncherError(
+            f"frozen daily manifest {name} mismatch: expected {expected!s}, got {actual}"
+        )
+
+
+def validate_frozen_selection(
+    selections: Mapping[str, SelectedBenchmarkBundle],
+    manifest: Mapping[str, Any],
+) -> None:
+    if manifest.get("selection_key") != "daily-v1":
+        raise CanonicalLauncherError("frozen daily manifest selection_key must be daily-v1")
+    _require_equal(
+        selection_digest(selections), manifest.get("selection_digest"), "selection_digest"
+    )
+    _require_equal(
+        query_manifest_sha256(selections),
+        manifest.get("query_manifest_sha256"),
+        "query_manifest_sha256",
+    )
+    raw_sources = manifest.get("sources")
+    if not isinstance(raw_sources, Mapping):
+        raise CanonicalLauncherError("frozen daily manifest sources must be an object")
+    for source_id, bundle in sorted(selections.items()):
+        source_payload = raw_sources.get(source_id)
+        if not isinstance(source_payload, Mapping):
+            raise CanonicalLauncherError(
+                f"frozen daily manifest is missing source {source_id}"
+            )
+        _require_equal(
+            canonical_sha256(bundle),
+            source_payload.get("bundle_sha256"),
+            f"{source_id}.bundle_sha256",
+        )
+        _require_equal(
+            str(len(bundle.histories)),
+            source_payload.get("history_count"),
+            f"{source_id}.history_count",
+        )
+        _require_equal(
+            str(len(bundle.queries)),
+            source_payload.get("query_count"),
+            f"{source_id}.query_count",
+        )
+
+
+def history_from_mapping(payload: Mapping[str, Any]) -> HistoryCase:
+    return HistoryCase(
+        history_id=str(payload["history_id"]),
+        dataset_id=str(payload["dataset_id"]),
+        source_version=str(payload["source_version"]),
+        context_profile_id=str(payload["context_profile_id"]),
+        scope_org=str(payload["scope_org"]),
+        scope_user=str(payload["scope_user"]),
+        events=tuple(
+            HistoryEvent(
+                event_id=str(item["event_id"]),
+                turn_id=str(item["turn_id"]),
+                session_id=str(item["session_id"]),
+                role=str(item["role"]),
+                content=str(item["content"]),
+                timestamp=item.get("timestamp"),
+                metadata=dict(item.get("metadata", {})),
+            )
+            for item in payload["events"]
+        ),
+        metadata=dict(payload.get("metadata", {})),
+    )
+
+
+def query_from_mapping(payload: Mapping[str, Any]) -> QueryCase:
+    return QueryCase(
+        query_id=str(payload["query_id"]),
+        history_id=str(payload["history_id"]),
+        question=str(payload["question"]),
+        canonical_family=TaskFamily(str(payload["canonical_family"])),
+        raw_family=str(payload["raw_family"]),
+        response_contract=ResponseContract(str(payload["response_contract"])),
+        question_time=payload.get("question_time"),
+        gold=str(payload.get("gold", "")),
+        evidence_event_ids=tuple(str(item) for item in payload.get("evidence_event_ids", ())),
+        answer_session_ids=tuple(str(item) for item in payload.get("answer_session_ids", ())),
+        tags=dict(payload.get("tags", {})),
+        metadata=dict(payload.get("metadata", {})),
+    )
+
+
+def _selection_from_mapping(payload: Mapping[str, Any]) -> SelectedBenchmarkBundle:
+    context = ContextProfile(
+        profile_id=str(payload["context_profile"]["profile_id"]),
+        source_variant=str(payload["context_profile"]["source_variant"]),
+        token_budget=payload["context_profile"].get("token_budget"),
+        description=str(payload["context_profile"].get("description", "")),
+    )
+    diagnostics = payload["diagnostics"]
+    return SelectedBenchmarkBundle(
+        source_id=str(payload["source_id"]),
+        source_version=str(payload["source_version"]),
+        mapping_version=str(payload["mapping_version"]),
+        context_profile=context,
+        sampling_algorithm_version=str(payload["sampling_algorithm_version"]),
+        histories=tuple(history_from_mapping(item) for item in payload["histories"]),
+        queries=tuple(query_from_mapping(item) for item in payload["queries"]),
+        diagnostics=SelectionDiagnostics(
+            requested_query_count_by_family=dict(
+                diagnostics["requested_query_count_by_family"]
+            ),
+            eligible_query_count_by_family=dict(
+                diagnostics["eligible_query_count_by_family"]
+            ),
+            actual_query_count_by_family=dict(
+                diagnostics["actual_query_count_by_family"]
+            ),
+            candidate_history_count_by_family=dict(
+                diagnostics["candidate_history_count_by_family"]
+            ),
+            selected_history_count_by_family=dict(
+                diagnostics["selected_history_count_by_family"]
+            ),
+            selected_history_count=int(diagnostics["selected_history_count"]),
+            history_reuse_count=int(diagnostics["history_reuse_count"]),
+            sampling_algorithm_version=str(
+                diagnostics["sampling_algorithm_version"]
+            ),
+            mapping_version=str(diagnostics["mapping_version"]),
+            context_profile_id=str(diagnostics["context_profile_id"]),
+            random_tie_break_digest=str(diagnostics["random_tie_break_digest"]),
+            capacity_failures=tuple(
+                str(item) for item in diagnostics.get("capacity_failures", ())
+            ),
+        ),
+    )
+
+
+def load_selection_index(
+    artifact_store: ArtifactStore,
+    ref: ArtifactRef,
+) -> CanonicalArtifacts:
+    payload = artifact_store.read_json(ref)
+    if not isinstance(payload, Mapping) or payload.get("schema_version") != 1:
+        raise CanonicalLauncherError("canonical selection index is invalid")
+    return CanonicalArtifacts(
+        selection_path=ref.path,
+        history_paths={str(k): str(v) for k, v in payload["history_paths"].items()},
+        query_paths={str(k): str(v) for k, v in payload["query_paths"].items()},
+        history_sample_ids={
+            str(k): int(v) for k, v in payload["history_sample_ids"].items()
+        },
+    )
+
+def _put_or_validate_json(
+    artifact_store: ArtifactStore,
+    relative_path: str,
+    payload: Mapping[str, Any],
+) -> ArtifactRef:
+    expected = canonical_json_bytes(payload) + b"\n"
+    target = artifact_store.root / relative_path
+    if target.is_file():
+        actual = target.read_bytes()
+        if actual != expected:
+            raise CanonicalLauncherError(
+                f"immutable canonical artifact differs: {relative_path}"
+            )
+        return ArtifactRef(
+            path=relative_path,
+            sha256=hashlib.sha256(actual).hexdigest(),
+            size=len(actual),
+            media_type="application/json",
+        )
+    return artifact_store.put_json(relative_path, payload)
+
+
+def _write_selection_artifacts(
+    artifact_store: ArtifactStore,
+    *,
+    identity: CanonicalRunIdentity,
+    selections: Mapping[str, SelectedBenchmarkBundle],
+    frozen_manifest_sha256: str,
+) -> ArtifactRef:
+    all_histories = sorted(
+        (
+            (source_id, history)
+            for source_id, bundle in selections.items()
+            for history in bundle.histories
+        ),
+        key=lambda item: item[1].history_id,
+    )
+    sample_ids = {
+        history.history_id: index
+        for index, (_source_id, history) in enumerate(all_histories)
+    }
+    history_paths: dict[str, str] = {}
+    query_paths: dict[str, str] = {}
+    for source_id, history in all_histories:
+        history_path = _history_artifact_path(history.history_id)
+        history_paths[history.history_id] = history_path
+        _put_or_validate_json(
+            artifact_store,
+            history_path,
+            {
+                "schema_version": 1,
+                "source_id": source_id,
+                "context_profile_id": history.context_profile_id,
+                "sample_id": sample_ids[history.history_id],
+                "runtime_scope": {
+                    "org": f"eval:{identity.run_id}:{history.scope_org}",
+                    "user": history.scope_user,
+                },
+                "history": snapshot_value(history),
+                "queries": [
+                    snapshot_value(query)
+                    for query in selections[source_id].queries
+                    if query.history_id == history.history_id
+                ],
+            },
+        )
+    for source_id, bundle in selections.items():
+        for query in bundle.queries:
+            query_path = _query_artifact_path(query.query_id)
+            query_paths[query.query_id] = query_path
+            _put_or_validate_json(
+                artifact_store,
+                query_path,
+                {
+                    "schema_version": 1,
+                    "source_id": source_id,
+                    "history_id": query.history_id,
+                    "context_profile_id": bundle.context_profile.profile_id,
+                    "query": snapshot_value(query),
+                },
+            )
+    return _put_or_validate_json(
+        artifact_store,
+        selection_index_path(),
+        {
+            "schema_version": 1,
+            "run_id": identity.run_id,
+            "attempt_id": identity.attempt_id,
+            "method_fingerprint": identity.method_fingerprint,
+            "deployment_id": identity.deployment_id,
+            "frozen_manifest_sha256": frozen_manifest_sha256,
+            "selection_digest": selection_digest(selections),
+            "query_manifest_sha256": query_manifest_sha256(selections),
+            "source_summaries": {
+                source_id: {
+                    "source_version": bundle.source_version,
+                    "mapping_version": bundle.mapping_version,
+                    "context_profile_id": bundle.context_profile.profile_id,
+                    "history_count": len(bundle.histories),
+                    "query_count": len(bundle.queries),
+                    "diagnostics": snapshot_value(bundle.diagnostics),
+                }
+                for source_id, bundle in sorted(selections.items())
+            },
+            "history_paths": history_paths,
+            "query_paths": query_paths,
+            "history_sample_ids": sample_ids,
+        },
+    )
+
+
+def build_daily_source_registry(
+    paths: CanonicalSourcePaths,
+    raw_inputs: Mapping[str, Any],
+    *,
+    longmemeval_top_k: int = 200,
+    longmemeval_answer_cutoffs: tuple[int, ...] = (50, 200),
+    longmemeval_dialogue_turn_max_chars: int = 4096,
+) -> SourceRegistry:
+    from ..benchmark.beam_source import BEAMSource
+    from ..benchmark.locomo_refined_source import LoCoMoRefinedSource
+    from ..benchmark.longmemeval_adapter import LongMemEvalDataset
+    from ..benchmark.longmemeval_source import LongMemEvalSource
+    from ..benchmark.personamem_source import PersonaMemSource
+
+    long_hash = str(
+        raw_inputs["longmemeval"]["longmemeval_s_cleaned_sha256"]
+    )
+    beam_hash = str(raw_inputs["beam"]["100k_parquet_sha256"])
+    locomo_hash = DAILY_V1_SOURCE_VERSIONS["locomo_refined"]
+    personamem_hash = DAILY_V1_SOURCE_VERSIONS["personamem"]
+
+    registry = SourceRegistry()
+
+    def longmemeval() -> DatasetSource:
+        dataset = LongMemEvalDataset(
+            path=str(paths.longmemeval_data),
+            samples=None,
+            granularity="dialogue_turn",
+            top_k=longmemeval_top_k,
+            answer_cutoff=longmemeval_answer_cutoffs[0],
+            answer_cutoffs=longmemeval_answer_cutoffs,
+            infer=True,
+            dialogue_turn_max_chars=longmemeval_dialogue_turn_max_chars,
+        )
+        return LongMemEvalSource(
+            source_version=long_hash,
+            datasets={"longmemeval_s": dataset},
+            family_map=DEFAULT_TASK_FAMILY_MAP,
+        )
+
+    def locomo() -> DatasetSource:
+        return LoCoMoRefinedSource(
+            source_version=locomo_hash,
+            questions_path=paths.locomo_questions,
+            conversations_path=paths.locomo_conversations,
+            family_map=DEFAULT_TASK_FAMILY_MAP,
+        )
+
+    def personamem() -> DatasetSource:
+        return PersonaMemSource(
+            source_version=personamem_hash,
+            dataset_root=paths.personamem_root,
+            family_map=DEFAULT_TASK_FAMILY_MAP,
+        )
+
+    def beam() -> DatasetSource:
+        return BEAMSource.from_parquet(
+            source_version=beam_hash,
+            paths_by_profile={"100k": paths.beam_parquet},
+            family_map=DEFAULT_TASK_FAMILY_MAP,
+        )
+
+    registry.register("longmemeval", longmemeval)
+    registry.register("locomo_refined", locomo)
+    registry.register("personamem", personamem)
+    registry.register("beam", beam)
+    return registry
+
+
+def materialize_daily_selection(
+    *,
+    sampling_config: Mapping[str, Any],
+    source_registry: SourceRegistry,
+    frozen_manifest: Mapping[str, Any],
+) -> dict[str, SelectedBenchmarkBundle]:
+    requests = parse_sampling_config(sampling_config)
+    selections = {
+        source_id: source_registry.create(source_id).materialize(request)
+        for source_id, request in sorted(requests.items())
+    }
+    validate_frozen_selection(selections, frozen_manifest)
+    return selections
+
+
+class CanonicalLauncher:
+    def __init__(
+        self,
+        *,
+        identity: CanonicalRunIdentity,
+        run_store: RunStore,
+        artifact_store: ArtifactStore,
+        experiment_root: Path,
+        selections: Mapping[str, SelectedBenchmarkBundle],
+        frozen_manifest_sha256: str,
+        job_worker_command: Sequence[str],
+        workers: int,
+        lease_seconds: float,
+        poll_seconds: float = 1.0,
+    ) -> None:
+        if workers <= 0 or lease_seconds <= 0 or poll_seconds <= 0:
+            raise ValueError("workers, lease, and poll interval must be positive")
+        self.identity = identity
+        self.run_store = run_store
+        self.artifact_store = artifact_store
+        self.experiment_root = experiment_root
+        self.selections = dict(selections)
+        self.frozen_manifest_sha256 = frozen_manifest_sha256
+        self.job_worker_command = tuple(job_worker_command)
+        self.workers = workers
+        self.lease_seconds = lease_seconds
+        self.poll_seconds = poll_seconds
+        self.job_store = EvaluationJobStore(run_store)
+        self.scheduler = HistoryQueryScheduler(identity.run_id, self.job_store)
+        self.artifacts: CanonicalArtifacts | None = None
+
+    def prepare(self) -> CanonicalPreparation:
+        self.run_store.register_run(
+            self.identity.run_id,
+            self.identity.method_fingerprint,
+            self.identity.deployment_id,
+            self.identity.attempt_id,
+            status="running",
+        )
+        ref = _write_selection_artifacts(
+            self.artifact_store,
+            identity=self.identity,
+            selections=self.selections,
+            frozen_manifest_sha256=self.frozen_manifest_sha256,
+        )
+        self.artifacts = load_selection_index(self.artifact_store, ref)
+        enqueued = 0
+        for bundle in self.selections.values():
+            enqueued += self.scheduler.enqueue_bundle(bundle)
+        return CanonicalPreparation(artifacts=self.artifacts, enqueued=enqueued)
+
+    def run(self) -> CanonicalRunResult:
+        if self.artifacts is None:
+            self.prepare()
+        pool = HistoryQueryWorkerPool(
+            self.scheduler,
+            self._execute_job,
+            workers=self.workers,
+            lease_seconds=self.lease_seconds,
+            poll_seconds=self.poll_seconds,
+        )
+        jobs = pool.run()
+        snapshot = self.scheduler.status()
+        evaluations = self._collect_evaluations()
+        from ..metrics.evaluation_report import (
+            build_evaluation_report,
+            write_evaluation_report,
+        )
+
+        report = build_evaluation_report(
+            evaluations,
+            selections=tuple(self.selections.values()),
+            campaign={
+                "run_id": self.identity.run_id,
+                "attempt_id": self.identity.attempt_id,
+                "method_fingerprint": self.identity.method_fingerprint,
+                "deployment_id": self.identity.deployment_id,
+                "frozen_manifest_sha256": self.frozen_manifest_sha256,
+                "selection_digest": selection_digest(self.selections),
+                "query_manifest_sha256": query_manifest_sha256(self.selections),
+            },
+            extra={
+                "jobs": snapshot_value(snapshot),
+                "worker_result": snapshot_value(jobs),
+            },
+        )
+        written = write_evaluation_report(report, self.experiment_root)
+        complete = (
+            snapshot.terminal
+            and snapshot.failed == 0
+            and snapshot.blocked == 0
+            and snapshot.cancelled == 0
+        )
+        self.run_store.set_run_status(
+            self.identity.run_id, "completed" if complete else "failed"
+        )
+        _atomic_write_json(
+            self.experiment_root / "runtime/canonical-launcher.json",
+            {
+                "schema_version": 1,
+                "run_id": self.identity.run_id,
+                "status": "completed" if complete else "failed",
+                "jobs": snapshot_value(snapshot),
+                "worker_result": snapshot_value(jobs),
+                "report_json": written["json_path"],
+                "report_markdown": written["markdown_path"],
+                "finished_at": _now(),
+            },
+        )
+        if complete:
+            (self.experiment_root / "EXPERIMENT_COMPLETE").write_text(
+                _now() + "\n", encoding="utf-8"
+            )
+        else:
+            (self.experiment_root / "EXPERIMENT_FAILED").write_text(
+                _now() + "\n", encoding="utf-8"
+            )
+        return CanonicalRunResult(
+            jobs=jobs,
+            snapshot=snapshot,
+            report_json=str(written["json_path"]),
+            report_markdown=str(written["markdown_path"]),
+            complete=complete,
+        )
+
+    def _execute_job(self, job: EvaluationJob) -> HistoryQueryWorkerOutcome:
+        if self.artifacts is None:
+            raise RuntimeError("canonical launcher is not prepared")
+        job_file = self.experiment_root / "runtime/jobs" / f"{job.job_id}.json"
+        _atomic_write_json(
+            job_file,
+            {
+                "schema_version": 1,
+                "job": snapshot_value(job),
+            },
+        )
+        output_dir = (
+            self.experiment_root
+            / "canonical-worker"
+            / job.kind
+            / job.job_id
+        )
+        output_dir.mkdir(parents=True, exist_ok=True)
+        history_path = self.artifacts.history_paths[job.history_id]
+        command = [
+            *self.job_worker_command,
+            job.kind,
+            "--job-file",
+            str(job_file),
+            "--history-artifact",
+            str(self.artifact_store.root / history_path),
+            "--output-dir",
+            str(output_dir),
+            "--artifact-root",
+            str(self.artifact_store.root),
+            "--memory-config",
+            os.environ["CANONICAL_MEMORY_CONFIG"],
+            "--run-store",
+            str(self.run_store.database_path),
+            "--run-id",
+            self.identity.run_id,
+            "--method-fingerprint",
+            self.identity.method_fingerprint,
+            "--attempt",
+            self.identity.attempt_id,
+        ]
+        if job.kind == "query_eval":
+            command.extend(
+                [
+                    "--query-artifact",
+                    str(
+                        self.artifact_store.root
+                        / self.artifacts.query_paths[job.query_id]
+                    ),
+                ]
+            )
+        env = os.environ.copy()
+        env.update(
+            self._job_environment(
+                history_id=job.history_id,
+                sample_id=self.artifacts.history_sample_ids[job.history_id],
+                attempt=1,
+            )
+        )
+        timeout = float(os.getenv("CANONICAL_JOB_TIMEOUT_SECONDS", "43200"))
+        with (output_dir / "worker.log").open("w", encoding="utf-8") as log:
+            try:
+                completed = subprocess.run(
+                    command,
+                    cwd=self.experiment_root,
+                    env=env,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    timeout=timeout,
+                    check=False,
+                )
+            except subprocess.TimeoutExpired:
+                _atomic_write_json(
+                    output_dir / "outcome.json",
+                    {
+                        "status": "failed",
+                        "failure_class": "job_timeout",
+                    },
+                )
+                return HistoryQueryWorkerOutcome("failed")
+        if completed.returncode == 0:
+            return HistoryQueryWorkerOutcome("succeeded")
+        outcome_file = output_dir / "outcome.json"
+        if outcome_file.is_file():
+            payload = json.loads(outcome_file.read_text(encoding="utf-8"))
+            status = str(payload.get("status", "failed"))
+            if status == "blocked":
+                return HistoryQueryWorkerOutcome("blocked")
+        return HistoryQueryWorkerOutcome("failed")
+
+    @staticmethod
+    def _job_environment(
+        *, history_id: str, sample_id: int, attempt: int
+    ) -> dict[str, str]:
+        digest = hashlib.sha256(history_id.encode("utf-8")).hexdigest()
+        name = f"canon_{digest[:20]}"
+        redis_port = os.getenv("REDIS_PORT", "6379")
+        es_hosts = os.getenv("ES_HOSTS", "").strip() or os.getenv("ES_URL", "").strip()
+        milvus_uri = (
+            os.getenv("MILVUS_LOW", "")
+            if int(digest[:2], 16) % 2 == 0
+            else os.getenv("MILVUS_HIGH", "")
+        )
+        return {
+            "REDIS_URL": f"redis://127.0.0.1:{redis_port}/{int(digest[2:4], 16) % 16}",
+            "ES_HOSTS": es_hosts,
+            "ES_URL": es_hosts,
+            "ES_FULLTEXT_INDEX": f"{name}_l2",
+            "ES_FULLTEXT_INDEX_L0": f"{name}_l0",
+            "ES_FULLTEXT_INDEX_L1": f"{name}_l1",
+            "MEM2_MILVUS_URI": milvus_uri,
+            "MEM2_MILVUS_COLLECTION": f"{name}_l2",
+            "MEM2_MILVUS_COLLECTION_L0": f"{name}_l0",
+            "MEM2_MILVUS_COLLECTION_L1": f"{name}_l1",
+            "LME_AUDIT_SAMPLE": f"h{sample_id:05d}/{attempt}",
+            "CANONICAL_SAMPLE_ID": str(sample_id),
+            "CANONICAL_HISTORY_ID": history_id,
+        }
+
+    def _collect_evaluations(self) -> list[QueryEvaluation]:
+        queries = {
+            query.query_id: (bundle, query)
+            for bundle in self.selections.values()
+            for query in bundle.queries
+        }
+        evaluations: list[QueryEvaluation] = []
+        for job in self.scheduler.jobs():
+            if job.kind != "query_eval":
+                continue
+            bundle, query = queries[job.query_id]
+            result_path = query_result_path(query.query_id)
+            target = self.artifact_store.root / result_path
+            if job.status == "succeeded" and target.is_file():
+                payload = json.loads(target.read_text(encoding="utf-8"))
+                evaluations.append(_evaluation_from_mapping(payload["evaluation"]))
+                continue
+            status = (
+                "blocked"
+                if job.status == "blocked"
+                else "failed"
+            )
+            evaluations.append(
+                QueryEvaluation(
+                    query_id=query.query_id,
+                    source_id=bundle.source_id,
+                    history_id=query.history_id,
+                    canonical_family=query.canonical_family,
+                    raw_family=query.raw_family,
+                    protocol_id="unresolved",
+                    context_profile_id=bundle.context_profile.profile_id,
+                    feature_arm=os.getenv("CANONICAL_FEATURE_ARM", "baseline"),
+                    top_k=200,
+                    status=status,
+                    relevant_event_ids=query.evidence_event_ids,
+                    gold_session_ids=query.answer_session_ids,
+                )
+            )
+        return sorted(evaluations, key=lambda item: item.query_id)
+
+
+def _evaluation_from_mapping(payload: Mapping[str, Any]) -> QueryEvaluation:
+    return QueryEvaluation(
+        query_id=str(payload["query_id"]),
+        source_id=str(payload["source_id"]),
+        history_id=str(payload["history_id"]),
+        canonical_family=TaskFamily(str(payload["canonical_family"])),
+        raw_family=str(payload["raw_family"]),
+        protocol_id=str(payload["protocol_id"]),
+        context_profile_id=str(payload["context_profile_id"]),
+        feature_arm=str(payload["feature_arm"]),
+        top_k=int(payload["top_k"]),
+        status=str(payload["status"]),
+        ranked_event_ids=tuple(str(item) for item in payload.get("ranked_event_ids", ())),
+        relevant_event_ids=tuple(
+            str(item) for item in payload.get("relevant_event_ids", ())
+        ),
+        returned_session_ids=tuple(
+            tuple(str(value) for value in row)
+            for row in payload.get("returned_session_ids", ())
+        ),
+        gold_session_ids=tuple(
+            str(item) for item in payload.get("gold_session_ids", ())
+        ),
+        answer_score=payload.get("answer_score"),
+        judge_score=payload.get("judge_score"),
+        judge_passed=payload.get("judge_passed"),
+        cache_status=str(payload.get("cache_status", "unknown")),
+        prompt_tokens=int(payload.get("prompt_tokens", 0)),
+        completion_tokens=int(payload.get("completion_tokens", 0)),
+        upstream_requests=int(payload.get("upstream_requests", 0)),
+        latency_ms=payload.get("latency_ms"),
+        metrics=dict(payload.get("metrics", {})),
+    )
+
+
+__all__ = [
+    "CanonicalArtifacts",
+    "CanonicalLauncher",
+    "CanonicalLauncherError",
+    "CanonicalPreparation",
+    "CanonicalRunIdentity",
+    "CanonicalRunResult",
+    "CanonicalSourcePaths",
+    "build_daily_source_registry",
+    "history_build_path",
+    "load_selection_index",
+    "materialize_daily_selection",
+    "query_manifest_sha256",
+    "query_result_path",
+    "selection_digest",
+    "selection_index_path",
+    "validate_frozen_selection",
+]

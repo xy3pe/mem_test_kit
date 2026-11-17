@@ -1,0 +1,156 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from template.evaluation.control.canonical_launcher import (
+    CanonicalLauncher,
+    CanonicalLauncherError,
+    CanonicalRunIdentity,
+    history_build_path,
+    query_manifest_sha256,
+    selection_digest,
+    validate_frozen_selection,
+)
+from template.evaluation.contracts.benchmark import (
+    ContextProfile,
+    HistoryCase,
+    HistoryEvent,
+    QueryCase,
+    ResponseContract,
+    SelectedBenchmarkBundle,
+    SelectionDiagnostics,
+    TaskFamily,
+)
+from template.evaluation.contracts.specs import canonical_sha256
+from template.evaluation.storage.artifact_store import ArtifactStore
+from template.evaluation.storage.evaluation_jobs import EvaluationJobStore
+from template.evaluation.storage.run_store import RunStore
+
+
+def _selection(source_id: str) -> SelectedBenchmarkBundle:
+    history_id = f"{source_id}:h1"
+    event = HistoryEvent(
+        event_id=f"{history_id}:e1",
+        turn_id="e1",
+        session_id=f"{source_id}:s1",
+        role="user",
+        content="Ada traveled to the French capital.",
+        timestamp="2024-01-01T00:00:00+00:00",
+    )
+    history = HistoryCase(
+        history_id=history_id,
+        dataset_id=source_id,
+        source_version="source-v1",
+        context_profile_id="full",
+        scope_org=source_id,
+        scope_user=history_id,
+        events=(event,),
+    )
+    query = QueryCase(
+        query_id=f"{source_id}:q1",
+        history_id=history_id,
+        question="Where did Ada travel?",
+        canonical_family=TaskFamily.SINGLE_FACT_RECALL,
+        raw_family="single_fact_recall",
+        response_contract=ResponseContract.OPEN_ENDED,
+        gold="Paris",
+        evidence_event_ids=(event.event_id,),
+        answer_session_ids=(event.session_id,),
+    )
+    counts = {"single_fact_recall": 1}
+    return SelectedBenchmarkBundle(
+        source_id=source_id,
+        source_version="source-v1",
+        mapping_version="mapping-v1",
+        context_profile=ContextProfile("full", "full", None),
+        sampling_algorithm_version="query-first-balanced-v2",
+        histories=(history,),
+        queries=(query,),
+        diagnostics=SelectionDiagnostics(
+            requested_query_count_by_family=counts,
+            eligible_query_count_by_family=counts,
+            actual_query_count_by_family=counts,
+            candidate_history_count_by_family=counts,
+            selected_history_count_by_family=counts,
+            selected_history_count=1,
+            history_reuse_count=0,
+            sampling_algorithm_version="query-first-balanced-v2",
+            mapping_version="mapping-v1",
+            context_profile_id="full",
+            random_tie_break_digest="a" * 64,
+        ),
+    )
+
+
+class CanonicalLauncherTests(unittest.TestCase):
+    def test_prepare_enqueues_history_and_query_jobs_idempotently(self):
+        selections = {
+            "source_a": _selection("source_a"),
+            "source_b": _selection("source_b"),
+        }
+        manifest = {
+            "selection_key": "daily-v1",
+            "selection_digest": selection_digest(selections),
+            "query_manifest_sha256": query_manifest_sha256(selections),
+            "sources": {
+                source_id: {
+                    "bundle_sha256": canonical_sha256(bundle),
+                    "history_count": len(bundle.histories),
+                    "query_count": len(bundle.queries),
+                }
+                for source_id, bundle in selections.items()
+            },
+        }
+        validate_frozen_selection(selections, manifest)
+        identity = CanonicalRunIdentity(
+            run_id="run-1",
+            attempt_id="1",
+            method_fingerprint="b" * 64,
+            deployment_id="deployment-1",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            run_store = RunStore(root / "runtime/run_store.sqlite3")
+            launcher = CanonicalLauncher(
+                identity=identity,
+                run_store=run_store,
+                artifact_store=ArtifactStore(root / "artifacts"),
+                experiment_root=root,
+                selections=selections,
+                frozen_manifest_sha256="c" * 64,
+                job_worker_command=("python", "worker.py"),
+                workers=2,
+                lease_seconds=30,
+            )
+
+            first = launcher.prepare()
+            second = launcher.prepare()
+
+            self.assertEqual(first.enqueued, 4)
+            self.assertEqual(second.enqueued, 0)
+            snapshot = EvaluationJobStore(run_store).snapshot("run-1")
+            self.assertEqual(snapshot.queued, 4)
+            self.assertEqual(snapshot.running, 0)
+            self.assertTrue((root / "artifacts/canonical/selection.json").is_file())
+            for bundle in selections.values():
+                history = bundle.histories[0]
+                history_path = first.artifacts.history_paths[history.history_id]
+                self.assertTrue((root / "artifacts" / history_path).is_file())
+                self.assertTrue(history_build_path(history.history_id).startswith("canonical/"))
+
+    def test_frozen_selection_mismatch_fails_closed(self):
+        selections = {"source_a": _selection("source_a")}
+        with self.assertRaises(CanonicalLauncherError):
+            validate_frozen_selection(
+                selections,
+                {
+                    "selection_key": "daily-v1",
+                    "selection_digest": "0" * 64,
+                    "query_manifest_sha256": query_manifest_sha256(selections),
+                    "sources": {},
+                },
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

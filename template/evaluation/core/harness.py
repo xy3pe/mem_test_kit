@@ -62,6 +62,25 @@ class EvalHarness:
         }
         self._rebuild_unit_sessions()
 
+    def hydrate_history_state(
+        self,
+        *,
+        key2ids: dict[str, list[str]],
+        key_sessions: dict[str, list[str]],
+    ) -> None:
+        """Restore stable evidence provenance for an existing memory store."""
+        if not isinstance(key2ids, dict) or not isinstance(key_sessions, dict):
+            raise ValueError("key2ids and key_sessions must be dictionaries")
+        self._key2ids = {
+            str(key): [str(item) for item in values]
+            for key, values in key2ids.items()
+        }
+        self._key_sessions = {
+            str(key): [str(item) for item in values]
+            for key, values in key_sessions.items()
+        }
+        self._rebuild_unit_sessions()
+
     def prepare_seed_provenance(self, seeds: List[MemorySeed]) -> None:
         self._key_sessions = {
             seed.key: ([seed.source_session_id] if seed.source_session_id else [])
