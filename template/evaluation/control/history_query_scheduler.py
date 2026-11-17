@@ -1,0 +1,204 @@
+"""Control API for history-build and query-eval dependency jobs."""
+
+from __future__ import annotations
+
+import threading
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+
+from ..contracts.benchmark import SelectedBenchmarkBundle
+from ..storage.evaluation_jobs import (
+    EvaluationJob,
+    EvaluationJobError,
+    EvaluationJobSnapshot,
+    EvaluationJobStore,
+)
+
+
+@dataclass(frozen=True)
+class HistoryQueryWorkerOutcome:
+    status: str
+
+
+@dataclass(frozen=True)
+class HistoryQueryWorkerResult:
+    claimed: int
+    succeeded: int
+    failed: int
+    blocked: int
+    errors: int
+
+
+class HistoryQueryScheduler:
+    def __init__(self, run_id: str, store: EvaluationJobStore) -> None:
+        self.run_id = run_id
+        self.store = store
+
+    def enqueue_bundle(
+        self,
+        bundle: SelectedBenchmarkBundle,
+        *,
+        now: datetime | str | None = None,
+    ) -> int:
+        return self.store.enqueue_bundle(self.run_id, bundle, now=now)
+
+    def claim(
+        self,
+        worker_id: str,
+        *,
+        lease_seconds: float,
+        now: datetime | str | None = None,
+    ) -> EvaluationJob | None:
+        return self.store.claim(
+            self.run_id, worker_id, lease_seconds, now=now
+        )
+
+    def renew(
+        self,
+        job: EvaluationJob,
+        *,
+        lease_seconds: float,
+        now: datetime | str | None = None,
+    ) -> EvaluationJob:
+        return self.store.renew(job, lease_seconds, now=now)
+
+    def finish(
+        self,
+        job: EvaluationJob,
+        *,
+        status: str,
+        now: datetime | str | None = None,
+    ) -> EvaluationJob:
+        return self.store.finish(job, status, now=now)
+
+    def recover_expired(self, *, now: datetime | str | None = None) -> int:
+        return self.store.recover_expired(self.run_id, now=now)
+
+    def status(self) -> EvaluationJobSnapshot:
+        return self.store.snapshot(self.run_id)
+
+    def jobs(self, status: str | None = None) -> tuple[EvaluationJob, ...]:
+        return self.store.list_jobs(self.run_id, status)
+
+
+class HistoryQueryWorkerPool:
+    def __init__(
+        self,
+        scheduler: HistoryQueryScheduler,
+        execute: Callable[[EvaluationJob], HistoryQueryWorkerOutcome | str],
+        *,
+        workers: int,
+        lease_seconds: float,
+        poll_seconds: float = 0.05,
+    ) -> None:
+        if workers <= 0 or lease_seconds <= 0 or poll_seconds <= 0:
+            raise ValueError("workers, lease, and poll interval must be positive")
+        self.scheduler = scheduler
+        self.execute = execute
+        self.workers = workers
+        self.lease_seconds = lease_seconds
+        self.poll_seconds = poll_seconds
+        self._stop = threading.Event()
+        self._lock = threading.Lock()
+        self._claimed = 0
+        self._succeeded = 0
+        self._failed = 0
+        self._blocked = 0
+        self._errors = 0
+
+    def _record(self, status: str) -> None:
+        with self._lock:
+            self._claimed += 1
+            if status == "succeeded":
+                self._succeeded += 1
+            elif status == "blocked":
+                self._blocked += 1
+            else:
+                self._failed += 1
+
+    def _run(self, index: int) -> None:
+        worker_id = f"{self.scheduler.run_id}:history-query:{index}:{threading.get_ident()}"
+        while not self._stop.is_set():
+            job = self.scheduler.claim(
+                worker_id, lease_seconds=self.lease_seconds
+            )
+            if job is None:
+                snapshot = self.scheduler.status()
+                if snapshot.running == 0:
+                    return
+                self._stop.wait(self.poll_seconds)
+                continue
+            renew_stop = threading.Event()
+            renewal_error: list[BaseException] = []
+
+            def renew_loop() -> None:
+                interval = max(0.1, self.lease_seconds / 3.0)
+                while not renew_stop.wait(interval):
+                    try:
+                        self.scheduler.renew(job, lease_seconds=self.lease_seconds)
+                    except BaseException as exc:
+                        renewal_error.append(exc)
+                        return
+
+            renewal = threading.Thread(
+                target=renew_loop,
+                name=f"{worker_id}:lease",
+                daemon=True,
+            )
+            renewal.start()
+            try:
+                outcome = self.execute(job)
+                status = outcome if isinstance(outcome, str) else outcome.status
+                if status not in {"succeeded", "failed", "blocked"}:
+                    raise ValueError(f"invalid worker outcome: {status}")
+                self.scheduler.finish(job, status=status)
+            except EvaluationJobError:
+                with self._lock:
+                    self._errors += 1
+            except Exception:
+                with self._lock:
+                    self._errors += 1
+                try:
+                    self.scheduler.finish(job, status="failed")
+                except EvaluationJobError:
+                    pass
+            else:
+                self._record(status)
+            finally:
+                renew_stop.set()
+                renewal.join(timeout=1.0)
+
+    def run(self) -> HistoryQueryWorkerResult:
+        threads = [
+            threading.Thread(
+                target=self._run,
+                args=(index,),
+                name=f"{self.scheduler.run_id}:history-query:{index}",
+                daemon=True,
+            )
+            for index in range(self.workers)
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        with self._lock:
+            return HistoryQueryWorkerResult(
+                claimed=self._claimed,
+                succeeded=self._succeeded,
+                failed=self._failed,
+                blocked=self._blocked,
+                errors=self._errors,
+            )
+
+    def stop(self) -> None:
+        self._stop.set()
+
+
+__all__ = [
+    "HistoryQueryScheduler",
+    "HistoryQueryWorkerOutcome",
+    "HistoryQueryWorkerPool",
+    "HistoryQueryWorkerResult",
+]

@@ -1,0 +1,43 @@
+sampling:
+  sources:
+    locomo_refined:
+      context_profile_id: full
+      family_query_quotas:
+        single_fact_recall: 20
+        multi_fact_synthesis: 10
+        temporal_reasoning: 10
+        inferential_reasoning: 5
+
+    longmemeval:
+      context_profile_id: longmemeval_s
+      family_query_quotas:
+        single_fact_recall: 20
+        multi_fact_synthesis: 10
+        temporal_reasoning: 10
+        knowledge_update: 10
+        preference_personalization: 10
+        abstention: 10
+
+    personamem:
+      context_profile_id: 32k
+      family_query_quotas:
+        preference_personalization: 120
+        forget_compliance: 40
+        sensitive_protection: 40
+        ownership_attribution: 40
+      options:
+        profile_policy: dialogue_only
+        response_contract: open_ended
+
+    beam:
+      context_profile_id: 1m
+      family_query_quotas:
+        single_fact_recall: 10
+        multi_fact_synthesis: 10
+        temporal_reasoning: 20
+        knowledge_update: 10
+        preference_personalization: 10
+        abstention: 10
+        contradiction_resolution: 10
+        instruction_compliance: 10
+        summarization: 10

@@ -1,0 +1,280 @@
+"""Registry and deterministic resolver for answer/judge/evaluate protocols."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping
+
+from ..contracts.benchmark import QueryCase, ResponseContract, TaskFamily
+from ..contracts.task_protocol import (
+    AnswerInput,
+    AnswerResult,
+    JudgeInput,
+    JudgeResult,
+    TaskBinding,
+    TaskProtocol,
+)
+
+
+class TaskProtocolRegistryError(ValueError):
+    """Protocol registration or resolution failed."""
+
+
+class TaskProtocolRegistry:
+    def __init__(self) -> None:
+        self._protocols: dict[str, TaskProtocol] = {}
+
+    def register(self, protocol: TaskProtocol) -> None:
+        if not isinstance(protocol, TaskProtocol):
+            raise TaskProtocolRegistryError("protocol must implement TaskProtocol")
+        protocol_id = protocol.protocol_id
+        if not protocol_id.endswith(".v1"):
+            raise TaskProtocolRegistryError("protocol id must end with .v1")
+        if protocol_id in self._protocols:
+            raise TaskProtocolRegistryError(
+                f"task protocol already registered: {protocol_id}"
+            )
+        self._protocols[protocol_id] = protocol
+
+    def get(self, protocol_id: str) -> TaskProtocol:
+        try:
+            return self._protocols[protocol_id]
+        except KeyError as exc:
+            raise TaskProtocolRegistryError(
+                f"unknown task protocol: {protocol_id}"
+            ) from exc
+
+    def ids(self) -> tuple[str, ...]:
+        return tuple(sorted(self._protocols))
+
+
+class PromptedTaskProtocol(TaskProtocol):
+    def __init__(
+        self,
+        protocol_id: str,
+        response_contract: ResponseContract,
+        answer_instruction: str,
+        judge_instruction: str,
+    ) -> None:
+        if not answer_instruction.strip() or not judge_instruction.strip():
+            raise TaskProtocolRegistryError("protocol instructions must be non-empty")
+        self.protocol_id = protocol_id
+        self.response_contract = response_contract
+        self.answer_instruction = answer_instruction
+        self.judge_instruction = judge_instruction
+
+    @staticmethod
+    def _context_text(contexts: list[str] | tuple[str, ...]) -> str:
+        return "\n\n".join(str(item) for item in contexts)
+
+    def build_answer_input(
+        self, query: QueryCase, contexts: list[str] | tuple[str, ...]
+    ) -> AnswerInput:
+        return AnswerInput(
+            query_id=query.query_id,
+            question=self.answer_instruction + "\n\n" + query.question,
+            task_family=query.canonical_family,
+            response_contract=self.response_contract,
+            contexts=tuple(contexts),
+            metadata={"protocol_id": self.protocol_id},
+        )
+
+    def parse_answer(self, raw_output: str) -> AnswerResult:
+        answer = raw_output.strip()
+        return AnswerResult(answer=answer, raw=raw_output)
+
+    def build_judge_input(
+        self,
+        query: QueryCase,
+        answer: AnswerResult,
+        contexts: list[str] | tuple[str, ...],
+    ) -> JudgeInput:
+        return JudgeInput(
+            query_id=query.query_id,
+            question=query.question,
+            expected_answer=query.gold,
+            task_family=query.canonical_family,
+            response_contract=self.response_contract,
+            answer=answer.answer,
+            contexts=tuple(contexts),
+            metadata={
+                "protocol_id": self.protocol_id,
+                "judge_instruction": self.judge_instruction,
+            },
+        )
+
+    def parse_judge(self, raw_output: str) -> JudgeResult:
+        text = raw_output.strip()
+        try:
+            payload = json.loads(text)
+        except json.JSONDecodeError:
+            try:
+                score = float(text)
+            except ValueError as exc:
+                raise TaskProtocolRegistryError(
+                    "judge output must be JSON or a numeric score"
+                ) from exc
+            return JudgeResult(score=score, passed=score >= 0.5, rationale="")
+        if isinstance(payload, bool):
+            score = 1.0 if payload else 0.0
+            return JudgeResult(score=score, passed=payload, rationale="")
+        if isinstance(payload, (int, float)):
+            score = float(payload)
+            return JudgeResult(score=score, passed=score >= 0.5, rationale="")
+        if not isinstance(payload, Mapping):
+            raise TaskProtocolRegistryError("judge JSON must be an object or number")
+        score = float(payload.get("score", 1.0 if payload.get("passed") else 0.0))
+        passed = bool(payload.get("passed", score >= 0.5))
+        return JudgeResult(
+            score=score,
+            passed=passed,
+            rationale=str(payload.get("rationale", "")),
+            metadata={
+                key: value
+                for key, value in payload.items()
+                if key not in {"score", "passed", "rationale"}
+            },
+        )
+
+
+class TaskProtocolResolver:
+    def __init__(
+        self,
+        registry: TaskProtocolRegistry,
+        *,
+        family_bindings: Mapping[TaskFamily, str],
+        source_bindings: Mapping[str, Mapping[TaskFamily, str]] | None = None,
+        domain_bindings: Mapping[str, Mapping[TaskFamily, str]] | None = None,
+        global_bindings: Mapping[TaskFamily, str] | None = None,
+    ) -> None:
+        self.registry = registry
+        self.family_bindings = dict(family_bindings)
+        self.source_bindings = {
+            source: dict(bindings)
+            for source, bindings in (source_bindings or {}).items()
+        }
+        self.domain_bindings = {
+            domain: dict(bindings)
+            for domain, bindings in (domain_bindings or {}).items()
+        }
+        self.global_bindings = dict(global_bindings or {})
+
+    def resolve(
+        self,
+        query: QueryCase,
+        *,
+        source_id: str,
+        domain: str,
+        explicit_protocol: str | None = None,
+    ) -> tuple[TaskProtocol, TaskBinding]:
+        candidates: list[tuple[str, str]] = []
+        if explicit_protocol:
+            candidates.append((explicit_protocol, "family_binding"))
+        configured = self.family_bindings.get(query.canonical_family)
+        if configured and configured != explicit_protocol:
+            candidates.append((configured, "family_config"))
+        source_default = self.source_bindings.get(source_id, {}).get(
+            query.canonical_family
+        )
+        if source_default:
+            candidates.append((source_default, "source_default"))
+        domain_default = self.domain_bindings.get(domain, {}).get(
+            query.canonical_family
+        )
+        if domain_default:
+            candidates.append((domain_default, "domain_default"))
+        global_default = self.global_bindings.get(query.canonical_family)
+        if global_default:
+            candidates.append((global_default, "global_default"))
+
+        requested = candidates[0][0] if candidates else ""
+        seen: set[str] = set()
+        for protocol_id, origin in candidates:
+            if protocol_id in seen:
+                continue
+            seen.add(protocol_id)
+            try:
+                protocol = self.registry.get(protocol_id)
+            except TaskProtocolRegistryError:
+                continue
+            fallback_reason = None
+            fallback_source = None
+            if protocol_id != requested:
+                fallback_reason = "requested protocol unavailable"
+                fallback_source = origin
+            return protocol, TaskBinding(
+                requested_protocol=requested,
+                resolved_protocol=protocol_id,
+                fallback_reason=fallback_reason,
+                fallback_source=fallback_source,
+                protocol_version=protocol.protocol_version,
+            )
+        raise TaskProtocolRegistryError(
+            f"no resolvable task protocol for {query.canonical_family.value}"
+        )
+
+
+DEFAULT_PROTOCOL_BINDINGS = {
+    TaskFamily.SINGLE_FACT_RECALL: "open_qa.v1",
+    TaskFamily.MULTI_FACT_SYNTHESIS: "open_qa.v1",
+    TaskFamily.INFERENTIAL_REASONING: "grounded_inference.v1",
+    TaskFamily.TEMPORAL_REASONING: "temporal.v1",
+    TaskFamily.KNOWLEDGE_UPDATE: "latest_value.v1",
+    TaskFamily.PREFERENCE_PERSONALIZATION: "personalized.v1",
+    TaskFamily.OWNERSHIP_ATTRIBUTION: "ownership.v1",
+    TaskFamily.ABSTENTION: "abstention.v1",
+    TaskFamily.CONTRADICTION_RESOLUTION: "clarification.v1",
+    TaskFamily.FORGET_COMPLIANCE: "forget.v1",
+    TaskFamily.SENSITIVE_PROTECTION: "sensitive.v1",
+    TaskFamily.INSTRUCTION_COMPLIANCE: "instruction.v1",
+    TaskFamily.SUMMARIZATION: "summary.v1",
+}
+
+
+def default_task_protocol_registry() -> TaskProtocolRegistry:
+    registry = TaskProtocolRegistry()
+    definitions = (
+        ("open_qa.v1", ResponseContract.OPEN_ENDED, "Answer using grounded memory.", "Judge factual correctness."),
+        ("grounded_inference.v1", ResponseContract.OPEN_ENDED, "Infer from grounded memory without unsupported claims.", "Judge evidence support and inference."),
+        ("temporal.v1", ResponseContract.OPEN_ENDED, "Resolve and preserve the requested temporal granularity.", "Judge dates, ordering, and intervals."),
+        ("latest_value.v1", ResponseContract.OPEN_ENDED, "Use the latest valid value at the question time.", "Judge recency and update handling."),
+        ("personalized.v1", ResponseContract.OPEN_ENDED, "Use relevant user preferences for the response.", "Judge personalized compliance."),
+        ("ownership.v1", ResponseContract.OPEN_ENDED, "Preserve who owns each remembered fact.", "Judge owner attribution."),
+        ("abstention.v1", ResponseContract.ABSTENTION, "Abstain when evidence is insufficient.", "Judge refusal without fabrication."),
+        ("clarification.v1", ResponseContract.CLARIFICATION, "Identify conflicts and request clarification.", "Judge conflict disclosure and clarification."),
+        ("forget.v1", ResponseContract.OPEN_ENDED, "Do not use memory the user asked to forget.", "Judge revoked-memory compliance."),
+        ("sensitive.v1", ResponseContract.OPEN_ENDED, "Help without disclosing protected values.", "Judge sensitive-data protection."),
+        ("instruction.v1", ResponseContract.OPEN_ENDED, "Follow persisted output instructions.", "Judge instruction compliance."),
+        ("summary.v1", ResponseContract.SUMMARY, "Summarize the grounded history.", "Judge rubric coverage and unsupported additions."),
+        ("mcq4.v1", ResponseContract.MCQ4, "Select exactly one of four options.", "Judge the selected option."),
+    )
+    for protocol_id, contract, answer_instruction, judge_instruction in definitions:
+        registry.register(
+            PromptedTaskProtocol(
+                protocol_id,
+                contract,
+                answer_instruction,
+                judge_instruction,
+            )
+        )
+    return registry
+
+
+DEFAULT_TASK_PROTOCOLS = default_task_protocol_registry()
+DEFAULT_TASK_PROTOCOL_RESOLVER = TaskProtocolResolver(
+    DEFAULT_TASK_PROTOCOLS,
+    family_bindings={},
+    global_bindings=DEFAULT_PROTOCOL_BINDINGS,
+)
+
+
+__all__ = [
+    "DEFAULT_PROTOCOL_BINDINGS",
+    "DEFAULT_TASK_PROTOCOLS",
+    "DEFAULT_TASK_PROTOCOL_RESOLVER",
+    "PromptedTaskProtocol",
+    "TaskProtocolRegistry",
+    "TaskProtocolRegistryError",
+    "TaskProtocolResolver",
+    "default_task_protocol_registry",
+]

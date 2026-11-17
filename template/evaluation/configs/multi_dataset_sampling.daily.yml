@@ -1,0 +1,49 @@
+# Daily evaluation sampling contract, fixed on 2026-11-17.
+# Each of the 13 canonical families contributes 30 queries.
+# Selection uses query-first-balanced-v2: minimum histories, then balanced quotas.
+# LongMemEval context profile longmemeval_s must be materialized from
+# longmemeval_s_cleaned.json. Other sources use their smallest context profile.
+sampling:
+  selection_key: daily-v1
+  sources:
+    locomo_refined:
+      context_profile_id: full
+      family_query_quotas:
+        single_fact_recall: 10
+        multi_fact_synthesis: 10
+        temporal_reasoning: 10
+        inferential_reasoning: 30
+
+    longmemeval:
+      context_profile_id: longmemeval_s
+      family_query_quotas:
+        single_fact_recall: 10
+        multi_fact_synthesis: 10
+        temporal_reasoning: 10
+        knowledge_update: 15
+        preference_personalization: 10
+        abstention: 15
+
+    personamem:
+      context_profile_id: 32k
+      family_query_quotas:
+        preference_personalization: 10
+        forget_compliance: 30
+        sensitive_protection: 30
+        ownership_attribution: 30
+      options:
+        profile_policy: dialogue_only
+        response_contract: open_ended
+
+    beam:
+      context_profile_id: 100k
+      family_query_quotas:
+        single_fact_recall: 10
+        multi_fact_synthesis: 10
+        temporal_reasoning: 10
+        knowledge_update: 15
+        preference_personalization: 10
+        abstention: 15
+        contradiction_resolution: 30
+        instruction_compliance: 30
+        summarization: 30
