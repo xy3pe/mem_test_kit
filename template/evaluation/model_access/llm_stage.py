@@ -41,6 +41,10 @@ _STAGE_CACHE_PROFILE = {
     LLMStage.EXTRACT: "extract-v1",
     LLMStage.DEDUP_SINGLE: "dedup-single-v1",
     LLMStage.DEDUP_BATCH: "dedup-batch-v1",
+    LLMStage.MERGE: "exact-chat-v1",
+    LLMStage.QUERY_REWRITE: "exact-chat-v1",
+    LLMStage.ANSWER: "exact-chat-v1",
+    LLMStage.JUDGE: "exact-chat-v1",
 }
 
 

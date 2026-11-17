@@ -99,6 +99,8 @@ class LLMCallTests(unittest.TestCase):
         max_attempts: int = 3,
         stage: LLMStage = LLMStage.EXTRACT,
         sleeps: list[float] | None = None,
+        retry_protocol_issue: bool = False,
+        response_check=None,
     ) -> LLMCall:
         captured_sleeps = sleeps if sleeps is not None else []
         return LLMCall(
@@ -115,6 +117,8 @@ class LLMCallTests(unittest.TestCase):
             transport=transport,
             audit_file=Path(self.temporary.name) / "audit.jsonl",
             sleep=captured_sleeps.append,
+            retry_protocol_issue=retry_protocol_issue,
+            response_check=response_check,
         )
 
     def test_rate_limit_rotates_immediately_without_backoff(self) -> None:
@@ -379,6 +383,23 @@ class LLMCallTests(unittest.TestCase):
         self.assertEqual(audit_row["io_capture_status"], "captured")
         self.assertEqual(capture_row["request_sha256"], audit_row["input_sha256"])
         self.assertEqual(capture_row["business_attempt_id"], audit_row["business_attempt_id"])
+
+    def test_protocol_failure_retries_only_when_enabled(self) -> None:
+        transport = FakeTransport(
+            [success("not-json"), success('[{"content":"ok"}]')]
+        )
+        result = self.call(transport, retry_protocol_issue=True).execute(
+            request(), ModelCallContext(run_id="run")
+        )
+        self.assertEqual(result.attempts, 2)
+        self.assertEqual(len(transport.calls), 2)
+        self.assertEqual(
+            transport.calls[0]["headers"]["X-Mem2-Cache-Profile"],
+            "extract-v1",
+        )
+        self.assertEqual(
+            transport.calls[1]["headers"]["X-Mem2-Cache-Profile"], ""
+        )
 
     def test_protocol_failure_is_audited_without_resending(self) -> None:
         transport = FakeTransport([success("not json")])

@@ -6,6 +6,9 @@ business-side model-call auditing.
 - One business attempt sends one request to the local Gateway.
 - The Gateway owns key selection, admission, cache lookup, and a single upstream forward.
 - Stage is supplied by explicit business wiring, never inferred from prompt text.
+- Extract requests may replace `[ID: <uuid>]` markers with request-local ordinal placeholders before
+  the Gateway call and must restore the current request UUIDs before returning to the SUT. When this
+  normalization is enabled, extraction uses `exact-chat-v1`; the Gateway remains payload-transparent.
 - `EmbeddingAdapter` must inherit the fixed SUT `Embedder` contract; query retrieval uses the official
   inherited `embed_query()` path and must not rely on duck typing or local fallbacks.
 - SDK retry and operator-internal retry stay disabled; retry decisions happen here.
@@ -15,6 +18,9 @@ business-side model-call auditing.
   stage-filtered, bounded, append-only, and must never alter model output or retries.
 - `contracts/` remains the canonical source for identity and event schemas.
 - Do not put scheduler, key-pool, RunStore, or artifact lifecycle logic in this package.
+- `task_protocols.py` owns protocol registration, answer/judge input assembly and deterministic
+  resolution. It does not perform upstream calls or infer a stage from prompt text.
+- Answer protocol input must not expose gold answers; gold is only available when building judge input.
 
 Tests live under `tests/unit/evaluation/model_access/` and
 `tests/integration/evaluation/model_access/`.

@@ -68,6 +68,9 @@ class LLMCall:
         audit_file: Path | None = None,
         sleep: Callable[[float], None] = time.sleep,
         rng: random.Random | None = None,
+        cache_profile: str | None = None,
+        response_check: Callable[[str], str] | None = None,
+        retry_protocol_issue: bool = False,
     ) -> None:
         if not endpoint:
             raise ValueError("LLM endpoint must be non-empty")
@@ -81,6 +84,13 @@ class LLMCall:
         self._audit_file = audit_file
         self._sleep = sleep
         self._rng = rng
+        if cache_profile is not None and not cache_profile.strip():
+            raise ValueError("cache_profile must be non-empty when provided")
+        if not isinstance(retry_protocol_issue, bool):
+            raise ValueError("retry_protocol_issue must be boolean")
+        self._cache_profile = cache_profile
+        self._response_check = response_check
+        self._retry_protocol_issue = retry_protocol_issue
         self._capture_policy: ModelIOCapturePolicy | None = None
         try:
             self._capture_policy = ModelIOCapturePolicy.from_environment()
@@ -92,6 +102,8 @@ class LLMCall:
         payload = request.canonical_payload()
         input_hash = request.sha256()
         logical_request_id = context.correlation_id
+        cache_profile = self._cache_profile or cache_profile_for_stage(self._stage)
+        attempt_cache_profile = cache_profile
         component_hashes = request_component_hashes(request)
         capture = (
             ModelIOCapture(self._capture_policy, self._audit_file)
@@ -115,7 +127,7 @@ class LLMCall:
                         "Authorization": f"Bearer {self._api_key}",
                         "Content-Type": "application/json",
                         "X-Mem2-Correlation-Id": context.correlation_id,
-                        "X-Mem2-Cache-Profile": cache_profile_for_stage(self._stage),
+                        "X-Mem2-Cache-Profile": attempt_cache_profile,
                         "X-Mem2-Stage": self._stage.value,
                         "X-Mem2-Request-Timeout-Ms": str(
                             max(1, math.ceil(timeout * 1000))
@@ -333,6 +345,8 @@ class LLMCall:
                 break
 
             issue = protocol_issue(self._stage, content)
+            if not issue and self._response_check is not None:
+                issue = self._response_check(content)
             elapsed_ms = (time.monotonic() - attempt_started) * 1000.0
             capture_status = "write_error"
             if capture is not None:
@@ -349,6 +363,38 @@ class LLMCall:
                     business_attempt_id=business_attempt_id,
                     elapsed_ms=elapsed_ms,
                 )
+            if issue and self._retry_protocol_issue:
+                record_protocol_failure(
+                    stage=self._stage.value,
+                    context=context,
+                    input_hash=input_hash,
+                    output=content,
+                    reason=issue,
+                    audit_file=self._audit_file,
+                )
+                failure = ModelCallError(
+                    FailureClass.PROTOCOL_INVALID,
+                    f"model response protocol error: {issue}",
+                    attempts=attempts,
+                    status_code=response.status_code,
+                )
+                self._audit_error(
+                    context=context,
+                    request=request,
+                    input_hash=input_hash,
+                    logical_request_id=logical_request_id,
+                    business_attempt_id=business_attempt_id,
+                    attempt=attempts,
+                    failure=failure,
+                    started_at=attempt_started,
+                    response=response,
+                )
+                last_failure = failure
+                if attempts < self._policy.max_attempts:
+                    self._sleep(self._policy.backoff(attempts, self._rng))
+                    attempt_cache_profile = ""
+                    continue
+                raise failure
             self._audit_success(
                 context=context,
                 request=request,

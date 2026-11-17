@@ -321,6 +321,9 @@ def build_method_manifest(
             "EXTRACT_REASONING_EFFORT must be empty when "
             "EXTRACT_THINKING_ENABLED=false"
         )
+    extract_source_id_normalization = _bool_with_default(
+        env, "EXTRACT_SOURCE_ID_NORMALIZATION", True
+    )
     answer_judge_thinking_enabled = _bool_env(
         env, "ANSWER_JUDGE_THINKING_ENABLED"
     )
@@ -375,6 +378,11 @@ def build_method_manifest(
             max_tokens=TokenLimit(False),
             parameters={
                 "request_profile": "nightly-chat-v1",
+                "source_id_normalization": (
+                    "stable-ordinal-v1"
+                    if extract_source_id_normalization
+                    else "none"
+                ),
                 **(
                     {}
                     if extract_thinking_enabled

@@ -92,6 +92,34 @@ class MethodIdentityTests(unittest.TestCase):
                 ),
             )
 
+    def test_extract_source_id_normalization_changes_fingerprint(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            materialize_method_root(root)
+            enabled = build_method_manifest(
+                root,
+                environment(EXTRACT_SOURCE_ID_NORMALIZATION="true"),
+                HASH,
+                SAMPLE_HASH,
+            )
+            disabled = build_method_manifest(
+                root,
+                environment(EXTRACT_SOURCE_ID_NORMALIZATION="false"),
+                HASH,
+                SAMPLE_HASH,
+            )
+            self.assertEqual(
+                enabled.chat_models["extract"].parameters["source_id_normalization"],
+                "stable-ordinal-v1",
+            )
+            self.assertEqual(
+                disabled.chat_models["extract"].parameters["source_id_normalization"],
+                "none",
+            )
+            self.assertNotEqual(
+                method_fingerprint(enabled), method_fingerprint(disabled)
+            )
+
     def test_qa_model_and_thinking_change_method_fingerprint(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
