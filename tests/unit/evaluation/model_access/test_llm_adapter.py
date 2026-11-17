@@ -76,6 +76,22 @@ class ThinkingPayloadTests(unittest.TestCase):
         self.assertNotIn("enable_thinking", transport.payload)
         self.assertNotIn("reasoning_effort", transport.payload)
 
+    def test_glm52_disabled_thinking_uses_literal_extra_body_envelope(self) -> None:
+        adapter, transport = self.adapter(
+            "GLM-5.2",
+            reasoning_effort="low",
+            thinking_enabled=False,
+        )
+        adapter.chat([{"role": "user", "content": "prompt"}])
+        self.assertEqual(
+            transport.payload["extra_body"],
+            {"thinking": {"type": "disabled"}},
+        )
+        self.assertNotIn("thinking", transport.payload)
+        self.assertNotIn("reasoning_effort", transport.payload)
+        self.assertNotIn("enable_thinking", transport.payload)
+        self.assertNotIn("chat_template_kwargs", transport.payload)
+
     def test_enabled_thinking_keeps_reasoning_effort(self) -> None:
         adapter, transport = self.adapter(
             "DeepSeek-V4.1-Flash-1017",

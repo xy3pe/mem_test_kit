@@ -18,11 +18,12 @@ thinking：
 
 - `ANSWER_JUDGE_MODEL` 同时配置 answer 和 judge，二者仍共用同一个 QA Gateway。
 - `ANSWER_JUDGE_THINKING_ENABLED=false` 时，answer 和 judge 的 chat-completions payload
-  对 Qwen 发送 `"enable_thinking": false`，对其他模型发送
+  对 Qwen 发送 `"enable_thinking": false`，对 GLM-5.2 发送字面量
+  `"extra_body": {"thinking": {"type": "disabled"}}`，对其他模型发送
   `"thinking": {"type": "disabled"}`。
 - `ANSWER_JUDGE_THINKING_ENABLED=true` 时不发送 `thinking`，沿用 provider 默认行为。
 - 模型和 thinking 选择都属于方法语义，必须进入 `method_fingerprint`。
-- 当前实验可将 Answer/Judge 设为 `glm-5.2` 并关闭 thinking，同时保持
+- 当前实验可将 Answer/Judge 设为 `GLM-5.2` 并关闭 thinking，同时保持
   `CHAT_MODEL`、extraction 和 query rewrite 不变。
 
 非目标：
@@ -38,7 +39,7 @@ thinking：
 `config.env` 新增两个必填字段：
 
 ```text
-ANSWER_JUDGE_MODEL=glm-5.2
+ANSWER_JUDGE_MODEL=GLM-5.2
 ANSWER_JUDGE_THINKING_ENABLED=false
 ```
 
@@ -49,8 +50,9 @@ ANSWER_JUDGE_THINKING_ENABLED=false
 
 | 值 | payload | 方法 manifest |
 | --- | --- | --- |
-| `false` | `{"thinking": {"type": "disabled"}}` | `parameters.thinking=disabled` |
+| `false` (GLM-5.2) | `{"extra_body": {"thinking": {"type": "disabled"}}}` | `parameters.thinking=disabled` |
 | `false` (Qwen) | `{"enable_thinking": false}` | `parameters.thinking=disabled` |
+| `false` (other) | `{"thinking": {"type": "disabled"}}` | `parameters.thinking=disabled` |
 | `true` | 不发送 `thinking` | `parameters.thinking=provider-default` |
 
 `ANSWER_JUDGE_THINKING_ENABLED=false` 时 `ANSWER_JUDGE_REASONING_EFFORT` 必须为空，避免同时
@@ -93,7 +95,7 @@ Provider endpoint、key pool、concurrency、worker、RPM、cooldown、cache rea
 4. 实现 `LLMAdapter`、`run_e2e_eval.py`、identity 和启动器配置传播。
 5. 更新模板、README、frozen manifest 和现有测试环境字段。
 6. 运行直接测试、全量 `uv` unittest、shell 语法、`compileall` 和 `git diff --check`。
-7. 提交单一 commit，同步 GitCode 与远端 kit 后，使用隔离配置验证真实 `glm-5.2` 请求。
+7. 提交单一 commit，同步 GitCode 与远端 kit 后，使用隔离配置验证真实 `GLM-5.2` 请求。
 
 ## 7. 最小充分测试
 
@@ -109,9 +111,9 @@ Provider endpoint、key pool、concurrency、worker、RPM、cooldown、cache rea
 
 ## 8. 验收与回滚
 
-- 真实 provider 探测：`glm-5.2` 在发送 disabled thinking 后必须返回非空 content、
+- 真实 provider 探测：`GLM-5.2` 在发送字面量 disabled thinking 后必须返回非空 content、
   `reasoning_content=null`、`completion_tokens_details.reasoning_tokens=0`。
-- answer/judge business audit 必须记录模型 `glm-5.2`、reasoning 为空及 thinking payload hash。
+- answer/judge business audit 必须记录模型 `GLM-5.2`、reasoning 为空及 thinking payload hash。
 - 复用 52 个 source stores 的 rewrite off/on 两次 run 必须产生不同 method fingerprint，且均不新增
   ingest store。
 - 回滚：停止对应 run，恢复上一 sealed release 和上一份 config.env；不迁移 RunStore、cache 或
@@ -120,8 +122,15 @@ Provider endpoint、key pool、concurrency、worker、RPM、cooldown、cache rea
 ## 9. 完成记录
 
 - 实现已覆盖 adapter payload、run_e2e 配置接线、MethodManifest/fingerprint、launcher 冻结环境和 reasoning probe。
-- `ANSWER_JUDGE_THINKING_ENABLED=false` 时，Answer/Judge payload 均发送 `thinking={"type":"disabled"}`；同时设置非空 `ANSWER_JUDGE_REASONING_EFFORT` 会在身份构建、worker 构造和 launcher 校验处 fail closed。
+- `ANSWER_JUDGE_THINKING_ENABLED=false` 时，GLM-5.2 的 Answer/Judge payload 均发送
+  `extra_body={"thinking":{"type":"disabled"}}`；同时设置非空
+  `ANSWER_JUDGE_REASONING_EFFORT` 会在身份构建、worker 构造和 launcher 校验处 fail closed。
 - Answer/Judge model、thinking 和 reasoning 已进入 `method_fingerprint`；部署、key、并发、RPM、cooldown 和 cache policy 未进入。
-- 真实 provider 探测通过：`glm-5.2` 返回 HTTP 200 和非空正文，`reasoning_content=null`，reasoning tokens 为 0；该模型不识别 `enable_thinking=false`，因此采用 `thinking.type=disabled`。Qwen 模型使用 `enable_thinking=false`。
+- 真实 provider 探测通过：`GLM-5.2` 返回 HTTP 200 和非空正文；baseline
+  `reasoning_tokens=193`，发送字面量 `extra_body={"thinking":{"type":"disabled"}}` 后
+  `reasoning_content=null`、`reasoning_tokens=0`。顶层 `thinking`、
+  `enable_thinking=false` 和 `reasoning_effort=none` 均不生效；小写 `glm-5.2` 会被
+  上游返回 HTTP 403，因此规范模型名为 `GLM-5.2`。Qwen 模型使用
+  `enable_thinking=false`。
 - 直接相关测试全部通过；全量 `uv` unittest 结果为 `Ran 270 tests`、`OK (skipped=9)`，跳过项均为 macOS 上不执行的 Linux launcher 测试。
 - `compileall`、shell 语法检查和 `git diff --check` 通过。无遗留实现项；远端 A/B run 属于本 Phase 验收中的运行操作，按独立执行记录跟踪。

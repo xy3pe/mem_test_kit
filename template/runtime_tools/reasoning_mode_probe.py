@@ -20,6 +20,8 @@ records = []
 def disabled_thinking_extra(model):
     if model.casefold().startswith("qwen"):
         return {"enable_thinking": False}
+    if model.strip().casefold() == "glm-5.2":
+        return {"extra_body": {"thinking": {"type": "disabled"}}}
     return {"thinking": {"type": "disabled"}}
 
 

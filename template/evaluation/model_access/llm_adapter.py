@@ -83,8 +83,16 @@ class LLMAdapter:
                 extra["enable_thinking"] = False
                 reasoning_effort = None
             else:
-                extra["thinking"] = {"type": "disabled"}
-                reasoning_effort = self._reasoning_effort
+                if self._model.strip().casefold() == "glm-5.2":
+                    # The provider requires the literal extra_body field. The
+                    # OpenAI SDK path needs an additional envelope around it.
+                    extra["extra_body"] = {
+                        "thinking": {"type": "disabled"}
+                    }
+                    reasoning_effort = None
+                else:
+                    extra["thinking"] = {"type": "disabled"}
+                    reasoning_effort = self._reasoning_effort
         request = LLMRequest(
             model=self._model,
             messages=messages_from_chat_messages(messages),
