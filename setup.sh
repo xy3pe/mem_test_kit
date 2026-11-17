@@ -31,9 +31,10 @@ REPO_URL=$(ask "Mem2 repository URL" "https://gitcode.com/openJiuwen/agent-memor
 REPO_BRANCH=$(ask "Mem2 branch" "mem2.0")
 PYTHON_CMD=$(ask "Python 3.11+ executable" "python3")
 REDIS_BIN=$(ask "redis-server executable" "$(command -v redis-server || printf /usr/bin/redis-server)")
-CHAT_UPSTREAM_URL=$(ask "GLM OpenAI-compatible base URL" "http://113.46.219.251:8080/v1")
-CHAT_MODEL=$(ask "Chat model name" "GLM-5.3-Flash")
-ANSWER_JUDGE_MODEL=$(ask "Answer/Judge model name" "$CHAT_MODEL")
+CHAT_UPSTREAM_URL=$(ask "OpenAI-compatible LLM base URL" "http://113.46.219.251:8080/v1")
+CHAT_MODEL=$(ask "Construction/retrieval model name" "Qwen3.8-Flash")
+CHAT_CANONICAL_MODEL_ID=$(ask "Cache canonical chat model ID" "qwen3.8-flash")
+ANSWER_JUDGE_MODEL=$(ask "Answer/Judge model name" "GLM-5.2")
 EMBED_UPSTREAM_URL=$(ask "Embedding endpoint" "https://api.siliconflow.cn/v1/embeddings")
 EMBED_MODEL=$(ask "Embedding model name" "BAAI/bge-m3")
 EMBED_DIMENSION=$(ask "Embedding dimension" "1024")
@@ -47,14 +48,14 @@ CHAT_KEY_FILE="$BASE/secrets/chat_api_keys.txt"
 EMBED_KEY_FILE="$BASE/secrets/embed_api_key.txt"
 GITCODE_TOKEN_FILE="$BASE/secrets/gitcode_token.txt"
 
-echo "Enter one or more GLM API keys. Press Enter on an empty line to finish."
+echo "Enter one or more LLM API keys. Press Enter on an empty line to finish."
 : >"$CHAT_KEY_FILE"
 while true; do
-  read -r -s -p "GLM key: " key; echo
+  read -r -s -p "LLM key: " key; echo
   [[ -n "$key" ]] || break
   printf '%s\n' "$key" >>"$CHAT_KEY_FILE"
 done
-[[ -s "$CHAT_KEY_FILE" ]] || { echo "at least one GLM key is required" >&2; exit 3; }
+[[ -s "$CHAT_KEY_FILE" ]] || { echo "at least one LLM key is required" >&2; exit 3; }
 read -r -s -p "Embedding API key: " embed_key; echo
 [[ -n "$embed_key" ]] || { echo "embedding key is required" >&2; exit 3; }
 printf '%s\n' "$embed_key" >"$EMBED_KEY_FILE"
@@ -87,14 +88,16 @@ REDIS_BIN=$(printf '%q' "$REDIS_BIN")
 REDIS_DATA_DIR=$(printf '%q' "$CACHE_ROOT/memory-store/redis-aof")
 REDIS_APPENDONLY=yes
 MEMORY_STORE_ROOTS=$(printf '%q' "$BASE/results")
+FORMAL_BASE_COMMIT=c64e5644d582cde3381e38c44f1268151c6d9146
 CHAT_UPSTREAM_URL=$(printf '%q' "$CHAT_UPSTREAM_URL")
 CHAT_KEY_FILE=$(printf '%q' "$CHAT_KEY_FILE")
 CHAT_MODEL=$(printf '%q' "$CHAT_MODEL")
+CHAT_CANONICAL_MODEL_ID=$(printf '%q' "$CHAT_CANONICAL_MODEL_ID")
 ANSWER_JUDGE_MODEL=$(printf '%q' "$ANSWER_JUDGE_MODEL")
-EXTRACT_REASONING_EFFORT=low
-EXTRACT_THINKING_ENABLED=true
-ANSWER_JUDGE_REASONING_EFFORT=high
-ANSWER_JUDGE_THINKING_ENABLED=true
+EXTRACT_REASONING_EFFORT=
+EXTRACT_THINKING_ENABLED=false
+ANSWER_JUDGE_REASONING_EFFORT=
+ANSWER_JUDGE_THINKING_ENABLED=false
 CHAT_TOKEN_LIMIT_ENABLED=false
 LLM_CACHE_MODE=read-write
 LLM_CACHE_PATH=/home/agent-memory/cache/memory_eval/longmemeval/llm-response-v1/cache.sqlite3
@@ -170,7 +173,7 @@ fi
   'setuptools<81' \
   'pymilvus==2.4.13' 'redis>=5,<6' 'elasticsearch>=8,<9' \
   'httpx>=0.27' 'fastapi>=0.115' 'uvicorn>=0.30' 'tiktoken>=0.7' \
-  'openai>=1.50' 'pyyaml>=6'
+  'openai>=1.50' 'pyyaml>=6' 'pyarrow>=15,<22'
 
 chmod +x "$ROOT"/*.sh "$ROOT/mem2-lme" "$ROOT/template/runtime_tools"/*.sh "$ROOT/template/runtime_tools"/*.py
 echo "For a host using Docker, run once as root: ./mem2-lme storage migrate"
