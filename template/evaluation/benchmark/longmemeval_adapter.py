@@ -37,7 +37,6 @@ schema（按 LongMemEval 官方字段解析）：
 from __future__ import annotations
 
 import json
-from collections import Counter
 import os
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -183,9 +182,6 @@ class LongMemEvalDataset(Dataset):
                 f"({len(sessions)}/{len(session_ids)}/{len(dates)})"
             )
         answer_session_ids = {str(sid) for sid in sample.get("answer_session_ids", [])}
-        normalized_session_ids = [str(sid) for sid in session_ids]
-        session_id_counts = Counter(normalized_session_ids)
-        session_id_occurrences: Counter[str] = Counter()
         answer_sessions = tuple(sorted(answer_session_ids))
         qtype = str(sample.get("question_type", ""))
         selected_session_count = 0
@@ -194,13 +190,7 @@ class LongMemEvalDataset(Dataset):
         session_keys: dict[str, list[str]] = {}  # session_id -> 该 session 的可评测 key
         sentence_fallback_request_count = 0
         for s_idx, turns in enumerate(sessions):
-            sid = normalized_session_ids[s_idx]
-            session_id_occurrences[sid] += 1
-            session_key_id = (
-                sid
-                if session_id_counts[sid] == 1
-                else f"{sid}@{session_id_occurrences[sid]}"
-            )
+            sid = str(session_ids[s_idx])
             if self._oracle_sessions and sid not in answer_session_ids:
                 continue
             selected_session_count += 1
@@ -208,7 +198,7 @@ class LongMemEvalDataset(Dataset):
             base_dt = _parse_dt(date_text)
             session_keys.setdefault(sid, [])
             if self._granularity == "session":
-                key = f"{qid}/{session_key_id}"
+                key = f"{qid}/{sid}"
                 session_keys[sid].append(key)
                 content = "\n".join(self._turn_content(turn) for turn in turns)
                 self._seeds.append(
@@ -234,7 +224,7 @@ class LongMemEvalDataset(Dataset):
                     dialogue_turn = list(group.turns)
                     if group.granularity == "sentence":
                         sentence_fallback_request_count += 1
-                    key = f"{qid}/{session_key_id}#{group.suffix}"
+                    key = f"{qid}/{sid}#{group.suffix}"
                     session_keys[sid].append(key)
                     metadata = self._seed_metadata(
                         sid, group.granularity, date_text
@@ -272,7 +262,7 @@ class LongMemEvalDataset(Dataset):
                 continue
 
             for t_idx, turn in enumerate(turns):
-                key = f"{qid}/{session_key_id}#{t_idx}"
+                key = f"{qid}/{sid}#{t_idx}"
                 session_keys[sid].append(key)
                 self._seeds.append(
                     MemorySeed(
