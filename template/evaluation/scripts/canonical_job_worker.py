@@ -15,7 +15,8 @@ _ROOT = Path(__file__).resolve().parents[2]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from jiuwen_memory.common.type_def import Context, DisclosureLevel, Scope
+from jiuwen_memory.common.type_def import Context, Scope
+from jiuwen_memory.retrieval.types import DisclosureLevel
 from jiuwen_memory.config.config import Config
 from jiuwen_memory_entry.core.config_loader import load_layer
 

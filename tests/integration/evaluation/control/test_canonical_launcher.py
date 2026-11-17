@@ -1,4 +1,5 @@
 import tempfile
+from dataclasses import replace
 import unittest
 from pathlib import Path
 
@@ -6,6 +7,7 @@ from template.evaluation.control.canonical_launcher import (
     CanonicalLauncher,
     CanonicalLauncherError,
     CanonicalRunIdentity,
+    _source_queries,
     history_build_path,
     query_manifest_sha256,
     selection_digest,
@@ -83,6 +85,24 @@ def _selection(source_id: str) -> SelectedBenchmarkBundle:
 
 
 class CanonicalLauncherTests(unittest.TestCase):
+    def test_query_manifest_uses_source_then_query_id_order(self):
+        source_a = _selection("source_a")
+        source_b = _selection("source_b")
+        first = source_b.queries[0]
+        second = replace(first, query_id="source_b:q2")
+        source_b = replace(source_b, queries=(second, first))
+
+        rows = _source_queries({"source_b": source_b, "source_a": source_a})
+
+        self.assertEqual(
+            [(row["source_id"], row["query_id"]) for row in rows],
+            [
+                ("source_a", "source_a:q1"),
+                ("source_b", "source_b:q1"),
+                ("source_b", "source_b:q2"),
+            ],
+        )
+
     def test_prepare_enqueues_history_and_query_jobs_idempotently(self):
         selections = {
             "source_a": _selection("source_a"),

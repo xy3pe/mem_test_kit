@@ -204,7 +204,7 @@ def _source_queries(
                     **snapshot_value(query),
                 }
             )
-    return rows
+    return sorted(rows, key=lambda item: (item["source_id"], item["query_id"]))
 
 
 def selection_digest(selections: Mapping[str, SelectedBenchmarkBundle]) -> str:
