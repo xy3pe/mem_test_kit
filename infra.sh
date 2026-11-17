@@ -16,6 +16,10 @@ command -v docker >/dev/null 2>&1 || {
   echo "docker is required for the bundled infrastructure stack" >&2
   exit 2
 }
+command -v curl >/dev/null 2>&1 || {
+  echo "curl is required for Elasticsearch configuration" >&2
+  exit 2
+}
 docker compose version >/dev/null 2>&1 || {
   echo "Docker Compose v2 ('docker compose') is required" >&2
   exit 2
@@ -31,6 +35,22 @@ case "$action" in
     # keep their bind-mounted data writable without changing host users.
     chmod 0777 "$data_root" "$data_root"/*
     docker compose -f "$compose" up -d
+    es_url=${ES_URL:-http://127.0.0.1:19200}
+    ready=0
+    for _ in $(seq 1 120); do
+      if curl -fsS "$es_url/_cluster/health?wait_for_status=yellow&timeout=2s" >/dev/null 2>&1; then
+        ready=1
+        break
+      fi
+      sleep 1
+    done
+    [[ "$ready" == 1 ]] || { echo "Elasticsearch did not become ready: $es_url" >&2; exit 6; }
+    curl -fsS -X PUT "$es_url/_index_template/mem2-evaluation-no-replicas" \
+      -H 'Content-Type: application/json'
+      --data-binary @"$ROOT/infra/elasticsearch-index-template.json" >/dev/null
+    curl -fsS -X PUT "$es_url/_all/_settings?expand_wildcards=all&ignore_unavailable=true" \
+      -H 'Content-Type: application/json'
+      -d '{"index":{"number_of_replicas":0}}' >/dev/null
     echo "Started Elasticsearch :19200 and Milvus :19539/:19540."
     echo "Wait until './mem2-lme infra status' shows all containers running, then run setup/doctor."
     ;;

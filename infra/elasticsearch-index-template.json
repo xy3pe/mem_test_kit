@@ -1,0 +1,11 @@
+{
+  "index_patterns": ["*"],
+  "priority": 500,
+  "template": {
+    "settings": {
+      "index": {
+        "number_of_replicas": 0
+      }
+    }
+  }
+}
