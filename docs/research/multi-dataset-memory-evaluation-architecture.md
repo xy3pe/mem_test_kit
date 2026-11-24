@@ -1,7 +1,7 @@
-# 多数据集记忆评测整体架构方案
+# 多数据集记忆评测架构参考
 
-**状态：** research draft，用于方案对比，尚未冻结为 canonical architecture。
-**日期：** 2026-11-11
+**状态：** implemented design reference。当前事实以代码、根 README 和架构演进文档为准。
+**日期：** 2026-11-24
 **定位：** 在现有 LongMemEval 控制面、Gateway、缓存和 RunStore 之上，扩展为可接入多个数据集、多种题型协议和多种上下文形态的统一记忆评测架构。
 
 本方案吸收以下材料的结论，但不复制它们的实施细节：
@@ -38,7 +38,7 @@
 4. **协议化 answer / judge / evaluate**
    - answer、judge、evaluate 由 Task Protocol Registry 分发。
    - 数据集 Source Adapter 只提供默认协议绑定，不直接执行模型调用。
-   - 协议不匹配时走显式回退或跳过，并记录原因。
+   - 协议由 `(source_id, evaluation_profile)` 精确解析；缺失或不匹配时 fail closed，不执行通用 fallback。
 
 ### 1.2 Non-goals
 
@@ -51,7 +51,7 @@
 - 不引入新的消息队列、数据库或微服务。
 - 不在 Source Adapter 里做业务重试、模型调用或运行状态管理。
 
-## 2. 现状诊断
+## 2. 演进前现状
 
 当前系统已经具备较好的控制面和基础设施，但数据面仍偏 LongMemEval 单数据集：
 
@@ -552,6 +552,10 @@ capacity_failures[]
 
 ## 7. Task Protocol 与回退
 
+> 当前生产实现使用 `DatasetProtocolResolver`，按 `(source_id, profile_id)` 精确解析协议。
+> 缺失、未知或不匹配的 profile 直接失败。下面 7.2-7.3 保留早期候选设计，用于解释决策历史，
+> 不再代表当前实现。
+
 ### 7.1 协议注册
 
 Task Protocol Registry 负责 answer、judge、evaluate：
@@ -564,7 +568,7 @@ TASK_PROTOCOL_REGISTRY.register("sensitive_guard.v1", SensitiveGuardV1)
 TASK_PROTOCOL_REGISTRY.register("forget_compliance.v1", ForgetComplianceV1)
 ```
 
-### 7.2 协议解析顺序
+### 7.2 早期候选：协议解析顺序（已废弃）
 
 ```text
 1. family 配置中的 task_protocol
@@ -591,7 +595,7 @@ fallback_reason
 fallback_source
 ```
 
-### 7.3 安全回退规则
+### 7.3 早期候选：安全回退规则（已废弃）
 
 不是所有协议都可以随意回退。回退必须满足：
 

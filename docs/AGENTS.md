@@ -1,4 +1,4 @@
-# Mem2 LongMemEval Docs
+# Mem2 Evaluation Docs
 
 本目录保存可追踪的架构、实施、工程约定和 Phase 开发指南。`docs/architecture/` 下的冻结文档
 是后续开发依据；`.assistant-artifacts/` 只作历史参考，不改写、不引用为目标状态。
@@ -8,12 +8,12 @@
 | 路径 | 职责 |
 | --- | --- |
 | `architecture/longmemeval-final-architecture.md` | 方法论、身份、Gateway、缓存、状态和发布的唯一目标架构 |
-| `architecture/evaluation-system-architecture-evolution.md` | LongMemEval 专用链路、工程优化和多数据集横向扩展的三阶段演进与 canonical 数据契约介绍 |
+| `architecture/evaluation-system-architecture-evolution.md` | 当前多数据集 canonical 架构、数据契约、YAML sampling、执行链和状态边界 |
 | `architecture/longmemeval-implementation-plan.md` | Phase 0-7 的文件级实施、验收和回滚计划 |
 | `architecture/engineering-structure.md` | 目录归属、依赖方向和各级 `AGENTS.md` 约定 |
 | `architecture/README.md` | canonical 文档入口和历史材料边界 |
 | `development/` | 每个 Phase 的执行指南、完备性门禁、最小充分测试和完成记录 |
-| `development/new-evaluation-system-implementation-roadmap.md` | 新测评系统 Phase 25-33 的统一顺序、依赖、门禁和 P00-P16 映射 |
+| `development/new-evaluation-system-implementation-roadmap.md` | 新测评系统 Phase 25-36 的统一顺序、依赖、门禁和 P00-P16 映射 |
 | `research/agent-memory-datasets-survey.md` | 外部记忆与上下文学习测评数据集的选型、构成、案例和运行成本调研 |
 | `research/agent-memory-datasets-context-survey.md` | 按历史上下文分类的数据集认知报告：样本、字段、长度、特殊题型与记忆能力边界 |
 | `research/jiuwen-memory-learning-index.md` | 官方 JiuwenMemory 固定源码快照的学习入口、共同概念、能力地图和配置约定 |
@@ -21,7 +21,7 @@
 | `research/jiuwen-memory-retrieval-learning.md` | 记忆检索特性的原理、案例、数据/代码流与启用条件 |
 | `research/jiuwen-memory-feature-evaluation-upgrade-plan.md` | 面向 JiuwenMemory 新特性的公开数据集扩展、日更子集和配对测评方案 |
 | `research/memory-task-family-taxonomy.md` | LoCoMo Refined、LongMemEval、PersonaMem-v2、BEAM 的原始题型分析、互斥 canonical family 定义与映射契约 |
-| `research/multi-dataset-memory-evaluation-architecture.md` | 多数据集、多任务协议和统一采样契约的整体架构方案稿 |
+| `research/multi-dataset-memory-evaluation-architecture.md` | 多数据集实现的详细设计参考；当前事实以代码和 architecture 文档为准 |
 
 ## 编辑规则
 

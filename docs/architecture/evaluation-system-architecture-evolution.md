@@ -1,7 +1,7 @@
-# LongMemEval 评测系统三阶段演进与架构介绍
+# Mem2 评测系统三阶段演进与架构介绍
 
 **状态：** current
-**日期：** 2026-11-16
+**日期：** 2026-11-24
 **定位：** 面向研发、评测、运维和汇报读者的系统演进介绍。本文不替代
 [最终目标架构](longmemeval-final-architecture.md)，而是解释系统如何从 LongMemEval 专用链路演进为
 多数据集、多题型的评测平台。
@@ -324,16 +324,17 @@ flowchart TD
 
 ### 4.5 当前边界
 
-Phase 25-31 的核心组件和四个 Source Adapter 已经实现，但正式产品化仍有 Phase 33 工作：
+Phase 25-31 的核心组件、四个 Source Adapter、canonical coordinator、Phase 34 replay 和
+Phase 35 四数据集 Answer/Judge parity 已经实现。Phase 35 完成了 390 query 的真实 replay，
+但正式产品化仍有 Phase 33 工作：
 
-- canonical launcher 装配。
-- LongMemEval、LoCoMo、PersonaMem、BEAM 的真实 smoke。
-- baseline 和 feature arm campaign。
-- daily、shard、release 的正式验收。
-- 旧 LongMemEval launcher 的正式切换和删除。
+- 把 canonical coordinator 切换到 `mem2-lme start` 日常入口，并删除旧 sample-only 入口。
+- 在正式部署上完成四源 smoke、daily、shard、release 验收。
+- 完成 baseline 与 feature arm campaign。
 
-因此，当前状态应表述为“横向扩展架构和多数据集核心能力已经成型，正式 campaign 验收待 Phase 33”，
-不应表述为“多数据集正式结果已经发布”。
+Phase 36 的 Schema/Temporal 全量测评仍为 `ready`。因此，当前状态应表述为“多数据集 canonical
+核心链路和官方评分协议已实现并完成 replay 验证，正式 campaign 和日常入口切换待 Phase 33”，
+不应表述为“多数据集正式 campaign 已全部验收”。
 
 ## 5. 三阶段对比
 
@@ -829,10 +830,10 @@ diagnostics      # requested / eligible / actual / history reuse
 - 多 run campaign 可扩展。
 - 结果可按 source、family、protocol、topK 和 feature arm 追踪。
 
-当前仍待 Phase 33 完成：
+当前仍待正式产品化完成：
 
-- canonical launcher 装配。
-- 四数据集真实 smoke。
-- baseline 与 feature arm campaign。
-- daily、shard、release。
-- 最终报告和资源清理。
+- 把 canonical coordinator 接入 `mem2-lme` 日常入口。
+- 完成四数据集正式部署 smoke。
+- 完成 baseline 与 feature arm campaign。
+- 完成 daily、shard、release 验收。
+- 完成 Phase 36 Schema/Temporal 全量测评。

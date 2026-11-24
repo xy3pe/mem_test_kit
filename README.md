@@ -1,13 +1,143 @@
-# Mem2.0 LongMemEval SSH 夜跑包
+# Mem2 Evaluation Kit
 
 开发前先读 [AGENTS.md](AGENTS.md) 和 [工程结构与 Agent 开发约定](docs/architecture/engineering-structure.md)。
 目标架构、实施顺序和模块边界只以 `docs/architecture/` 下的 canonical 文档为准。
 架构 Phase 编码前还必须按 [Phase 开发流程](docs/development/README.md) 完成当前阶段开发指南。
 
-## 当前正式框架（2026-10-26 双 Gateway）
+## 选择使用路径
 
-当前使用 `./mem2-lme` 启动 RunStore persistent scheduler（默认 40 个 sample worker 槽位），并冻结官方 Mem2.0
-commit `88ebf7b6a5f7cdd28fbb0dd03cff4e15cd7a2a0f`。只从 GitCode
+| 目标 | 入口 | 当前状态 |
+| --- | --- | --- |
+| 四数据集 canonical 评测、family quota 采样、多协议报告 | `evaluation.scripts.run_canonical_eval` | 核心链路已实现；Phase 33 正式 campaign/日常入口切换待完成 |
+| LongMemEval 定时夜跑、全量构建、Top-k Answer/Judge | `./mem2-lme` | 当前 LongMemEval 生产运维入口 |
+| 在固定 construction/retrieval 结果上重跑 Answer/Judge | `evaluation.scripts.run_qa_cutoff_replay` | 已实现，支持隔离的多 cutoff replay |
+| LoCoMo Gateway 仿真、MemOS LoCoMo 测评 | `template/locomo/`、`infra/memos/` | 独立链路，见对应目录 README |
+
+多数据集 canonical 链路的 coordinator 已经存在，但 `mem2-lme start` 尚未在 Phase 33 中切换为
+该入口。因此当前不要把所有命令都理解成同一条生产路径：选择上面的目标后，按对应入口操作。
+
+## 当前架构概览
+
+```text
+YAML sampling config
+  -> explicit Source Registry
+  -> dataset Source Adapters
+  -> canonical HistoryCase / QueryCase
+  -> deterministic query-first selection
+  -> frozen SelectedBenchmarkBundle
+  -> one history_build job per history
+  -> one query_eval job per query
+  -> JiuwenMemory SUT Adapter + Observer
+  -> source-native Answer / Judge / Score protocol
+  -> metrics / cache / JSON + Markdown report
+```
+
+核心设计不是“按数据集复制 runner”，而是把数据面和运行面拆开：
+
+- Source Adapter 只把原生数据转换为 canonical history/query，不调用 SUT、模型或 RunStore。
+- 每条 query 恰好属于一个 canonical family 和一个 history；同一 history 的多个 query 只构建一次记忆库。
+- YAML 以 family query quota 表达评测目标，选出覆盖 quota 的最小 history 集合，并在集合内均衡 query。
+- Answer、Judge 和 Score 由 `(source_id, evaluation_profile)` 精确解析；缺失或未知 profile 直接失败。
+- formal、smoke 和 replay 使用隔离目录与终态标记，不能把 replay 结果当作 formal 结论。
+- Gateway 只负责认证、准入、key 调度、单次转发和 cache；业务 attempt、timeout、retry 和错误语义在 model access。
+
+更完整的演进和契约说明见
+[评测系统架构演进](docs/architecture/evaluation-system-architecture-evolution.md)。
+
+## 支持的数据集与评测口径
+
+| Source | 推荐 context profile | evaluation profile | 主指标 |
+| --- | --- | --- | --- |
+| LoCoMo Refined | `full` | `locomo-refined-v1.0.0` | refined LLM judge pass rate，附 token F1 / BLEU1 |
+| LongMemEval | `longmemeval_s` | `longmemeval-cleaned-2025-09` | 官方题型 judge accuracy |
+| PersonaMem-v2 | `32k` | `personamem-v2-official-mcq` | 四选一 deterministic accuracy |
+| BEAM | `100k` | `beam-b2da22e-official-rubric` | rubric mean；event ordering 使用 `tau_norm` |
+
+当前 daily 配置固定 13 个 canonical family，每个 family 30 条 query，共 390 条：
+LoCoMo 60、LongMemEval 70、PersonaMem 100、BEAM 160。配置见
+[multi_dataset_sampling.daily.yml](template/evaluation/configs/multi_dataset_sampling.daily.yml)，
+配额说明见 [daily-multi-dataset-sampling.md](docs/development/daily-multi-dataset-sampling.md)。
+
+不同 source 的 accuracy、rubric mean、tau 和确定性 MCQ 分数不会合并成一个无口径的
+`qa_accuracy`。正式报告必须保留 source、family、protocol 和 top-k 分组。
+
+## 快速开始
+
+推荐 Linux x86_64、8 核以上、32 GB 内存和 100 GB 可用磁盘。Python 环境统一由仓库脚本创建；
+不要直接复用宿主机 Python 包环境。
+
+```bash
+git clone git@gitcode.com:flyman986250/mem2-lme-nightly-kit.git
+cd mem2-lme-nightly-kit
+
+# 首次配置：生成 config.env 和独立 Python 环境
+./mem2-lme setup
+
+# 检查配置、数据和依赖
+./mem2-lme doctor
+
+# 需要本地 ES / Milvus 时启动内置基础设施
+./mem2-lme infra up
+./mem2-lme infra status
+```
+
+启动实验前先确认目标、数据版本、模型角色、采样 key、cache policy 和结果目录。
+项目要求启动前完成评测门禁，详见 [mem2-eval-launch-gate/SKILL.md](mem2-eval-launch-gate/SKILL.md)。
+
+只查看当前运行状态时使用只读健康检查：
+
+```bash
+python3 mem2-run-health/scripts/check_mem2_run.py
+```
+
+## 配置与敏感数据
+
+- `config.env.example` 是唯一可提交模板；真实配置写入 `config.env`。
+- API key、token、password 只放运行时 secret 文件或环境变量，不进入 README、命令历史、日志或 Git。
+- `work/`、`cache/`、`formal91p8/`、SQLite、artifact、报告、日志和 PID 文件都是运行时资产，不提交。
+- 本地 `docs/ali-api-key.txt` 等密钥文件必须保持 gitignore，不要为了“配置完整”加入提交。
+- `method_fingerprint` 只包含影响评测语义的变量；deployment、worker、key、cache 和 timeout 属于运行策略。
+
+## 结果与恢复
+
+canonical run 的主要产物包括：
+
+```text
+<run>/artifacts/canonical/selection.json
+<run>/artifacts/canonical/histories/*.json
+<run>/artifacts/canonical/queries/*.json
+<run>/artifacts/canonical/history-builds/*.json
+<run>/artifacts/canonical/query-results/*.json
+<run>/runtime/run_store.sqlite3
+<run>/report.json
+<run>/report.md
+```
+
+RunStore 的服务状态 projection 是正常恢复读路径，artifact file + SHA-256 是内容真源。
+失败 job 不手工改 SQLite；先使用 `evalctl` 或 `canonical_retry` 做只读诊断，再显式确认恢复动作。
+
+## 文档导航
+
+| 需要了解 | 文档 |
+| --- | --- |
+| 多数据集架构、数据契约和 YAML 设计 | [evaluation-system-architecture-evolution.md](docs/architecture/evaluation-system-architecture-evolution.md) |
+| 最终运行、Gateway、缓存、状态和发布边界 | [longmemeval-final-architecture.md](docs/architecture/longmemeval-final-architecture.md) |
+| 目录归属和依赖方向 | [engineering-structure.md](docs/architecture/engineering-structure.md) |
+| 新测评系统 Phase 25-36 状态 | [new-evaluation-system-implementation-roadmap.md](docs/development/new-evaluation-system-implementation-roadmap.md) |
+| daily 390 题如何分配 | [daily-multi-dataset-sampling.md](docs/development/daily-multi-dataset-sampling.md) |
+| canonical coordinator、smoke、resume 和报告 | [phase-33-feature-campaign-formal-acceptance.md](docs/development/phase-33-feature-campaign-formal-acceptance.md) |
+| 四数据集官方 Answer/Judge 对齐 | [phase-35-dataset-evaluation-parity.md](docs/development/phase-35-dataset-evaluation-parity.md) |
+| QA cutoff replay | [phase-34-qa-cutoff-replay.md](docs/development/phase-34-qa-cutoff-replay.md) |
+| 模块内部 API 和边界 | [template/evaluation/README.md](template/evaluation/README.md) |
+
+---
+
+## LongMemEval 夜跑运行入口
+
+本节是当前 `mem2-lme` 的 LongMemEval 生产运维参考，不描述多数据集 canonical launcher
+的日常启动。该入口使用 RunStore persistent scheduler（默认 40 个 sample worker 槽位）；
+具体 SUT commit 由 `config.env` 的 `FORMAL_BASE_COMMIT` 冻结，模板当前值为
+`c64e5644d582cde3381e38c44f1268151c6d9146`。只从 GitCode
 `weixin_55516555/test_longmemeval` commit
 `844eef328f63784b571c590962318203d2e7c640` 沿用五项：超长 turn 处理、关闭
 Extraction fidelity、Answer temperature=0、Judge max
@@ -76,8 +206,8 @@ python3 mem2-run-health/scripts/check_mem2_run.py \
 它直接聚合当前 run 的 per-attempt `api_audit.jsonl`、LLM/BGE Gateway audit 和 RunStore；
 不再读取已废弃的 `runtime/unified_chat_audit.jsonl`。
 
-## 1. 固定评测协议
-### 多数据集 canonical 评测（Phase 35）
+## 1. 评测协议与运行约束
+### 多数据集 canonical 评测
 
 `template/evaluation/` 的 canonical 路径支持 LongMemEval、LoCoMo Refined、PersonaMem-v2 和
 BEAM。正式配置必须为每个 source 显式指定 `evaluation_profile`；缺失、未知或 source/profile
@@ -100,6 +230,8 @@ canonical run 终态失败后，可用 `evaluation.scripts.canonical_retry --que
 部署续跑即可复用已建成的 history。操作条件见
 [Phase 36](docs/development/phase-36-canonical-schema-temporal-full-evaluation.md#429-失败题恢复)。
 
+
+### LongMemEval 夜跑协议
 
 - LongMemEval-S-cleaned 500 题，完整 haystack 全会话构建，`dialogue_turn`，`chunk_size=1024`。
 - 超过 4096 字符的 dialogue turn 按句切分。不启用 Extraction fidelity；

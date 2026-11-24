@@ -7,6 +7,17 @@
 [new-evaluation-system-implementation-roadmap.md](new-evaluation-system-implementation-roadmap.md)
 为准。本文件只定义单个 Phase 的开发门禁和执行流程。
 
+## 当前阅读顺序
+
+如果目标是使用系统而不是开发新 Phase，先读根目录 [README](../../README.md) 和
+[多数据集架构](../architecture/evaluation-system-architecture-evolution.md)。需要了解当前功能状态时，按以下顺序阅读：
+
+1. [新测评系统统一路线图](new-evaluation-system-implementation-roadmap.md)：Phase 25-36 状态和依赖。
+2. [daily 多数据集采样](daily-multi-dataset-sampling.md)：13 family、390 query 和四源配额。
+3. [Phase 33 canonical launcher](phase-33-feature-campaign-formal-acceptance.md)：coordinator 命令、smoke、resume 和报告。
+4. [Phase 35 dataset parity](phase-35-dataset-evaluation-parity.md)：四源 Answer/Judge 官方口径。
+5. [Phase 36 Schema Temporal](phase-36-canonical-schema-temporal-full-evaluation.md)：下一阶段全量测评和恢复边界。
+
 ## 流程
 
 1. 开始架构 Phase 前，复制 [phase-template.md](phase-template.md) 为 `phase-N-<slug>.md`。

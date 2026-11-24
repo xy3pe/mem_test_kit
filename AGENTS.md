@@ -1,14 +1,15 @@
-# Mem2 LongMemEval Evaluation Kit
+# Mem2 Evaluation Kit
 
-LongMemEval 夜跑、模型调用代理和测评控制面的代码仓库。本文件是 Agent 进入项目后的
+多数据集记忆评测、LongMemEval 夜跑、模型调用代理和评测控制面的代码仓库。本文件是 Agent 进入项目后的
 第一入口；更具体的模块约束由各目录最近的 `AGENTS.md` 提供。
 
 ## 先读什么
 
-1. [最终目标架构](docs/architecture/longmemeval-final-architecture.md)。
-2. [最终实施计划](docs/architecture/longmemeval-implementation-plan.md)。
-3. [工程结构与 Agent 开发约定](docs/architecture/engineering-structure.md)。
-4. 修改目录下的最近一级 `AGENTS.md`。
+1. [评测系统演进与当前多数据集架构](docs/architecture/evaluation-system-architecture-evolution.md)。
+2. [最终目标架构](docs/architecture/longmemeval-final-architecture.md)。
+3. [最终实施计划](docs/architecture/longmemeval-implementation-plan.md)。
+4. [工程结构与 Agent 开发约定](docs/architecture/engineering-structure.md)。
+5. 修改目录下的最近一级 `AGENTS.md`。
 
 文档冲突时以最终目标架构为准。`.assistant-artifacts/` 是未跟踪的临时材料，不能作为
 开发依据。

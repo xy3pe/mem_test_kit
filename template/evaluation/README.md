@@ -1,83 +1,203 @@
-# evaluation —— 记忆系统评测
+# Evaluation 模块
 
-对接 `docs/design`：能力对标见 [vision.md](../docs/design/vision.md) §能力对标、基准选型见
-[memory_benchmarks.md](../docs/design/memory_benchmarks.md) §5、指标口径见 architecture.md
-「可观测：检索 token / p50·p95 时延 / 容量」。
+`template/evaluation/` 是评测控制面和 canonical 多数据集数据面。代码部署后该目录映射为
+部署根目录下的 `evaluation/`，CLI 通过 `python -m evaluation.scripts.<command>` 运行。
 
-## 两层评测
+## 1. 当前架构
 
-| 层 | 测什么 | 指标 | 依赖 | 状态 |
-| --- | --- | --- | --- | --- |
-| **组件级 IR** | 检索召回/排序质量本身 | Recall@k · Precision@k · MRR · nDCG@k · MAP + p50/p95 时延 + 回传 token | 仅检索链路（in-memory 装配） | ✅ 可跑 |
-| **端到端 QA** | 整体功能（add→search→答案） | QA 准确率（LLM-as-judge）+ 按类目分桶 | 全链路 + LLM judge + 公开数据集 | ✅ 通路就绪（待下载数据集 + 配 judge endpoint） |
-
-两层共用同一套 harness/runner——都走 `MemoryAPI` 公共面（`add`/`search`），评的是**整体功能**而非检索层孤件。
-
-夜跑的主时延指标 `memory_retrieval_e2e_wall_ms` 包围公开
-`MemoryAPI.search/recall` 整次调用；`storage_recall_wall_ms` 只是内部
-`PipelineRetriever -> storage.recall` 诊断值。两者都不包含 Answer/Judge。
-
-## 目录
-
-```
-evaluation/
-├── core/          # 框架：types(数据契约) · harness(装配+采集) · runner(编排) · report(json/md)
-├── benchmark/     # 适配器：jsonl_dataset(自定义评测标注集) · locomo_adapter · longmemeval_adapter · data/(下载区·gitignore)
-├── metrics/       # ir_metrics(确定性·全实现) · perf_metrics(吃轨迹) · qa_metrics(分类目) · llm_judge(可插拔)
-├── scripts/       # run_ir_eval(可跑) · run_e2e_eval(骨架)
-└── smoke_test/    # golden_ir.jsonl + test_ir_smoke(CI 回归基线)
+```text
+YAML sampling config
+  -> benchmark.source.SourceRegistry
+  -> LongMemEval / LoCoMo Refined / PersonaMem / BEAM adapters
+  -> contracts.benchmark BenchmarkBundle
+  -> benchmark.selection query-first selection
+  -> contracts.benchmark SelectedBenchmarkBundle
+  -> control.canonical_launcher
+       history_build jobs
+       query_eval jobs
+  -> sut SUT Adapter + Observer
+  -> model_access TaskProtocolRunner
+  -> model_access.dataset_protocols source-native protocols
+  -> metrics.evaluation_report
 ```
 
-## 用法
+关键边界：
+
+- `benchmark` 只读取和归一化数据，不调用 SUT、模型、Gateway 或 RunStore。
+- `selection` 只按 family quota 选择 query 和复用 history，不执行评测。
+- `control` 负责 run、history/query job、lease、resume、finalize 和报告装配。
+- `model_access` 独占业务 attempt、timeout、retry、backoff、错误分类和模型调用审计。
+- `gateway` 只做认证、准入、key 调度、单次转发和 response cache。
+- `sut` 只封装 JiuwenMemory 公共 API，并通过 observer 采集内部观测。
+- `storage` 提供 ArtifactStore、RunStore 和 SQLite transaction/lease。
+- `metrics` 只聚合 artifact，不成为第二份运行状态。
+
+## 2. 模块地图
+
+| 模块 | 职责 | 主要入口 |
+| --- | --- | --- |
+| `contracts/` | history/query、identity、event、protocol、memory-store schema | `contracts/benchmark.py`、`contracts/task_protocol.py` |
+| `benchmark/` | Source Registry、dataset adapters、family mapping、query-first selection | `benchmark/source.py`、`benchmark/selection.py` |
+| `control/` | canonical launcher、history/query scheduler、identity、finalize、replay | `control/canonical_launcher.py` |
+| `model_access/` | LLM/Embedding adapter、Task Protocol runner、QA adapter factory | `model_access/task_protocol_runner.py` |
+| `storage/` | artifact、RunStore、evaluation jobs、turn checkpoint | `storage/run_store.py`、`storage/evaluation_jobs.py` |
+| `sut/` | JiuwenMemory、MemOS LoCoMo 和 schema-temporal adapter | `sut/harness.py`、`sut/schema_temporal.py` |
+| `metrics/` | IR、session、QA、usage、多数据集 report | `metrics/evaluation_report.py` |
+| `scripts/` | 薄 CLI 和组件装配 | `scripts/run_canonical_eval.py` |
+| `smoke_test/` | 独立 smoke fixture | `smoke_test/` |
+
+新逻辑不进入迁移期 `core/`；`core/` 只保留尚未被替换的旧 sample pipeline 组件。
+
+## 3. 支持的数据集与协议
+
+| Source ID | Adapter | Context profile | Evaluation profile |
+| --- | --- | --- | --- |
+| `longmemeval` | `benchmark/longmemeval_source.py` | `longmemeval_s` | `longmemeval-cleaned-2025-09` |
+| `locomo_refined` | `benchmark/locomo_refined_source.py` | `full` | `locomo-refined-v1.0.0` |
+| `personamem` | `benchmark/personamem_source.py` | `32k` | `personamem-v2-official-mcq` |
+| `beam` | `benchmark/beam_source.py` | `100k` | `beam-b2da22e-official-rubric` |
+
+协议由 `model_access/dataset_protocols/registry.py` 按 `(source_id, profile_id)` 精确解析。
+未知 source/profile 直接失败，不存在通用 13 类短 prompt 的 formal fallback。
+
+## 4. Sampling 配置
+
+正式 daily 配置：
+
+```text
+configs/multi_dataset_sampling.daily.yml
+```
+
+最小结构：
+
+```yaml
+sampling:
+  selection_key: daily-v1
+  sources:
+    longmemeval:
+      context_profile_id: longmemeval_s
+      options:
+        evaluation_profile: longmemeval-cleaned-2025-09
+      family_query_quotas:
+        single_fact_recall: 10
+        temporal_reasoning: 10
+```
+
+规则：
+
+- `selection_key` 必须稳定，不能按运行日期生成。
+- `family_query_quotas` 是 query 配额，不是 history 数量。
+- 候选 query 不足时 fail closed。
+- 同一 history 的多个 query 只构建一次 memory store。
+- 相同 source、配置和算法版本必须产生相同 selection digest。
+- daily 配置共 390 条 query：LoCoMo 60、LongMemEval 70、PersonaMem 100、BEAM 160。
+
+## 5. 主要 CLI
+
+在 sealed deployment 中执行：
+
+规范要求先以 `--prepare-only` 物化并校验 frozen selection，再启动 worker：
 
 ```bash
-# 组件级 IR（默认跑内置冒烟评测基准）
-python3 evaluation/scripts/run_ir_eval.py
-
-# 用同一评测标注集对比装配改动（加权融合 / 结构化披露）
-python3 evaluation/scripts/run_ir_eval.py --fuser weighted_rrf --discloser structured
-
-# 自定义评测标注集
-python3 evaluation/scripts/run_ir_eval.py --dataset path/to/golden.jsonl --json out.json
-
-# 冒烟（确定性回归，不在默认 pytest testpaths 内，需显式触发）
-pytest evaluation/smoke_test
+export PYTHONPATH=/path/to/deployment
+$PYTHON_BIN -m evaluation.scripts.run_canonical_eval \
+  --exp /path/to/run \
+  --run-store /path/to/run/runtime/run_store.sqlite3 \
+  --artifact-root /path/to/run/artifacts \
+  --run-id RUN_ID --attempt-id 1 \
+  --method-fingerprint SHA256 --deployment-id DEPLOYMENT_ID \
+  --sampling-config /path/to/evaluation/configs/multi_dataset_sampling.daily.yml \
+  --selection-manifest /path/to/daily-v1/manifest.json \
+  --longmemeval-data /path/to/longmemeval_s_cleaned.json \
+  --locomo-questions /path/to/questions.jsonl \
+  --locomo-conversations /path/to/conversations.jsonl \
+  --personamem-root /path/to/PersonaMem-v2-hf \
+  --beam-parquet /path/to/100K.parquet \
+  --memory-config /path/to/evaluation/configs/longmemeval_0804.yml \
+  --workers 40 --prepare-only
 ```
 
-## 端到端 benchmark（LoCoMo / LongMemEval）
+检查 `selection.json`、history/query 数和 raw input hash 后，去掉 `--prepare-only` 才启动 job。
+需要真实启动、smoke 参数和恢复流程时，以
+[Phase 33](../../docs/development/phase-33-feature-campaign-formal-acceptance.md) 为准。
 
-适配器与 judge 已就绪（按各数据集官方 schema 解析），只需两步外部输入：
 
 ```bash
-# 1. 下载数据集到 data/（gitignore，不入库）
-#    LoCoMo:      https://github.com/snap-research/LoCoMo    → data/locomo10.json
-#    LongMemEval: https://github.com/xiaowu0162/LongMemEval  → data/longmemeval_s.json
-
-# 2. 配 judge（OpenAI 兼容 endpoint，智谱/豆包/OpenAI 均可）并运行
-export JUDGE_BASE_URL=...  JUDGE_MODEL=...  JUDGE_API_KEY=...
-python3 evaluation/scripts/run_e2e_eval.py --dataset locomo
-python3 evaluation/scripts/run_e2e_eval.py --dataset longmemeval
-# 不配 judge 也能跑：只出 IR/性能，qa_accuracy 自动跳过
+export PYTHONPATH=/path/to/deployment
+$PYTHON_BIN -m evaluation.scripts.run_canonical_eval --help
+$PYTHON_BIN -m evaluation.scripts.canonical_job_worker --help
+$PYTHON_BIN -m evaluation.scripts.canonical_retry --help
+$PYTHON_BIN -m evaluation.scripts.run_qa_cutoff_replay --help
+$PYTHON_BIN -m evaluation.scripts.export_qa_replay_report --help
+$PYTHON_BIN -m evaluation.scripts.evalctl --help
 ```
 
-实现要点：
-- **LoCoMo**：消息→seed（`key={sample_id}/D{session}:{turn}`）、QA→query（`evidence`→`relevant_keys`）；
-  **每个 sample 独立 scope**；category 5 对抗题跳过；`bucket=cat{N}`。
-- **LongMemEval**：turn→seed（`key={qid}/{session}#{turn}`）、question→query；证据优先用 turn 级
-  `has_answer`、否则回退 `answer_session_ids`；**每道题独立 scope**；`bucket=question_type`；
-  `question_date` 透传给 judge 作「今天」（时序题）；`_abs` 题标 abstention。
-- `LLMJudge`（`metrics/llm_judge.py`）两步：召回记忆→合成答案→比对参考答案，输出 CORRECT/WRONG，
-  含**拒答判定**；`qa_accuracy` 按 `metadata['bucket']` 分桶（`acc:<bucket>`）。
-- 大数据集先切片：`LoCoMoDataset(path, samples=[0,1], max_questions=20)`（LongMemEval 同参）。
+职责：
 
-> 接新公开数据集 = 写一个 `Dataset` 子类（`seeds()`/`queries()`），metric/judge 复用。
-> 仅「边写边问」类（MemoryAgentBench/PersonaMem）需补时间线扩展，详见上层评估说明。
+- `run_canonical_eval`：物化四源、校验 frozen selection、enqueue history/query jobs、执行并生成报告。
+- `canonical_job_worker`：只执行一个 history build 或一个 query eval 子进程。
+- `canonical_retry`：对 terminal run 的失败 job 做只读预览或显式重排。
+- `run_qa_cutoff_replay`：复用固定 construction/retrieval，重跑 Answer/Judge。
+- `export_qa_replay_report`：把 replay 结果导出为统一 JSON、Markdown、CSV 和详情 JSONL。
+- `evalctl`：RunStore、scheduler、Gateway、campaign、doctor 和 memory-store 运维入口。
 
-## 评测标注 JSONL 格式
+## 6. Canonical 产物
 
-```jsonl
-{"type": "seed",  "key": "m1", "content": "...", "tags": ["coffee"]}
-{"type": "query", "query_id": "q1", "text": "...", "relevant_keys": ["m1"], "top_k": 5}
+```text
+<run>/artifacts/canonical/selection.json
+<run>/artifacts/canonical/histories/<history-id>.json
+<run>/artifacts/canonical/queries/<query-id>.json
+<run>/artifacts/canonical/history-builds/<history-id>.json
+<run>/artifacts/canonical/query-results/<query-id>.json
+<run>/runtime/canonical-launcher.json
+<run>/runtime/run_store.sqlite3
+<run>/report.json
+<run>/report.md
+<run>/EXPERIMENT_COMPLETE
 ```
 
-`scope` 可省略（默认 `org=eval,user=u1`）；`relevant_keys` 指向 seed 的 `key`。
+`canonical-launcher.json` 和 RunStore projection 都是观测/恢复状态；artifact file + hash 是内容权威。
+只有所有 job 终态成功时才写 `EXPERIMENT_COMPLETE`。`--allow-partial` 只允许生成部分报告，不能把
+failed/blocked 结果改成 formal 成功。
+
+## 7. QA Replay
+
+QA replay 与 formal run 隔离：
+
+```text
+source run
+  -> stored ranked units + history-build content
+  -> selected cutoffs
+  -> source-native Answer / Judge
+  -> <replay>/topN/report.json + report.md
+  -> REPLAY_COMPLETE
+```
+
+不重建记忆、不重新检索，也不覆盖源 run。旧 schema 源需要先通过
+`prepare_qa_replay_source` 生成隔离的 schema v2 replay source。
+
+## 8. 扩展新数据集
+
+新增数据集至少需要：
+
+1. 实现 `DatasetSource`，把原始记录转换为 `BenchmarkBundle`。
+2. 在 launcher 装配处显式注册 source；禁止动态插件扫描。
+3. 声明 family、context profiles、source version 和原始输入 hash。
+4. 实现 `(source_id, evaluation_profile)` 对应的 answer/judge/score protocol。
+5. 更新 sampling YAML、frozen manifest 生成流程、文档和最小 fixture。
+
+YAML 只能选择已实现的 source/profile，不能单独定义新的数据解析逻辑。
+
+## 9. 测试
+
+Python 测试统一使用根 `AGENTS.md` 定义的 `uv_test` 环境：
+
+```bash
+uv_test python -m unittest discover -s tests/unit/evaluation -v
+uv_test python -m unittest discover -s tests/integration/evaluation -v
+uv_test python -m unittest discover -s tests/e2e/evaluation -v
+uv_test python -m pytest template/evaluation/smoke_test
+```
+
+单元测试不得访问真实网络、真实模型或真实 Redis/ES/Milvus。进程、SQLite、HTTP 和协议边界使用
+临时目录或 fake upstream。
