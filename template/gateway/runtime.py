@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from .config import HotReloadWatcher
+from .config import HotReloadWatcher, LLMUpstream
 from .cache_metrics import CacheMetrics
 from .cache_profiles import (
     CacheProfileError,
@@ -43,6 +44,7 @@ from .shared import (
     bearer_token,
     filtered_response_headers,
     opaque_sha256,
+    request_stage,
     request_timeout_seconds,
 )
 
@@ -86,9 +88,17 @@ class GatewayDraining(GatewayError):
         )
 
 
+@dataclass(frozen=True)
+class KeySpec:
+    id: str
+    value: str
+    upstream: LLMUpstream | None = None
+    max_inflight: int | None = None
+
+
 @dataclass
 class KeyRecord:
-    value: str
+    spec: KeySpec
     generation: int
     state: KeyState = KeyState.ACTIVE
     inflight: int = 0
@@ -97,14 +107,20 @@ class KeyRecord:
     probe_failed: bool = False
 
     @property
+    def value(self) -> str:
+        return self.spec.value
+
+    @property
+    def upstream(self) -> LLMUpstream | None:
+        return self.spec.upstream
+
+    @property
     def key_id(self) -> str:
-        return hashlib.sha256(self.value.encode("utf-8")).hexdigest()
+        return self.spec.id
 
     @property
     def opaque_id(self) -> str:
-        return hashlib.sha256(
-            f"{self.generation}:{self.value}".encode("utf-8")
-        ).hexdigest()[:16]
+        return self.spec.id
 
 
 @dataclass
@@ -119,19 +135,39 @@ class KeyLease:
             self.released = True
 
 
+def _key_specs(
+    keys: list[str | KeySpec] | tuple[str | KeySpec, ...],
+) -> tuple[KeySpec, ...]:
+    if not keys:
+        raise ValueError("key pool must not be empty")
+    specs = tuple(
+        item
+        if isinstance(item, KeySpec)
+        else KeySpec(
+            id=hashlib.sha256(item.encode("utf-8")).hexdigest(),
+            value=item,
+        )
+        for item in keys
+    )
+    ids = [item.id for item in specs]
+    values = [item.value for item in specs]
+    if len(ids) != len(set(ids)):
+        raise ValueError("duplicate key id")
+    if len(values) != len(set(values)):
+        raise ValueError("duplicate API key")
+    return specs
+
+
 class KeyPool:
     """Thread-safe least-inflight key pool with per-key caps and draining."""
 
     def __init__(
         self,
-        keys: list[str] | tuple[str, ...],
+        keys: list[str | KeySpec] | tuple[str | KeySpec, ...],
         *,
         now: Callable[[], float] = time.monotonic,
     ) -> None:
-        if not keys:
-            raise ValueError("key pool must not be empty")
-        if len(keys) != len(set(keys)):
-            raise ValueError("duplicate API key")
+        specs = _key_specs(keys)
         self._now = now
         self._condition = threading.Condition(threading.RLock())
         self._generation = 0
@@ -139,38 +175,49 @@ class KeyPool:
         self._order: list[str] = []
         self._cursor = 0
         self._removed_total = 0
-        for key in keys:
-            self._add_locked(key)
+        for spec in specs:
+            self._add_locked(spec)
 
-    def _add_locked(self, value: str) -> KeyRecord:
-        record = KeyRecord(value=value, generation=self._generation)
-        self._records[value] = record
-        self._order.append(value)
+    def _add_locked(self, spec: KeySpec) -> KeyRecord:
+        record = KeyRecord(spec=spec, generation=self._generation)
+        self._records[spec.id] = record
+        self._order.append(spec.id)
         return record
 
-    def replace_config(self, keys: list[str] | tuple[str, ...]) -> None:
-        if not keys:
-            raise ValueError("key pool must not be empty")
-        if len(keys) != len(set(keys)):
-            raise ValueError("duplicate API key")
+    def replace_config(
+        self, keys: list[str | KeySpec] | tuple[str | KeySpec, ...]
+    ) -> None:
+        specs = _key_specs(keys)
         with self._condition:
-            new_values = set(keys)
-            current_values = set(self._records)
-            if new_values != current_values:
+            new_ids = {spec.id for spec in specs}
+            current_ids = set(self._records)
+            for spec in specs:
+                current = self._records.get(spec.id)
+                if current is not None and (
+                    current.spec.value != spec.value
+                    or self._upstream_identity(current.spec.upstream)
+                    != self._upstream_identity(spec.upstream)
+                ):
+                    raise ValueError(
+                        f"credential {spec.id!r} changed without a new id"
+                    )
+            if new_ids != current_ids:
                 self._generation += 1
-            for value in current_values - new_values:
+            for value in current_ids - new_ids:
                 record = self._records[value]
                 if record.inflight:
                     record.state = KeyState.DRAINING
                 else:
                     self._remove_locked(value)
-            for value in keys:
-                record = self._records.get(value)
+            for spec in specs:
+                record = self._records.get(spec.id)
                 if record is None:
-                    self._add_locked(value)
+                    self._add_locked(spec)
                 elif record.state == KeyState.DRAINING:
                     record.state = KeyState.ACTIVE
-            self._order = [value for value in keys if value in self._records]
+                if record is not None:
+                    record.spec = spec
+            self._order = [spec.id for spec in specs if spec.id in self._records]
             self._cursor = 0
             self._condition.notify_all()
 
@@ -180,6 +227,17 @@ class KeyPool:
             self._order.remove(value)
         self._removed_total += 1
 
+    @staticmethod
+    def _upstream_identity(upstream: LLMUpstream | None):
+        if upstream is None:
+            return None
+        return (
+            upstream.id,
+            upstream.url,
+            upstream.model,
+            upstream.canonical_model_id,
+        )
+
     def _recover_expired_locked(self) -> None:
         now = self._now()
         for record in self._records.values():
@@ -188,7 +246,10 @@ class KeyPool:
                 record.cooling_until = 0.0
 
     def _choose_locked(
-        self, max_inflight_per_key: int, excluded: set[str] | None = None
+        self,
+        max_inflight_per_key: int,
+        excluded: set[str] | None = None,
+        eligible_filter: Callable[[KeyRecord], bool] | None = None,
     ) -> KeyRecord | None:
         self._recover_expired_locked()
         excluded_values = excluded or set()
@@ -198,7 +259,15 @@ class KeyPool:
             if (
                 value not in excluded_values
                 and self._records[value].state == KeyState.ACTIVE
-                and self._records[value].inflight < max_inflight_per_key
+                and self._records[value].inflight
+                < (
+                    self._records[value].spec.max_inflight
+                    or max_inflight_per_key
+                )
+                and (
+                    eligible_filter is None
+                    or eligible_filter(self._records[value])
+                )
             )
         }
         if not eligible:
@@ -223,11 +292,14 @@ class KeyPool:
         max_inflight_per_key: int,
         timeout_seconds: float,
         excluded: set[str] | None = None,
+        eligible_filter: Callable[[KeyRecord], bool] | None = None,
     ) -> KeyLease:
         deadline = self._now() + max(0.0, timeout_seconds)
         with self._condition:
             while True:
-                record = self._choose_locked(max_inflight_per_key, excluded)
+                record = self._choose_locked(
+                    max_inflight_per_key, excluded, eligible_filter
+                )
                 if record is not None:
                     record.inflight += 1
                     return KeyLease(self, record)
@@ -235,12 +307,22 @@ class KeyPool:
                 active = [
                     item
                     for item in self._records.values()
-                    if item.state == KeyState.ACTIVE
+                    if (
+                        item.state == KeyState.ACTIVE
+                        and (
+                            eligible_filter is None or eligible_filter(item)
+                        )
+                    )
                 ]
                 cooling_until = [
                     item.cooling_until
                     for item in self._records.values()
-                    if item.state == KeyState.COOLING
+                    if (
+                        item.state == KeyState.COOLING
+                        and (
+                            eligible_filter is None or eligible_filter(item)
+                        )
+                    )
                 ]
                 if not active and not cooling_until:
                     raise NoKeyAvailable()
@@ -269,16 +351,22 @@ class KeyPool:
         with self._condition:
             record.inflight = max(0, record.inflight - 1)
             if record.state == KeyState.DRAINING and record.inflight == 0:
-                self._remove_locked(record.value)
+                self._remove_locked(record.spec.id)
             self._condition.notify_all()
 
     def mark_rate_limited(self, record: KeyRecord, cooldown_seconds: float) -> bool:
         with self._condition:
-            if record.state not in {KeyState.ACTIVE, KeyState.COOLING}:
+            if record.state not in {
+                KeyState.ACTIVE,
+                KeyState.COOLING,
+                KeyState.PROBING,
+            }:
                 return False
             transitioned = record.state != KeyState.COOLING
             record.state = KeyState.COOLING
             record.cooling_until = self._now() + max(0.0, cooldown_seconds)
+            record.next_probe_at = None
+            record.probe_failed = False
             self._condition.notify_all()
             return transitioned
 
@@ -316,6 +404,21 @@ class KeyPool:
             record.next_probe_at = None
             self._condition.notify_all()
             return True
+
+    def recover_states(self, states: set[KeyState]) -> int:
+        with self._condition:
+            recovered = 0
+            for record in self._records.values():
+                if record.state not in states:
+                    continue
+                record.state = KeyState.ACTIVE
+                record.cooling_until = 0.0
+                record.next_probe_at = None
+                record.probe_failed = False
+                recovered += 1
+            if recovered:
+                self._condition.notify_all()
+            return recovered
 
     def due_quota_keys(self) -> list[KeyRecord]:
         with self._condition:
@@ -782,11 +885,12 @@ class GatewayRuntime:
 
     provider = "unknown"
     business_path = ""
+    requires_static_upstream = True
 
     def __init__(
         self,
         *,
-        upstream_url: str,
+        upstream_url: str | None = None,
         local_tokens: list[str],
         config_path: str | Path,
         state_file: str | Path,
@@ -798,11 +902,11 @@ class GatewayRuntime:
         start_threads: bool = True,
         watcher_interval_seconds: float = 5.0,
     ) -> None:
-        if not upstream_url:
+        if self.requires_static_upstream and not upstream_url:
             raise ValueError("upstream_url must be non-empty")
         if not local_tokens or len(local_tokens) != len(set(local_tokens)):
             raise ValueError("local_tokens must be a non-empty unique list")
-        self.upstream_url = upstream_url
+        self.upstream_url = upstream_url or ""
         self.local_tokens = frozenset(local_tokens)
         self.config_path = Path(config_path)
         self.audit_path = Path(audit_jsonl)
@@ -873,6 +977,40 @@ class GatewayRuntime:
     def is_authorized(self, token: str) -> bool:
         return token in self.local_tokens
 
+    def effective_timeout_seconds(self, headers: Mapping[str, str]) -> float:
+        return request_timeout_seconds(headers, self.default_timeout_seconds)
+
+    def cache_model_identity(self, body: bytes, config: Any) -> str:
+        return self.upstream_url
+
+    def key_filter_for_request(
+        self, body: bytes, config: Any
+    ) -> Callable[[KeyRecord], bool] | None:
+        return None
+
+    def upstream_url_for_record(self, record: KeyRecord) -> str:
+        if record.upstream is not None:
+            return record.upstream.url
+        if not self.upstream_url:
+            raise RuntimeError("credential is missing an upstream URL")
+        return self.upstream_url
+
+    def upstream_body_for_record(self, record: KeyRecord, body: bytes) -> bytes:
+        return body
+
+    def upstream_timeout_seconds_for_record(
+        self, record: KeyRecord, remaining_seconds: float
+) -> float:
+        return remaining_seconds
+
+    def transition_transport_error(
+        self, record: KeyRecord, status: int, code: str
+) -> bool:
+        return False
+
+    def key_specs_for_config(self, config: Any) -> tuple[KeySpec, ...]:
+        return _key_specs(tuple(config.api_keys))
+
     def apply_config(self, config: Any) -> None:
         with self._config_lock:
             cache_signature = self._cache_signature(config)
@@ -882,10 +1020,10 @@ class GatewayRuntime:
             ):
                 raise ValueError("cache configuration is immutable within one Gateway process")
             if self.pool is None:
-                self.pool = KeyPool(config.api_keys)
+                self.pool = KeyPool(self.key_specs_for_config(config))
                 self.state_store.load(self.pool)
             else:
-                self.pool.replace_config(config.api_keys)
+                self.pool.replace_config(self.key_specs_for_config(config))
             if self.response_cache is None and cache_signature is not None:
                 if getattr(config, "cache_mode", "bypass") != "bypass":
                     self.response_cache = ResponseCacheStore(
@@ -976,15 +1114,26 @@ class GatewayRuntime:
         config: Any,
         estimated_tokens: int,
         deadline: float,
+        eligible_filter: Callable[[KeyRecord], bool] | None = None,
     ) -> tuple[KeyLease, RateReservation]:
+        default_max_inflight = getattr(
+            config,
+            "max_inflight_per_key",
+            None,
+        )
+        if default_max_inflight is None:
+            default_max_inflight = getattr(
+                config, "max_upstream_concurrency", 1
+            )
         while True:
             excluded: set[str] = set()
             while True:
                 try:
                     lease = pool.acquire(
-                        max_inflight_per_key=config.max_inflight_per_key,
+                        max_inflight_per_key=default_max_inflight,
                         timeout_seconds=0.0,
                         excluded=excluded,
+                        eligible_filter=eligible_filter,
                     )
                 except AdmissionTimeout:
                     break
@@ -997,7 +1146,7 @@ class GatewayRuntime:
                     raise
                 if reservation is not None:
                     return lease, reservation
-                excluded.add(lease.record.value)
+                excluded.add(lease.record.spec.id)
                 lease.release()
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -1022,9 +1171,7 @@ class GatewayRuntime:
                 "runtime_config_unavailable",
                 "Gateway runtime config is not loaded",
             )
-        timeout_seconds = request_timeout_seconds(
-            headers, self.default_timeout_seconds
-        )
+        timeout_seconds = self.effective_timeout_seconds(headers)
         deadline = started + timeout_seconds
         cache_identity, cache_mode, cache_store = self._prepare_cache(
             body, headers
@@ -1039,11 +1186,13 @@ class GatewayRuntime:
                 cached_body = restore_cached_response(
                     cached.body, cache_identity.normalization
                 )
+                usage = self._usage_from_body(cached_body)
                 self.metrics.status(200)
                 self.audit(
                     {
                         "event": "proxy_cache_hit",
                         "status": 200,
+                        "stage": request_stage(headers),
                         "correlation_sha256": opaque_sha256(
                             headers.get(CORRELATION_ID_HEADER, "")
                         ),
@@ -1051,7 +1200,13 @@ class GatewayRuntime:
                             headers.get(CACHE_PROFILE_HEADER, "")
                         ),
                         "cache_status": "hit",
+                        "canonical_model_id": cache_identity.canonical_payload.get(
+                            "model"
+                        ),
                         "source_count": cache_identity.source_count,
+                        "admission_wait_ms": 0.0,
+                        "upstream_elapsed_ms": 0.0,
+                        "usage": usage,
                     }
                 )
                 return ForwardResult(
@@ -1074,11 +1229,13 @@ class GatewayRuntime:
                 config = self.config
                 assert self.pool is not None
                 pool = self.pool
+            eligible_filter = self.key_filter_for_request(body, config)
             lease, reservation = self.acquire_key_and_rate(
                 pool=pool,
                 config=config,
                 estimated_tokens=estimated_tokens,
                 deadline=deadline,
+                eligible_filter=eligible_filter,
             )
             try:
                 upstream_started = time.monotonic()
@@ -1088,9 +1245,15 @@ class GatewayRuntime:
                     lease.release()
                     raise AdmissionTimeout("request budget expired before upstream call")
                 self.metrics.upstream()
+                upstream_body = self.upstream_body_for_record(
+                    lease.record, body
+                )
+                upstream_timeout = self.upstream_timeout_seconds_for_record(
+                    lease.record, remaining
+                )
                 try:
                     response = self.client.post(
-                        self.upstream_url,
+                        self.upstream_url_for_record(lease.record),
                         headers={
                             "Authorization": f"Bearer {lease.record.value}",
                             "Content-Type": headers.get(
@@ -1098,10 +1261,14 @@ class GatewayRuntime:
                             ),
                             "Accept-Encoding": "identity",
                         },
-                        content=body,
-                        timeout=remaining,
+                        content=upstream_body,
+                        timeout=upstream_timeout,
                     )
                 except httpx.TimeoutException as exc:
+                    if self.transition_transport_error(
+                        lease.record, 504, "upstream_timeout"
+                    ):
+                        self.state_store.save(pool)
                     raise GatewayError(
                         504,
                         "upstream_timeout",
@@ -1109,6 +1276,10 @@ class GatewayRuntime:
                         f"upstream request timed out: {type(exc).__name__}",
                     ) from exc
                 except httpx.HTTPError as exc:
+                    if self.transition_transport_error(
+                        lease.record, 502, "upstream_transport_error"
+                    ):
+                        self.state_store.save(pool)
                     raise GatewayError(
                         502,
                         "upstream_transport_error",
@@ -1155,6 +1326,7 @@ class GatewayRuntime:
                     {
                         "event": "proxy_request",
                         "status": response.status_code,
+                        "stage": request_stage(headers),
                         "correlation_sha256": opaque_sha256(
                             headers.get(CORRELATION_ID_HEADER, "")
                         ),
@@ -1163,6 +1335,21 @@ class GatewayRuntime:
                         ),
                         "key_id": lease.record.opaque_id,
                         "key_state": lease.record.state.value,
+                        "upstream_id": (
+                            lease.record.upstream.id
+                            if lease.record.upstream is not None
+                            else None
+                        ),
+                        "provider_model": (
+                            lease.record.upstream.model
+                            if lease.record.upstream is not None
+                            else None
+                        ),
+                        "canonical_model_id": (
+                            lease.record.upstream.canonical_model_id
+                            if lease.record.upstream is not None
+                            else None
+                        ),
                         "admission_wait_ms": admission_ms,
                         "upstream_elapsed_ms": upstream_ms,
                         "scheduler_reason": "least_inflight_round_robin",
@@ -1225,7 +1412,7 @@ class GatewayRuntime:
             identity = prepare_cache_request(
                 profile_id,
                 body,
-                provider_route=self.upstream_url,
+                canonical_model_id=self.cache_model_identity(body, config),
             )
         except CacheProfileError as exc:
             raise GatewayError(
@@ -1235,6 +1422,10 @@ class GatewayRuntime:
                 str(exc),
             ) from exc
         return identity, cache_mode, cache_store
+
+    def mark_auth_failure(self, record: KeyRecord) -> bool:
+        assert self.pool is not None
+        return self.pool.mark_exhausted(record)
 
     def transition_response(
         self, record: KeyRecord, status: int, body_text: str
@@ -1280,6 +1471,7 @@ class GatewayRuntime:
                 "event": "proxy_error",
                 "code": error.code,
                 "status": error.status,
+                "stage": request_stage(headers),
                 "correlation_sha256": opaque_sha256(
                     headers.get(CORRELATION_ID_HEADER, "")
                 ),
@@ -1300,6 +1492,7 @@ class GatewayRuntime:
                 "event": "proxy_unexpected_error",
                 "status": status,
                 "error_type": type(error).__name__,
+                "stage": request_stage(headers),
                 "correlation_sha256": opaque_sha256(
                     headers.get(CORRELATION_ID_HEADER, "")
                 ),
@@ -1345,7 +1538,7 @@ class GatewayRuntime:
             self.metrics.probe("attempts")
             self.metrics.upstream()
             response = self.client.post(
-                self.upstream_url,
+                self.upstream_url_for_record(record),
                 headers={
                     "Authorization": f"Bearer {record.value}",
                     "Content-Type": "application/json",
@@ -1361,9 +1554,13 @@ class GatewayRuntime:
                 self.metrics.probe("successes")
                 event = "quota_probe_success"
             elif response.status_code in {401, 403}:
-                self.pool.mark_exhausted(record)
+                self.mark_auth_failure(record)
                 self.metrics.probe("failures")
-                event = "quota_probe_auth_failure"
+                event = (
+                    "quota_probe_auth_failure"
+                    if record.state == KeyState.EXHAUSTED
+                    else "quota_probe_auth_cooldown"
+                )
             else:
                 self.pool.mark_probe_failed(
                     record,
@@ -1456,8 +1653,17 @@ class GatewayRuntime:
             "policy": {
                 "revision": config.revision,
                 "max_upstream_concurrency": config.max_upstream_concurrency,
-                "max_inflight_per_key": config.max_inflight_per_key,
+                "max_inflight_per_key": getattr(
+                    config, "max_inflight_per_key", None
+                ),
+                "credential_max_inflight": {
+                    credential.id: credential.max_inflight
+                    for credential in getattr(config, "credentials", ())
+                },
                 "rpm_limit": config.rpm_limit,
+                "request_timeout_seconds": getattr(
+                    config, "request_timeout_seconds", self.default_timeout_seconds
+                ),
                 "tpm_limit": getattr(config, "tpm_limit", None),
                 "rate_limit_scope": getattr(config, "rate_limit_scope", "per_token"),
                 "cache_mode": cache_mode,

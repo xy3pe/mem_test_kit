@@ -91,6 +91,11 @@ formal / probe / replay
 
 粗略总计：44-76 人日，不含大规模远程运维和真实 500 题验证。
 
+Phase 8-24 是在本计划主体完成后增长的增量开发指南；新测评系统从 Phase 25 开始的统一顺序、
+依赖和状态见
+[new-evaluation-system-implementation-roadmap.md](../development/new-evaluation-system-implementation-roadmap.md)。
+本文件继续作为 Phase 0-7 的 canonical 架构实施计划，不重复维护后续 Phase 状态。
+
 可并行关系：
 
 - Phase 1 与 Phase 2 的 schema 设计可部分并行。
@@ -875,7 +880,8 @@ attempt 生命周期：
 1. 创建第一个外部对象前，在 RunStore 写 `memory_store_allocated` event 和全部 locator。
 2. 停止自动删除 ES/Milvus，删除 `drop_attempt_collections.py` 调用及其脚本。
 3. 成功和已创建外部资源的失败 attempt 都生成并 sealed `memory_store_manifest.json`，覆盖
-   Redis/ES/Milvus 全部 scope 和 identity。
+   Redis/ES/Milvus 全部 scope 和 identity；成功 store 保留，failed/blocked store 在 worker 终态
+   后自动清理。
 4. 复用现有 Redis 服务并启用 AOF；不得为每个 store 新建 Redis 进程。AOF 目录由 deployment
    contract 固定，不能被 attempt/run cleanup 自动删除。
 5. `memory_store_inventory.py` 只读测量 key/document/entity count 和可用 bytes；失败记录原因。
@@ -937,10 +943,10 @@ tests/integration/evaluation/sut/test_memory_store_redis_restart.py
 - event replay。
 - resume 不重复 completed stage。
 - side-effect scope 重建。
-- attempt 完成后不调用 ES/Milvus delete。
+- 成功 attempt 完成后不调用 ES/Milvus delete。
 - manifest 同时覆盖 Redis/ES/Milvus，inventory count/bytes 与 backend 测量一致。
 - active run 的 store 拒绝删除；删除前 audit 存在。
-- 失败 attempt 已创建的外部 store 有 manifest，且自动删除路径不再触发。
+- failed/blocked attempt 已创建的外部 store 有 manifest，并在 scheduler retry 前自动删除三后端。
 - external side effect 前写 allocation event；中间崩溃产生 `incomplete` inventory 记录并可审计清理。
 - store 被另一个 active run 只读复用时仍拒绝删除。
 - 删除前 audit 存在，重试追加记录且不覆盖历史。
@@ -972,7 +978,7 @@ tests/integration/evaluation/sut/test_memory_store_redis_restart.py
 - 回旧 deployment 和新 attempt。
 - 新 RunStore 不迁移回旧 marker。
 - memory store 保留只对新 run 生效；旧 run 资源不回填 manifest。
-- 回滚不自动删除已保留 store；由人工依据 inventory 和 audit 处理。
+- 回滚不恢复已自动清理的失败 attempt store；其他 retained store 由人工依据 inventory 和 audit 处理。
 
 ## 11. Phase 6：Retrieval-first、Hybrid 与 QA Replay
 
@@ -1285,7 +1291,7 @@ tests
 - [x] RunStore/artifact 事务通过。
 - [x] crash/resume/lease 通过。
 - [x] 旧 marker 不参与状态。
-- [x] memory store 不再自动删除，manifest/inventory/delete audit 通过。
+- [x] 成功 store 保留、failed/blocked store 自动清理，manifest/inventory/delete audit 通过。
 
 ### Phase 6
 

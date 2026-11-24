@@ -10,6 +10,7 @@ from typing import Any
 from ..contracts.benchmark import (
     BenchmarkBundle,
     ContextProfile,
+    EvaluationSpec,
     HistoryCase,
     HistoryEvent,
     QueryCase,
@@ -51,6 +52,17 @@ def _collect_ids(value: Any) -> set[str]:
     elif isinstance(value, (str, int)) and not isinstance(value, bool):
         result.add(str(value))
     return result
+
+
+def _flatten_messages(value: Any) -> list[Mapping[str, Any]]:
+    if isinstance(value, Mapping):
+        return [value]
+    if not isinstance(value, (list, tuple)):
+        return []
+    messages: list[Mapping[str, Any]] = []
+    for item in value:
+        messages.extend(_flatten_messages(item))
+    return messages
 
 
 class BEAMSource:
@@ -138,6 +150,14 @@ class BEAMSource:
             rows = self.rows_by_profile[request.context_profile_id]
         except KeyError as exc:
             raise ValueError(f"unknown BEAM context profile: {request.context_profile_id}") from exc
+        evaluation_profile = str(
+            request.options.get("evaluation_profile", "")
+        ).strip()
+        if evaluation_profile != "beam-b2da22e-official-rubric":
+            raise ValueError(
+                "BEAM requires evaluation_profile="
+                "'beam-b2da22e-official-rubric'"
+            )
         histories: list[HistoryCase] = []
         queries: list[QueryCase] = []
         for row in rows:
@@ -147,12 +167,12 @@ class BEAMSource:
             chat_id_to_event: dict[str, str] = {}
             for session_index, session in enumerate(row.get("chat", ())):
                 if isinstance(session, Mapping):
-                    messages = session.get("messages", ())
+                    messages = session.get("messages", session.get("turns", ()))
+                    batch_time_anchor = str(session.get("time_anchor", "") or "")
                 else:
                     messages = session
-                for message_index, message in enumerate(messages):
-                    if not isinstance(message, Mapping):
-                        continue
+                    batch_time_anchor = ""
+                for message_index, message in enumerate(_flatten_messages(messages)):
                     chat_id = str(message.get("id", message.get("index", message_index)))
                     event_id = f"{history_id}:s{session_index}:m{chat_id}"
                     chat_id_to_event[chat_id] = event_id
@@ -163,7 +183,11 @@ class BEAMSource:
                             session_id=f"{history_id}:s{session_index}",
                             role=str(message.get("role", "unknown")),
                             content=str(message.get("content", "")),
-                            timestamp=str(message.get("time_anchor", "")) or None,
+                            timestamp=(
+                                str(message.get("time_anchor", "") or "")
+                                or batch_time_anchor
+                                or None
+                            ),
                             metadata={
                                 "question_type": str(message.get("question_type", "")),
                                 "index": str(message.get("index", "")),
@@ -208,6 +232,9 @@ class BEAMSource:
                         or probe.get("ideal_summary")
                         or ""
                     )
+                    rubric = tuple(
+                        str(item) for item in probe.get("rubric", ())
+                    )
                     contract = ResponseContract.OPEN_ENDED
                     if raw_family == "abstention":
                         contract = ResponseContract.ABSTENTION
@@ -225,7 +252,38 @@ class BEAMSource:
                             canonical_family=mapping.family,
                             raw_family=raw_family,
                             response_contract=contract,
-                            gold=gold,
+                            evaluation=EvaluationSpec(
+                                profile_id=evaluation_profile,
+                                reference_answers=((gold,) if gold else ()),
+                                rubric_items=rubric,
+                                metadata={
+                                    "ability": raw_family,
+                                    "difficulty": str(
+                                        probe.get("difficulty", "")
+                                    ),
+                                    "question_type": str(
+                                        probe.get("question_type", "")
+                                    ),
+                                    "expected_compliance": str(
+                                        probe.get("expected_compliance", "")
+                                    ),
+                                    "instruction_being_tested": str(
+                                        probe.get("instruction_being_tested", "")
+                                    ),
+                                    "compliance_indicators": list(
+                                        probe.get("compliance_indicators", ())
+                                    ),
+                                    "non_compliance_signs": list(
+                                        probe.get("non_compliance_signs", ())
+                                    ),
+                                    "bullet_points_covered": probe.get(
+                                        "bullet_points_covered"
+                                    ),
+                                    "key_elements_tested": list(
+                                        probe.get("key_elements_tested", ())
+                                    ),
+                                },
+                            ),
                             evidence_event_ids=evidence,
                             tags={
                                 "ability": raw_family,

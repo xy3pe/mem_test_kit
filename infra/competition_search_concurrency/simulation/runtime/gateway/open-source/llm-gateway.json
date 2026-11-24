@@ -1,0 +1,38 @@
+{
+  "schema_version": 3,
+  "revision": 1,
+  "model_routes": {
+    "gpt-4o-mini": "gpt-4o-mini"
+  },
+  "upstreams": [
+    {
+      "id": "mock-primary",
+      "url": "http://mock-upstream:18080/v1/chat/completions",
+      "model": "gpt-4o-mini",
+      "canonical_model_id": "gpt-4o-mini",
+      "request_timeout_seconds": 60
+    }
+  ],
+  "credentials": [
+    {
+      "id": "e2e-open-source-key-1",
+      "api_key": "e2e-open-source-upstream-llm-key",
+      "upstream_id": "mock-primary",
+      "max_inflight": 128
+    }
+  ],
+  "max_upstream_concurrency": 128,
+  "rpm_limit": 10000,
+  "rate_limit_cooldown_seconds": 0.5,
+  "request_timeout_seconds": 60,
+  "quota_reset_time": "00:00",
+  "quota_reset_timezone": "Asia/Shanghai",
+  "quota_fallback_probe_interval_seconds": 3600,
+  "cache_mode": "read-write",
+  "cache_path": "/app/gateway-cache/schema-extract-v1/cache.sqlite3",
+  "cache_reader_connections": 2,
+  "cache_writer_queue_size": 2048,
+  "cache_zlib_level": 3,
+  "cache_busy_timeout_ms": 30000,
+  "cache_write_wait_seconds": 5
+}

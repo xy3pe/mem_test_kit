@@ -7,7 +7,9 @@
 
 - `run_e2e_eval.py` 只装配 benchmark、control、model_access 和 metrics；复杂流程进入 `control/`。
 - `scheduler_worker.py` 只解析 worker 参数、claim job、装配隔离环境和调用 sample pipeline；retry 由 Scheduler 事务决定。
+- `canonical_retry.py` 装配失败 history 清理或单个 429 失败 query 的恢复；默认 dry-run，`--confirm` 才修改状态。
 - `evalctl.py` 是 run、scheduler、campaign、gateway 和 memory store 运维子命令的薄装配层，不复制 control 规则。
+- `export_qa_replay_report.py` 只调用 control 导出器并输出结果摘要；不实现指标或 artifact 解析。
 - 脚本之间不互相 import 私有实现。共享行为提取到对应模块。
 - CLI 参数名是对外接口；新增、重命名或删除时同步 manifest、run.env、README 和测试。
 - formal/probe/replay 由显式参数选择，默认行为必须偏保守，不把诊断结果写入 formal 报告。

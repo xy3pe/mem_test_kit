@@ -1,90 +1,65 @@
 import unittest
 
-from template.evaluation.contracts.benchmark import QueryCase, TaskFamily
-from template.evaluation.model_access.task_protocols import (
-    DEFAULT_TASK_PROTOCOLS,
-    DEFAULT_TASK_PROTOCOL_RESOLVER,
-    PromptedTaskProtocol,
-    TaskProtocolRegistry,
-    TaskProtocolRegistryError,
-    TaskProtocolResolver,
+from template.evaluation.contracts.benchmark import (
+    EvaluationSpec,
+    QueryCase,
+    ResponseContract,
+    TaskFamily,
 )
-from template.evaluation.contracts.benchmark import ResponseContract
+from template.evaluation.model_access.dataset_protocols.registry import (
+    DatasetProtocolResolutionError,
+    DEFAULT_DATASET_PROTOCOL_RESOLVER,
+)
 
 
-def query(family=TaskFamily.PREFERENCE_PERSONALIZATION):
+def _query(profile_id: str) -> QueryCase:
     return QueryCase(
         query_id="q1",
         history_id="h1",
-        question="Recommend something",
-        canonical_family=family,
-        raw_family=family.value,
-        gold="gold",
+        question="Question",
+        canonical_family=TaskFamily.SINGLE_FACT_RECALL,
+        raw_family="single-session-user",
+        response_contract=ResponseContract.OPEN_ENDED,
+        evaluation=EvaluationSpec(profile_id=profile_id),
     )
 
 
-class TaskProtocolRegistryTests(unittest.TestCase):
-    def test_default_resolution_and_gold_isolation(self):
-        protocol, binding = DEFAULT_TASK_PROTOCOL_RESOLVER.resolve(
-            query(), source_id="personamem", domain="text"
-        )
-        self.assertEqual(protocol.protocol_id, "personalized.v1")
-        self.assertEqual(binding.resolved_protocol, "personalized.v1")
-        answer_input = protocol.build_answer_input(query(), ["context"])
-        self.assertNotEqual(answer_input.question, "gold")
-        judge_input = protocol.build_judge_input(
-            query(), protocol.parse_answer("answer"), ["context"]
-        )
-        self.assertEqual(judge_input.expected_answer, "gold")
-
-    def test_registry_rejects_duplicate_id(self):
-        registry = TaskProtocolRegistry()
-        protocol = PromptedTaskProtocol(
-            "test.v1",
-            ResponseContract.OPEN_ENDED,
-            "answer",
-            "judge",
-        )
-        registry.register(protocol)
-        with self.assertRaises(TaskProtocolRegistryError):
-            registry.register(protocol)
-
-    def test_all_canonical_families_have_protocols(self):
-        for family in TaskFamily:
-            protocol, _ = DEFAULT_TASK_PROTOCOL_RESOLVER.resolve(
-                query(family), source_id="fixture", domain="text"
+class DatasetProtocolResolverTests(unittest.TestCase):
+    def test_resolves_each_official_profile_exactly(self):
+        cases = {
+            "longmemeval": "longmemeval-cleaned-2025-09",
+            "locomo_refined": "locomo-refined-v1.0.0",
+            "personamem": "personamem-v2-official-mcq",
+            "beam": "beam-b2da22e-official-rubric",
+        }
+        expected = {
+            "longmemeval": "longmemeval.cleaned-2025-09.v1",
+            "locomo_refined": "locomo.refined-1.0.0.v1",
+            "personamem": "personamem.v2.official-mcq.v1",
+            "beam": "beam.b2da22e.official-rubric.v1",
+        }
+        for source_id, profile_id in cases.items():
+            protocol, binding = DEFAULT_DATASET_PROTOCOL_RESOLVER.resolve(
+                _query(profile_id),
+                source_id=source_id,
             )
-            self.assertIn(protocol.protocol_id, DEFAULT_TASK_PROTOCOLS.ids())
+            self.assertEqual(protocol.protocol_id, expected[source_id])
+            self.assertEqual(binding.resolved_protocol, expected[source_id])
+            self.assertIsNone(binding.fallback_reason)
 
-    def test_judge_accepts_markdown_fenced_json(self):
-        protocol = PromptedTaskProtocol(
-            "test.v1", ResponseContract.OPEN_ENDED, "answer", "judge"
-        )
-        result = protocol.parse_judge(
-            '```json\n{"score": 1, "passed": true, "rationale": "ok"}\n```'
-        )
-        self.assertEqual(result.score, 1.0)
-        self.assertTrue(result.passed)
-        self.assertEqual(result.rationale, "ok")
+    def test_unknown_profile_fails_without_generic_fallback(self):
+        with self.assertRaises(DatasetProtocolResolutionError):
+            DEFAULT_DATASET_PROTOCOL_RESOLVER.resolve(
+                _query("generic-fallback"),
+                source_id="longmemeval",
+            )
 
-    def test_source_default_precedes_global_default(self):
-        resolver = TaskProtocolResolver(
-            DEFAULT_TASK_PROTOCOLS,
-            family_bindings={},
-            source_bindings={
-                "fixture": {TaskFamily.TEMPORAL_REASONING: "latest_value.v1"}
-            },
-            global_bindings={
-                TaskFamily.TEMPORAL_REASONING: "temporal.v1"
-            },
-        )
-        protocol, binding = resolver.resolve(
-            query(TaskFamily.TEMPORAL_REASONING),
-            source_id="fixture",
-            domain="text",
-        )
-        self.assertEqual(protocol.protocol_id, "latest_value.v1")
-        self.assertIsNone(binding.fallback_reason)
+    def test_source_profile_mismatch_fails(self):
+        with self.assertRaises(DatasetProtocolResolutionError):
+            DEFAULT_DATASET_PROTOCOL_RESOLVER.resolve(
+                _query("locomo-refined-v1.0.0"),
+                source_id="beam",
+            )
 
 
 if __name__ == "__main__":

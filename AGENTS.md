@@ -26,6 +26,7 @@ template/gateway/                 LLM/BGE dual-process Gateway（Phase 3）
 template/runtime_tools/           迁移期存量代理、调度和发布工具
 tests/                            unittest 回归测试
 infra/                            Docker 和基础设施配置
+mem2-eval-launch-gate/             项目本地启动前评测规格与门禁 skill
 mem2-run-health/                  项目本地运行健康检查 skill
 ```
 
@@ -60,7 +61,7 @@ Phase 0 之前不预建空代码包；目录在第一次落真实实现时创建
 - deployment、runtime policy 和 runtime state 必须与 method fingerprint 分离。
 - RunStore state projection 是正常读路径；event replay 只用于 doctor 修复。
 - artifact file + hash 是 Stage 内容的唯一权威。
-- 一个 SUT memory store 包含 Redis scope、ES indexes 和 Milvus collections；attempt 不再自动删除，sealed manifest 记录归属，人工删除前必须检查所有 active consumer。
+- 一个 SUT memory store 包含 Redis scope、ES indexes 和 Milvus collections；成功 attempt 的 store 保留，failed/blocked attempt 封存 manifest 后自动清理，人工删除前必须检查所有 active consumer。
 - 正式 run、probe、replay 结果必须隔离。
 - 不保留旧 fingerprint、旧 marker、旧 retry、旧 proxy 或旧状态的双读兼容层。
 - 一个架构能力只保留一条生产实现；迁移完成时删除被替代路径和 shim。
@@ -168,6 +169,16 @@ infra/AGENTS.md
 - 特性设计与决策写进 canonical 文档，不复制进 `AGENTS.md`。
 - 代码和文档不一致时，以代码为事实先确认现状，在同一次改动中修正文档。
 - 新增模块时同时新增其 `AGENTS.md`；删除模块时同时删除对应规则。
+
+## Mem2 Evaluation Launch Gate
+
+This repository contains a project-local skill at `mem2-eval-launch-gate/SKILL.md`.
+
+When the user asks to plan, configure, verify, or review a new evaluation run or
+feature arm, use this skill before startup. It freezes the feature-to-effect
+chain, model roles, benchmark identity, store/cache policy, and runtime evidence.
+The gate itself is read-only; do not start, stop, resume, reconfigure, or publish
+a run without separate user authorization.
 
 ## Mem2 Run Health
 

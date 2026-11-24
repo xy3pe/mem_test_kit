@@ -1,0 +1,209 @@
+# LoCoMo baseline method with evaluation-only model access wiring.
+# Provider URLs, API keys, ports, and cache paths are runtime inputs and must
+# not be placed in this file.
+
+profile: local
+
+memory_api:
+  globals:
+    vector_enabled: true
+    graph_enabled: false
+    rerank_enabled: false
+    layers_index_enabled: false
+    embedder_dim: 1024
+    chunk_size: 512
+
+    llm_model: "${LOCOMO_LLM_MODEL:-glm-5.3}"
+    llm_base_url: "http://127.0.0.1:${LOCOMO_LLM_GATEWAY_PORT}/v1"
+    llm_api_key: mem2-extract
+    llm_temperature: 0.01
+    llm_max_tokens: 4096
+    llm_max_retries: 0
+    llm_token_limit_enabled: true
+    llm_reasoning_effort: "${EXTRACT_REASONING_EFFORT:-}"
+    llm_thinking_enabled: "${EXTRACT_THINKING_ENABLED:-false}"
+
+    construction_llm_max_attempts: 4
+    construction_llm_deadline_seconds: 1800
+    construction_llm_attempt_timeout_seconds: 600
+    construction_llm_backoff_seconds: [1, 2, 4, 8]
+    qa_llm_max_attempts: 6
+    qa_llm_deadline_seconds: 1800
+    qa_llm_attempt_timeout_seconds: 120
+    qa_llm_backoff_seconds: [1, 2, 4, 8]
+    query_rewrite_llm_max_attempts: 1
+    query_rewrite_llm_deadline_seconds: 60
+    query_rewrite_llm_attempt_timeout_seconds: 30
+    query_rewrite_llm_backoff_seconds: [0]
+    empty_output_max_attempts: 2
+
+    embedding_max_attempts: 4
+    embedding_deadline_seconds: 900
+    embedding_attempt_timeout_seconds: 300
+    embedding_backoff_seconds: [1, 2, 4, 8]
+
+    embedder_model: "${LOCOMO_EMBED_MODEL:-bge-m3}"
+    embedder_base_url: "http://127.0.0.1:${LOCOMO_EMBED_GATEWAY_PORT}/v1"
+    embedder_api_key: mem2-local
+    embedder_max_batch: 64
+    embedder_max_retries: 0
+    embedder_send_dimensions: false
+
+  llm:
+    default: {target: evaluation_llm, params: {stage: extract}}
+    extract: {target: evaluation_llm, params: {stage: extract}}
+    abstract: {target: evaluation_llm, params: {stage: extract}}
+    associate: {target: evaluation_llm, params: {stage: extract}}
+    classify: {target: evaluation_llm, params: {stage: extract}}
+    dedup: {target: evaluation_llm, params: {stage: dedup.single}}
+    dedup_batch: {target: evaluation_llm, params: {stage: dedup.batch}}
+    merge: {target: evaluation_llm, params: {stage: merge}}
+    rewrite: {target: evaluation_llm, params: {stage: query_rewrite}}
+
+  embedder:
+    default: {target: evaluation_embedding}
+  tokenizer:
+    default: {target: jieba}
+
+  extractor:
+    default:
+      target: llm
+      params:
+        llm: extract
+        extractor_max_attempts: 1
+  abstractor:
+    default:
+      target: llm
+      params:
+        llm: abstract
+        abstractor_max_attempts: 1
+  associator:
+    default:
+      target: llm
+      params:
+        feature_extractor: default
+        embedder: default
+        llm: associate
+        associator_max_attempts: 1
+  classifier:
+    default:
+      target: llm
+      params:
+        llm: classify
+        classifier_max_attempts: 1
+
+  evolver:
+    default:
+      target: orchestrating_evaluation
+      params:
+        extractor: default
+        abstractor: default
+        associator: default
+        index_builder: default
+        kv_store: default
+        graph_store: default
+        dedup: default
+        dedup_single_llm: dedup
+        dedup_batch_llm: dedup_batch
+        merge_llm: merge
+
+  kv_store:
+    default:
+      target: redis
+      params:
+        url: "${REDIS_URL:-redis://127.0.0.1:6379/0}"
+  fulltext_store:
+    default:
+      target: elasticsearch
+      params:
+        hosts: "${ES_HOSTS:-http://127.0.0.1:9200}"
+        index: "${ES_FULLTEXT_INDEX:-agent_memory_fulltext}"
+    layers_l0:
+      target: elasticsearch
+      params:
+        hosts: "${ES_HOSTS:-http://127.0.0.1:9200}"
+        index: "${ES_FULLTEXT_INDEX_L0:-agent_memory_fulltext_l0}"
+    layers_l1:
+      target: elasticsearch
+      params:
+        hosts: "${ES_HOSTS:-http://127.0.0.1:9200}"
+        index: "${ES_FULLTEXT_INDEX_L1:-agent_memory_fulltext_l1}"
+  vector_store:
+    default:
+      target: milvus
+      params:
+        uri: "${MILVUS_URI:-http://120.46.187.244:1030}"
+        collection: "${MILVUS_COLLECTION:-agent_memory_vectors}"
+        dim: 1024
+        metric_type: COSINE
+    layers_l0:
+      target: milvus
+      params:
+        uri: "${MILVUS_URI:-http://120.46.187.244:1030}"
+        collection: "${MILVUS_COLLECTION_L0:-agent_memory_vectors_l0}"
+        dim: 1024
+        metric_type: COSINE
+    layers_l1:
+      target: milvus
+      params:
+        uri: "${MILVUS_URI:-http://120.46.187.244:1030}"
+        collection: "${MILVUS_COLLECTION_L1:-agent_memory_vectors_l1}"
+        dim: 1024
+        metric_type: COSINE
+
+  reranker:
+    default:
+      target: api
+      params:
+        reranker_model: BAAI/bge-reranker-v2-m3
+        reranker_base_url: "${RERANK_BASE_URL:-https://api.siliconflow.cn/v1}"
+        reranker_api_key: "${RERANK_API_KEY}"
+        reranker_timeout: 30.0
+        reranker_dialect: cohere
+
+  fuser:
+    default:
+      target: weighted_rrf
+      params:
+        fusion_rrf_k: 20
+        fusion_channel_weights:
+          vector: 2.0
+          keyword: 1.0
+  recaller:
+    keyword:
+      target: keyword
+      params:
+        storage: default
+    vector:
+      target: vector
+      params:
+        storage: default
+        min_similarity: 0.0
+  query_parser:
+    default:
+      target: simple
+      params:
+        tokenizer: default
+        embedder: default
+        feature_extractor: default
+        llm: {target: echo}
+  retriever:
+    default:
+      target: pipeline
+      params:
+        keyword_recaller: keyword
+        vector_recaller: vector
+        graph_recaller: graph
+        reranker: default
+        query_parser: default
+        fuser: default
+        discloser: default
+        storage: default
+        over_fetch_factor: 4
+        over_fetch_floor: 60
+        recall_max: 200
+        rerank_max: 50
+        min_score: 0.0
+        min_score_ratio: 0.0
+        min_score_ratio_uncalibrated: 0.0
+        min_results: 0

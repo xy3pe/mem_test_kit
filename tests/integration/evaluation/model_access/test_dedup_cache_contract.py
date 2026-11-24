@@ -46,15 +46,37 @@ EXISTING_G = "12121212-1212-4212-8212-121212121212"
 MODEL = "dedup-test-model"
 
 
-def gateway_config(root: Path, *, mode: str = "read-write") -> dict[str, Any]:
+def gateway_config(
+    root: Path,
+    *,
+    upstream_url: str,
+    mode: str = "read-write",
+) -> dict[str, Any]:
     return {
-        "schema_version": 1,
+        "schema_version": 3,
         "revision": 1,
-        "api_keys": ["upstream-key"],
+        "model_routes": {MODEL: MODEL},
+        "upstreams": [
+            {
+                "id": "primary",
+                "url": f"{upstream_url}/chat/completions",
+                "model": MODEL,
+                "canonical_model_id": MODEL,
+                "request_timeout_seconds": 60,
+            }
+        ],
+        "credentials": [
+            {
+                "id": "upstream-key",
+                "api_key": "upstream-key",
+                "upstream_id": "primary",
+                "max_inflight": 2,
+            }
+        ],
         "max_upstream_concurrency": 4,
-        "max_inflight_per_key": 2,
         "rpm_limit": 60,
         "rate_limit_cooldown_seconds": 60,
+        "request_timeout_seconds": 60,
         "quota_reset_time": "00:00",
         "quota_reset_timezone": "Asia/Shanghai",
         "quota_fallback_probe_interval_seconds": 3600,
@@ -94,16 +116,17 @@ class DedupCacheContractTests(unittest.TestCase):
         self.root = Path(self.temporary.name)
         self.config_path = self.root / "runtime/llm-gateway.json"
         self.config_path.parent.mkdir(parents=True)
-        self.config_path.write_text(
-            json.dumps(gateway_config(self.root)),
-            encoding="utf-8",
-        )
-        self.audit_path = self.root / "runtime/llm-audit.jsonl"
         self.upstream = FakeUpstream()
         self.upstream.start()
         self.addCleanup(self.upstream.close)
+        self.config_path.write_text(
+            json.dumps(
+                gateway_config(self.root, upstream_url=self.upstream.url)
+            ),
+            encoding="utf-8",
+        )
+        self.audit_path = self.root / "runtime/llm-audit.jsonl"
         self.runtime = LLMGatewayRuntime(
-            upstream_url=self.upstream.url,
             local_tokens=["mem2-extract"],
             config_path=self.config_path,
             state_file=self.root / "runtime/llm-state.json",

@@ -456,10 +456,8 @@ class SamplePipeline:
         return allocation
 
     def _ingest(self, harness: EvalHarness, seeds, scope) -> dict[str, Any]:
-        with harness.sut.no_source_extraction():
-            harness.ingest(seeds)
+        harness.ingest(seeds)
         persisted = harness.persisted_units(scope)
-        harness.sut.assert_no_source(scope, persisted)
         return {
             "key2ids": snapshot_value(harness._key2ids),
             "persisted_units": snapshot_value(persisted),

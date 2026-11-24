@@ -91,8 +91,6 @@ class LatestPackageLayoutTests(unittest.TestCase):
             root / "template/evaluation/configs/method_sources.txt"
         ).read_text(encoding="utf-8").splitlines()
         self.assertIn("evaluation/sut/harness.py", sources)
-        self.assertIn("evaluation/sut/no_source.py", sources)
-        self.assertNotIn("evaluation/core/no_source.py", sources)
         for relative in sources:
             if relative.startswith("evaluation/"):
                 self.assertTrue((root / "template" / relative).is_file(), relative)

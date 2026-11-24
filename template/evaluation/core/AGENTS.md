@@ -12,8 +12,6 @@
 | `report.py` | RunResult JSON/Markdown 投影 | `metrics/` 或 `control/` 的报告投影 |
 | `audit_artifacts.py` | artifact JSON、hash 和目录写入 | `storage/` |
 
-`no_source.py` 已迁移到 `evaluation/sut/no_source.py`，不得在 `core/` 恢复旧转发模块。
-
 ## 本地规则
 
 - 只修复当前正式路径继续运行所必需的缺陷，不顺带扩展职责。

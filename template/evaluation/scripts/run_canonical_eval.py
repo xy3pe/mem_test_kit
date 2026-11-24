@@ -44,7 +44,7 @@ def _sha256_file(path: Path) -> str:
 
 
 def _parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Canonical daily evaluation launcher")
+    parser = argparse.ArgumentParser(description="Canonical evaluation launcher")
     parser.add_argument("--exp", required=True)
     parser.add_argument("--run-store", required=True)
     parser.add_argument("--artifact-root", required=True)
@@ -54,11 +54,11 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--deployment-id", required=True)
     parser.add_argument("--sampling-config", required=True)
     parser.add_argument("--selection-manifest", required=True)
-    parser.add_argument("--longmemeval-data", required=True)
-    parser.add_argument("--locomo-questions", required=True)
-    parser.add_argument("--locomo-conversations", required=True)
-    parser.add_argument("--personamem-root", required=True)
-    parser.add_argument("--beam-parquet", required=True)
+    parser.add_argument("--longmemeval-data", type=Path)
+    parser.add_argument("--locomo-questions", type=Path)
+    parser.add_argument("--locomo-conversations", type=Path)
+    parser.add_argument("--personamem-root", type=Path)
+    parser.add_argument("--beam-parquet", type=Path)
     parser.add_argument("--memory-config", required=True)
     parser.add_argument("--workers", type=int, default=40)
     parser.add_argument("--lease-seconds", type=float, default=43200)
@@ -68,6 +68,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--smoke-history-events", type=int, default=0)
     parser.add_argument("--smoke-queries", type=int, default=0)
     parser.add_argument("--smoke-source-id", default="longmemeval")
+    parser.add_argument("--smoke-query-id")
     return parser.parse_args()
 
 
@@ -77,11 +78,11 @@ def main() -> int:
     manifest_path = Path(args.selection_manifest).resolve()
     memory_config = Path(args.memory_config).resolve()
     source_paths = CanonicalSourcePaths(
-        longmemeval_data=Path(args.longmemeval_data).resolve(),
-        locomo_questions=Path(args.locomo_questions).resolve(),
-        locomo_conversations=Path(args.locomo_conversations).resolve(),
-        personamem_root=Path(args.personamem_root).resolve(),
-        beam_parquet=Path(args.beam_parquet).resolve(),
+        longmemeval_data=args.longmemeval_data,
+        locomo_questions=args.locomo_questions,
+        locomo_conversations=args.locomo_conversations,
+        personamem_root=args.personamem_root,
+        beam_parquet=args.beam_parquet,
     )
     for path in (
         sampling_path,
@@ -93,7 +94,7 @@ def main() -> int:
         source_paths.personamem_root,
         source_paths.beam_parquet,
     ):
-        if not path.exists():
+        if path is not None and not path.exists():
             raise FileNotFoundError(f"canonical input does not exist: {path}")
 
     frozen_manifest = _read_json(manifest_path)
@@ -111,6 +112,7 @@ def main() -> int:
     registry = build_daily_source_registry(
         source_paths,
         frozen_manifest["raw_inputs"],
+        longmemeval_granularity=frozen_manifest.get("longmemeval_granularity", "turn"),
     )
     selections = materialize_daily_selection(
         sampling_config=sampling_config,
@@ -119,12 +121,15 @@ def main() -> int:
     )
     if (args.smoke_history_events == 0) != (args.smoke_queries == 0):
         raise ValueError("--smoke-history-events and --smoke-queries must be set together")
+    if args.smoke_query_id and not args.smoke_history_events:
+        raise ValueError("--smoke-query-id requires smoke mode")
     if args.smoke_history_events:
         selections = smoke_selection(
             selections,
             source_id=args.smoke_source_id,
             history_events=args.smoke_history_events,
             queries=args.smoke_queries,
+            query_id=args.smoke_query_id,
         )
     manifest_sha = _sha256_file(manifest_path)
     os.environ["CANONICAL_MEMORY_CONFIG"] = str(memory_config)

@@ -19,13 +19,36 @@ from template.gateway.config import (
 
 def llm_config(revision: int = 1) -> dict:
     return {
-        "schema_version": 1,
+        "schema_version": 3,
         "revision": revision,
-        "api_keys": ["llm-a", "llm-b"],
+        "model_routes": {"test-model": "test-model-v1"},
+        "upstreams": [
+            {
+                "id": "primary",
+                "url": "http://127.0.0.1:9000/v1/chat/completions",
+                "model": "test-model",
+                "canonical_model_id": "test-model-v1",
+                "request_timeout_seconds": 60,
+            }
+        ],
+        "credentials": [
+            {
+                "id": "key-a",
+                "api_key": "llm-a",
+                "upstream_id": "primary",
+                "max_inflight": 10,
+            },
+            {
+                "id": "key-b",
+                "api_key": "llm-b",
+                "upstream_id": "primary",
+                "max_inflight": 10,
+            },
+        ],
         "max_upstream_concurrency": 20,
-        "max_inflight_per_key": 10,
         "rpm_limit": 60,
         "rate_limit_cooldown_seconds": 60,
+        "request_timeout_seconds": 60,
         "quota_reset_time": "00:00",
         "quota_reset_timezone": "Asia/Shanghai",
         "quota_fallback_probe_interval_seconds": 3600,
@@ -55,7 +78,12 @@ def embedding_config(revision: int = 1) -> dict:
 
 class ConfigSchemaTests(unittest.TestCase):
     def test_provider_schemas_are_strict_and_independent(self) -> None:
-        self.assertEqual(parse_llm_config(llm_config()).max_inflight_per_key, 10)
+        parsed = parse_llm_config(llm_config())
+        self.assertEqual(parsed.model_routes, {"test-model": "test-model-v1"})
+        self.assertEqual(parsed.credentials[0].max_inflight, 10)
+        self.assertEqual(parsed.credentials[0].upstream.model, "test-model")
+        self.assertEqual(parsed.credentials[0].upstream.canonical_model_id, "test-model-v1")
+        self.assertEqual(parsed.credentials[0].upstream.request_timeout_seconds, 60)
         self.assertEqual(parse_llm_config(llm_config()).cache_mode, "read-write")
         self.assertEqual(parse_embedding_config(embedding_config()).tpm_limit, 500000)
         invalid = embedding_config()
@@ -95,6 +123,9 @@ class ConfigSchemaTests(unittest.TestCase):
                 llm_quota_reset_time="00:00",
                 llm_quota_reset_timezone="Asia/Shanghai",
                 llm_quota_fallback_probe_interval_seconds=3600,
+                llm_upstream_url="http://127.0.0.1:9000/v1/chat/completions",
+                llm_canonical_model_id="test-model-v1",
+                llm_request_timeout_seconds=60,
                 embedding_concurrency=128,
                 embedding_max_inflight_per_key=128,
                 embedding_rpm_limit=2000,
@@ -106,6 +137,10 @@ class ConfigSchemaTests(unittest.TestCase):
             self.assertEqual(set(manifest["providers"]), {"llm", "embedding"})
             providers = load_gateway_manifest(root / "runtime/gateway-manifest.json")
             self.assertEqual(load_llm_config(providers["llm"].config_file).rpm_limit, 60)
+            self.assertEqual(
+                load_llm_config(providers["llm"].config_file).credentials[0].upstream.url,
+                "http://127.0.0.1:9000/v1/chat/completions",
+            )
             llm = load_llm_config(providers["llm"].config_file)
             self.assertEqual(llm.cache_mode, "read-write")
             self.assertEqual(llm.cache_reader_connections, 2)
@@ -127,6 +162,9 @@ class ConfigSchemaTests(unittest.TestCase):
                     llm_quota_reset_time="00:00",
                     llm_quota_reset_timezone="Asia/Shanghai",
                     llm_quota_fallback_probe_interval_seconds=3600,
+                    llm_upstream_url="http://127.0.0.1:9000/v1/chat/completions",
+                    llm_canonical_model_id="test-model-v1",
+                    llm_request_timeout_seconds=60,
                     embedding_concurrency=128,
                     embedding_max_inflight_per_key=128,
                     embedding_rpm_limit=2000,
@@ -138,6 +176,25 @@ class ConfigSchemaTests(unittest.TestCase):
 
 
 class HotReloadTests(unittest.TestCase):
+    def test_manifest_accepts_independent_rerank_provider(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            path = Path(raw) / "gateway-manifest.json"
+            providers = {
+                name: {
+                    "config_file": f"/tmp/{name}.json",
+                    "url": "http://127.0.0.1:8000",
+                    "pid_file": f"/tmp/{name}.pid",
+                    "log_file": f"/tmp/{name}.log",
+                    "local_tokens": [f"{name}-token"],
+                }
+                for name in ("llm", "embedding", "rerank")
+            }
+            path.write_text(
+                json.dumps({"schema_version": 1, "providers": providers}),
+                encoding="utf-8",
+            )
+            self.assertEqual(set(load_gateway_manifest(path)), {"llm", "embedding", "rerank"})
+
     def test_revision_increases_and_invalid_revision_keeps_previous(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             path = Path(raw) / "llm.json"
@@ -164,3 +221,69 @@ class HotReloadTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+    def test_model_aliases_map_to_one_canonical_model(self) -> None:
+        raw = llm_config()
+        raw["upstreams"].append(
+            {
+                "id": "secondary",
+                "url": "http://127.0.0.1:9001/v1/chat/completions",
+                "model": "vendor/test-model",
+                "canonical_model_id": "test-model-v1",
+                "request_timeout_seconds": 900,
+            }
+        )
+        raw["credentials"].append(
+            {
+                "id": "key-c",
+                "api_key": "llm-c",
+                "upstream_id": "secondary",
+                "max_inflight": 10,
+            }
+        )
+        parsed = parse_llm_config(raw)
+        self.assertEqual(
+            {item.canonical_model_id for item in parsed.upstreams},
+            {"test-model-v1"},
+        )
+
+    def test_invalid_credential_and_model_routes_are_rejected(self) -> None:
+        conflict = llm_config()
+        conflict["upstreams"].append(
+            {
+                "id": "conflict",
+                "url": "http://127.0.0.1:9001/v1/chat/completions",
+                "model": "test-model",
+                "canonical_model_id": "other-model",
+                "request_timeout_seconds": 60,
+            }
+        )
+        conflict["credentials"].append(
+            {
+                "id": "key-c",
+                "api_key": "llm-c",
+                "upstream_id": "conflict",
+                "max_inflight": 10,
+            }
+        )
+        with self.assertRaises(ConfigError):
+            parse_llm_config(conflict)
+
+        duplicate_id = llm_config()
+        duplicate_id["credentials"][1]["id"] = "key-a"
+        with self.assertRaises(ConfigError):
+            parse_llm_config(duplicate_id)
+
+        duplicate_secret = llm_config()
+        duplicate_secret["credentials"][1]["api_key"] = "llm-a"
+        with self.assertRaises(ConfigError):
+            parse_llm_config(duplicate_secret)
+
+        missing_upstream = llm_config()
+        missing_upstream["credentials"][0]["upstream_id"] = "missing"
+        with self.assertRaises(ConfigError):
+            parse_llm_config(missing_upstream)
+
+        missing_route = llm_config()
+        missing_route["model_routes"] = {"test-model": "unknown-model"}
+        with self.assertRaises(ConfigError):
+            parse_llm_config(missing_route)

@@ -8,8 +8,6 @@ _EXPORTS = {
     "SUTAdapter": ("harness", "SUTAdapter"),
     "SearchExecution": ("harness", "SearchExecution"),
     "PRIVATE_BOUNDARIES": ("harness", "PRIVATE_BOUNDARIES"),
-    "assert_no_source": ("no_source", "assert_no_source"),
-    "no_source_extraction": ("no_source", "no_source_extraction"),
     "ArtifactObserver": ("observer", "ArtifactObserver"),
     "EvaluationObserver": ("observer", "EvaluationObserver"),
     "ObservationContext": ("observer", "ObservationContext"),

@@ -22,3 +22,6 @@
 | `ready` | 完备性检查全部通过，可以开始编码 |
 | `implemented` | 代码与测试完成，记录验证证据和偏离 |
 | `blocked` | 存在无法自行决定的外部依赖或需求冲突，必须停止并说明 |
+
+统一路线图中的 `planned` 只表示预留了 Phase 编号，尚未创建本目录下的执行指南；它不是可执行的
+Phase 状态，创建指南后必须改为 `draft|ready|implemented|blocked`。

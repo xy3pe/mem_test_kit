@@ -16,6 +16,10 @@
 - `run_store.py`：WAL SQLite schema、lease acquisition、transactional stage commit 和 reopen query。
 - `run_store.py` 同时维护 `run_schedules`、`scheduler_jobs`、task projection 和 fenced scheduler lease；claim/finish 的短事务是调度事实源。
 - `run_store.py` 同时维护 memory-store active references，供跨 RunStore 删除保护查询。
+- `evaluation_jobs.py` 在同一 RunStore 数据库保存 string history/query job、依赖和 lease；query
+  job 只能在其 history job succeeded 后 claim；失败 query 重排与控制事件在同一事务提交。
+- `turn_checkpoints.py` 在同一 RunStore 数据库保存 turn 级 checkpoint；只有 completed 可用于 resume skip；
+  pending/failed 必须 fail closed。
 - 读取其他 run 时必须使用 `RunStore(..., read_only=True)`；只读连接固定 `mode=ro` 和
   `PRAGMA query_only=ON`，不得通过普通连接读取 source run。
 - SQLite worker 连接固定使用 WAL 和 30 秒 busy timeout；长阶段计算不得包在写事务内。

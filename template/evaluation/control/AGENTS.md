@@ -18,13 +18,19 @@
   marker 只能作为导出投影，不能作为新 formal run 的恢复真源。
 - `doctor.py` 校验 artifact 和 projection，只从 append-only terminal events 修复派生 state。
 - `memory_store_lifecycle.py` 记录 allocation、seal、active reference、人工删除 intent 和逐 backend
-  结果；不能自动删除 retained store。
+  结果；成功 attempt store 保留，failed/blocked attempt store 在终态清理并保留审计。
 - `memory_store_reuse.py` 只读解析 terminal `completed|failed` source run 中被选 sample 的 sealed
   store/ingest 证据，恢复 scope/locator 并实时校验三后端；验证失败必须 fail closed，不得回退重新 ingest。
 - `audit_observability.py` 只读聚合 per-attempt business audit、Gateway audit 和 diagnostic capture；
   聚合结果不是 RunStore 状态源，不得修复或重写 audit。
 - `dedup_feasibility.py` 只读分析 raw audit 和完整 diagnostic capture，生成 dedup cache 的
   go/no-go 报告；不得启用 cache profile、修改 fingerprint 或把缺失 capture 误报为可行。
+- `history_query_scheduler.py` 编排 string history build/query eval job；同一 history 只有一个
+  build job，query 依赖 history 成功状态。
+- `canonical_query_recovery.py` 只对终态失败 run 核对逐题 HTTP 429 证据、保存失败日志并申请重排。
+- `turn_checkpointing.py` 只在 SUT turn 成功后写 completed；pending/failed 不能作为 resume skip 依据。
+- `content_policy_governance.py` 将倒排 incident 归因为 exclude/quarantine；无法精确归因时不得删除单个 turn。
+- `content_policy_registry.py` 是 append-only canonical incident 清单，不是 run 状态源。
 - control 不直接调度 provider key 或转发 upstream 请求。
 - control 不读取旧 `run_fingerprint`，不提供兼容 shim。
 
@@ -44,6 +50,10 @@
 - `memory_store_reuse.py`：terminal run 的逐样本 source resolver、read-only reuse provenance 和 live backends gate。
 - `audit_observability.py`：run health 的 append-only audit 只读聚合和窗口统计。
 - `dedup_feasibility.py`：raw/shadow key 复用统计、capture/audit/hash 校验和 feasibility 决策。
+- `qa_replay_report.py`：只读导出已完成 QA replay 的统一 report/CSV/JSONL/run metadata；不重建指标状态或修改源结果。
+- `history_query_scheduler.py`：history/query dependency scheduler 和 worker pool。
+- `turn_checkpointing.py`：turn begin/execute/complete/fail 状态机。
+- `content_policy_governance.py`、`content_policy_registry.py`：incident 持久化、影响分析和 cleaned bundle。
 
 ## 测试
 

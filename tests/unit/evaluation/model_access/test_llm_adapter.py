@@ -1,5 +1,7 @@
 import json
+import os
 import unittest
+from unittest.mock import patch
 
 from template.evaluation.model_access.common_call import CallPolicy, HttpResponse
 from template.evaluation.model_access.llm_adapter import LLMAdapter
@@ -137,6 +139,18 @@ class ThinkingPayloadTests(unittest.TestCase):
         self.assertEqual(transport.payload["reasoning_effort"], "low")
         self.assertNotIn("thinking", transport.payload)
         self.assertNotIn("enable_thinking", transport.payload)
+
+    def test_extract_json_response_mode_is_an_opt_in_payload_parameter(self) -> None:
+        adapter, transport = self.adapter(
+            "Qwen3.8-Flash",
+            reasoning_effort=None,
+            thinking_enabled=False,
+        )
+        with patch.dict(os.environ, {"EXTRACT_JSON_RESPONSE_MODE": "true"}):
+            adapter.chat([{"role": "user", "content": "prompt"}])
+        self.assertEqual(
+            transport.payload["response_format"], {"type": "json_object"}
+        )
 
 
 class SourceIdAdapterTests(unittest.TestCase):

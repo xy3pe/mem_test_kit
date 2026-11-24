@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import secrets
 import sqlite3
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Mapping
 
 from ..contracts.benchmark import SelectedBenchmarkBundle
 from ..contracts.specs import canonical_sha256
@@ -95,9 +95,12 @@ def _iso(value: datetime) -> str:
 
 
 class EvaluationJobStore:
-    def __init__(self, run_store: RunStore) -> None:
+    def __init__(self, run_store: RunStore, *, read_only: bool = False) -> None:
         self.run_store = run_store
         self.database_path = Path(run_store.database_path)
+        self.read_only = read_only
+        if read_only:
+            return
         connection = sqlite3.connect(
             str(self.database_path), timeout=_SQLITE_TIMEOUT_SECONDS
         )
@@ -110,9 +113,17 @@ class EvaluationJobStore:
             connection.close()
 
     def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(
-            str(self.database_path), timeout=_SQLITE_TIMEOUT_SECONDS
-        )
+        if self.read_only:
+            connection = sqlite3.connect(
+                self.database_path.as_uri() + "?mode=ro",
+                uri=True,
+                timeout=_SQLITE_TIMEOUT_SECONDS,
+            )
+            connection.execute("PRAGMA query_only=ON")
+        else:
+            connection = sqlite3.connect(
+                str(self.database_path), timeout=_SQLITE_TIMEOUT_SECONDS
+            )
         connection.row_factory = sqlite3.Row
         connection.execute(f"PRAGMA busy_timeout={_SQLITE_BUSY_TIMEOUT_MS}")
         return connection
@@ -447,6 +458,106 @@ class EvaluationJobStore:
             if row is None:
                 raise EvaluationJobError(f"unknown evaluation job: {job_id}")
             return self._job_from_row(row)
+        finally:
+            connection.close()
+
+
+    def requeue_failed_history(
+        self,
+        run_id: str,
+        history_id: str,
+        *,
+        now: datetime | str | None = None,
+    ) -> int:
+        current = _now_utc(now)
+        timestamp = _iso(current)
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            failed = connection.execute(
+                "SELECT job_id FROM evaluation_jobs WHERE run_id=? "
+                "AND kind='history_build' AND history_id=? AND status='failed'",
+                (run_id, history_id),
+            ).fetchone()
+            if failed is None:
+                raise EvaluationJobError("failed history job not found")
+            active = connection.execute(
+                "SELECT COUNT(*) FROM evaluation_jobs WHERE run_id=? "
+                "AND history_id=? AND status IN ('queued', 'running')",
+                (run_id, history_id),
+            ).fetchone()[0]
+            if int(active) != 0:
+                raise EvaluationJobError("history job already has active work")
+            queries = connection.execute(
+                "UPDATE evaluation_jobs SET status='queued', lease_owner='', lease_token='', "
+                "lease_epoch=lease_epoch+1, lease_expires_at='', updated_at=? "
+                "WHERE run_id=? AND kind='query_eval' AND history_id=? "
+                "AND status='blocked'",
+                (timestamp, run_id, history_id),
+            ).rowcount
+            connection.execute(
+                "UPDATE evaluation_jobs SET status='queued', lease_owner='', lease_token='', "
+                "lease_epoch=lease_epoch+1, lease_expires_at='', updated_at=? "
+                "WHERE job_id=? AND status='failed'",
+                (timestamp, failed["job_id"]),
+            )
+            connection.commit()
+            return 1 + int(queries)
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+
+
+    def requeue_failed_query(
+        self,
+        job: EvaluationJob,
+        failure_class: str,
+        *,
+        recovery_evidence: Mapping[str, object] | None = None,
+        now: datetime | str | None = None,
+    ) -> None:
+        timestamp = _iso(_now_utc(now))
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            run = connection.execute(
+                "SELECT status FROM runs WHERE run_id=?", (job.run_id,)
+            ).fetchone()
+            if run is None or run["status"] != "failed":
+                raise EvaluationJobError("query retry requires a failed terminal run")
+            changed = connection.execute(
+                """
+                UPDATE evaluation_jobs
+                SET status='queued', lease_epoch=lease_epoch+1, updated_at=?
+                WHERE job_id=? AND run_id=? AND kind='query_eval'
+                  AND status='failed' AND lease_epoch=? AND payload_sha256=?
+                  AND EXISTS (
+                    SELECT 1 FROM evaluation_jobs AS dep
+                    WHERE dep.run_id=evaluation_jobs.run_id
+                      AND dep.history_id=evaluation_jobs.history_id
+                      AND dep.kind='history_build' AND dep.status='succeeded'
+                  )
+                  AND NOT EXISTS (
+                    SELECT 1 FROM evaluation_jobs AS live
+                    WHERE live.run_id=evaluation_jobs.run_id AND live.status='running'
+                  )
+                """,
+                (timestamp, job.job_id, job.run_id, job.lease_epoch, job.payload_sha256),
+            ).rowcount
+            if changed != 1:
+                raise EvaluationJobError("query is no longer eligible for retry")
+            RunStore._insert_event(connection, RunStore._scheduler_event(
+                "canonical.query.requeued", job.run_id, timestamp,
+                {"job_id": job.job_id, "query_id": job.query_id,
+                 "failed_lease_epoch": job.lease_epoch, "failure_class": failure_class,
+                 **({"recovery": dict(recovery_evidence)} if recovery_evidence else {})},
+            ))
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
         finally:
             connection.close()
 

@@ -84,8 +84,6 @@ def normalize_messages(
     normalized_roles = frozenset(roles)
     if not normalized_roles:
         raise ValueError("at least one UUID normalization role is required")
-    if not marker_patterns:
-        raise ValueError("at least one UUID marker pattern is required")
 
     canonical_to_placeholder: dict[str, str] = {}
     placeholder_to_original: dict[str, str] = {}

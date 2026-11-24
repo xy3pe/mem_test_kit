@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
+from time import perf_counter
 from typing import Dict, List, Optional
 
 from jiuwen_memory.common.type_def import Context
@@ -109,9 +110,10 @@ class EvalHarness:
             scope, query_ids, persisted_units, extraction_snapshot
         )
 
-    def ingest(self, seeds: List[MemorySeed]) -> None:
+    def ingest(self, seeds: List[MemorySeed]) -> dict[str, float]:
         """逐条写入语料，捕获每个数据集 key 对应的真实 unit_id（可为多条：规约/切分）。"""
         self.prepare_seed_provenance(seeds)
+        add_wall_ms = {}
         for seed in seeds:
             seed_context = ModelCallContext.from_environment(
                 sample_id=seed.scope.user,
@@ -124,6 +126,7 @@ class EvalHarness:
                 metadata={"question_type": seed.question_type},
             )
             self._sut.set_extraction_context(seed.scope.user, seed.key)
+            started = perf_counter()
             with model_call_boundary(seed_context):
                 units = self._sut.add(
                     seed.content,
@@ -133,7 +136,9 @@ class EvalHarness:
                     metadata=seed.metadata,
                 )
             self._key2ids[seed.key] = [u.id for u in units]
+            add_wall_ms[seed.key] = (perf_counter() - started) * 1000
         self._rebuild_unit_sessions()
+        return add_wall_ms
 
     def run_query(self, case: QueryCase) -> CaseOutcome:
         """执行一次 recall，把相关性标注 key 映射为物理 id，连同轨迹打包为观测。"""
@@ -233,25 +238,24 @@ class EvalHarness:
         ]
         if self._artifact_dir is not None and len(jobs) != 1:
             raise ValueError("--artifact-dir requires exactly one isolated sample scope")
-        with self._sut.no_source_extraction():
-            if concurrency == 1:
-                indexed_outcomes = [
-                    result
+        if concurrency == 1:
+            indexed_outcomes = [
+                result
+                for seeds, indexed_cases in jobs
+                for result in self._evaluate_scope(seeds, indexed_cases)
+            ]
+        else:
+            indexed_outcomes = []
+            with ThreadPoolExecutor(
+                max_workers=concurrency,
+                thread_name_prefix="memory-eval",
+            ) as executor:
+                futures = [
+                    executor.submit(self._evaluate_scope, seeds, indexed_cases)
                     for seeds, indexed_cases in jobs
-                    for result in self._evaluate_scope(seeds, indexed_cases)
                 ]
-            else:
-                indexed_outcomes = []
-                with ThreadPoolExecutor(
-                    max_workers=concurrency,
-                    thread_name_prefix="memory-eval",
-                ) as executor:
-                    futures = [
-                        executor.submit(self._evaluate_scope, seeds, indexed_cases)
-                        for seeds, indexed_cases in jobs
-                    ]
-                    for future in as_completed(futures):
-                        indexed_outcomes.extend(future.result())
+                for future in as_completed(futures):
+                    indexed_outcomes.extend(future.result())
         return [outcome for _, outcome in sorted(indexed_outcomes, key=lambda item: item[0])]
 
     def _evaluate_scope(
@@ -261,7 +265,6 @@ class EvalHarness:
     ) -> list[tuple[int, CaseOutcome]]:
         self.ingest(seeds)
         persisted_units = self._list_persisted_units(indexed_cases[0][1].scope)
-        self._sut.assert_no_source(indexed_cases[0][1].scope, persisted_units)
         results = [(index, self.run_query(case)) for index, case in indexed_cases]
         if self._artifact_dir is not None:
             self._write_scope_artifacts(

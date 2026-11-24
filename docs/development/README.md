@@ -3,6 +3,10 @@
 本目录把 `docs/architecture/longmemeval-implementation-plan.md` 中的一个 Phase 展开成可直接执行
 的开发指南。
 
+新测评系统的统一 Phase 顺序、依赖和状态以
+[new-evaluation-system-implementation-roadmap.md](new-evaluation-system-implementation-roadmap.md)
+为准。本文件只定义单个 Phase 的开发门禁和执行流程。
+
 ## 流程
 
 1. 开始架构 Phase 前，复制 [phase-template.md](phase-template.md) 为 `phase-N-<slug>.md`。

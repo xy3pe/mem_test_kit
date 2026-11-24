@@ -24,21 +24,44 @@ class _Storage:
         return {"items": [{"unit_id": "unit-1"}]}
 
 
+class _Evolver:
+    def __init__(self, extractor):
+        self._extractor = extractor
+        self.dedup_seen = None
+        self.persist_seen = None
+
+    def _dedup_batch(self, candidates):
+        self.dedup_seen = list(candidates)
+        return SimpleNamespace(
+            created_ids=[candidate["id"] for candidate in candidates],
+            updated_ids=[],
+            superseded_ids=[],
+        )
+
+    def _persist(self, units):
+        self.persist_seen = list(units)
+        return [unit["id"] for unit in units]
+
+
 class _API:
     def __init__(self):
         self.extractor = _Extractor()
+        self.evolver = _Evolver(self.extractor)
         self.storage = _Storage()
         self.add_calls = []
         self.search_calls = []
         self._engine = SimpleNamespace(
-            _evolver=SimpleNamespace(_extractor=self.extractor),
+            _evolver=self.evolver,
             _retriever=SimpleNamespace(storage=self.storage),
             _kv=SimpleNamespace(),
         )
 
     def add(self, content, scope, *, tags, occurred_at, metadata, identity):
         self.add_calls.append((content, scope, tags, occurred_at, metadata, identity))
-        return self._engine._evolver._extractor._build_units([content], [])
+        units = self._engine._evolver._extractor._build_units([content], [])
+        self._engine._evolver._dedup_batch(units)
+        self._engine._evolver._persist(units)
+        return units
 
     def search(
         self,
@@ -57,7 +80,30 @@ class _API:
         )
         self.storage.recall(query=query)
         items = [SimpleNamespace(unit_id="unit-1", content="memory")]
-        return SimpleNamespace(items=items, trajectory=[{"stage": "recall"}])
+        trajectory = [
+            SimpleNamespace(
+                stage="recall",
+                channel=SimpleNamespace(value="vector"),
+                candidate_count=2,
+                cost_ms=2.0,
+                detail={"pipeline": "retrieve"},
+            ),
+            SimpleNamespace(
+                stage="fuse",
+                channel=None,
+                candidate_count=1,
+                cost_ms=0.1,
+                detail={},
+            ),
+            SimpleNamespace(
+                stage="rerank",
+                channel=None,
+                candidate_count=1,
+                cost_ms=0.2,
+                detail={},
+            ),
+        ]
+        return SimpleNamespace(items=items, trajectory=trajectory)
 
 
 class SUTAdapterObserverTests(unittest.TestCase):
@@ -67,7 +113,9 @@ class SUTAdapterObserverTests(unittest.TestCase):
             assemble.return_value = api
             observer = ArtifactObserver()
             adapter = SUTAdapter(observer=observer)
-            adapter.set_extraction_context("q1", "seed-1")
+            adapter.set_extraction_context(
+                "q1", "seed-1", turn_id="turn-1", history_id="history-1"
+            )
             units = adapter.add(
                 "hello",
                 "scope",
@@ -95,6 +143,11 @@ class SUTAdapterObserverTests(unittest.TestCase):
         self.assertEqual(snapshot["extraction_count"], 1)
         self.assertEqual(snapshot["retrieval_count"], 1)
         self.assertEqual(snapshot["extractions"][0]["context"]["seed_key"], "seed-1")
+        self.assertEqual(snapshot["extractions"][0]["context"]["turn_id"], "turn-1")
+        self.assertEqual(
+            {item["stage"] for item in snapshot["stages"]},
+            {"extract", "dedup", "index_write", "retrieve", "merge", "rerank"},
+        )
         self.assertEqual(
             snapshot["retrievals"][0]["observation"]["storage_recall_wall_ms"] >= 0,
             True,

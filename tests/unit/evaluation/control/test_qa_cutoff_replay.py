@@ -1,0 +1,248 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from template.evaluation.control.qa_cutoff_replay import (
+    QACutoffReplayError,
+    ReplayCase,
+    _ranked_event_sessions,
+    load_qa_cutoff_cases,
+    run_qa_cutoff_replay,
+)
+from template.evaluation.contracts.benchmark import (
+    EvaluationSpec,
+    QueryCase,
+    ResponseContract,
+    TaskFamily,
+)
+from template.evaluation.model_access.llm_call import LLMResult
+
+
+def _write_json(path: Path, payload: object) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+
+class QACutoffReplayLoaderTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.source = Path(self.temporary.name) / "source"
+        (self.source / "EXPERIMENT_COMPLETE").parent.mkdir(parents=True)
+        (self.source / "EXPERIMENT_COMPLETE").write_text("ok\n", encoding="utf-8")
+        _write_json(
+            self.source / "report.json",
+            {
+                "report_kind": "canonical_memory_evaluation",
+                "query_count": 2,
+                "status_counts": {"succeeded": 2},
+                "campaign": {},
+            },
+        )
+        _write_json(
+            self.source / "artifacts/canonical/history-builds/history.json",
+            {
+                "history_id": "h1",
+                "schema_version": 2,
+                "persisted_units": [
+                    {
+                        "id": "u1",
+                        "segments": [{"content": "memory-one"}],
+                    },
+                    {
+                        "id": "u2",
+                        "segments": [{"content": "memory-two"}],
+                    },
+                    {
+                        "id": "u3",
+                        "segments": [{"content": "memory-three"}],
+                    },
+                ],
+                "key2ids": {"event-1": ["u1"], "event-2": ["u2"]},
+                "key_sessions": {
+                    "event-1": ["session-1"],
+                    "event-2": ["session-2"],
+                },
+            },
+        )
+        for query_id, order in (("q1", 0), ("q2", 1)):
+            _write_json(
+                self.source / f"artifacts/canonical/queries/{query_id}.json",
+                {
+                    "source_id": "dataset",
+                    "schema_version": 2,
+                    "context_profile_id": "profile",
+                    "history_id": "h1",
+                    "query": {
+                        "query_id": query_id,
+                        "history_id": "h1",
+                        "question": f"question-{query_id}",
+                        "canonical_family": "single_fact_recall",
+                        "raw_family": "single-session-user",
+                        "response_contract": "open_ended",
+                        "question_time": None,
+                        "evaluation": {
+                            "profile_id": "longmemeval-cleaned-2025-09",
+                            "reference_answers": ["answer"],
+                            "rubric_items": [],
+                            "answer_options": [],
+                            "metadata": {},
+                        },
+                        "evidence_event_ids": ["event-1", "event-2"],
+                        "answer_session_ids": ["session-1"],
+                        "tags": {},
+                        "metadata": {},
+                    },
+                },
+            )
+            _write_json(
+                self.source
+                / f"canonical-worker/query_eval/job-{order}/query_execution.json",
+                {
+                    "query_id": query_id,
+                    "history_id": "h1",
+                    "schema_version": 2,
+                    "ranked_unit_ids": ["u1", "u2", "u3"],
+                    "context_session_ids": [
+                        ["session-1"],
+                        ["session-2"],
+                        [],
+                    ],
+                    "memory_retrieval_e2e_wall_ms": 1.0,
+                    "storage_recall_wall_ms": 0.5,
+                },
+            )
+            _write_json(
+                self.source / f"artifacts/canonical/query-results/{query_id}.json",
+                {
+                    "schema_version": 2,
+                    "evaluation": {
+                        "query_id": query_id,
+                        "metrics": {
+                            "memory_retrieval_e2e_wall_ms": 2.0,
+                            "storage_recall_wall_ms": 0.25,
+                        },
+                    }
+                },
+            )
+
+    def test_loads_complete_ranked_contexts_without_reordering(self) -> None:
+        cases = load_qa_cutoff_cases(self.source, cutoffs=(1, 2, 3))
+        self.assertEqual([case.query.query_id for case in cases], ["q1", "q2"])
+        self.assertEqual(
+            cases[0].contents,
+            ("memory-one", "memory-two", "memory-three"),
+        )
+        self.assertEqual(
+            cases[0].context_session_ids,
+            (("session-1",), ("session-2",), ()),
+        )
+        self.assertEqual(cases[0].ranked_unit_ids, ("u1", "u2", "u3"))
+
+    def test_rejects_cutoff_above_available_ranked_units(self) -> None:
+        with self.assertRaisesRegex(QACutoffReplayError, "need 100"):
+            load_qa_cutoff_cases(self.source, cutoffs=(10, 20, 50, 100))
+
+    def test_rejects_legacy_schema_and_missing_unit_content(self) -> None:
+        path = self.source / "artifacts/canonical/history-builds/history.json"
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload["schema_version"] = 1
+        _write_json(path, payload)
+        with self.assertRaisesRegex(QACutoffReplayError, "schema is not v2"):
+            load_qa_cutoff_cases(self.source, cutoffs=(1, 2))
+
+        path = self.source / "artifacts/canonical/history-builds/history.json"
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload["schema_version"] = 2
+        payload["persisted_units"] = payload["persisted_units"][:2]
+        _write_json(path, payload)
+        with self.assertRaisesRegex(QACutoffReplayError, "missing from history"):
+            load_qa_cutoff_cases(self.source, cutoffs=(1, 2))
+
+    def test_ranked_event_sessions_preserve_first_unit_order(self) -> None:
+        events, sessions = _ranked_event_sessions(
+            ["u2", "u1"],
+            {"u1": ["event-1"], "u2": ["event-2"]},
+            {"event-1": ["s1"], "event-2": ["s2"]},
+        )
+        self.assertEqual(events, ("event-2", "event-1"))
+        self.assertEqual(sessions, (("s2",), ("s1",)))
+
+    def test_replay_result_records_raw_judge_outputs(self) -> None:
+        query = QueryCase(
+            query_id="q1",
+            history_id="h1",
+            question="Where did Ada travel?",
+            canonical_family=TaskFamily.SINGLE_FACT_RECALL,
+            raw_family="4",
+            response_contract=ResponseContract.OPEN_ENDED,
+            evaluation=EvaluationSpec(
+                profile_id="locomo-refined-v1.0.0",
+                reference_answers=("Paris",),
+            ),
+        )
+        case = ReplayCase(
+            source_run_id="source",
+            query=query,
+            source_id="locomo_refined",
+            context_profile_id="full",
+            ranked_unit_ids=("u1",),
+            contents=("Ada traveled to Paris.",),
+            context_session_ids=(("s1",),),
+            key2ids={"e1": ["u1"]},
+            key_sessions={"e1": ["s1"]},
+            source_query_execution_sha256="a" * 64,
+            source_history_build_sha256="b" * 64,
+            source_memory_retrieval_e2e_wall_ms=1.0,
+            source_storage_recall_wall_ms=0.5,
+        )
+        answer = _ReplayAdapter(
+            LLMResult(
+                content="Paris",
+                usage={},
+                correlation_id="answer",
+                cache_status="miss",
+                attempts=1,
+            )
+        )
+        judge_raw = '{"label":"CORRECT"}'
+        judge = _ReplayAdapter(
+            LLMResult(
+                content=judge_raw,
+                usage={},
+                correlation_id="judge",
+                cache_status="miss",
+                attempts=1,
+            )
+        )
+        output = Path(self.temporary.name) / "replay"
+        outcome = run_qa_cutoff_replay(
+            (case,),
+            (1,),
+            output,
+            answer,
+            judge,
+            1,
+        )
+        self.assertTrue(outcome.ok)
+        result_path = next(
+            (output / "top1/artifacts/canonical/query-results").glob("*.json")
+        )
+        payload = json.loads(result_path.read_text(encoding="utf-8"))
+        self.assertEqual(payload["judge_outputs"], [judge_raw])
+        self.assertEqual(payload["evaluation"]["metrics"]["judge_output_count"], 1.0)
+        summary = json.loads((output / "summary.json").read_text(encoding="utf-8"))
+        self.assertEqual(summary["cutoffs"]["1"]["judge_output_count"], 1)
+
+
+class _ReplayAdapter:
+    def __init__(self, result: LLMResult) -> None:
+        self.result = result
+
+    def chat_result(self, messages, **options):
+        return self.result
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -11,6 +11,7 @@ from template.gateway.runtime import (
     GatewayHTTPServer,
     GatewayRuntime,
     KeyPool,
+    KeySpec,
     KeyState,
     KeyStateStore,
     RollingRateLimiter,
@@ -41,6 +42,29 @@ class KeyPoolTests(unittest.TestCase):
         self.assertEqual(third.record.value, first.record.value)
         second.release()
         third.release()
+
+    def test_key_specific_inflight_limits_can_differ(self) -> None:
+        pool = KeyPool(
+            [
+                KeySpec(id="small", value="a", max_inflight=1),
+                KeySpec(id="large", value="b", max_inflight=3),
+            ]
+        )
+        small = pool.acquire(max_inflight_per_key=10, timeout_seconds=0.1)
+        self.assertEqual(small.record.spec.id, "small")
+        large_one = pool.acquire(max_inflight_per_key=10, timeout_seconds=0.1)
+        large_two = pool.acquire(max_inflight_per_key=10, timeout_seconds=0.1)
+        large_three = pool.acquire(max_inflight_per_key=10, timeout_seconds=0.1)
+        self.assertEqual(
+            {large_one.record.spec.id, large_two.record.spec.id, large_three.record.spec.id},
+            {"large"},
+        )
+        with self.assertRaises(AdmissionTimeout):
+            pool.acquire(max_inflight_per_key=10, timeout_seconds=0.01)
+        small.release()
+        large_one.release()
+        large_two.release()
+        large_three.release()
 
     def test_cooling_recovers_without_replacing_key(self) -> None:
         clock = FakeClock()
@@ -90,7 +114,46 @@ class KeyPoolTests(unittest.TestCase):
         finally:
             lease.release()
 
+    def test_credential_binding_filters_keys_and_cannot_change_in_place(self) -> None:
+        from template.gateway.config import LLMUpstream
+
+        primary = LLMUpstream(
+            id="primary",
+            url="http://127.0.0.1:9000/v1/chat/completions",
+            model="model-a",
+            canonical_model_id="canonical-a",
+            request_timeout_seconds=60,
+        )
+        secondary = LLMUpstream(
+            id="secondary",
+            url="http://127.0.0.1:9001/v1/chat/completions",
+            model="model-b",
+            canonical_model_id="canonical-b",
+            request_timeout_seconds=900,
+        )
+        pool = KeyPool(
+            [
+                KeySpec(id="key-a", value="secret-a", upstream=primary),
+                KeySpec(id="key-b", value="secret-b", upstream=secondary),
+            ]
+        )
+        lease = pool.acquire(
+            max_inflight_per_key=1,
+            timeout_seconds=0.1,
+            eligible_filter=lambda record: record.upstream is primary,
+        )
+        self.assertEqual(lease.record.spec.id, "key-a")
+        with self.assertRaises(ValueError):
+            pool.replace_config(
+                [
+                    KeySpec(id="key-a", value="secret-a", upstream=secondary),
+                    KeySpec(id="key-b", value="secret-b", upstream=secondary),
+                ]
+            )
+        lease.release()
+
     def test_state_restores_only_matching_key_generation(self) -> None:
+
         with tempfile.TemporaryDirectory() as raw:
             path = Path(raw) / "state.json"
             original = KeyPool(["a"])

@@ -15,7 +15,6 @@ UUID_C = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 UUID_D = "44444444-4444-4444-8444-444444444444"
 UUID_E = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 UUID_F = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
-ROUTE = "http://127.0.0.1:9000/v1/chat/completions"
 
 
 def request_payload(**overrides):
@@ -38,6 +37,61 @@ def request_payload(**overrides):
 
 def body(payload):
     return json.dumps(payload, ensure_ascii=False).encode()
+
+
+SCHEMA_CACHE_PROFILE = "schema-extract-v1"
+
+
+def schema_request_payload(source_id=UUID_A):
+    return {
+        "model": "GLM-test",
+        "messages": [
+            {
+                "role": "system",
+                "content": "Extract schema properties and return source_unit_ids.",
+            },
+            {
+                "role": "user",
+                "content": (
+                    "[message_index=0]\n"
+                    f"[unit_id={source_id}]\n"
+                    "Mia moved from Beijing to Hangzhou."
+                ),
+            },
+        ],
+        "temperature": 0.0,
+    }
+
+
+def schema_chat_response(source_id=UUID_A):
+    content = json.dumps(
+        {
+            "entities": [
+                {
+                    "name": "Mia",
+                    "properties": [
+                        {
+                            "property_name": "location_event",
+                            "value": "Mia moved from Beijing to Hangzhou.",
+                            "source_unit_ids": [source_id],
+                        }
+                    ],
+                }
+            ]
+        },
+        ensure_ascii=False,
+    )
+    return body(
+        {
+            "choices": [
+                {
+                    "message": {"content": content},
+                    "finish_reason": "stop",
+                }
+            ]
+        }
+    )
+
 
 
 def chat_response(source_id=UUID_A, finish_reason="stop", content=None):
@@ -121,12 +175,26 @@ def dedup_single_payload(
 
 class CacheProfileTests(unittest.TestCase):
     def identity(self, payload=None):
+        value = payload or request_payload()
         return prepare_cache_request(
             "extract-v1",
-            body(payload or request_payload()),
-            provider_route=ROUTE,
+            body(value),
+            canonical_model_id=str(value["model"]),
         )
 
+    def test_provider_model_aliases_can_share_cache_identity(self) -> None:
+        first = prepare_cache_request(
+            "extract-v1",
+            body(request_payload(model="vendor-a/qwen3.8-max")),
+            canonical_model_id="qwen3.8-max",
+        )
+        second = prepare_cache_request(
+            "extract-v1",
+            body(request_payload(model="Qwen3.8-Max")),
+            canonical_model_id="qwen3.8-max",
+        )
+        self.assertEqual(first.cache_key, second.cache_key)
+        self.assertEqual(first.canonical_payload["model"], "qwen3.8-max")
     def test_uuid_labels_do_not_change_key_but_model_semantics_do(self) -> None:
         baseline = self.identity()
         relabeled = self.identity(
@@ -155,6 +223,45 @@ class CacheProfileTests(unittest.TestCase):
             with self.subTest(field=field):
                 changed = self.identity(request_payload(**{field: value}))
                 self.assertNotEqual(baseline.cache_key, changed.cache_key)
+
+    def test_exact_chat_profile_caches_plain_text_without_normalization(self) -> None:
+        payload = {
+            "model": "GLM-5.2",
+            "messages": [{"role": "user", "content": "Return a short answer."}],
+            "temperature": 0.0,
+        }
+        identity = prepare_cache_request(
+            "exact-chat-v1",
+            body(payload),
+            canonical_model_id="GLM-5.2",
+        )
+        response = body(
+            {
+                "choices": [
+                    {
+                        "message": {"content": "plain answer"},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {"total_tokens": 7},
+            }
+        )
+
+        self.assertEqual(identity.source_count, 0)
+        self.assertEqual(
+            validate_and_normalize_response(
+                identity,
+                status_code=200,
+                body=response,
+            ),
+            response,
+        )
+        changed = prepare_cache_request(
+            "exact-chat-v1",
+            body({**payload, "temperature": 0.2}),
+            canonical_model_id="GLM-5.2",
+        )
+        self.assertNotEqual(identity.cache_key, changed.cache_key)
 
     def test_system_prompt_change_and_prompt_time_change_miss(self) -> None:
         baseline = self.identity()
@@ -189,14 +296,79 @@ class CacheProfileTests(unittest.TestCase):
         changed = self.identity(request_payload(response_format={"type": "json_object"}))
         self.assertNotEqual(baseline.cache_key, changed.cache_key)
 
-    def test_provider_route_changes_key(self) -> None:
+    def test_canonical_model_changes_key(self) -> None:
         baseline = self.identity()
         changed = prepare_cache_request(
             "extract-v1",
             body(request_payload()),
-            provider_route="http://127.0.0.1:9001/v1/chat/completions",
+            canonical_model_id="other-model",
         )
         self.assertNotEqual(baseline.cache_key, changed.cache_key)
+
+    def test_schema_profile_reuses_response_across_source_uuid_relabeling(self) -> None:
+        first = prepare_cache_request(
+            SCHEMA_CACHE_PROFILE,
+            body(schema_request_payload(UUID_A)),
+            canonical_model_id="GLM-test",
+        )
+        second = prepare_cache_request(
+            SCHEMA_CACHE_PROFILE,
+            body(schema_request_payload(UUID_B)),
+            canonical_model_id="GLM-test",
+        )
+
+        self.assertEqual(first.cache_key, second.cache_key)
+        self.assertIn(
+            "[unit_id=__MEM2_SOURCE_000001__]",
+            first.canonical_payload["messages"][1]["content"],
+        )
+        normalized = validate_and_normalize_response(
+            first,
+            status_code=200,
+            body=schema_chat_response(UUID_A),
+        )
+        self.assertIn(b"__MEM2_SOURCE_000001__", normalized)
+        self.assertEqual(
+            restore_cached_response(normalized, second.normalization),
+            schema_chat_response(UUID_B),
+        )
+
+    def test_schema_profile_requires_a_structural_unit_id(self) -> None:
+        with self.assertRaisesRegex(
+            ValueError, "requires at least 1 structural UUID markers"
+        ):
+            prepare_cache_request(
+                SCHEMA_CACHE_PROFILE,
+                body(request_payload()),
+                canonical_model_id="GLM-test",
+            )
+
+    def test_schema_profile_does_not_normalize_embedded_marker_text(self) -> None:
+        first_payload = schema_request_payload(UUID_A)
+        first_payload["messages"][1]["content"] += (
+            f"\nquoted [unit_id={UUID_B}]"
+        )
+        second_payload = schema_request_payload(UUID_A)
+        second_payload["messages"][1]["content"] += (
+            f"\nquoted [unit_id={UUID_C}]"
+        )
+
+        first = prepare_cache_request(
+            SCHEMA_CACHE_PROFILE,
+            body(first_payload),
+            canonical_model_id="GLM-test",
+        )
+        second = prepare_cache_request(
+            SCHEMA_CACHE_PROFILE,
+            body(second_payload),
+            canonical_model_id="GLM-test",
+        )
+
+        self.assertNotEqual(first.cache_key, second.cache_key)
+        self.assertIn(
+            f"quoted [unit_id={UUID_B}]",
+            first.canonical_payload["messages"][1]["content"],
+        )
 
     def test_valid_response_is_normalized_and_restored(self) -> None:
         identity = self.identity()
@@ -278,7 +450,7 @@ class CacheProfileTests(unittest.TestCase):
         return prepare_cache_request(
             profile,
             body(payload),
-            provider_route=ROUTE,
+            canonical_model_id=str(payload["model"]),
         )
 
     def test_dedup_batch_normalizes_only_structural_ids_and_restores_current_ids(self) -> None:

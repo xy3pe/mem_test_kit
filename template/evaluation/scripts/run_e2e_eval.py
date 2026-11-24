@@ -231,11 +231,8 @@ def _evaluation_protocol(
         ),
         "granularity": args.granularity,
         "dialogue_turn_max_chars": args.dialogue_turn_max_chars,
-        "oversized_dialogue_turn": (
-            "sentence_fallback_with_bounded_prior_context"
-        ),
+        "oversized_dialogue_turn": "sentence_fallback",
         "extraction_fidelity_mode": False,
-        "retain_source": False,
         "chunk_size": memory_config.get("globals", {}).get("chunk_size"),
         "recall_top_k": args.recall_top_k,
         "answer_cutoff": args.answer_cutoff,

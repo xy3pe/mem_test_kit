@@ -22,6 +22,7 @@ from evaluation.control.finalize import (
     check_attempt_health,
     validate_sample_attempt,
 )
+from evaluation.control.memory_store_lifecycle import MemoryStoreLifecycle
 from evaluation.control.memory_store_reuse import memory_store_reuse_request
 from evaluation.control.run_status import (
     prepare_completed_sample,
@@ -35,6 +36,7 @@ from evaluation.control.scheduler import (
 )
 from evaluation.storage.artifact_store import ArtifactStore
 from evaluation.storage.run_store import RunStore
+from evaluation.sut.backend_clients import open_memory_store_backends
 
 
 def _write_json(path: Path, payload: dict[str, object]) -> None:
@@ -53,6 +55,7 @@ class SampleExecutor:
         self.exp = Path(args.exp).resolve()
         self.store = RunStore(args.run_store)
         self.artifacts = ArtifactStore(args.artifact_root)
+        self.lifecycle = MemoryStoreLifecycle(self.store, self.artifacts)
         self.eval_script = Path(__file__).with_name("run_e2e_eval.py")
 
     def _attempt_dir(self, job: SchedulerJob) -> Path:
@@ -188,7 +191,52 @@ class SampleExecutor:
                 return 124
         return completed.returncode
 
+    def _cleanup_failed_attempt(
+        self, job: SchedulerJob, outcome: WorkerOutcome
+    ) -> None:
+        try:
+            results = self.lifecycle.cleanup_failed_attempt(
+                run_id=job.run_id,
+                sample_id=job.sample_id,
+                sample_attempt=job.sample_attempt,
+                outcome_status=outcome.status,
+                failure_class=outcome.failure_class,
+                backend_factory=open_memory_store_backends,
+            )
+        except Exception as exc:
+            print(
+                "failed-attempt memory-store cleanup error: "
+                f"{type(exc).__name__}: {exc}",
+                file=sys.stderr,
+            )
+            return
+        for result in results:
+            if result.get("ok"):
+                continue
+            print(
+                "failed-attempt memory-store cleanup partial failure: "
+                f"{result.get('memory_store_id', '')} "
+                f"{result.get('backends', result.get('error', ''))}",
+                file=sys.stderr,
+            )
+
     def execute(self, job: SchedulerJob) -> WorkerOutcome:
+        try:
+            outcome = self._execute_attempt(job)
+        except BaseException as exc:
+            self._cleanup_failed_attempt(
+                job,
+                WorkerOutcome(
+                    status="failed",
+                    failure_class=type(exc).__name__,
+                ),
+            )
+            raise
+        if outcome.status != "succeeded":
+            self._cleanup_failed_attempt(job, outcome)
+        return outcome
+
+    def _execute_attempt(self, job: SchedulerJob) -> WorkerOutcome:
         attempt = self._attempt_dir(job)
         rc = self._run_attempt(job, attempt)
         outcome_path = attempt / "worker_outcome.json"

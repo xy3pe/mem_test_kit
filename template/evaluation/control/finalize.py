@@ -420,10 +420,9 @@ def validate_sample_attempt(
         "dialogue_turn_max_chars": protocol.get("dialogue_turn_max_chars")
         == 4096,
         "oversized_dialogue_turn": protocol.get("oversized_dialogue_turn")
-        == "sentence_fallback_with_bounded_prior_context",
+        == "sentence_fallback",
         "extraction_fidelity_mode": protocol.get("extraction_fidelity_mode")
         is False,
-        "retain_source": protocol.get("retain_source") is False,
         "chunk_size": protocol.get("chunk_size") == 1024,
         "recall_top_k": protocol.get("recall_top_k") == 200,
         "answer_cutoffs": protocol.get("answer_cutoffs") == [50, 10, 20],

@@ -13,12 +13,20 @@
 
 ## 规则
 
+- `multi_dataset_sampling.example.yml` 展示新测评系统的 source/context-profile/family-quota 结构；
+  配置解析由 `evaluation.benchmark.source.parse_sampling_config` 负责。
+- `multi_dataset_sampling.daily.yml` 是冻结的 daily 采样合同：13 family 各 30 题、固定
+  `selection_key=daily-v1`、LongMemEval S cleaned、LoCoMo full、PersonaMem 32k、BEAM 100k。
+- daily 配置不能按运行日期改 selection key；需要变更配额、profile 或协议时，必须创建新配置版本并重跑指纹。
+
 - 同一配置字段只能有一个语义归属；不确定时先检查最终架构的身份章节和当前 fingerprint 实现。
 - 新增影响模型输出的字段时必须进入 method manifest，并提供 canonical serialization 测试。
 - 新增运维字段时不得修改 method fingerprint；需要热更新时同时定义 policy revision 和 schema。
 - 配置文件保留稳定默认值；真实 secret 从 `config.env` 或运行目录注入，权限最小化。
 - 不提交实验产生的时间戳、UUID、运行 ID、远程路径、日志或测试结果。
 - 配置字段改名或删除时同步 `run.env`、CLI、manifest、README、测试和旧路径删除计划，不保留双读。
+- 上下文档位统一使用 `ContextProfile.profile_id`：`evidence_only`、`full`、精确 token 档位或
+  `<dataset>_<variant>`；不得在各 source 中自造大小写不一致的别名。
 
 ## 校验
 

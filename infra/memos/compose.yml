@@ -1,0 +1,257 @@
+name: ${COMPOSE_PROJECT_NAME:-memos-locomo-d326}
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "3"
+
+x-memos-environment: &memos-environment
+  TZ: Asia/Shanghai
+  PYTHONPATH: /app/src
+  HF_ENDPOINT: https://hf-mirror.com
+  MEMOS_BASE_PATH: /app/state
+  MOS_CUBE_PATH: /app/state/cubes
+  FILE_LOCAL_PATH: /app/state/download
+  SKILLS_LOCAL_TMP_DIR: /tmp/skill_memory
+  SKILLS_LOCAL_DIR: /tmp/upload_skill_memory
+  MOS_ENABLE_DEFAULT_CUBE_CONFIG: "true"
+  ASYNC_MODE: async
+  MOS_ENABLE_SCHEDULER: "true"
+  API_SCHEDULER_ON: "true"
+  MOS_SCHEDULER_THREAD_POOL_MAX_WORKERS: "${MEMOS_SCHEDULER_WORKERS:-10}"
+  MEMSCHEDULER_USE_REDIS_QUEUE: "true"
+  MEMSCHEDULER_REDIS_HOST: memos-scheduler-redis
+  MEMSCHEDULER_REDIS_PORT: "6379"
+  MEMSCHEDULER_REDIS_DB: "0"
+  ENABLE_INTERNET: "false"
+  ENABLE_PREFERENCE_MEMORY: "false"
+  ENABLE_CHAT_API: "false"
+  CHAT_MODEL_LIST: "[]"
+  PLAYGROUND_CHAT_MODEL_LIST: "[]"
+  MOS_USER_MANAGER_BACKEND: sqlite
+  NEO4J_BACKEND: neo4j-community
+  NEO4J_URI: bolt://neo4j:7687
+  NEO4J_USER: neo4j
+  NEO4J_PASSWORD: ${NEO4J_PASSWORD:?NEO4J_PASSWORD is required}
+  NEO4J_DB_NAME: neo4j
+  MOS_NEO4J_SHARED_DB: "false"
+  # Neo4j Community uses Qdrant as its external vector backend.
+  QDRANT_HOST: qdrant
+  QDRANT_PORT: "6333"
+  MOS_CHAT_MODEL: ${MEMOS_LLM_MODEL:-GLM-5.2}
+  MEMRADER_MODEL: ${MEMOS_LLM_MODEL:-GLM-5.2}
+  MEMREADER_ENABLE_BACKUP: "false"
+  MEMREADER_GENERAL_MODEL: ${MEMOS_LLM_MODEL:-GLM-5.2}
+  MEMSCHEDULER_MODEL: ${MEMOS_LLM_MODEL:-GLM-5.2}
+  PREFERENCE_EXTRACTOR_MODEL: ${MEMOS_LLM_MODEL:-GLM-5.2}
+  FEEDBACK_MODEL: ${MEMOS_LLM_MODEL:-GLM-5.2}
+  SUGGESTION_MODEL: ${MEMOS_LLM_MODEL:-GLM-5.2}
+  DOCUMENT_PARSER_MODEL: ${MEMOS_LLM_MODEL:-GLM-5.2}
+  IMAGE_PARSER_MODEL: ${MEMOS_LLM_MODEL:-GLM-5.2}
+  QWEN_MODEL: ${MEMOS_LLM_MODEL:-GLM-5.2}
+  QWEN_API_KEY: ""
+  MOS_CHAT_MODEL_PROVIDER: openai
+  OPENAI_API_BASE: http://llm-gateway:8000/v1
+  OPENAI_API_KEY: ${MEMOS_LLM_TOKEN:?MEMOS_LLM_TOKEN is required}
+  MEMRADER_API_BASE: http://llm-gateway:8000/v1
+  MEMRADER_API_KEY: ${MEMOS_LLM_TOKEN:?MEMOS_LLM_TOKEN is required}
+  MOS_EMBEDDER_BACKEND: universal_api
+  MOS_EMBEDDER_PROVIDER: openai
+  MOS_EMBEDDER_MODEL: ${MEMOS_EMBED_MODEL:-BAAI/bge-m3}
+  MOS_EMBEDDER_BACKUP_CLIENT: "false"
+  MOS_EMBEDDER_BACKUP_MODEL: ${MEMOS_EMBED_MODEL:-BAAI/bge-m3}
+  MOS_EMBEDDER_API_BASE: http://embedding-proxy:8000/v1
+  MOS_EMBEDDER_API_KEY: ${MEMOS_EMBED_TOKEN:?MEMOS_EMBED_TOKEN is required}
+  MOS_EMBEDDER_HEADERS_EXTRA: '{"X-Mem2-Stage":"memory_build.embedding"}'
+  EMBEDDING_DIMENSION: "1024"
+  MOS_RERANKER_BACKEND: noop
+  SEARCH_MODE: fast
+
+services:
+  llm-gateway:
+    image: ${MEMOS_GATEWAY_IMAGE:-ghcr.io/chin-alt/aml-memory-api:schema-temporal-98ac517-r3}
+    entrypoint: ["python", "-m", "gateway.llm_gateway"]
+    command:
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --config
+      - /app/gateway-runtime/llm-gateway.json
+      - --manifest
+      - /app/gateway-runtime/gateway-manifest.json
+      - --state-file
+      - /app/gateway-runtime/llm_gateway_state.json
+      - --audit-jsonl
+      - /app/gateway-runtime/llm_gateway_audit.jsonl
+      - --quota-probe-payload
+      - /app/gateway-runtime/llm-quota-probe.json
+      - --default-timeout-seconds
+      - "1800"
+    environment:
+      PYTHONPATH: /app
+    volumes:
+      - ${MEMOS_RELEASE_ROOT:?MEMOS_RELEASE_ROOT is required}/template/gateway:/app/gateway:ro
+      - ${MEMOS_GATEWAY_RUNTIME_DIR:?MEMOS_GATEWAY_RUNTIME_DIR is required}:/app/gateway-runtime
+      - ${LOCOMO_CACHE_DIR:?LOCOMO_CACHE_DIR is required}:/cache
+    ports:
+      - "127.0.0.1:${LOCOMO_LLM_GATEWAY_PORT:-18959}:8000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import urllib.request;
+          urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    cpus: 0.5
+    mem_limit: 512m
+    pids_limit: 128
+    logging: *default-logging
+    networks:
+      - memos
+      - gateway
+
+  memos:
+    image: ${MEMOS_API_IMAGE:-local/memos-locomo-api:d326a641}
+    build:
+      context: ${MEMOS_BUILD_CONTEXT:?MEMOS_BUILD_CONTEXT is required}
+      dockerfile: Dockerfile
+    command:
+      - sh
+      - -c
+      - >-
+        mkdir -p /app/state/download /app/state/.memos /app/state/cubes &&
+        exec uvicorn memos.api.server_api:app --host 0.0.0.0 --port 8000
+        --workers 1 --no-access-log
+    env_file:
+      - ${MEMOS_RUNTIME_ENV_FILE:-runtime.env}
+    environment: *memos-environment
+    ports:
+      - "${MEMOS_API_BIND:-127.0.0.1}:${MEMOS_API_PORT:-8000}:8000"
+    volumes:
+      - memos-state:/app/state
+    depends_on:
+      llm-gateway:
+        condition: service_healthy
+      neo4j:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import urllib.request;
+          urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)
+      interval: 15s
+      timeout: 8s
+      retries: 20
+      start_period: 90s
+    restart: unless-stopped
+    stop_grace_period: 2m
+    read_only: true
+    tmpfs:
+      - /tmp:size=2g,mode=1777
+    cpus: 2.0
+    mem_limit: 3g
+    pids_limit: 512
+    logging: *default-logging
+    networks:
+      - memos
+      - gateway
+
+  neo4j:
+    image: neo4j:5.26.6
+    environment:
+      NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:?NEO4J_PASSWORD is required}
+      NEO4J_server_memory_heap_initial__size: 1G
+      NEO4J_server_memory_heap_max__size: 2G
+      NEO4J_server_memory_pagecache_size: 512M
+    volumes:
+      - neo4j-data:/data
+      - neo4j-logs:/logs
+    healthcheck:
+      test: ["CMD-SHELL", "wget --spider -q http://127.0.0.1:7474 || exit 1"]
+      interval: 10s
+      timeout: 8s
+      retries: 30
+      start_period: 30s
+    restart: unless-stopped
+    cpus: 1.5
+    mem_limit: 4g
+    pids_limit: 512
+    logging: *default-logging
+    networks:
+      - memos
+
+  qdrant:
+    image: qdrant/qdrant:v1.15.3
+    environment:
+      QDRANT__SERVICE__GRPC_PORT: "6334"
+      QDRANT__SERVICE__HTTP_PORT: "6333"
+    volumes:
+      - qdrant-data:/qdrant/storage
+    restart: unless-stopped
+    cpus: 1.0
+    mem_limit: 1g
+    pids_limit: 256
+    logging: *default-logging
+    networks:
+      - memos
+
+  redis:
+    image: redis:7.4-alpine
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+      - --maxmemory
+      - 256mb
+      - --maxmemory-policy
+      - noeviction
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+    cpus: 0.5
+    mem_limit: 512m
+    pids_limit: 128
+    logging: *default-logging
+    networks:
+      memos:
+        aliases:
+          - memos-scheduler-redis
+
+volumes:
+  memos-state:
+  neo4j-data:
+  neo4j-logs:
+  qdrant-data:
+  redis-data:
+
+networks:
+  memos:
+    internal: true
+  gateway:
+    external: true
+    name: ${MEMOS_GATEWAY_NETWORK:-aml-commercial-v1_default}

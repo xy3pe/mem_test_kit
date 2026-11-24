@@ -12,6 +12,7 @@ from typing import Any, Mapping
 CACHE_STATUS_HEADER = "X-Mem2-Cache-Status"
 CACHE_PROFILE_HEADER = "X-Mem2-Cache-Profile"
 CORRELATION_ID_HEADER = "X-Mem2-Correlation-Id"
+STAGE_HEADER = "X-Mem2-Stage"
 REQUEST_TIMEOUT_HEADER = "X-Mem2-Request-Timeout-Ms"
 KEY_ID_HEADER = "X-Mem2-Key-Id"
 KEY_STATE_HEADER = "X-Mem2-Key-State"
@@ -106,6 +107,16 @@ def is_quota_marker(status: int, body: str) -> bool:
 
 def opaque_sha256(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def request_stage(headers: Mapping[str, str]) -> str:
+    """Return a bounded, non-sensitive stage label supplied by the caller."""
+    value = str(headers.get(STAGE_HEADER, "")).strip()
+    if not value:
+        return ""
+    if len(value) > 64 or any(ord(char) < 32 for char in value):
+        return "invalid"
+    return value
 
 
 def filtered_response_headers(headers: Mapping[str, str]) -> dict[str, str]:

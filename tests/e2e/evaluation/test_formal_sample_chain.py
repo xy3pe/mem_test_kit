@@ -360,13 +360,30 @@ class FormalSampleChainTests(unittest.TestCase):
         config_path.write_text(
             json.dumps(
                 {
-                    "schema_version": 1,
+                    "schema_version": 3,
                     "revision": 1,
-                    "api_keys": ["upstream-key"],
+                    "model_routes": {MODEL: MODEL},
+                    "upstreams": [
+                        {
+                            "id": "primary",
+                            "url": f"{self.upstream.url}/chat/completions",
+                            "model": MODEL,
+                            "canonical_model_id": MODEL,
+                            "request_timeout_seconds": 60,
+                        }
+                    ],
+                    "credentials": [
+                        {
+                            "id": "upstream-key",
+                            "api_key": "upstream-key",
+                            "upstream_id": "primary",
+                            "max_inflight": 2,
+                        }
+                    ],
                     "max_upstream_concurrency": 4,
-                    "max_inflight_per_key": 2,
                     "rpm_limit": 60,
                     "rate_limit_cooldown_seconds": 60,
+                    "request_timeout_seconds": 60,
                     "quota_reset_time": "00:00",
                     "quota_reset_timezone": "Asia/Shanghai",
                     "quota_fallback_probe_interval_seconds": 3600,
@@ -382,7 +399,6 @@ class FormalSampleChainTests(unittest.TestCase):
             encoding="utf-8",
         )
         self.gateway = LLMGatewayRuntime(
-            upstream_url=self.upstream.url,
             local_tokens=[LOCAL_TOKEN],
             config_path=config_path,
             state_file=self.root / "runtime/llm-state.json",
@@ -606,7 +622,11 @@ class FormalSampleChainTests(unittest.TestCase):
         self.assertTrue(
             all(row["reasoning_effort"] == "low" for row in audit_rows)
         )
-        self.assertEqual(len(self.upstream.requests), 6)
+        cache = self.gateway.snapshot()["cache"]
+        self.assertEqual(cache["hits"], 2)
+        self.assertEqual(cache["misses"], 4)
+        self.assertTrue(cache["balanced"])
+        self.assertEqual(len(self.upstream.requests), 4)
 
 
 if __name__ == "__main__":

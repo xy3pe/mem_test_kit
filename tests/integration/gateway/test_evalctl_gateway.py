@@ -17,13 +17,30 @@ ROOT = Path(__file__).resolve().parents[3]
 
 def llm_config(revision: int) -> dict:
     return {
-        "schema_version": 1,
+        "schema_version": 3,
         "revision": revision,
-        "api_keys": ["key-a"],
+        "model_routes": {"test-model": "test-model-v1"},
+        "upstreams": [
+            {
+                "id": "primary",
+                "url": "http://127.0.0.1:1/v1/chat/completions",
+                "model": "test-model",
+                "canonical_model_id": "test-model-v1",
+                "request_timeout_seconds": 60,
+            }
+        ],
+        "credentials": [
+            {
+                "id": "key-a",
+                "api_key": "key-a",
+                "upstream_id": "primary",
+                "max_inflight": 10,
+            }
+        ],
         "max_upstream_concurrency": 20,
-        "max_inflight_per_key": 10,
         "rpm_limit": 60,
         "rate_limit_cooldown_seconds": 60,
+        "request_timeout_seconds": 60,
         "quota_reset_time": "00:00",
         "quota_reset_timezone": "Asia/Shanghai",
         "quota_fallback_probe_interval_seconds": 3600,
@@ -49,7 +66,6 @@ class EvalctlGatewayTests(unittest.TestCase):
         self.upstream.start()
         self.addCleanup(self.upstream.close)
         self.runtime = LLMGatewayRuntime(
-            upstream_url=self.upstream.url,
             local_tokens=["mem2-extract", "mem2-qa"],
             config_path=self.config_path,
             state_file=self.root / "runtime/llm-state.json",

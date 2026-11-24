@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -20,12 +21,36 @@ def _mapping(value: Any, name: str) -> Mapping[str, Any]:
 
 
 @dataclass(frozen=True)
+class PromptMessage:
+    role: str
+    content: str
+
+    def __post_init__(self) -> None:
+        if self.role not in {"system", "user", "assistant"}:
+            raise ContractError(f"unsupported prompt role: {self.role!r}")
+        if not isinstance(self.content, str) or not self.content:
+            raise ContractError("prompt message content must be non-empty")
+
+
+@dataclass(frozen=True)
+class ModelPrompt:
+    messages: tuple[PromptMessage, ...]
+
+    def __post_init__(self) -> None:
+        if not self.messages:
+            raise ContractError("model prompt must contain at least one message")
+        if any(not isinstance(item, PromptMessage) for item in self.messages):
+            raise ContractError("model prompt messages must be PromptMessage values")
+
+
+@dataclass(frozen=True)
 class AnswerInput:
     query_id: str
     question: str
     task_family: TaskFamily
     response_contract: ResponseContract
     contexts: tuple[str, ...]
+    prompt: ModelPrompt
     metadata: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -37,6 +62,8 @@ class AnswerInput:
             raise ContractError("answer input response_contract must be ResponseContract")
         if any(not isinstance(item, str) for item in self.contexts):
             raise ContractError("answer contexts must be strings")
+        if not isinstance(self.prompt, ModelPrompt):
+            raise ContractError("answer input prompt must be ModelPrompt")
         _mapping(self.metadata, "answer metadata")
 
 
@@ -53,42 +80,64 @@ class AnswerResult:
 
 
 @dataclass(frozen=True)
-class JudgeInput:
-    query_id: str
-    question: str
-    expected_answer: str
-    task_family: TaskFamily
-    response_contract: ResponseContract
-    answer: str
-    contexts: tuple[str, ...]
+class JudgeRequest:
+    prompt: ModelPrompt
     metadata: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        if not self.query_id or not self.question:
-            raise ContractError("judge input query/question must be non-empty")
-        if not isinstance(self.task_family, TaskFamily):
-            raise ContractError("judge input task_family must be TaskFamily")
-        if not isinstance(self.response_contract, ResponseContract):
-            raise ContractError("judge input response_contract must be ResponseContract")
-        if not isinstance(self.expected_answer, str) or not isinstance(self.answer, str):
-            raise ContractError("judge expected_answer/answer must be strings")
-        if any(not isinstance(item, str) for item in self.contexts):
-            raise ContractError("judge contexts must be strings")
-        _mapping(self.metadata, "judge metadata")
+        if not isinstance(self.prompt, ModelPrompt):
+            raise ContractError("judge request prompt must be ModelPrompt")
+        _mapping(self.metadata, "judge request metadata")
+
+
+@dataclass(frozen=True)
+class JudgePlan:
+    mode: str
+    requests: tuple[JudgeRequest, ...] = ()
+    metadata: Mapping[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if self.mode not in {"llm", "deterministic"}:
+            raise ContractError(f"unsupported judge plan mode: {self.mode!r}")
+        if self.mode == "llm" and not self.requests:
+            raise ContractError("LLM judge plan must contain at least one request")
+        if self.mode == "deterministic" and self.requests:
+            raise ContractError("deterministic judge plan cannot contain LLM requests")
+        if any(not isinstance(item, JudgeRequest) for item in self.requests):
+            raise ContractError("judge plan requests must be JudgeRequest values")
+        _mapping(self.metadata, "judge plan metadata")
 
 
 @dataclass(frozen=True)
 class JudgeResult:
     score: float
-    passed: bool
+    passed: bool | None
     rationale: str = ""
+    primary_metric_name: str = ""
+    primary_metric_value: float | None = None
     metadata: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        if not isinstance(self.score, (int, float)) or not 0 <= float(self.score) <= 1:
+        if (
+            not isinstance(self.score, (int, float))
+            or isinstance(self.score, bool)
+            or not math.isfinite(float(self.score))
+            or not 0 <= float(self.score) <= 1
+        ):
             raise ContractError("judge score must be between 0 and 1")
-        if not isinstance(self.passed, bool):
-            raise ContractError("judge passed must be boolean")
+        if self.passed is not None and not isinstance(self.passed, bool):
+            raise ContractError("judge passed must be boolean or None")
+        if not isinstance(self.primary_metric_name, str):
+            raise ContractError("primary_metric_name must be a string")
+        if self.primary_metric_value is not None and (
+            not isinstance(self.primary_metric_value, (int, float))
+            or isinstance(self.primary_metric_value, bool)
+            or not math.isfinite(float(self.primary_metric_value))
+            or not 0 <= float(self.primary_metric_value) <= 1
+        ):
+            raise ContractError(
+                "primary_metric_value must be between zero and one or None"
+            )
         if not isinstance(self.rationale, str):
             raise ContractError("judge rationale must be a string")
         _mapping(self.metadata, "judge result metadata")
@@ -99,7 +148,7 @@ class ProtocolEvaluation:
     protocol_id: str
     count: int
     mean_score: float
-    pass_rate: float
+    pass_rate: float | None
 
 
 @dataclass(frozen=True)
@@ -127,16 +176,21 @@ class TaskProtocol(ABC):
         ...
 
     @abstractmethod
-    def build_judge_input(
+    def build_judge_plan(
         self,
         query: QueryCase,
         answer: AnswerResult,
-        contexts: list[str] | tuple[str, ...],
-    ) -> JudgeInput:
-        ...
+    ) -> JudgePlan:
+        """Build one deterministic decision or ordered LLM judge requests."""
 
     @abstractmethod
-    def parse_judge(self, raw_output: str) -> JudgeResult:
+    def parse_judge_results(
+        self,
+        query: QueryCase,
+        answer: AnswerResult,
+        plan: JudgePlan,
+        raw_outputs: tuple[str, ...],
+    ) -> JudgeResult:
         ...
 
     def evaluate(self, results: list[JudgeResult] | tuple[JudgeResult, ...]) -> ProtocolEvaluation:
@@ -145,20 +199,28 @@ class TaskProtocol(ABC):
                 protocol_id=self.protocol_id,
                 count=0,
                 mean_score=0.0,
-                pass_rate=0.0,
+                pass_rate=None,
             )
+        passed = [item.passed for item in results if item.passed is not None]
         return ProtocolEvaluation(
             protocol_id=self.protocol_id,
             count=len(results),
             mean_score=sum(float(item.score) for item in results) / len(results),
-            pass_rate=sum(1 for item in results if item.passed) / len(results),
+            pass_rate=(
+                sum(1 for item in passed if item) / len(passed)
+                if passed
+                else None
+            ),
         )
 
 
 __all__ = [
     "AnswerInput",
     "AnswerResult",
-    "JudgeInput",
+    "JudgePlan",
+    "JudgeRequest",
+    "ModelPrompt",
+    "PromptMessage",
     "JudgeResult",
     "ProtocolEvaluation",
     "TaskBinding",

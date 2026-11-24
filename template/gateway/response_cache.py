@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .cache_metrics import CacheMetrics
-from .cache_profiles import CACHE_SCHEMA_VERSION, CacheRequestIdentity
+from .cache_profiles import CACHE_DB_SCHEMA_VERSION, CacheRequestIdentity
 
 
 _SCHEMA = """
@@ -136,7 +136,9 @@ class ResponseCacheStore:
             isolation_level=None,
             check_same_thread=False,
         )
-        connection.execute(f"PRAGMA busy_timeout={int(self.busy_timeout_seconds * 1000)}")
+        connection.execute(
+            f"PRAGMA busy_timeout={int(self.busy_timeout_seconds * 1000)}"
+        )
         if read_only:
             connection.execute("PRAGMA query_only=ON")
         return connection
@@ -147,13 +149,15 @@ class ResponseCacheStore:
             connection.execute("PRAGMA journal_mode=WAL")
             connection.execute("PRAGMA synchronous=NORMAL")
             version = int(connection.execute("PRAGMA user_version").fetchone()[0])
-            if version not in {0, CACHE_SCHEMA_VERSION}:
+            if version not in {0, CACHE_DB_SCHEMA_VERSION}:
                 raise RuntimeError(
                     f"unsupported response cache schema version: {version}"
                 )
             connection.executescript(_SCHEMA)
             if version == 0:
-                connection.execute(f"PRAGMA user_version={CACHE_SCHEMA_VERSION}")
+                connection.execute(
+                    f"PRAGMA user_version={CACHE_DB_SCHEMA_VERSION}"
+                )
         finally:
             connection.close()
         try:
@@ -281,7 +285,7 @@ class ResponseCacheStore:
         rows = [
             (
                 item.cache_key,
-                CACHE_SCHEMA_VERSION,
+                CACHE_DB_SCHEMA_VERSION,
                 item.profile_id,
                 item.system_context_sha256,
                 item.user_input_sha256,
@@ -336,7 +340,6 @@ class ResponseCacheStore:
 
 
 def canonical_sha256(value: bytes) -> bytes:
-
     return hashlib.sha256(value).digest()
 
 
@@ -345,6 +348,7 @@ def row_audit_payload(identity: CacheRequestIdentity) -> dict[str, Any]:
     return {
         "cache_key_sha256": identity.cache_key.hex(),
         "profile_id": identity.profile.profile_id,
+        "canonical_model_id": identity.canonical_model_id,
         "system_context_sha256": identity.system_context_sha256.hex(),
         "user_input_sha256": identity.user_input_sha256.hex(),
         "request_semantics_sha256": identity.request_semantics_sha256.hex(),

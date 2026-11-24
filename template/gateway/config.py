@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import re
 import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from .shared import atomic_write_json, read_json_file
@@ -23,15 +26,35 @@ DEFAULT_CACHE_PATH = (
 )
 CACHE_MODES = {"bypass", "read-only", "read-write", "read-write-required"}
 
+_SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+@dataclass(frozen=True)
+class LLMUpstream:
+    id: str
+    url: str
+    model: str
+    canonical_model_id: str
+    request_timeout_seconds: float
+
+
+@dataclass(frozen=True)
+class LLMCredential:
+    id: str
+    api_key: str
+    upstream: LLMUpstream
+    max_inflight: int
+
 @dataclass(frozen=True)
 class LLMGatewayConfig:
     schema_version: int
     revision: int
-    api_keys: tuple[str, ...]
+    model_routes: Mapping[str, str]
+    upstreams: tuple[LLMUpstream, ...]
+    credentials: tuple[LLMCredential, ...]
     max_upstream_concurrency: int
-    max_inflight_per_key: int
     rpm_limit: int
     rate_limit_cooldown_seconds: float
+    request_timeout_seconds: float
     quota_reset_time: str
     quota_reset_timezone: str
     quota_fallback_probe_interval_seconds: float
@@ -129,6 +152,146 @@ def _api_keys(value: Any) -> tuple[str, ...]:
     return keys
 
 
+def _safe_id(value: Any, name: str) -> str:
+    parsed = _nonempty_string(value, name)
+    if not _SAFE_ID.fullmatch(parsed):
+        raise ConfigError(f"{name} must contain only letters, digits, '.', '_', or '-'" )
+    return parsed
+
+
+def _llm_url(value: Any, name: str) -> str:
+    parsed = _nonempty_string(value, name)
+    split = urlsplit(parsed)
+    if split.scheme not in {"http", "https"} or not split.netloc:
+        raise ConfigError(f"{name} must be an http or https URL")
+    if not split.path.rstrip("/").endswith("/chat/completions"):
+        raise ConfigError(f"{name} must end with /chat/completions")
+    if split.fragment or split.query:
+        raise ConfigError(f"{name} must not contain query or fragment")
+    return parsed.rstrip("/")
+
+
+def _llm_upstreams(value: Any) -> tuple[LLMUpstream, ...]:
+    if not isinstance(value, list) or not value:
+        raise ConfigError("llm.upstreams must be a non-empty array")
+    upstreams: list[LLMUpstream] = []
+    ids: set[str] = set()
+    aliases: dict[str, str] = {}
+    for index, raw in enumerate(value):
+        item = _strict_object(
+            raw,
+            {"id", "url", "model", "canonical_model_id", "request_timeout_seconds"},
+            f"llm.upstreams[{index}]",
+        )
+        upstream_id = _safe_id(item["id"], f"llm.upstreams[{index}].id")
+        if upstream_id in ids:
+            raise ConfigError(f"llm.upstreams id is duplicated: {upstream_id}")
+        ids.add(upstream_id)
+        alias = _nonempty_string(item["model"], f"llm.upstreams[{index}].model")
+        canonical = _nonempty_string(
+            item["canonical_model_id"],
+            f"llm.upstreams[{index}].canonical_model_id",
+        )
+        existing = aliases.get(alias)
+        if existing is not None and existing != canonical:
+            raise ConfigError(
+                f"llm model alias {alias!r} maps to multiple canonical models"
+            )
+        aliases[alias] = canonical
+        upstreams.append(
+            LLMUpstream(
+                id=upstream_id,
+                url=_llm_url(item["url"], f"llm.upstreams[{index}].url"),
+                model=alias,
+                canonical_model_id=canonical,
+                request_timeout_seconds=_positive_float(
+                    item["request_timeout_seconds"],
+                    f"llm.upstreams[{index}].request_timeout_seconds",
+                ),
+            )
+        )
+    return tuple(upstreams)
+
+
+def _llm_credentials(
+    value: Any, upstreams: tuple[LLMUpstream, ...]
+) -> tuple[LLMCredential, ...]:
+    if not isinstance(value, list) or not value:
+        raise ConfigError("llm.credentials must be a non-empty array")
+    by_id = {upstream.id: upstream for upstream in upstreams}
+    credentials: list[LLMCredential] = []
+    ids: set[str] = set()
+    secrets: set[str] = set()
+    for index, raw in enumerate(value):
+        item = _strict_object(
+            raw,
+            {"id", "api_key", "upstream_id", "max_inflight"},
+            f"llm.credentials[{index}]",
+        )
+        credential_id = _safe_id(
+            item["id"], f"llm.credentials[{index}].id"
+        )
+        if credential_id in ids:
+            raise ConfigError(f"llm credential id is duplicated: {credential_id}")
+        ids.add(credential_id)
+        api_key = _nonempty_string(
+            item["api_key"], f"llm.credentials[{index}].api_key"
+        )
+        if api_key in secrets:
+            raise ConfigError("llm.credentials contains duplicate api_key values")
+        secrets.add(api_key)
+        upstream_id = _safe_id(
+            item["upstream_id"], f"llm.credentials[{index}].upstream_id"
+        )
+        try:
+            upstream = by_id[upstream_id]
+        except KeyError as exc:
+            raise ConfigError(
+                f"llm.credentials[{index}] references unknown upstream {upstream_id!r}"
+            ) from exc
+        credentials.append(
+            LLMCredential(
+                id=credential_id,
+                api_key=api_key,
+                upstream=upstream,
+                max_inflight=_positive_int(
+                    item["max_inflight"],
+                    f"llm.credentials[{index}].max_inflight",
+                ),
+            )
+        )
+    used_upstreams = {credential.upstream.id for credential in credentials}
+    unused = sorted(set(by_id) - used_upstreams)
+    if unused:
+        raise ConfigError(f"llm upstream has no credential: {unused[0]}")
+    return tuple(credentials)
+
+
+def _llm_model_routes(
+    value: Any, upstreams: tuple[LLMUpstream, ...]
+) -> dict[str, str]:
+    if not isinstance(value, dict) or not value:
+        raise ConfigError("llm.model_routes must be a non-empty object")
+    canonical_ids = {upstream.canonical_model_id for upstream in upstreams}
+    routes: dict[str, str] = {}
+    for raw_alias, raw_canonical in value.items():
+        alias = _nonempty_string(raw_alias, "llm.model_routes alias")
+        canonical = _nonempty_string(
+            raw_canonical, f"llm.model_routes[{alias!r}]"
+        )
+        if canonical not in canonical_ids:
+            raise ConfigError(
+                f"llm.model_routes[{alias!r}] references unknown canonical model"
+            )
+        routes[alias] = canonical
+    routed = set(routes.values())
+    unrouted = sorted(canonical_ids - routed)
+    if unrouted:
+        raise ConfigError(
+            f"llm upstream canonical model has no request route: {unrouted[0]}"
+        )
+    return routes
+
 def _reset_time(value: Any) -> str:
     if not isinstance(value, str) or len(value) != 5 or value[2] != ":":
         raise ConfigError("quota_reset_time must use HH:MM")
@@ -145,11 +308,13 @@ def parse_llm_config(raw: Any) -> LLMGatewayConfig:
     allowed = {
         "schema_version",
         "revision",
-        "api_keys",
+        "model_routes",
+        "upstreams",
+        "credentials",
         "max_upstream_concurrency",
-        "max_inflight_per_key",
         "rpm_limit",
         "rate_limit_cooldown_seconds",
+        "request_timeout_seconds",
         "quota_reset_time",
         "quota_reset_timezone",
         "quota_fallback_probe_interval_seconds",
@@ -162,8 +327,8 @@ def parse_llm_config(raw: Any) -> LLMGatewayConfig:
         "cache_write_wait_seconds",
     }
     value = _strict_object(raw, allowed, "llm")
-    if value["schema_version"] != 1:
-        raise ConfigError("llm.schema_version must be 1")
+    if value["schema_version"] != 3:
+        raise ConfigError("llm.schema_version must be 3")
     timezone = value["quota_reset_timezone"]
     if not isinstance(timezone, str) or not timezone:
         raise ConfigError("quota_reset_timezone must be non-empty")
@@ -176,21 +341,27 @@ def parse_llm_config(raw: Any) -> LLMGatewayConfig:
         raise ConfigError(
             "llm.cache_mode must be bypass, read-only, read-write, or read-write-required"
         )
+    upstreams = _llm_upstreams(value["upstreams"])
+    credentials = _llm_credentials(value["credentials"], upstreams)
+    model_routes = _llm_model_routes(value["model_routes"], upstreams)
+    max_upstream_concurrency = _positive_int(
+        value["max_upstream_concurrency"],
+        "llm.max_upstream_concurrency",
+    )
     return LLMGatewayConfig(
-        schema_version=1,
+        schema_version=3,
         revision=_positive_int(value["revision"], "llm.revision"),
-        api_keys=_api_keys(value["api_keys"]),
-        max_upstream_concurrency=_positive_int(
-            value["max_upstream_concurrency"],
-            "llm.max_upstream_concurrency",
-        ),
-        max_inflight_per_key=_positive_int(
-            value["max_inflight_per_key"], "llm.max_inflight_per_key"
-        ),
+        model_routes=model_routes,
+        upstreams=upstreams,
+        credentials=credentials,
+        max_upstream_concurrency=max_upstream_concurrency,
         rpm_limit=_positive_int(value["rpm_limit"], "llm.rpm_limit"),
         rate_limit_cooldown_seconds=_nonnegative_float(
             value["rate_limit_cooldown_seconds"],
             "llm.rate_limit_cooldown_seconds",
+        ),
+        request_timeout_seconds=_positive_float(
+            value["request_timeout_seconds"], "llm.request_timeout_seconds"
         ),
         quota_reset_time=_reset_time(value["quota_reset_time"]),
         quota_reset_timezone=timezone,
@@ -290,8 +461,12 @@ def load_gateway_manifest(path: str | Path) -> dict[str, GatewayManifestProvider
     if value["schema_version"] != 1:
         raise ConfigError("gateway manifest schema_version must be 1")
     providers = value["providers"]
-    if not isinstance(providers, dict) or set(providers) != {"llm", "embedding"}:
+    if not isinstance(providers, dict):
+        raise ConfigError("gateway manifest providers must be an object")
+    if not {"llm", "embedding"}.issubset(providers):
         raise ConfigError("gateway manifest must contain llm and embedding providers")
+    if set(providers) - {"llm", "embedding", "rerank"}:
+        raise ConfigError("gateway manifest contains an unknown provider")
     result: dict[str, GatewayManifestProvider] = {}
     fields = {
         "config_file",
@@ -300,7 +475,7 @@ def load_gateway_manifest(path: str | Path) -> dict[str, GatewayManifestProvider
         "log_file",
         "local_tokens",
     }
-    for name in ("llm", "embedding"):
+    for name in providers:
         item = _strict_object(providers[name], fields, f"gateway manifest {name}")
         paths: dict[str, Path] = {}
         for field in ("config_file", "pid_file", "log_file"):
@@ -405,6 +580,22 @@ def _read_keys(path: str | Path) -> list[str]:
     return values
 
 
+def _credential_id(secret: str) -> str:
+    digest = hashlib.sha256(secret.encode("utf-8")).hexdigest()[:16]
+    return f"key-{digest}"
+
+def _manifest_provider_payload(
+    provider: GatewayManifestProvider,
+) -> dict[str, Any]:
+    return {
+        "config_file": str(provider.config_file),
+        "url": provider.url,
+        "pid_file": str(provider.pid_file),
+        "log_file": str(provider.log_file),
+        "local_tokens": list(provider.local_tokens),
+    }
+
+
 def initialize_runtime(
     *,
     runtime_dir: str | Path,
@@ -416,6 +607,9 @@ def initialize_runtime(
     llm_max_inflight_per_key: int,
     llm_rpm_limit: int,
     llm_rate_limit_cooldown_seconds: float,
+    llm_upstream_url: str,
+    llm_canonical_model_id: str,
+    llm_request_timeout_seconds: float,
     llm_quota_reset_time: str,
     llm_quota_reset_timezone: str,
     llm_quota_fallback_probe_interval_seconds: float,
@@ -433,6 +627,7 @@ def initialize_runtime(
     cache_zlib_level: int = 3,
     cache_busy_timeout_ms: int = 5000,
     cache_write_wait_seconds: float = 5.0,
+    shared_llm_manifest: str | Path | None = None,
 ) -> dict[str, Any]:
     root = Path(runtime_dir).resolve()
     root.mkdir(parents=True, exist_ok=True)
@@ -442,24 +637,59 @@ def initialize_runtime(
         "manifest": root / "gateway-manifest.json",
         "probe": root / "llm-quota-probe.json",
     }
-    existing = [str(path) for path in files.values() if path.exists()]
+    owned_files = [
+        path
+        for name, path in files.items()
+        if shared_llm_manifest is None or name != "llm"
+    ]
+    existing = [str(path) for path in owned_files if path.exists()]
     if existing:
         raise ConfigError(f"gateway runtime already initialized: {existing[0]}")
 
+    llm_keys = _read_keys(llm_key_file)
+    llm_model_name = _nonempty_string(llm_model, "llm_model")
     llm_payload = {
-        "schema_version": 1,
+        "schema_version": 3,
         "revision": 1,
-        "api_keys": _read_keys(llm_key_file),
+        "model_routes": {
+            llm_model_name: _nonempty_string(
+                llm_canonical_model_id, "llm_canonical_model_id"
+            )
+        },
+        "upstreams": [
+            {
+                "id": "primary",
+                "url": _llm_url(llm_upstream_url, "llm_upstream_url"),
+                "model": llm_model_name,
+                "canonical_model_id": _nonempty_string(
+                    llm_canonical_model_id, "llm_canonical_model_id"
+                ),
+                "request_timeout_seconds": _positive_float(
+                    llm_request_timeout_seconds, "llm_request_timeout_seconds"
+                ),
+            }
+        ],
+        "credentials": [
+            {
+                "id": _credential_id(secret),
+                "api_key": secret,
+                "upstream_id": "primary",
+                "max_inflight": _positive_int(
+                    llm_max_inflight_per_key, "llm_max_inflight_per_key"
+                ),
+            }
+            for secret in llm_keys
+        ],
         "max_upstream_concurrency": _positive_int(
             llm_concurrency, "llm_concurrency"
-        ),
-        "max_inflight_per_key": _positive_int(
-            llm_max_inflight_per_key, "llm_max_inflight_per_key"
         ),
         "rpm_limit": _positive_int(llm_rpm_limit, "llm_rpm_limit"),
         "rate_limit_cooldown_seconds": _nonnegative_float(
             llm_rate_limit_cooldown_seconds,
             "llm_rate_limit_cooldown_seconds",
+        ),
+        "request_timeout_seconds": _positive_float(
+            llm_request_timeout_seconds, "llm_request_timeout_seconds"
         ),
         "quota_reset_time": _reset_time(llm_quota_reset_time),
         "quota_reset_timezone": llm_quota_reset_timezone,
@@ -513,21 +743,26 @@ def initialize_runtime(
             "embedding_rate_limit_cooldown_seconds",
         ),
     }
-    parse_llm_config(llm_payload)
+    if shared_llm_manifest is None:
+        parse_llm_config(llm_payload)
     parse_embedding_config(embedding_payload)
-    if not isinstance(llm_model, str) or not llm_model.strip():
-        raise ConfigError("llm_model must be non-empty")
 
     manifest = {
         "schema_version": 1,
         "providers": {
-            "llm": {
-                "config_file": str(files["llm"]),
-                "url": f"http://127.0.0.1:{int(llm_port)}",
-                "pid_file": str(root / "llm_gateway.pid"),
-                "log_file": str(root / "llm_gateway.log"),
-                "local_tokens": ["mem2-extract", "mem2-qa"],
-            },
+            "llm": (
+                _manifest_provider_payload(
+                    load_gateway_manifest(shared_llm_manifest)["llm"]
+                )
+                if shared_llm_manifest is not None
+                else {
+                    "config_file": str(files["llm"]),
+                    "url": f"http://127.0.0.1:{int(llm_port)}",
+                    "pid_file": str(root / "llm_gateway.pid"),
+                    "log_file": str(root / "llm_gateway.log"),
+                    "local_tokens": ["mem2-extract", "mem2-qa"],
+                }
+            ),
             "embedding": {
                 "config_file": str(files["embedding"]),
                 "url": f"http://127.0.0.1:{int(embedding_port)}",
@@ -538,12 +773,13 @@ def initialize_runtime(
         },
     }
     probe_payload = {
-        "model": llm_model,
+        "model": llm_model_name,
         "messages": [{"role": "user", "content": "Reply with OK."}],
         "max_tokens": 1,
         "temperature": 0,
     }
-    atomic_write_json(files["llm"], llm_payload)
+    if shared_llm_manifest is None:
+        atomic_write_json(files["llm"], llm_payload)
     atomic_write_json(files["embedding"], embedding_payload)
     atomic_write_json(files["probe"], probe_payload)
     atomic_write_json(files["manifest"], manifest)
@@ -563,6 +799,9 @@ def _parser() -> argparse.ArgumentParser:
     init.add_argument("--llm-max-inflight-per-key", type=int, required=True)
     init.add_argument("--llm-rpm-limit", type=int, required=True)
     init.add_argument("--llm-rate-limit-cooldown-seconds", type=float, required=True)
+    init.add_argument("--llm-upstream-url", required=True)
+    init.add_argument("--llm-canonical-model-id", required=True)
+    init.add_argument("--llm-request-timeout-seconds", type=float, required=True)
     init.add_argument("--llm-quota-reset-time", required=True)
     init.add_argument("--llm-quota-reset-timezone", required=True)
     init.add_argument(
@@ -601,6 +840,9 @@ def main() -> int:
                 llm_max_inflight_per_key=args.llm_max_inflight_per_key,
                 llm_rpm_limit=args.llm_rpm_limit,
                 llm_rate_limit_cooldown_seconds=args.llm_rate_limit_cooldown_seconds,
+                llm_upstream_url=args.llm_upstream_url,
+                llm_canonical_model_id=args.llm_canonical_model_id,
+                llm_request_timeout_seconds=args.llm_request_timeout_seconds,
                 llm_quota_reset_time=args.llm_quota_reset_time,
                 llm_quota_reset_timezone=args.llm_quota_reset_timezone,
                 llm_quota_fallback_probe_interval_seconds=(

@@ -1,15 +1,21 @@
+from dataclasses import replace
 import unittest
 
 from template.evaluation.contracts.benchmark import (
+    EvaluationSpec,
     QueryCase,
     ResponseContract,
     TaskFamily,
 )
+from template.evaluation.contracts.task_protocol import TaskBinding
+from template.evaluation.model_access.dataset_protocols.locomo_refined import (
+    LoCoMoRefinedProtocol,
+)
+from template.evaluation.model_access.dataset_protocols.personamem import (
+    PersonaMemMCQProtocol,
+)
 from template.evaluation.model_access.llm_call import LLMResult
 from template.evaluation.model_access.task_protocol_runner import TaskProtocolRunner
-from template.evaluation.model_access.task_protocols import (
-    DEFAULT_TASK_PROTOCOL_RESOLVER,
-)
 
 
 class FakeAdapter:
@@ -35,22 +41,31 @@ def _result(content, *, cache_status, prompt_tokens, completion_tokens):
     )
 
 
+def _query() -> QueryCase:
+    return QueryCase(
+        query_id="q1",
+        history_id="h1",
+        question="Where did Ada travel?",
+        canonical_family=TaskFamily.SINGLE_FACT_RECALL,
+        raw_family="4",
+        response_contract=ResponseContract.OPEN_ENDED,
+        evaluation=EvaluationSpec(
+            profile_id="locomo-refined-v1.0.0",
+            reference_answers=("Paris",),
+        ),
+    )
+
+
 class TaskProtocolRunnerTests(unittest.TestCase):
-    def test_executes_answer_and_judge_with_usage_and_cache(self):
-        query = QueryCase(
-            query_id="q1",
-            history_id="h1",
-            question="Where did Ada travel?",
-            canonical_family=TaskFamily.SINGLE_FACT_RECALL,
-            raw_family="single_fact_recall",
-            response_contract=ResponseContract.OPEN_ENDED,
-            question_time="2024-01-01",
-            gold="Paris",
-            evidence_event_ids=("e1",),
-            answer_session_ids=("s1",),
-        )
-        protocol, binding = DEFAULT_TASK_PROTOCOL_RESOLVER.resolve(
-            query, source_id="fixture", domain="text"
+    def test_executes_source_native_answer_and_judge(self):
+        query = _query()
+        protocol = LoCoMoRefinedProtocol()
+        binding = TaskBinding(
+            requested_protocol=protocol.protocol_id,
+            resolved_protocol=protocol.protocol_id,
+            fallback_reason=None,
+            fallback_source=None,
+            protocol_version=protocol.protocol_version,
         )
         answer = FakeAdapter(
             [
@@ -65,7 +80,7 @@ class TaskProtocolRunnerTests(unittest.TestCase):
         judge = FakeAdapter(
             [
                 _result(
-                    '{"score":1,"passed":true,"rationale":"matches"}',
+                    '{"label":"CORRECT"}',
                     cache_status="hit",
                     prompt_tokens=20,
                     completion_tokens=3,
@@ -78,41 +93,113 @@ class TaskProtocolRunnerTests(unittest.TestCase):
             binding=binding,
             answer_adapter=answer,
             judge_adapter=judge,
-        ).execute(
-            query,
-            ["[user] Ada booked a trip to the French capital."],
-            context_session_ids=(("s1",),),
-        )
+        ).execute(query, ["Ada traveled to the French capital."])
 
         self.assertEqual(execution.answer.answer, "Paris")
         self.assertTrue(execution.judge.passed)
-        self.assertEqual(execution.judge.score, 1.0)
         self.assertEqual(execution.cache_status, "unknown")
         self.assertEqual(execution.upstream_requests, 1)
         self.assertEqual(execution.prompt_tokens, 30)
         self.assertEqual(execution.completion_tokens, 5)
-        self.assertNotIn("Paris", str(answer.calls[0][0][1]["content"]))
-        self.assertIn("Expected answer", judge.calls[0][0][1]["content"])
-
-    def test_both_cache_hits_are_reported_as_hit(self):
-        query = QueryCase(
-            query_id="q1",
-            history_id="h1",
-            question="What is remembered?",
-            canonical_family=TaskFamily.SINGLE_FACT_RECALL,
-            raw_family="single_fact_recall",
-            gold="blue",
+        self.assertNotIn("Paris", answer.calls[0][0][0]["content"])
+        self.assertIn("Gold answer", judge.calls[0][0][0]["content"])
+        self.assertNotIn(
+            "Ada traveled to the French capital",
+            judge.calls[0][0][0]["content"],
         )
-        protocol, binding = DEFAULT_TASK_PROTOCOL_RESOLVER.resolve(
-            query, source_id="fixture", domain="text"
+
+    def test_multiple_reference_judges_are_aggregated(self):
+        query = _query()
+        query = replace(
+            query,
+            evaluation=replace(
+                query.evaluation,
+                reference_answers=("Paris", "the French capital"),
+            ),
+        )
+        protocol = LoCoMoRefinedProtocol()
+        binding = TaskBinding(
+            requested_protocol=protocol.protocol_id,
+            resolved_protocol=protocol.protocol_id,
+            fallback_reason=None,
+            fallback_source=None,
+            protocol_version=protocol.protocol_version,
         )
         answer = FakeAdapter(
-            [_result("blue", cache_status="hit", prompt_tokens=1, completion_tokens=1)]
+            [_result("Lyon", cache_status="miss", prompt_tokens=1, completion_tokens=1)]
+        )
+        judge = FakeAdapter(
+            [
+                _result('{"label":"WRONG"}', cache_status="miss", prompt_tokens=2, completion_tokens=1),
+                _result('{"label":"CORRECT"}', cache_status="miss", prompt_tokens=3, completion_tokens=1),
+            ]
+        )
+        execution = TaskProtocolRunner(
+            protocol=protocol,
+            binding=binding,
+            answer_adapter=answer,
+            judge_adapter=judge,
+        ).execute(query, ["retrieved"])
+        self.assertTrue(execution.judge.passed)
+        self.assertEqual(len(execution.judge_outputs), 2)
+        self.assertEqual(execution.prompt_tokens, 6)
+        self.assertEqual(execution.upstream_requests, 3)
+
+    def test_deterministic_judge_calls_no_model(self):
+        query = QueryCase(
+            query_id="persona-q1",
+            history_id="persona-h1",
+            question="What drink?",
+            canonical_family=TaskFamily.PREFERENCE_PERSONALIZATION,
+            raw_family="neutral_preferences",
+            response_contract=ResponseContract.MCQ4,
+            evaluation=EvaluationSpec(
+                profile_id="personamem-v2-official-mcq",
+                reference_answers=("tea",),
+                answer_options=("tea", "coffee", "juice", "water"),
+                metadata={"correct_option_letter": "A"},
+            ),
+        )
+        protocol = PersonaMemMCQProtocol()
+        binding = TaskBinding(
+            requested_protocol=protocol.protocol_id,
+            resolved_protocol=protocol.protocol_id,
+            fallback_reason=None,
+            fallback_source=None,
+            protocol_version=protocol.protocol_version,
+        )
+        answer = FakeAdapter(
+            [_result("Final Answer: A", cache_status="miss", prompt_tokens=1, completion_tokens=1)]
+        )
+        judge = FakeAdapter([])
+        execution = TaskProtocolRunner(
+            protocol=protocol,
+            binding=binding,
+            answer_adapter=answer,
+            judge_adapter=judge,
+        ).execute(query, ["I like tea."])
+        self.assertTrue(execution.judge.passed)
+        self.assertEqual(execution.judge_outputs, ())
+        self.assertEqual(judge.calls, [])
+
+    def test_both_cache_hits_are_reported_as_hit(self):
+
+        query = _query()
+        protocol = LoCoMoRefinedProtocol()
+        binding = TaskBinding(
+            requested_protocol=protocol.protocol_id,
+            resolved_protocol=protocol.protocol_id,
+            fallback_reason=None,
+            fallback_source=None,
+            protocol_version=protocol.protocol_version,
+        )
+        answer = FakeAdapter(
+            [_result("Paris", cache_status="hit", prompt_tokens=1, completion_tokens=1)]
         )
         judge = FakeAdapter(
             [
                 _result(
-                    '{"score":1,"passed":true}',
+                    '{"label":"CORRECT"}',
                     cache_status="hit",
                     prompt_tokens=1,
                     completion_tokens=1,
@@ -125,7 +212,7 @@ class TaskProtocolRunnerTests(unittest.TestCase):
             binding=binding,
             answer_adapter=answer,
             judge_adapter=judge,
-        ).execute(query, ["blue"])
+        ).execute(query, ["Paris"])
 
         self.assertEqual(execution.cache_status, "hit")
         self.assertEqual(execution.upstream_requests, 0)

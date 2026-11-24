@@ -101,6 +101,7 @@ def _aggregate_business(
     now: float,
 ) -> dict[str, Any]:
     paths = sorted(result.glob("samples/s*/attempt*/api_audit.jsonl"))
+    paths.extend(sorted(result.glob("canonical-worker/*/*/api_audit.jsonl")))
     summary = _new_audit_summary(
         result / "samples/s*/attempt*/api_audit.jsonl",
         exists=bool(paths),

@@ -18,8 +18,8 @@ memory_api:
     llm_max_tokens: 4096
     llm_token_limit_enabled: false
     llm_reasoning_effort: "${EXTRACT_REASONING_EFFORT:-}"
-    llm_thinking_enabled: "${EXTRACT_THINKING_ENABLED:-true}"
     llm_normalize_extract_source_ids: "${EXTRACT_SOURCE_ID_NORMALIZATION:-true}"
+    llm_thinking_enabled: "${EXTRACT_THINKING_ENABLED:-true}"
     construction_llm_max_attempts: 4
     construction_llm_deadline_seconds: 1800
     construction_llm_attempt_timeout_seconds: 600
@@ -86,7 +86,6 @@ memory_api:
     default:
       target: llm
       params:
-        chunker: default
         llm: extract
         extractor_max_attempts: 1
   abstractor:

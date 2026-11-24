@@ -113,11 +113,8 @@ class ReasoningEffortValidationTests(unittest.TestCase):
                     "context_mode": "full_haystack",
                     "granularity": "dialogue_turn",
                     "dialogue_turn_max_chars": 4096,
-                    "oversized_dialogue_turn": (
-                        "sentence_fallback_with_bounded_prior_context"
-                    ),
+                    "oversized_dialogue_turn": "sentence_fallback",
                     "extraction_fidelity_mode": False,
-                    "retain_source": False,
                     "chunk_size": 1024,
                     "recall_top_k": 200,
                     "answer_cutoffs": [50, 10, 20],

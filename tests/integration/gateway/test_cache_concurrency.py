@@ -25,7 +25,7 @@ def identity(prompt, source_id=UUID_A):
     return prepare_cache_request(
         "extract-v1",
         json.dumps(payload).encode(),
-        provider_route="http://upstream/v1/chat/completions",
+        canonical_model_id="GLM-test",
     )
 
 
@@ -165,7 +165,44 @@ class CacheConcurrencyTests(unittest.TestCase):
             self.assertTrue(snapshot["complete"])
             self.assertEqual(snapshot["write_inserted"], 100)
 
+    def test_two_stores_share_one_sqlite_with_first_writer_wins(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            path = Path(raw) / "cache.sqlite3"
+            first_store = ResponseCacheStore(path, writer_queue_size=64)
+            second_store = ResponseCacheStore(path, writer_queue_size=64)
+            shared = identity("shared prompt")
+            first_body = response_body(label="first-store")
+            second_body = response_body(label="second-store")
+            barrier = threading.Barrier(2)
+
+            def write(store, body):
+                barrier.wait()
+                self.assertTrue(store.enqueue(shared, body))
+
+            threads = [
+                threading.Thread(target=write, args=(first_store, first_body)),
+                threading.Thread(target=write, args=(second_store, second_body)),
+            ]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+            first_store.close()
+            second_store.close()
+
+            reader = ResponseCacheStore(path)
+            try:
+                cached = reader.lookup(
+                    shared.cache_key,
+                    expected_source_count=shared.source_count,
+                )
+            finally:
+                reader.close()
+            self.assertIsNotNone(cached)
+            self.assertIn(cached.body, {first_body, second_body})
+
     def test_source_count_mismatch_is_a_read_miss(self) -> None:
+
         with tempfile.TemporaryDirectory() as raw:
             path = Path(raw) / "cache.sqlite3"
             item = identity("prompt", UUID_A)

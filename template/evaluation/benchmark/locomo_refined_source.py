@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
+from datetime import datetime
 from pathlib import Path
 
 from ..contracts.benchmark import (
     BenchmarkBundle,
     ContextProfile,
+    EvaluationSpec,
     HistoryCase,
     HistoryEvent,
     QueryCase,
@@ -18,6 +20,23 @@ from ..contracts.benchmark import (
 )
 from .source import Capability, SourceSelectionRequest, select_source_bundle
 from .task_family import DEFAULT_TASK_FAMILY_MAP, TaskFamilyMap
+
+
+_DATE_FORMAT = "%I:%M %p on %d %B, %Y"
+
+
+def _parse_session_datetime(
+    value: str, *, sample_id: str, session_index: object
+) -> str:
+    try:
+        parsed = datetime.strptime(value.strip(), _DATE_FORMAT)
+    except (AttributeError, ValueError) as exc:
+        raise ValueError(
+            "LoCoMo session date_time must match "
+            f"{_DATE_FORMAT!r}: sample={sample_id!r} "
+            f"session={session_index!r} value={value!r}"
+        ) from exc
+    return parsed.isoformat()
 
 
 LOCOMO_CONTEXT_PROFILES = {
@@ -70,6 +89,14 @@ class LoCoMoRefinedSource:
     def materialize(self, request: SourceSelectionRequest) -> SelectedBenchmarkBundle:
         if request.context_profile_id != "full":
             raise ValueError(f"unknown LoCoMo context profile: {request.context_profile_id}")
+        evaluation_profile = str(
+            request.options.get("evaluation_profile", "")
+        ).strip()
+        if evaluation_profile != "locomo-refined-v1.0.0":
+            raise ValueError(
+                "LoCoMo Refined requires evaluation_profile="
+                "'locomo-refined-v1.0.0'"
+            )
         conversations = {}
         for line in self.conversations_path.read_text(encoding="utf-8").splitlines():
             if line.strip():
@@ -80,7 +107,11 @@ class LoCoMoRefinedSource:
             events: list[HistoryEvent] = []
             for session in conversation.get("sessions", []):
                 session_id = f"D{session.get('session_index', '')}"
-                timestamp = str(session.get("date_time", "")) or None
+                timestamp = _parse_session_datetime(
+                    str(session.get("date_time", "")),
+                    sample_id=sample_id,
+                    session_index=session.get("session_index"),
+                )
                 for message in session.get("messages", []):
                     event_id = str(message.get("dia_id", ""))
                     if not event_id:
@@ -88,7 +119,10 @@ class LoCoMoRefinedSource:
                     content = f"[{message.get('speaker', 'unknown')}]: {message.get('text', '')}"
                     caption = str(message.get("blip_caption", "") or "")
                     if caption:
-                        content += f" [Image: {caption}]"
+                        content += f" [caption] {caption}"
+                    image_query = str(message.get("query", "") or "")
+                    if image_query:
+                        content += f" [query] {image_query}"
                     events.append(
                         HistoryEvent(
                             event_id=event_id,
@@ -142,7 +176,18 @@ class LoCoMoRefinedSource:
                     canonical_family=mapping.family,
                     raw_family=raw_family,
                     response_contract=ResponseContract.OPEN_ENDED,
-                    gold="\n".join(str(item) for item in row.get("answer", ())),
+                    evaluation=EvaluationSpec(
+                        profile_id=evaluation_profile,
+                        reference_answers=tuple(
+                            str(item) for item in row.get("answer", ())
+                        ),
+                        metadata={
+                            "category": raw_family,
+                            "is_multi_modality": bool(
+                                row.get("is_multi_modality", False)
+                            ),
+                        },
+                    ),
                     evidence_event_ids=tuple(
                         dict.fromkeys(str(item) for item in row.get("evidence", ()))
                     ),

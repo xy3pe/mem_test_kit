@@ -44,6 +44,11 @@ class IdentityCliIntegrationTests(unittest.TestCase):
         self.deployment.mkdir()
 
         contract = ROOT / "template/evaluation/configs/deployment_contract.json"
+        shutil.copytree(
+            ROOT / "template/evaluation",
+            self.kit / "template/evaluation",
+            dirs_exist_ok=True,
+        )
         write_file(
             self.kit / "template/evaluation/configs/deployment_contract.json",
             contract.read_text(encoding="utf-8"),
@@ -52,6 +57,15 @@ class IdentityCliIntegrationTests(unittest.TestCase):
             (
                 "evaluation/configs/longmemeval_0804.yml",
                 "evaluation/metrics/mem0_longmemeval_prompt.py",
+                "evaluation/contracts/benchmark.py",
+                "evaluation/contracts/task_protocol.py",
+                "evaluation/model_access/task_protocols.py",
+                "evaluation/model_access/task_protocol_runner.py",
+                "evaluation/model_access/dataset_protocols/longmemeval.py",
+                "evaluation/model_access/dataset_protocols/locomo_refined.py",
+                "evaluation/model_access/dataset_protocols/personamem.py",
+                "evaluation/model_access/dataset_protocols/beam.py",
+                "evaluation/model_access/dataset_protocols/registry.py",
                 "jiuwen_memory/construction/extractor_impl/llm_extractor.py",
                 "jiuwen_memory/retrieval/query_parser_impl/simple_query_parser.py",
             )
@@ -95,6 +109,11 @@ class IdentityCliIntegrationTests(unittest.TestCase):
         git(self.deployment, "commit", "-q", "-m", "sut")
         self.sut_commit = git(self.deployment, "rev-parse", "HEAD")
 
+        shutil.copytree(
+            ROOT / "template/evaluation",
+            self.deployment / "evaluation",
+            dirs_exist_ok=True,
+        )
         write_file(
             self.deployment / "evaluation/configs/method_sources.txt", sources
         )
@@ -102,11 +121,6 @@ class IdentityCliIntegrationTests(unittest.TestCase):
             self.deployment / "evaluation/metrics/mem0_longmemeval_prompt.py",
             "ANSWER = 'answer'\n",
         )
-        control_source = ROOT / "template/evaluation/control"
-        shutil.copytree(control_source, self.deployment / "evaluation/control")
-        contracts_source = ROOT / "template/evaluation/contracts"
-        shutil.copytree(contracts_source, self.deployment / "evaluation/contracts")
-        write_file(self.deployment / "evaluation/__init__.py", "")
 
         self.llm_keys = base / "llm.keys"
         self.embed_keys = base / "embed.keys"

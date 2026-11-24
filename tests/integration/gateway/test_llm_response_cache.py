@@ -54,6 +54,59 @@ def response_body(source_id=UUID_A, *, finish_reason="stop"):
     ).encode()
 
 
+def schema_request_payload(source_id=UUID_A):
+    return {
+        "model": "GLM-test",
+        "messages": [
+            {
+                "role": "system",
+                "content": "Extract schema properties and return source_unit_ids.",
+            },
+            {
+                "role": "user",
+                "content": (
+                    "[message_index=0]\n"
+                    f"[unit_id={source_id}]\n"
+                    "Mia moved from Beijing to Hangzhou."
+                ),
+            },
+        ],
+        "temperature": 0.0,
+    }
+
+
+def schema_response_body(source_id=UUID_A):
+    content = json.dumps(
+        {
+            "entities": [
+                {
+                    "name": "Mia",
+                    "properties": [
+                        {
+                            "property_name": "location_event",
+                            "value": "Mia moved from Beijing to Hangzhou.",
+                            "source_unit_ids": [source_id],
+                        }
+                    ],
+                }
+            ]
+        },
+        ensure_ascii=False,
+    )
+    return json.dumps(
+        {
+            "choices": [
+                {
+                    "message": {"content": content},
+                    "finish_reason": "stop",
+                }
+            ],
+            "usage": {"total_tokens": 4},
+        },
+        ensure_ascii=False,
+    ).encode()
+
+
 class LLMResponseCacheTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
@@ -70,13 +123,46 @@ class LLMResponseCacheTests(unittest.TestCase):
 
     def start_runtime(self, mode="read-write") -> None:
         config = {
-            "schema_version": 1,
+            "schema_version": 3,
             "revision": 1,
-            "api_keys": ["key-a", "key-b"],
+            "model_routes": {
+                "GLM-test": "glm-test",
+                "other-model": "other-model",
+            },
+            "upstreams": [
+                {
+                    "id": "primary",
+                    "url": f"{self.upstream.url}/chat/completions",
+                    "model": "GLM-test",
+                    "canonical_model_id": "glm-test",
+                    "request_timeout_seconds": 60,
+                },
+                {
+                    "id": "other",
+                    "url": f"{self.upstream.url}/chat/completions",
+                    "model": "other-model",
+                    "canonical_model_id": "other-model",
+                    "request_timeout_seconds": 60,
+                },
+            ],
+            "credentials": [
+                {
+                    "id": "key-a",
+                    "api_key": "key-a",
+                    "upstream_id": "primary",
+                    "max_inflight": 10,
+                },
+                {
+                    "id": "key-b",
+                    "api_key": "key-b",
+                    "upstream_id": "other",
+                    "max_inflight": 10,
+                },
+            ],
             "max_upstream_concurrency": 20,
-            "max_inflight_per_key": 10,
             "rpm_limit": 60,
             "rate_limit_cooldown_seconds": 60,
+            "request_timeout_seconds": 60,
             "quota_reset_time": "00:00",
             "quota_reset_timezone": "Asia/Shanghai",
             "quota_fallback_probe_interval_seconds": 3600,
@@ -90,7 +176,6 @@ class LLMResponseCacheTests(unittest.TestCase):
         }
         self.config_path.write_text(json.dumps(config), encoding="utf-8")
         self.runtime = LLMGatewayRuntime(
-            upstream_url=self.upstream.url,
             local_tokens=["mem2-extract", "mem2-qa"],
             config_path=self.config_path,
             state_file=self.root / "runtime/llm-state.json",
@@ -241,6 +326,56 @@ class LLMResponseCacheTests(unittest.TestCase):
         self.assertEqual(self.runtime.health()["revision"], 1)
         self.assertEqual(self.runtime.snapshot()["policy"]["cache_mode"], "bypass")
         self.assertIsNone(self.runtime.response_cache)
+
+    def test_schema_profile_hit_restores_current_uuid_and_skips_upstream(self) -> None:
+        self.start_runtime()
+        self.upstream.reply(200, raw_body=schema_response_body(UUID_A))
+
+        first = self.post(
+            schema_request_payload(UUID_A), profile="schema-extract-v1"
+        )
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(first.headers["X-Mem2-Cache-Status"], "miss")
+        self.assertEqual(len(self.upstream.requests), 1)
+        self.wait_cache_idle()
+
+        second = self.post(
+            schema_request_payload(UUID_B), profile="schema-extract-v1"
+        )
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(second.headers["X-Mem2-Cache-Status"], "hit")
+        self.assertEqual(second.headers["X-Mem2-Key-State"], "cache")
+        self.assertIn(UUID_B.encode(), second.content)
+        self.assertNotIn(UUID_A.encode(), second.content)
+        self.assertEqual(len(self.upstream.requests), 1)
+
+    def test_exact_chat_profile_cache_hit_skips_upstream(self) -> None:
+        self.start_runtime()
+        payload = {
+            "model": "GLM-test",
+            "messages": [{"role": "user", "content": "plain question"}],
+            "temperature": 0.0,
+        }
+        response = {
+            "choices": [
+                {
+                    "message": {"content": "plain answer"},
+                    "finish_reason": "stop",
+                }
+            ],
+            "usage": {"total_tokens": 7},
+        }
+        self.upstream.reply(200, response)
+
+        first = self.post(payload, profile="exact-chat-v1")
+        self.assertEqual(first.headers["X-Mem2-Cache-Status"], "miss")
+        self.wait_cache_idle()
+        second = self.post(payload, profile="exact-chat-v1")
+
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(second.headers["X-Mem2-Cache-Status"], "hit")
+        self.assertEqual(second.json(), response)
+        self.assertEqual(len(self.upstream.requests), 1)
 
 
 if __name__ == "__main__":

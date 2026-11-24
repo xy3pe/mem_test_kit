@@ -4,10 +4,16 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
-from typing import Any, Mapping, Sequence
+from typing import Sequence
 
 from ..contracts.benchmark import QueryCase
-from ..contracts.task_protocol import AnswerResult, JudgeResult, TaskBinding, TaskProtocol
+from ..contracts.task_protocol import (
+    AnswerResult,
+    JudgeResult,
+    ModelPrompt,
+    TaskBinding,
+    TaskProtocol,
+)
 from .common_call import ModelCallContext, model_call_boundary
 from .llm_adapter import LLMAdapter
 from .llm_call import LLMResult
@@ -20,7 +26,7 @@ class ProtocolExecution:
     answer: AnswerResult
     judge: JudgeResult
     answer_raw: str
-    judge_raw: str
+    judge_outputs: tuple[str, ...]
     cache_status: str
     prompt_tokens: int
     completion_tokens: int
@@ -35,8 +41,8 @@ def _usage_tokens(result: LLMResult) -> tuple[int, int]:
     return int(prompt or 0), int(completion or 0)
 
 
-def _combined_cache_status(answer: str, judge: str) -> str:
-    statuses = {answer, judge}
+def _combined_cache_status(answer: str, judges: Sequence[str]) -> str:
+    statuses = {answer, *judges}
     if statuses == {"hit"}:
         return "hit"
     if statuses == {"miss"}:
@@ -46,65 +52,10 @@ def _combined_cache_status(answer: str, judge: str) -> str:
     return "unknown"
 
 
-def _format_contexts(contexts: Sequence[str]) -> str:
-    return "\n\n".join(
-        f"[memory-{index}]\n{content}"
-        for index, content in enumerate(contexts, start=1)
-    ) or "(no memories retrieved)"
-
-
-def _answer_messages(
-    question: str,
-    contexts: Sequence[str],
-    question_time: str | None,
-    metadata: Mapping[str, Any],
-) -> list[object]:
-    system = (
-        "Answer the user's question using only the supplied memories. "
-        "Do not invent unsupported facts. Return only the final answer."
-    )
-    time_line = f"Question time: {question_time}\n" if question_time else ""
-    response_contract = str(metadata.get("response_contract", ""))
-    contract_line = (
-        f"Response contract: {response_contract}\n"
-        if response_contract
-        else ""
-    )
-    user = (
-        f"{time_line}{contract_line}"
-        f"Memories:\n{_format_contexts(contexts)}\n\n"
-        f"Task:\n{question}"
-    )
+def _adapter_messages(prompt: ModelPrompt) -> list[dict[str, str]]:
     return [
-        {"role": "system", "content": system},
-        {"role": "user", "content": user},
-    ]
-
-
-def _judge_messages(
-    question: str,
-    expected_answer: str,
-    answer: str,
-    contexts: Sequence[str],
-    instruction: str,
-) -> list[object]:
-    system = (
-        "You are a strict evaluator for a long-term memory benchmark. "
-        "Judge the model answer against the expected answer and evidence. "
-        "Return JSON only."
-    )
-    user = (
-        f"Judge instruction:\n{instruction}\n\n"
-        f"Question:\n{question}\n\n"
-        f"Expected answer:\n{expected_answer}\n\n"
-        f"Model answer:\n{answer}\n\n"
-        f"Retrieved evidence:\n{_format_contexts(contexts)}\n\n"
-        'Return exactly: {"score": 0 or 1, "passed": true or false, '
-        '"rationale": "brief reason"}'
-    )
-    return [
-        {"role": "system", "content": system},
-        {"role": "user", "content": user},
+        {"role": message.role, "content": message.content}
+        for message in prompt.messages
     ]
 
 
@@ -150,48 +101,46 @@ class TaskProtocolRunner:
         answer_started = time.monotonic()
         with model_call_boundary(answer_context):
             answer_result = self.answer_adapter.chat_result(
-                _answer_messages(
-                    answer_input.question,
-                    answer_input.contexts,
-                    query.question_time,
-                    {
-                        "response_contract": query.response_contract.value,
-                    },
-                )
+                _adapter_messages(answer_input.prompt)
             )
         answer_latency_ms = (time.monotonic() - answer_started) * 1000.0
         parsed_answer = self.protocol.parse_answer(answer_result.content)
 
-        judge_input = self.protocol.build_judge_input(
-            query, parsed_answer, contexts
-        )
-        judge_instruction = str(
-            judge_input.metadata.get("judge_instruction", "")
-        )
+        judge_plan = self.protocol.build_judge_plan(query, parsed_answer)
         judge_context = answer_context.with_correlation_id()
         judge_started = time.monotonic()
-        with model_call_boundary(judge_context):
-            judge_result = self.judge_adapter.chat_result(
-                _judge_messages(
-                    judge_input.question,
-                    judge_input.expected_answer,
-                    judge_input.answer,
-                    judge_input.contexts,
-                    judge_instruction,
+        judge_results: list[LLMResult] = []
+        for request in judge_plan.requests:
+            with model_call_boundary(judge_context):
+                judge_results.append(
+                    self.judge_adapter.chat_result(
+                        _adapter_messages(request.prompt)
+                    )
                 )
-            )
         judge_latency_ms = (time.monotonic() - judge_started) * 1000.0
-        parsed_judge = self.protocol.parse_judge(judge_result.content)
+        judge_outputs = tuple(item.content for item in judge_results)
+        parsed_judge = self.protocol.parse_judge_results(
+            query,
+            parsed_answer,
+            judge_plan,
+            judge_outputs,
+        )
 
         answer_prompt_tokens, answer_completion_tokens = _usage_tokens(
             answer_result
         )
-        judge_prompt_tokens, judge_completion_tokens = _usage_tokens(judge_result)
+        judge_prompt_tokens = 0
+        judge_completion_tokens = 0
+        for item in judge_results:
+            prompt_tokens, completion_tokens = _usage_tokens(item)
+            judge_prompt_tokens += prompt_tokens
+            judge_completion_tokens += completion_tokens
         answer_upstream_requests = (
             0 if answer_result.cache_status == "hit" else answer_result.attempts
         )
-        judge_upstream_requests = (
-            0 if judge_result.cache_status == "hit" else judge_result.attempts
+        judge_upstream_requests = sum(
+            0 if item.cache_status == "hit" else item.attempts
+            for item in judge_results
         )
         return ProtocolExecution(
             protocol_id=self.protocol.protocol_id,
@@ -199,9 +148,10 @@ class TaskProtocolRunner:
             answer=parsed_answer,
             judge=parsed_judge,
             answer_raw=answer_result.content,
-            judge_raw=judge_result.content,
+            judge_outputs=judge_outputs,
             cache_status=_combined_cache_status(
-                answer_result.cache_status, judge_result.cache_status
+                answer_result.cache_status,
+                tuple(item.cache_status for item in judge_results),
             ),
             prompt_tokens=answer_prompt_tokens + judge_prompt_tokens,
             completion_tokens=(

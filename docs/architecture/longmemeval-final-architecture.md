@@ -590,17 +590,17 @@ miss：
 ```text
 ACTIVE
   ├─ 429 rate limit -> COOLING -> ACTIVE（冷却到期）
-  ├─ 429 quota -> QUOTA_EXCEEDED -> PROBING -> ACTIVE
-  ├─ 401 / 认证 403 -> EXHAUSTED
+  ├─ 429 quota marker -> COOLING -> ACTIVE（冷却到期）
+  ├─ 401 / 403 -> COOLING -> ACTIVE（冷却到期）
   └─ 人工删除 -> DRAINING -> REMOVED
 ```
 
 LLM：
 
-- 429 无 quota marker：cooling，原样返回 429。
-- 429 有 `budget_exceeded` 或 `budget has been exceeded`：quota_exceeded。
-- quota 按配置时区计算下一重置点；未恢复则每小时探测。
-- 401/明确认证 403：当前 key 或 route 配对 exhausted。
+- 任意 429（含 `budget_exceeded` / `budget has been exceeded`）：cooling，原样返回 429。
+- 401/403：cooling，原样返回上游响应。
+- 冷却到期后 key 自动回到 active；LLM 不存在永久 quota 或 auth 失效状态。
+- 启动或热加载发现历史 `quota_exceeded`、`probing`、`exhausted`：迁回 active。
 - 500/503/504/网络：不改 key 生命周期，由业务处理。
 - 新 key 立即加入；删除 key 先 drain。
 
@@ -1017,9 +1017,10 @@ Redis 是当前召回链路的必要组成，不另建第二套 Redis 服务；�
 cleanup 自动删除。只保留 ES/Milvus 会留下候选 ID，但无法完整物化 MemoryUnit，因此不能
 宣称该记忆库可跨 run 复用。
 
-attempt 一旦创建任一外部 memory store，无论 sample 成功还是失败，结束该 attempt 时都必须
-sealed `memory_store_manifest.json`，且不自动删除外部资源。只有完全没有创建外部资源的 attempt
-不生成 manifest。
+attempt 一旦创建任一外部 memory store，无论 sample 成功还是失败，结束该 attempt 时都必须先尽力
+sealed `memory_store_manifest.json` 并保留失败诊断。成功 attempt 的外部资源继续保留，供后续 run
+只读复用；failed/blocked attempt 在 child process 退出、Stage lease 释放后自动删除该 attempt 私有的
+Redis scope、ES indexes 和 Milvus collections。只有完全没有创建外部资源的 attempt 不生成 manifest。
 
 manifest 至少记录：
 
@@ -1043,6 +1044,11 @@ in-progress 资源。全局 inventory 从 RunStore allocation events、sealed ma
 memory store 可以由后续 run 只读复用；创建者身份不等于独占所有权。每个引用该 store 的 run
 在 RunStore 中记录 store id、引用用途和 lease。inventory 与删除保护必须检查所有引用，而不是
 只检查创建者。
+
+failed/blocked cleanup 在 scheduler worker 判定 attempt 非成功后、创建 retry 前执行。它允许 creator
+run 仍为 `pending/running/paused`，因为被清理的是已终止的 attempt 私有 store；任何其他 active
+reference 或 `memory_store:<store_id>` lease 仍必须 fail closed。cleanup 先写 `delete_intent`，再按
+backend 精确删除并写 `deleted|delete_failed`。cleanup 失败不得覆盖原始 attempt 失败。
 
 人工删除通过 `evalctl memory-stores delete --id <id>` 显式执行：
 
@@ -1364,7 +1370,7 @@ Gateway 事件：
 | RunStore/artifact 不一致 | 无法安全 resume | fail closed、doctor、lease |
 | SQLite writer 热点 | miss 高峰写积压 | 单 writer、短事务、drop write 可观测 |
 | 多 run 资源争抢 | warm cache 命中快但 BGE/SUT/IO 过载 | Campaign admission、per-run worker、公平调度 |
-| retained memory store 无限增长 | 磁盘、对象数和启动成本持续上升 | 默认保留但全局 inventory、按 store 删除、删除前容量记录 |
+| retained success store 无限增长 | 磁盘、对象数和启动成本持续上升 | 成功 store 默认保留但全局 inventory、按 store 删除、删除前容量记录 |
 | Redis 重启丢失 KV | ES/Milvus 仍有候选 ID，召回无法物化 | 复用现有 Redis 并启用 AOF，恢复测试验收完整 recall |
 | memory store 部分删除 | 残留跨后端孤儿资源 | 不可变 deletion audit、逐 backend 状态、非零退出可重试 |
 | 派生 cache index 被误用 | prompt 版本间错误命中 | 完整 cache key 强制校验、反例测试 |
@@ -1428,12 +1434,12 @@ Gateway 事件：
 - [ ] writer 固定 1，queue 满时最多等待 5 秒。
 - [ ] 多个 warm-cache run 共享 Gateway 总并发，run 数不放大 LLM/BGE 上限。
 - [ ] 每个并行 run 的 RunStore、artifact、报告和 SUT scope 独立。
-- [x] sample attempt 完成后不自动删除 Redis/ES/Milvus memory store。
+- [x] 成功 attempt 完成后保留 Redis/ES/Milvus memory store。
 - [ ] Redis AOF 重启后，sealed manifest 指定的 memory store 仍可完整 recall。
 - [x] memory store list 可报告总数、各后端 object count/bytes 和测量失败原因。
 - [x] active store 拒绝人工删除，删除审计和部分失败可查询。
 - [x] 被其他 active run 复用的 store 拒绝人工删除。
-- [x] 失败 attempt 已创建的外部 store 也有 manifest，且不会被自动清理。
+- [x] 失败/blocked attempt 已创建的外部 store 先封存 manifest，再自动清理且保留删除审计。
 - [x] external side effect 前已写 allocation event；崩溃留下的 incomplete store 可被发现和安全清理。
 - [x] 删除一个 Redis scope 不影响同 DB 的其他 memory store。
 - [ ] pause/drain 一个 run 不影响同 Campaign 的其他 run。

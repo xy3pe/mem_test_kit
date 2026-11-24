@@ -1,6 +1,6 @@
 # Mem2 Gateway
 
-`gateway/` is the provider-facing process boundary for LLM and embedding requests. It owns local
+`gateway/` is the provider-facing process boundary for LLM, embedding, and rerank requests. It owns
 authentication, admission, key lifecycle, one transparent upstream forward, and operational state.
 
 ## Boundaries
@@ -11,15 +11,27 @@ authentication, admission, key lifecycle, one transparent upstream forward, and 
   to the business layer for its next attempt.
 - Upstream status and response body are returned unchanged. Gateway-added headers only describe cache,
   key, admission, elapsed time, and scheduler decisions.
-- LLM and embedding processes have independent config, key pool, limiter, state, metrics, logs, and
-  drain lifecycle.
+- LLM, embedding, and rerank processes have independent config, key pool, limiter, state, metrics,
+  logs, and drain lifecycle.
 - API keys, local tokens, prompt bodies, and response bodies never enter audit rows or metrics.
 - Hot reload accepts only each provider's own config file and a strictly increasing revision.
+- LLM keys are cooldown-only. Timeouts, transport errors, 401/403, 408/425/429, and all 5xx
+  Persisted `quota_exceeded`, `probing`, or `exhausted` LLM states are recovered when config is applied.
+- LLM schema 3 explicitly maps request model aliases to canonical model IDs. Each credential binds one
+  key to one upstream and declares its own `max_inflight`; each upstream declares provider model,
+  canonical model, and request timeout. After selection, only request `model` is rewritten to the
+  selected upstream model. Cache identity uses canonical model plus the canonical request.
+- LLM request routing is key-centric after model alias validation. A request may use only credentials whose
+  upstream has the selected canonical model, and still produces at most one upstream request.
+- The top-level LLM `request_timeout_seconds` is the hard Gateway cap. The selected upstream budget is
+  `min(remaining request budget, upstream.request_timeout_seconds)`.
 - Response cache is opt-in through an allowlisted business-supplied profile header: `extract-v1`,
-  `dedup-single-v1`, or `dedup-batch-v1`. Lookup happens before admission and key selection, and only a
-  complete canonical cache key can hit.
+  `schema-extract-v1`, `dedup-single-v1`, `dedup-batch-v1`, or `exact-chat-v1`. Lookup happens
+  before admission and key
+  selection, and only a complete canonical cache key can hit.
 - Gateway never derives a cache profile from prompt content. UUID normalization is limited to profile-
-  declared structural markers in user messages; upstream always receives the original payload bytes.
+  declared structural markers in user messages. The only non-normalization mutation is the explicit
+  selected-upstream `model` rewrite in LLM schema 3.
 - Cache mode, path, reader/writer pool, codec, and timeout settings are immutable in one Gateway
   process. Change them only by draining and restarting with a new sealed runtime config.
 
@@ -30,8 +42,9 @@ authentication, admission, key lifecycle, one transparent upstream forward, and 
 | `shared.py` | HTTP headers, typed errors, timeout/quota parsing, atomic JSON, safe response headers |
 | `config.py` | strict provider schemas, manifest loader/generator, hot-reload watcher |
 | `runtime.py` | key pool, leases, admission, rolling rate windows, state, metrics, forwarding, HTTP base |
-| `llm_gateway.py` | LLM route and 429/quota/auth lifecycle |
+| `llm_gateway.py` | LLM route and cooldown-only key lifecycle |
 | `embedding_gateway.py` | embedding route, RPM/TPM estimation, 429/auth lifecycle |
+| `rerank_gateway.py` | rerank route and JSON-input RPM/TPM estimation |
 | `cache_profiles.py` | allowlisted cache profile canonical key, response contract and derived hashes |
 | `uuid_normalization.py` | profile-declared structural UUID normalization and per-request restoration |
 | `response_cache.py` | SQLite/WAL response store, reader pool, single writer, queue drain |

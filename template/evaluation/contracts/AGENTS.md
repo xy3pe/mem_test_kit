@@ -16,6 +16,9 @@
 - `method_manifest.py`：method allowlist materialization 与 fingerprint。
 - `runtime_identity.py`：clean Git release identity、deployment id 和 policy revision。
 - `events.py`：event envelope、上下文和 secret guard。
+- `benchmark.py`：canonical history/query、`ContextProfile`、query-first selected bundle。
+- `task_protocol.py`：answer/judge/evaluate 的纯协议契约和 TaskBinding。
+- `governance.py`：turn checkpoint key/status、content-policy incident、治理决策和 cleaned bundle schema。
 
 ## 测试
 

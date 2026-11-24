@@ -6,32 +6,32 @@
 
 ## 当前正式框架（2026-10-26 双 Gateway）
 
-当前使用 `./mem2-lme` 启动 RunStore persistent scheduler（默认 32 个 sample worker 槽位），并冻结官方 Mem2.0
+当前使用 `./mem2-lme` 启动 RunStore persistent scheduler（默认 40 个 sample worker 槽位），并冻结官方 Mem2.0
 commit `88ebf7b6a5f7cdd28fbb0dd03cff4e15cd7a2a0f`。只从 GitCode
 `weixin_55516555/test_longmemeval` commit
-`844eef328f63784b571c590962318203d2e7c640` 移植六项：超长 turn 处理、关闭
-Extraction fidelity、不保留原始来源、Answer temperature=0、Judge max
+`844eef328f63784b571c590962318203d2e7c640` 沿用五项：超长 turn 处理、关闭
+Extraction fidelity、Answer temperature=0、Judge max
 tokens=4096，以及 91.8 Answer prompt。纯 GitCode `./formal91p8` 保留作诊断和
 回滚入口，不再是定时夜跑入口。
 
 ```bash
-./mem2-lme start --workers 32 --label manual --skip-preflight true
+./mem2-lme start --workers 40 --label manual --skip-preflight true
 ./mem2-lme status
 ./mem2-lme metrics
 ./mem2-lme report
 ./mem2-lme schedule show
 ```
 
-正式协议为 LongMemEval-S-cleaned 全量 haystack、dialogue-turn 写入（包括不含答案的会话）、超过 4096 字符时按句切分并
-携带有界前文、`extraction_fidelity_mode=false`、`retain_source=false`、Recall
+正式协议为 LongMemEval-S-cleaned 全量 haystack、dialogue-turn 写入（包括不含答案的会话）、超过 4096 字符时按句切分，
+使用被测引擎的原生来源留存行为，设置 `extraction_fidelity_mode=false`、Recall
 Top200、weighted RRF `vector=2/keyword=1/k=20`、rerank 关闭。沿用旧夜跑只执行
 Top50/10/20 三档 Answer/Judge。Answer prompt SHA256 为
 `59f155c1c77e3000c6c75494232f669357f77a352d5ac5042decbacea230eebf`，Judge
 prompt SHA256 为
 `c4dc2f6e34e92f9958b62222a0ed520b3ce80dede68bba164dc7961c27dae515`；
 Answer temperature 为 0、Answer max tokens 沿用 16384；Judge temperature 为
-0、Judge max tokens 为 4096；Answer/Judge thinking 开启且
-Answer/Judge thinking 由 `ANSWER_JUDGE_THINKING_ENABLED` 显式控制；关闭时 reasoning 必须为空。
+0、Judge max tokens 为 4096；Answer/Judge thinking 由
+`ANSWER_JUDGE_THINKING_ENABLED` 显式控制；关闭时 reasoning 必须为空。
 
 本框架使用官方 LongMemEval-S-cleaned 500 题文件，冻结 SHA256
 `d6f21ea9d60a0d56f34a05b609c79c88a451d2ae03597821ea3d5a9678c3a442`。启动器会在
@@ -50,7 +50,7 @@ failed/invalid/missing，并生成 `EXPERIMENT_COMPLETE` 与
 首次配置后，日常只需记住一个入口：
 
 ```bash
-./mem2-lme start --workers 32
+./mem2-lme start --workers 40
 ./mem2-lme status
 ./mem2-lme metrics
 ./mem2-lme report
@@ -77,26 +77,55 @@ python3 mem2-run-health/scripts/check_mem2_run.py \
 不再读取已废弃的 `runtime/unified_chat_audit.jsonl`。
 
 ## 1. 固定评测协议
+### 多数据集 canonical 评测（Phase 35）
+
+`template/evaluation/` 的 canonical 路径支持 LongMemEval、LoCoMo Refined、PersonaMem-v2 和
+BEAM。正式配置必须为每个 source 显式指定 `evaluation_profile`；缺失、未知或 source/profile
+不匹配都会 fail closed，不再解析到通用 13 类短 prompt。
+
+- LongMemEval：`longmemeval-cleaned-2025-09`，按题型和 abstention 选择官方 judge。
+- LoCoMo Refined：`locomo-refined-v1.0.0`，多个 reference answer 逐个 judge，任一通过即通过。
+- PersonaMem-v2：正式默认 `personamem-v2-official-mcq`，deterministic judge，不调用 LLM。
+- BEAM：`beam-b2da22e-official-rubric`，逐 rubric 调用 judge；event ordering 的主指标为 `tau_norm`。
+
+answer prompt 只包含 query 和召回 memories；judge prompt 不包含本次 retrieved memories。
+`query_execution.json` 记录完整 `judge_outputs[]`，`report.json` 使用 source-specific
+`primary_score`，不会把不同 source 的准确率、rubric mean 和 tau 混成一个 `qa_accuracy`。
+
+Daily 采样配置见 `template/evaluation/configs/multi_dataset_sampling.daily.yml`，评测 profile 和
+指标口径见 `docs/development/daily-multi-dataset-sampling.md`。
+
+canonical run 终态失败后，可用 `evaluation.scripts.canonical_retry --query-id` 检查一
+道因 429 耗尽重试的题；默认只读，`--confirm` 才归档失败日志并重新排队。使用原封存
+部署续跑即可复用已建成的 history。操作条件见
+[Phase 36](docs/development/phase-36-canonical-schema-temporal-full-evaluation.md#429-失败题恢复)。
+
 
 - LongMemEval-S-cleaned 500 题，完整 haystack 全会话构建，`dialogue_turn`，`chunk_size=1024`。
-- 超过 4096 字符的 dialogue turn 按句切分并携带有界前文；不启用 Extraction
-  fidelity，不持久化原始 `/messages`、`source_ref` 或 evidence。
-- `CHAT_MODEL` 用于抽取与 dedup，`ANSWER_JUDGE_MODEL` 独立用于 Answer/Judge；两种角色的 reasoning effort 和 Answer/Judge thinking 开关分别配置。`ANSWER_JUDGE_THINKING_ENABLED=true` 沿用 provider 默认，`false` 显式发送 disabled thinking 且 reasoning effort 必须为空。
-- Chat key 池按轮询选择；429 限流后冷却并切换 key，额度耗尽等待重置点探测，
-  认证失败才永久排除；无本地 LLM TPM 桶。
+- 超过 4096 字符的 dialogue turn 按句切分。不启用 Extraction fidelity；
+  原始消息和来源关联由被测引擎决定，评测不再强制清除。
+- `CHAT_MODEL` 用于抽取与 dedup，`ANSWER_JUDGE_MODEL` 独立用于 Answer/Judge；两种角色的 reasoning effort、Extraction thinking 和 Answer/Judge thinking 开关分别配置。thinking 关闭时 reasoning effort 必须为空；Qwen 显式发送 `enable_thinking=false`，其他模型继续发送 `thinking={"type":"disabled"}`。
+- Chat key 池按轮询选择；429、额度类 429 和 401/403 都只让 key 进入冷却，
+  冷却到期自动恢复。LLM key 不进入永久失效状态；无本地 LLM TPM 桶。
 - `CHAT_TOKEN_LIMIT_ENABLED=false`：业务层不发送 `max_tokens` /
   `max_completion_tokens`，使用上游默认预算。设为 `true` 时由业务层显式发送
   对应阶段预算；Gateway 不读取或改写 payload。该开关不控制累计请求预算。
+- `EXTRACT_JSON_RESPONSE_MODE=true` 时，仅 extraction adapter 向上游请求增加
+  `response_format={"type":"json_object"}`；默认关闭。该开关用于数据内 prompt injection
+  导致自然语言响应的受控恢复，不代表 Gateway 会改写 payload。
 - Extraction response cache：只有业务显式发送 `X-Mem2-Cache-Profile: extract-v1` 的抽取请求
   可读写；完整 canonical request 未命中才进入准入和上游请求。cache hit 不占用 key、并发、
   RPM/TPM，也不产生 upstream request。
+- 竞赛 Schema 属性抽取使用独立的 `schema-extract-v1` profile，只归一化独立成行的
+  `[unit_id=<uuid>]` 并恢复 `source_unit_ids`。当前竞赛 API overlay 位于
+  `infra/competition_schema_cache/`；Schema selection 与其它阶段继续 bypass。
 - Dedup 完整 I/O 诊断默认关闭。显式开启后只采集 `dedup.batch`、`dedup.single` 的完整
   canonical request/response，持久化到每个 attempt 的
   `diagnostics/model_io_capture.jsonl`；不进入 Gateway audit、普通日志或 method fingerprint。
 - LLM Gateway 统一处理 extract、dedup、merge、answer 和 judge 的本地请求，
-  共用一个 token 池、全局 20 并发、单 key 10 个在飞和单 key RPM 60 准入，与 32 个
-  worker 槽位分别控制。429 限流冷却后自动恢复，额度耗尽等待重置点探测，认证失败
-  才永久排除。
+  共用一个 token 池、全局 40 并发、单 key 10 个在飞和单 key RPM 60 准入，与 40 个
+  worker 槽位分别控制。429、额度类 429 和 401/403 只触发冷却，冷却到期后 key 自动恢复；
+  不存在永久排除。
 - Embedding Gateway 按 RPM 2000 / TPM 500000 做速率准入，默认全局并发 128。
   每 token 独立计算速率预算，无日额度恢复流程。
 - SiliconFlow `BAAI/bge-m3`，与 LLM 独立计算并发。
@@ -105,11 +134,67 @@ python3 mem2-run-health/scripts/check_mem2_run.py \
 - Answer/Judge 顺序 Top50 -> Top10 -> Top20；保持 RRF 顺序，不做召回后时间排序。
 - Answer temperature=0、Answer max tokens=16384；Judge temperature=0、Judge
   max tokens=4096；Answer prompt 固定为 GitCode 91.8 哈希 `59f155...`。
-- 每个样本由 RunStore scheduler 保存独立 attempt job；默认最多 `SCHEDULER_MAX_ATTEMPTS=4` 次，失败后在同一个 SQLite 事务中生成下一 attempt。
+- 每个样本由 RunStore scheduler 保存独立 attempt job；默认最多 `SCHEDULER_MAX_ATTEMPTS=2` 次，失败后在同一个 SQLite 事务中生成下一 attempt。
 - 每题保存抽取去重前候选、实际落库 MemoryUnit、召回证据、Answer/Judge 调用审计及 SHA256；最后生成 500 题 canonical artifact manifest。
 
+已完成 canonical run 做多 cutoff QA replay 时，不重建记忆、不重新检索。工具复用源 run 的
+`ranked_unit_ids`、history-build 中的原始 unit 内容和指定的 Answer/Judge 模型配置。
+
+如果源 run 是 schema v1、query 还没有 `evaluation` 对象，先用当前 source adapter 生成一个隔离的
+schema v2 replay source。该步骤只包装旧 history/query 和原有检索排名，不访问 Redis/ES/Milvus，
+不改源 run；旧 answer/judge 结果会被排除。迁移会严格校验 query id、问题、题型、history 和
+context profile 一一对应，并要求每个 query 至少有 top100 的 ranked unit 内容：
+
+```bash
+PYTHONPATH=/path/to/sealed-deployment /path/to/.venv/bin/python \
+  -m evaluation.scripts.prepare_qa_replay_source \
+  --source-result /path/to/completed-v1-result \
+  --output /path/to/isolated-v2-replay-source \
+  --sampling-config /path/to/evaluation/configs/multi_dataset_sampling.daily.yml \
+  --longmemeval-data /path/to/longmemeval_s_cleaned.json \
+  --locomo-questions /path/to/questions.jsonl \
+  --locomo-conversations /path/to/conversations.jsonl \
+  --personamem-root /path/to/PersonaMem-v2-hf \
+  --beam-parquet /path/to/100K-00000-of-00001.parquet \
+  --required-top-k 100
+```
+
+迁移源可以继续用 `run_qa_cutoff_replay` 做 Answer/Judge replay。若历史 PersonaMem 使用
+`dialogue_only` 构建，而当前 profile 是 `official_system_profile`，结果应标为 retrieval-preserving
+Answer/Judge replay，不能宣称为完整的官方 PersonaMem 重建。工具复用源 run 的
+`ranked_unit_ids`、history-build 中的原始 unit 内容和指定的 Answer/Judge 模型配置：
+
+```bash
+PYTHONPATH=/path/to/sealed-deployment /path/to/.venv/bin/python \
+  -m evaluation.scripts.run_qa_cutoff_replay \
+  --source-result /path/to/completed-result \
+  --output /path/to/isolated-replay-result \
+  --memory-config /path/to/evaluation/configs/longmemeval_0804.yml \
+  --cutoffs 10,20,50,100 --workers 40
+```
+
+输出按 `topN/` 隔离。每题保存 query result、完整 answer、`judge_outputs[]`、协议绑定和评分
+结果；每档生成 `report.json/md`，结果根目录生成 `summary.json` 和业务审计。只有全部 cutoff
+完成才写 replay 专用的 `REPLAY_COMPLETE`，不会写 formal `EXPERIMENT_COMPLETE`。
+
+完成后的 replay 可用 `export_qa_replay_report.py` 在结果根目录生成统一展示产物：
+`report.md`、`report.json`、`query_results.csv`、`query_details.jsonl` 和 `run_meta.json`。
+`query_results.csv` 一行一个 query/topK，只放摘要指标；完整原始 Answer/Judge 输出放在
+`query_details.jsonl`，便于按 query 追溯。导出是只读聚合，不修改源 run 或已有 replay result。
+
+```bash
+PYTHONPATH=/path/to/sealed-deployment /path/to/.venv/bin/python \
+  -m evaluation.scripts.export_qa_replay_report \
+  --replay-result /path/to/isolated-replay-result \
+  --source-deployment /path/to/source-deployment
+```
+
+`--source-deployment` 用于把 SUT 内部模型角色（extract/query rewrite）补进报告；
+Answer/Judge 始终取本次 replay manifest，避免把记忆引擎模型和 QA 模型混为一谈。
+报告分别展示 `extract`、`query_rewrite`、`answer`、`judge` 的模型、thinking 和 reasoning 配置。
+
 正式配置通过 `FORMAL_BASE_COMMIT` 冻结官方 Mem2.0 commit，并在全新
-deploy/result 目录运行；`jiuwen_memory/` 本体仍强制零差异。六项 91.8 行为全部位于
+deploy/result 目录运行；`jiuwen_memory/` 本体仍强制零差异。沿用的 91.8 行为全部位于
 评测 overlay、runner 和参数中，不写回官方仓库。删除 `FORMAL_BASE_COMMIT` 才会恢复
 每次拉取 `mem2.0` 分支最新 commit 的旧行为。
 
@@ -142,6 +227,40 @@ sudo sysctl -w vm.max_map_count=262144
 ```
 
 内置栈只监听 `127.0.0.1`：ES 19200、Milvus 19539/19540。
+
+### 停止本地基础设施并保留数据
+
+确认没有活动 run 或历史 memory store 复用需求后，可以停止 LongMemEval 专用的本地
+基础设施。停止容器不会删除数据；不要使用 `docker compose down -v`，也不要把包含真实
+状态的 `work/infra-data/` 写入 Git。
+
+```bash
+cd infra
+docker compose stop elasticsearch milvus-low milvus-high \
+  etcd-low etcd-high minio-low minio-high
+```
+
+2026-11-06 停机记录：LongMemEval 最新 run 已是终态且活动 worker 为 0；已停止
+`infra-elasticsearch-1`、`infra-milvus-low-1`、`infra-milvus-high-1` 及两套
+Milvus 对应的 etcd/MinIO 容器。`work/infra-data/` 下的数据全部保留，其中
+Elasticsearch 数据约 236 MiB。`aml-commercial-v1` 和 `aml-open-source-v1`
+竞赛服务未变更。
+
+2026-11-18 停机记录：正式 run 使用 `canonical-infra` 的 ES 19201、Milvus
+19541/19542；旧 `infra` 栈的 ES 19200、Milvus 19539/19540 已确认无连接。
+已用 `docker compose -p infra down --remove-orphans` 停止旧栈并释放约 7 GiB
+内存，数据卷保留。`canonical-infra` 与当前 run 未受影响。
+
+启动新 run、断点续跑或复用历史 memory store 前，先恢复需要的服务：
+
+```bash
+cd /home/agent-memory/benchmark/longmemeval/mem2-lme-ssh-nightly-kit
+./mem2-lme infra up
+./mem2-lme infra status
+```
+
+该命令会启动完整的 LongMemEval 本地 ES 和双 Milvus 栈。数据目录仍使用
+`work/infra-data/`，不会重新初始化 memory store。
 
 ### 准备评测数据
 
@@ -212,7 +331,7 @@ cd /home/agent-memory/benchmark/longmemeval/mem2-lme-ssh-nightly-kit
 ## 5. 手动启动与一键指标
 
 ```bash
-./mem2-lme start --workers 32 --label manual
+./mem2-lme start --workers 40 --label manual
 ./mem2-lme status
 ./mem2-lme metrics
 ```
@@ -220,7 +339,7 @@ cd /home/agent-memory/benchmark/longmemeval/mem2-lme-ssh-nightly-kit
 启动时可跳过样本 0 预检，直接进入全量 sample 调度：
 
 ```bash
-./mem2-lme start --workers 32 --label manual --skip-preflight true
+./mem2-lme start --workers 40 --label manual --skip-preflight true
 ```
 
 ### RunStore Scheduler 与并发热更新
@@ -234,17 +353,22 @@ cd /home/agent-memory/benchmark/longmemeval/mem2-lme-ssh-nightly-kit
 确认 `config.env` 中的运维配置为：
 
 ```bash
-SCHEDULER_MAX_WORKERS=32
+SCHEDULER_MAX_WORKERS=40
 SCHEDULER_QUEUE_LIMIT=2048
 SCHEDULER_LEASE_SECONDS=43200
-SCHEDULER_MAX_ATTEMPTS=4
+SCHEDULER_MAX_ATTEMPTS=2
 SCHEDULER_PRIORITY=100
 CAMPAIGN_MAX_ACTIVE_RUNS=4
-CAMPAIGN_TOTAL_WORKERS=32
-CHAT_CONCURRENCY=20
-ANSWER_JUDGE_MODEL=DeepSeek-V4.1-Flash-1017
+CAMPAIGN_TOTAL_WORKERS=40
+CHAT_CONCURRENCY=40
+CHAT_MODEL=Qwen3.8-Flash
+CHAT_CANONICAL_MODEL_ID=qwen3.8-flash
+EXTRACT_REASONING_EFFORT=
+EXTRACT_THINKING_ENABLED=false
 EXTRACT_SOURCE_ID_NORMALIZATION=true
-ANSWER_JUDGE_THINKING_ENABLED=true
+ANSWER_JUDGE_MODEL=GLM-5.2
+ANSWER_JUDGE_REASONING_EFFORT=
+ANSWER_JUDGE_THINKING_ENABLED=false
 CHAT_MAX_INFLIGHT_PER_KEY=10
 CHAT_RPM_LIMIT=60
 BGE_CONCURRENCY=128
@@ -271,7 +395,7 @@ MODEL_IO_CAPTURE_MAX_CASE_BYTES=262144
 ./mem2-lme status
 ```
 
-启动器固定使用 RunStore persistent scheduler。`--workers` 是 sample 进程槽位（1..32），与
+启动器固定使用 RunStore persistent scheduler。`--workers` 是 sample 进程槽位（1..40），与
 LLM/BGE Gateway 并发是两个独立预算；worker 不绑定 API key。`--skip-preflight true` 只跳过
 独立 sample 0 E2E 预检，保留健康检查、reasoning probe 和全量正式调度，正式结果仍包含 sample 0。
 
@@ -294,7 +418,7 @@ RUN_STORE="$RESULT/runtime/run_store.sqlite3"
   --run-store "$RUN_STORE" --run-id "$RUN_ID"
 "$PYTHON_BIN" -m evaluation.scripts.evalctl scheduler configure \
   --run-store "$RUN_STORE" --run-id "$RUN_ID" --max-workers 20 \
-  --queue-limit 2048 --priority 100 --max-attempts 4
+  --queue-limit 2048 --priority 100 --max-attempts 2
 ```
 
 `pause`、`drain`、`cancel`、`resume` 同样通过 `evalctl scheduler` 操作。`pause` 阻止新 claim 但允许
@@ -305,7 +429,7 @@ Campaign Controller 只分配多个 run 的 worker budget，不启动 per-run Ga
 
 ```bash
 "$PYTHON_BIN" -m evaluation.scripts.evalctl campaign plan \
-  --runs-file runs.json --max-active-runs 4 --total-workers 32
+  --runs-file runs.json --max-active-runs 4 --total-workers 40
 "$PYTHON_BIN" -m evaluation.scripts.evalctl campaign apply \
   --plan-file plan.json --run-store "$RUN_ID=$RUN_STORE"
 ```
@@ -500,11 +624,13 @@ sample 导出、验收和 full-run 完成校验使用：
 表示 content-policy blocked。`accept-sample` 才把已验证结果导出为 canonical marker/result；
 不要手工写这些文件。
 
-### Memory Store 保留与人工删除
+### Memory Store 生命周期与人工删除
 
 每次 sample attempt 在首个外部副作用前写入 `memory_store.allocated` event，随后发布
-`memory_store_manifest.json`。成功和失败 attempt 的 Redis/ES/Milvus 资源都不再自动删除；
-allocation 后中途崩溃且尚未 sealed 的 store 会在 inventory 中显示为 `incomplete`。
+`memory_store_manifest.json`。成功 attempt 的 Redis/ES/Milvus 资源继续保留，供后续 run 复用；
+failed/blocked attempt 在 worker 判定终态、child process 退出且 manifest/诊断已尽力封存后，自动
+删除该 attempt 私有的三后端资源，避免重试继续占用 shard。allocation 后中途崩溃且尚未 sealed
+的 store 会在 inventory 中显示为 `incomplete`。
 
 ```bash
 # 从 MEMORY_STORE_ROOTS 读取所有结果目录，实测三后端和 Redis AOF 占用
@@ -522,6 +648,10 @@ run 仍为 pending/running/paused。删除前写 append-only `delete_intent` 和
 写成功/失败和耗时；partial failure 非零退出，可按同一命令重试。Redis 只按 manifest scope prefix
 分批删除，禁止 `FLUSHDB`；ES/Milvus 只删除 manifest 指定的三个 indexes/collections。执行删除的 shell
 必须能访问目标后端；认证凭据从部署环境读取，不从 manifest 恢复。
+
+自动 failed/blocked cleanup 使用同一套删除审计，但允许 creator run 继续 running；它仍拒绝任何
+其他 active consumer、active lease 或非创建者 reference。cleanup 失败只追加
+`memory_store.delete_failed`，不覆盖原始 attempt failure，也不会把 attempt 改成成功。
 
 Redis AOF 是跨 run 复用 retained store 的必要条件。`config.env` 固定：
 
@@ -598,13 +728,18 @@ query rewrite 通过 `QUERY_REWRITE_ENABLED` 控制最新 SUT 的 `rewrite_enabl
 `reasoning_effort`。需要关闭 Answer/Judge thinking 时配置：
 
 ```bash
-ANSWER_JUDGE_MODEL=glm-5.2
+ANSWER_JUDGE_MODEL=GLM-5.2
 ANSWER_JUDGE_THINKING_ENABLED=false
 ANSWER_JUDGE_REASONING_EFFORT=
 ```
 
-启动器会向 QA Gateway 发送 `thinking={"type":"disabled"}`，并在 sample 调度前探测 QA 模型，
-要求返回非空正文且 reasoning token 为 0。模型、thinking 开关和空 reasoning 都会进入方法指纹。
+GLM-5.2 的上游模型 ID 大小写敏感，必须保留大写。启动器向 QA Gateway 发送字面量
+`extra_body={"thinking":{"type":"disabled"}}`；Qwen 使用 `enable_thinking=false`。
+已实测顶层 `thinking={"type":"disabled"}` 和 `enable_thinking=false` 均不能关闭 GLM-5.2
+思考。MemOS 使用 OpenAI SDK，调用参数需嵌套为
+`extra_body={"extra_body":{"thinking":{"type":"disabled"}}}`，才能生成同一最终 HTTP body。
+启动器仍会在 sample 调度前探测 QA 模型，要求返回非空正文且 reasoning token 为 0。
+模型、thinking 开关和空 reasoning 都会进入方法指纹。
 先用 rewrite off 启动一轮，再只切换 `QUERY_REWRITE_ENABLED=true` 启动第二轮；两轮都传入同一
 `--memory-store-reuse-result`、source run id 和 52 项成功样本清单。
 `query_rewrite` 使用独立业务 stage 和
@@ -616,7 +751,7 @@ ANSWER_JUDGE_REASONING_EFFORT=
 可直接在安装 cron 时指定时间和 scheduler worker 数：
 
 ```bash
-./mem2-lme schedule install --start 23:00 --report 07:00 --workers 32
+./mem2-lme schedule install --start 23:00 --report 07:00 --workers 40
 ./mem2-lme schedule show
 ```
 
@@ -635,7 +770,7 @@ ANSWER_JUDGE_REASONING_EFFORT=
 恢复与重试边界如下：
 
 1. 业务层 model access 处理 429、5xx、超时、空输出等瞬时错误；Gateway 每次只转发一次。
-2. 单样本 attempt 失败后，scheduler 在同一事务中生成下一 attempt；默认最多 4 次，每次使用全新的 Redis/ES/Milvus scope。
+2. 单样本 attempt 失败后，scheduler 在同一事务中生成下一 attempt；默认最多 2 次，每次使用全新的 Redis/ES/Milvus scope。
 3. 不存在 shell recovery round。finalizer 等到 scheduler terminal，按每个 sample 的最新 attempt 判定成功，不接受被后续 attempt 取代的历史失败，也不放过最新 failed/blocked/cancelled。
 4. worker 或宿主中断后，未完成 job 保持 queued/running；expired lease 可由 recover/claim 重新领取，已完成 sample 不会重跑。整个 worker 进程退出时，停止本 run 后再 start 会按 sealed identity 断点恢复。
 
@@ -644,7 +779,7 @@ ANSWER_JUDGE_REASONING_EFFORT=
 可在 `config.env` 调整：
 
 ```bash
-SCHEDULER_MAX_ATTEMPTS=4
+SCHEDULER_MAX_ATTEMPTS=2
 SCHEDULER_LEASE_SECONDS=43200
 ```
 
@@ -695,8 +830,8 @@ cat "$RESULT/runtime/scheduler_status.json"
   不与 worker 或业务阶段绑定。
 - `gateway.embedding_gateway`：接收 `mem2-local` 的 embedding 请求，独立维护 key pool、并发和
   RPM/TPM 窗口。
-- `gateway.response_cache`：LLM 进程内对 `extract-v1`、`dedup-single-v1`、`dedup-batch-v1`
-  生效；SQLite WAL、默认 2 个只读连接和单 writer 串行写入。
+- `gateway.response_cache`：LLM 进程内对 `extract-v1`、`schema-extract-v1`、`dedup-single-v1`、
+  `dedup-batch-v1` 生效；SQLite WAL、默认 2 个只读连接和单 writer 串行写入。
 
 每个 result 下保存：
 
@@ -715,12 +850,13 @@ manifest 只保存配置路径、listener、PID/log 路径和本地 token。配�
 LLM key 状态机：
 
 - `active`：正常参与 least-inflight + round-robin 调度。
-- `cooling`：普通 429 限流，当前请求切到其他 key，冷却后自动恢复。
-- `quota_exceeded`：429 且响应体包含 `budget_exceeded` 或
-  `budget has been exceeded`，等待下一个重置点探测，失败后每小时重试。
-- `probing`：额度恢复探测中。
-- `exhausted`：401/403 认证或权限失败，需人工重新配置。
+- `cooling`：429、额度类 429 或 401/403 后进入冷却；冷却到期自动恢复，当前请求仍
+  原样返回上游状态和响应体。
 - `draining`：配置删除后停止接新请求，等在所有飞请求结束后移除。
+
+历史状态文件中的 `quota_exceeded`、`probing` 或 `exhausted` 会在 LLM Gateway 启动或热加载
+时迁回 `active`，不会因旧状态永久阻断整个 key 池。配额探测配置仍保留为部署 schema
+字段，但当前 LLM 运行策略不再生成额度等待状态。
 
 Embedding 不做每日额度恢复；429 只做限流冷却，401 表示 token 过期，403 表示当前
 token 无模型权限。两个 Gateway 都只做一次透明 upstream 转发；业务层独占 retry、timeout
@@ -757,3 +893,80 @@ PYTHONPATH="$DEPLOY" "$PYTHON_BIN" -m evaluation.scripts.dedup_cache_feasibility
 分析器只接受成功、HTTP 2xx、无协议错误的 dedup capture，并复算 request、组件、response 和
 assistant output hash。没有至少两个 run 的完整 capture 时固定输出
 `blocked_pending_capture`；`proceed_to_shadow` 只允许进入下一阶段 shadow key 验证，不启用 cache。
+
+## 12. LoCoMo Gateway 全链路仿真
+
+LoCoMo overlay 位于本包的 `template/locomo/`。部署时必须把该目录内容映射到目标仓库的
+`locomo/`，并把 `template/gateway/` 与 `template/evaluation/model_access/` 映射到仓库根目录
+的同名包；不得覆盖 `locomo/test_locomo_v5.py`、原有 query-rewrite wrapper 或 no-thinking
+wrapper。
+
+运行时由 `0600` key file 提供凭据。以下只展示变量形状，不把 key 或 token 写入命令、YAML、日志或
+run metadata：
+
+```bash
+cd /home/agent-memory/benchmark/locomo/agent-memory
+export LOCOMO_LLM_MODEL=GLM-5.2
+export LOCOMO_EMBED_MODEL=BAAI/bge-m3
+export LOCOMO_LLM_UPSTREAM_URL=http://113.46.219.251:8080/v1
+export LOCOMO_EMBED_UPSTREAM_URL="$EMBED_BASE_URL"
+export LOCOMO_LLM_KEY_FILE=/home/agent-memory/benchmark/longmemeval/mem2-lme-ssh-nightly-kit/work/secrets/chat_api_keys_current_manual3.txt
+export LOCOMO_EMBED_KEY_FILE=/home/agent-memory/.config/memory_eval/locomo/embedding.keys
+# 仿真不需要设置 LOCOMO_CACHE_PATH；启动器会强制使用本次仿真 run 内的独立 cache。
+# 正式测评默认复用 /home/agent-memory/cache/memory_eval/locomo/llm-response-v1/cache.sqlite3。
+export EXTRACT_REASONING_EFFORT=
+export EXTRACT_THINKING_ENABLED=false
+export ANSWER_JUDGE_REASONING_EFFORT=
+export ANSWER_JUDGE_THINKING_ENABLED=false
+
+SIMULATION_RUNS_ROOT=$PWD/locomo/runs $PYTHON_BIN locomo/gateway_simulation.py --preflight
+SIMULATION_RUNS_ROOT=$PWD/locomo/runs $PYTHON_BIN locomo/gateway_simulation.py
+```
+
+仿真启动器会强制 `CONV_IDS=0`、1 个 session、前 5 个 turn、1 道 QA、`CUTOFFS=10`、
+`CONCURRENCY=1`，并使用唯一的 `gateway-sim-*` RUN/SCOPE 和
+`<simulation-run>/cache/llm-response-v1/cache.sqlite3`。外部传入的 `LOCOMO_CACHE_PATH` 会被仿真启动器
+忽略，避免诊断写入正式 cache。仿真验证 extract cold miss 与 warm hit、
+Answer/Judge stage、Embedding Gateway upstream，以及 `run_meta.json` 和
+`gateway_run_summary.json` 证据。仿真不删除 Redis scope、ES 文档、Milvus entities、cache 或 run artifact。
+
+冷/暖 cache 与审计通过后，才可在用户明确要求下跑 conversation 0/1。复用已写入记忆时显式传入原写入 scope：
+
+```bash
+CONV_IDS=0,1 SKIP_WRITE=1 SCOPE_TAG=<已存在的写入 RUN_TAG> \
+  $PYTHON_BIN locomo/test_locomo_gateway_v1.py
+```
+
+`CONCURRENCY` 只控制 conversation 外层 worker；LLM/Embedding Gateway 的全局并发分别由
+`LOCOMO_LLM_GLOBAL_CONCURRENCY` 和 `LOCOMO_EMBED_GLOBAL_CONCURRENCY` 控制，三者不能混用。
+LoCoMo cache 与 LongMemEval cache 路径隔离；只有 extract、dedup single、dedup batch 使用 response
+cache，merge、query rewrite、answer、judge 和 embedding 均 bypass。
+
+## 13. MemOS LoCoMo 测评
+
+MemOS 使用独立四服务栈：`memos + neo4j + qdrant + redis`，固定 commit
+`d326a6419467c2205041b58533b0ebfdf4f38173`。不常驻 evaluation 容器，Smoke 和
+正式测评都调用服务器现有 venv 的 `locomo/test_locomo_gateway_v1.py`。
+
+适配入口是 `template/evaluation/scripts/memos_locomo_server.py`：只替换服务器脚本的
+`assemble(config=config)`，add/search/inspect 转到 MemOS `/product/*`；Answer/Judge
+继续使用服务器原 `OpenAILLM`、prompt、cutoff 和结果结构。MemOS 内部模型固定
+`GLM-5.2`，embedding 固定 `BAAI/bge-m3`；Answer/Judge 也用 `GLM-5.2`，
+thinking 和 reasoning 均关闭。上游模型 ID 大小写敏感，不能写成 `glm-5.2`；LoCoMo
+Answer/Judge 与 MemOS 构建/检索共用同一个 LLM URL 和 4-key 池。
+
+```bash
+cd /home/agent-memory/benchmark/locomo/memory_eval-release
+python3 infra/memos/memosctl.py preflight \
+  --env-file /home/agent-memory/benchmark/locomo/memos-deploy/d326a641/runtime.env
+python3 infra/memos/memosctl.py simulate \
+  --env-file /home/agent-memory/benchmark/locomo/memos-deploy/d326a641/runtime.env
+python3 infra/memos/memosctl.py up --confirm \
+  --env-file /home/agent-memory/benchmark/locomo/memos-deploy/d326a641/runtime.env
+python3 infra/memos/memosctl.py smoke --confirm \
+  --env-file /home/agent-memory/benchmark/locomo/memos-deploy/d326a641/runtime.env
+python3 infra/memos/memosctl.py run --confirm --concurrency 20 \
+  --env-file /home/agent-memory/benchmark/locomo/memos-deploy/d326a641/runtime.env
+```
+
+完整参数、资源水位、20 并发压测要求和保留卷停止方式见 `infra/memos/README.md`。

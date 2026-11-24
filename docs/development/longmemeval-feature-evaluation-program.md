@@ -6,6 +6,8 @@
 ## 1. 文档用途
 
 本文是 JiuwenMemory 新特性效果测评的执行总索引，用于管理事项顺序、依赖、完成状态和阶段产物。
+新测评系统从设计到正式 campaign 的 Phase 25-33 顺序见
+[new-evaluation-system-implementation-roadmap.md](new-evaluation-system-implementation-roadmap.md)。
 具体事项开始执行时，再分别形成开发指南、配置说明或 runbook；本文不替代：
 
 - `docs/architecture/longmemeval-final-architecture.md`
@@ -22,9 +24,9 @@
   作为一个不可拆分的逻辑资源处理。
 - baseline 对应的 memory store 保留，供后续特性 run 和控制变量复用。
 - treatment 的 memory store 至少在全部依赖 run、消融和报告完成后再删除，不在 sample 完成时立即删除。
-- 抽取模型统一使用 `DeepSeek-V4.1-Flash-1017`。
+- 构建和检索侧 LLM 统一使用 `Qwen3.8-Flash`，thinking 关闭，reasoning effort 为空。
 - embedding 模型统一使用 `BAAI/bge-m3`。
-- Answer 和 Judge 模型统一使用 `DeepSeek-V4.1-Flash-1017`，reasoning effort 固定为 `low`。
+- Answer 和 Judge 模型统一使用 `GLM-5.2`，thinking 关闭，reasoning effort 为空。
 - 模型、prompt、reasoning、temperature、token 语义、数据集和 SUT commit 都必须进入 method identity。
 - key 数量、token 身份、并发、队列、retry、timeout、cache reader/writer 和存储位置属于运行参数，
   不进入 method fingerprint。
@@ -38,15 +40,15 @@ Baseline 不能只记录“`infer=true`”。执行前必须形成完整 baselin
 
 | 类别 | 必须固定或记录的字段 | 当前状态 |
 | --- | --- | --- |
-| SUT | branch、commit SHA、worktree 是否 clean、源码 hash | 待冻结 |
+| SUT | official `mem2.0@c64e5644d582cde3381e38c44f1268151c6d9146`，独立 clean worktree | 已冻结 |
 | 数据集 | 原始文件 SHA256、清洗流程版本、输出文件 SHA256、sample ID 清单 hash | 待确定 |
 | 基础能力 | `infer=true` | 已确认 |
-| 检索主路径 | vector/keyword、RRF、topK、cutoff、rerank、chunking | 待逐项确认 |
+| 检索主路径 | ES BM25 + Milvus vector + weighted RRF vector2/keyword1/k20；无 graph/rerank/rewrite | 已确认 |
 | 分层索引 | `layers_index_enabled` 是否属于 production baseline | 已决定 baseline 关闭：`layers_index_enabled=false` |
-| 抽取 | model、prompt、reasoning、temperature、token 参数 | 待冻结配置 |
+| 抽取 | `Qwen3.8-Flash`，thinking disabled，reasoning 空；官方 fact extractor | 已确认 |
 | Embedding | model、dimension、normalize、batch、query/ingest 参数 | 待冻结配置 |
-| Answer | model、prompt、reasoning、thinking、temperature、token 参数 | 待冻结配置 |
-| Judge | model、prompt、reasoning、thinking、temperature、token 参数 | 待冻结配置 |
+| Answer | `GLM-5.2`，thinking disabled，reasoning 空，temperature 0 | 已确认模型，prompt 待冻结 |
+| Judge | `GLM-5.2`，thinking disabled，reasoning 空，temperature 0 | 已确认模型，prompt 待冻结 |
 | 代码 | method allowlist、protocol version、request contract version | 待冻结 |
 
 执行规则：
@@ -129,6 +131,10 @@ A-i    = FULL without feature i
 | daily | 固定 100 题 | 每日趋势、特性筛选、快速回归 | 否 |
 | shard | 按固定规则切分的 5 份，每份 100 题 | 分片执行和最终聚合 | 聚合前否 |
 | release | 完整 500 题 | 正式验收和最终汇报 | 是 |
+
+该表描述旧 LongMemEval 单数据集 pipeline 的 smoke/shard/release。新 canonical 多数据集 daily 使用
+`template/evaluation/configs/multi_dataset_sampling.daily.yml`：13 family 各 30 题，共 390 题，配置和
+分配规则见 [daily-multi-dataset-sampling.md](daily-multi-dataset-sampling.md)；两套 daily 趋势不能混用。
 
 ### 6.2 切分要求
 
@@ -277,14 +283,14 @@ sample-manifest.json
 | ID | 事项 | 前置 | 完成标准 | 状态 |
 | --- | --- | --- | --- | --- |
 | P00 | 拉取并盘点上游特性和依赖 | 无 | 形成冻结 commit 的特性、开关和依赖表 | partial |
-| P01 | 冻结 campaign SUT commit | P00 | commit、branch、代码 hash 和 release identity 确定 | pending |
+| P01 | 冻结 campaign SUT commit | P00 | official `mem2.0@c64e5644`，独立 clean worktree | completed |
 | P02 | 形成 baseline manifest | P01 | 所有方法字段显式记录，无隐式默认值 | pending |
-| P03 | 冻结模型、prompt、reasoning 和 token 配置 | P01 | 抽取、embedding、answer、judge 配置可审计 | pending |
+| P03 | 冻结模型、prompt、reasoning 和 token 配置 | P01 | 模型和 thinking 已定，prompt/token 仍待冻结 | partial |
 | P04 | 建立 smoke/daily/shard/release 数据清单 | P02 | manifest 和 SHA256 固定，sample 可重复选取；5×100 shard 已完成，daily/release 清单待补 | partial |
 | P05a | 记录内容安全 incident 和 session provenance | 无 | extraction exact、Answer/Judge context 可审计，双写一致 | completed |
 | P05b | 基于 incident 生成 cleaned dataset | P04、P05a | answer session 拒绝可排除 sample，非 answer session 可稳定删除 | pending |
 | P06 | 核验 cache 和 store 复用矩阵 | P02、P03 | 每个 arm 明确 read/write/reuse 策略 | pending |
-| P07 | 完成日志、指标和报告 schema | P06 | 可按 sample/type/stage/topK 追踪 | pending |
+| P07 | 完成日志、指标和报告 schema | P06 | 指标口径已对齐；构建侧细粒度埋点仍待补 | partial |
 | P08 | 核验基础设施容量和 namespace | P04、P06 | 容量预算、配额、删除和保护规则确定 | pending |
 | P09 | 执行 smoke 和全链路验证 | P05b、P06-P08 | smoke 完成，内容/检索/answer/judge 均通过 | pending |
 | P10 | 执行 baseline daily run | P09 | baseline 配对集完成且 artifact 可复查 | pending |

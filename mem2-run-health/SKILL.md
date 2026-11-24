@@ -22,6 +22,8 @@ Useful options:
 - `--kit PATH`: remote kit root; default `/home/agent-memory/benchmark/longmemeval/mem2-lme-ssh-nightly-kit`.
 - `--config PATH`: remote `config.env` used to resolve `BASE/nightly/state.json`; pass this for
   isolated runs.
+- `--result PATH`: remote result directory for a manual run without `state.json`; the helper reads
+  the run store, coordinator process environment, shared Gateway manifest and active workers.
 - `--window-hours N`: rolling audit window; default `24`.
 - `--json`: print the raw structured result for debugging or further analysis.
 
@@ -38,6 +40,15 @@ The helper is read-only. It does not stop, resume, restart, reconfigure, or publ
 
 The helper aggregates only current architecture paths:
 
+- manual canonical runs: `<result>/runtime/run_store.sqlite3` (`runs` and `evaluation_jobs`),
+  `<result>/runtime/coordinator.pid`, and matching `canonical_job_worker.py` processes
+- canonical completion: terminal RunStore jobs with no failures, blocks, or cancellations,
+  a matching completed `runtime/canonical-launcher.json`, `EXPERIMENT_COMPLETE`, and both report files.
+  This gate checks publication; metric reconciliation is separate. Canonical progress is reported
+  by job kind instead of legacy sample and accuracy counters.
+- active canonical history builds: count distinct input event IDs seen in
+  `<result>/canonical-worker/history_build/<job_id>/api_audit.jsonl` `model_call_attempt`
+  rows. This measures activity for workers with readable audit files, not completed Add operations.
 - `<result>/samples/s*/attempt*/api_audit.jsonl`
 - `<result>/samples/s*/attempt*/diagnostics/model_io_capture.jsonl`
 - `<result>/runtime/llm_gateway_audit.jsonl`
@@ -55,7 +66,8 @@ Do not read `runtime/unified_chat_audit.jsonl`; it is obsolete.
 - **Proxy requests**: Gateway `proxy_request`, `proxy_cache_hit`, and `proxy_error` events.
 - **Upstream attempts**: Gateway `proxy_request` events. Cache hits do not count.
 - **Cache hit/miss/bypass**: business audit `cache_status` values.
-- **429 rate limits**: `upstream_key_rate_limited` lifecycle events.
+- **Upstream 429 responses**: Gateway `proxy_request` events with HTTP 429.
+- **Key cooldown events**: `upstream_key_rate_limited` lifecycle events.
 - **Quota rotations**: `upstream_key_quota_exceeded` lifecycle events.
 - **Auth rotations**: `upstream_key_auth_failure` lifecycle events.
 - **Transient failures**: proxy request/error events with HTTP 5xx.

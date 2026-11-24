@@ -7,7 +7,8 @@ import hashlib
 import os
 import tempfile
 import uuid
-from dataclasses import asdict, dataclass
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping
@@ -200,7 +201,7 @@ class MemoryStoreLifecycle:
             raise TypeError("allocation must be MemoryStoreAllocation")
         existing = self.get_allocation(allocation.run_id, allocation.memory_store_id)
         if existing is not None:
-            if existing != allocation:
+            if replace(existing, created_at=allocation.created_at) != allocation:
                 raise MemoryStoreLifecycleError(
                     "existing memory store allocation differs from requested locators"
                 )
@@ -406,6 +407,171 @@ class MemoryStoreLifecycle:
                 f"refs={active} owner_active={owner_active} "
                 f"leases={active_leases} lease={lease_resource}"
             )
+        return self._delete_audited(
+            allocation,
+            redis_client=redis_client,
+            elasticsearch_client=elasticsearch_client,
+            milvus_client=milvus_client,
+            outcome_status="manual",
+            failure_class="",
+            reason="manual",
+        )
+
+    def cleanup_failed_attempt(
+        self,
+        *,
+        run_id: str,
+        sample_id: int,
+        sample_attempt: int,
+        outcome_status: str,
+        failure_class: str,
+        backend_factory: Callable[[MemoryStoreAllocation], Any],
+    ) -> tuple[Mapping[str, Any], ...]:
+        if outcome_status not in {"failed", "blocked"}:
+            raise ValueError(
+                "failed-attempt cleanup requires failed or blocked outcome"
+            )
+        reason = (
+            "attempt_blocked" if outcome_status == "blocked" else "attempt_failed"
+        )
+        allocations = tuple(
+            allocation
+            for allocation in self.list_allocations(run_id)
+            if allocation.sample_id == sample_id
+            and allocation.sample_attempt == sample_attempt
+        )
+        results: list[Mapping[str, Any]] = []
+        for allocation in allocations:
+            try:
+                with backend_factory(allocation) as backends:
+                    result = self.delete_failed_attempt(
+                        allocation,
+                        redis_client=backends.redis_client,
+                        elasticsearch_client=backends.elasticsearch_client,
+                        milvus_client=backends.milvus_client,
+                        outcome_status=outcome_status,
+                        failure_class=failure_class,
+                    )
+            except Exception as exc:
+                self._record_delete_error(
+                    allocation,
+                    reason=reason,
+                    outcome_status=outcome_status,
+                    failure_class=failure_class,
+                    error=exc,
+                )
+                result = {
+                    "memory_store_id": allocation.memory_store_id,
+                    "ok": False,
+                    "error_type": type(exc).__name__,
+                    "error": str(exc)[:1000],
+                }
+            results.append(result)
+        return tuple(results)
+
+    def delete_failed_attempt(
+        self,
+        allocation: MemoryStoreAllocation,
+        *,
+        redis_client: Any,
+        elasticsearch_client: Any,
+        milvus_client: Any,
+        outcome_status: str,
+        failure_class: str,
+        consumer_stores: Iterable[RunStore] = (),
+    ) -> Mapping[str, Any]:
+        if outcome_status not in {"failed", "blocked"}:
+            raise MemoryStoreLifecycleError(
+                "failed-attempt delete requires failed or blocked outcome"
+            )
+        stores = {id(self.run_store): self.run_store}
+        stores.update({id(store): store for store in consumer_stores})
+        active = tuple(
+            (store.database_path, run_id, purpose)
+            for store in stores.values()
+            for run_id, purpose in store.active_memory_store_references(
+                allocation.memory_store_id
+            )
+        )
+        expected_reference = (allocation.run_id, allocation.purpose)
+        unexpected = tuple(
+            item for item in active if item[1:] != expected_reference
+        )
+        lease_resource = f"memory_store:{allocation.memory_store_id}"
+        active_leases = tuple(
+            str(store.database_path)
+            for store in stores.values()
+            if store.has_active_lease(lease_resource)
+        )
+        if unexpected or active_leases:
+            raise MemoryStoreLifecycleError(
+                "failed attempt memory store has other active consumers: "
+                f"refs={unexpected} leases={active_leases} lease={lease_resource}"
+            )
+        self.run_store.add_memory_store_reference(
+            allocation.memory_store_id,
+            allocation.run_id,
+            allocation.purpose,
+            active=False,
+        )
+        return self._delete_audited(
+            allocation,
+            redis_client=redis_client,
+            elasticsearch_client=elasticsearch_client,
+            milvus_client=milvus_client,
+            outcome_status=outcome_status,
+            failure_class=failure_class,
+            reason=(
+                "attempt_blocked"
+                if outcome_status == "blocked"
+                else "attempt_failed"
+            ),
+        )
+
+    def _record_delete_error(
+        self,
+        allocation: MemoryStoreAllocation,
+        *,
+        reason: str,
+        outcome_status: str,
+        failure_class: str,
+        error: BaseException,
+    ) -> None:
+        self.run_store.append_event(
+            Event(
+                schema_version=1,
+                event_id=str(uuid.uuid4()),
+                event_type="memory_store.delete_failed",
+                actor=EventActor.CONTROL,
+                occurred_at=_iso_now(),
+                context=EventContext(
+                    run_id=allocation.run_id,
+                    sample_id=allocation.sample_id,
+                    sample_attempt=allocation.sample_attempt,
+                ),
+                payload={
+                    "memory_store_id": allocation.memory_store_id,
+                    "ok": False,
+                    "reason": reason,
+                    "outcome_status": outcome_status,
+                    "failure_class": failure_class,
+                    "error_type": type(error).__name__,
+                    "error": str(error)[:1000],
+                },
+            )
+        )
+
+    def _delete_audited(
+        self,
+        allocation: MemoryStoreAllocation,
+        *,
+        redis_client: Any,
+        elasticsearch_client: Any,
+        milvus_client: Any,
+        outcome_status: str,
+        failure_class: str,
+        reason: str,
+    ) -> Mapping[str, Any]:
         measurements = measure_memory_store(
             allocation,
             redis_client=redis_client,
@@ -431,6 +597,9 @@ class MemoryStoreLifecycle:
                     "audit_id": audit_id,
                     "measurements": measurements,
                     "memory_store_id": allocation.memory_store_id,
+                    "reason": reason,
+                    "outcome_status": outcome_status,
+                    "failure_class": failure_class,
                 },
             )
         )
@@ -512,6 +681,9 @@ class MemoryStoreLifecycle:
                     "memory_store_id": allocation.memory_store_id,
                     "backends": results,
                     "ok": ok,
+                    "reason": reason,
+                    "outcome_status": outcome_status,
+                    "failure_class": failure_class,
                 },
             )
         )

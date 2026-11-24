@@ -391,7 +391,6 @@ EOF
       echo chat_output_token_limit=upstream-default
     fi
     echo extraction_fidelity_mode=false
-    echo retain_source=false
     echo answer_thinking="$ANSWER_JUDGE_THINKING_ENABLED"
     echo judge_thinking="$ANSWER_JUDGE_THINKING_ENABLED"
     echo answer_reasoning_effort="$ANSWER_JUDGE_REASONING_EFFORT"
@@ -460,6 +459,14 @@ mkdir -p "$REDIS_DATA_DIR"
   >"$EXP/runtime/redis.log" 2>&1 &
 echo $! >"$EXP/runtime/redis.pid"
 GATEWAY_MANIFEST="$EXP/runtime/gateway-manifest.json"
+LLM_UPSTREAM="${CHAT_UPSTREAM_URL%/}"
+if [[ "$LLM_UPSTREAM" != */chat/completions ]]; then
+  LLM_UPSTREAM="$LLM_UPSTREAM/chat/completions"
+fi
+EMBEDDING_UPSTREAM="${EMBED_UPSTREAM_URL%/}"
+if [[ "$EMBEDDING_UPSTREAM" != */embeddings ]]; then
+  EMBEDDING_UPSTREAM="$EMBEDDING_UPSTREAM/embeddings"
+fi
 if [[ ! -s "$GATEWAY_MANIFEST" ]]; then
   PYTHONPATH="$REPO" "$PY" -m gateway.config init \
     --runtime-dir "$EXP/runtime" \
@@ -471,6 +478,9 @@ if [[ ! -s "$GATEWAY_MANIFEST" ]]; then
     --llm-max-inflight-per-key "${CHAT_MAX_INFLIGHT_PER_KEY:-10}" \
     --llm-rpm-limit "${CHAT_RPM_LIMIT:-60}" \
     --llm-rate-limit-cooldown-seconds "${CHAT_RATE_LIMIT_COOLDOWN_SECONDS:-60}" \
+    --llm-upstream-url "$LLM_UPSTREAM" \
+    --llm-canonical-model-id "${CHAT_CANONICAL_MODEL_ID:-$CHAT_MODEL}" \
+    --llm-request-timeout-seconds "${LLM_REQUEST_TIMEOUT_SECONDS:-1800}" \
     --llm-quota-reset-time "${CHAT_QUOTA_RESET_TIME:-00:00}" \
     --llm-quota-reset-timezone "${CHAT_QUOTA_RESET_TIMEZONE:-Asia/Shanghai}" \
     --llm-quota-fallback-probe-interval-seconds "${CHAT_QUOTA_FALLBACK_PROBE_INTERVAL_SECONDS:-3600}" \
@@ -490,14 +500,6 @@ if [[ ! -s "$GATEWAY_MANIFEST" ]]; then
     --embedding-rate-limit-cooldown-seconds "${BGE_RATE_LIMIT_COOLDOWN_SECONDS:-30}"
 fi
 
-LLM_UPSTREAM="${CHAT_UPSTREAM_URL%/}"
-if [[ "$LLM_UPSTREAM" != */chat/completions ]]; then
-  LLM_UPSTREAM="$LLM_UPSTREAM/chat/completions"
-fi
-EMBEDDING_UPSTREAM="${EMBED_UPSTREAM_URL%/}"
-if [[ "$EMBEDDING_UPSTREAM" != */embeddings ]]; then
-  EMBEDDING_UPSTREAM="$EMBEDDING_UPSTREAM/embeddings"
-fi
 
 PYTHONPATH="$REPO" "$PY" -m gateway.embedding_gateway \
   --port "$BGE_PORT" --upstream-url "$EMBEDDING_UPSTREAM" \
@@ -509,7 +511,7 @@ PYTHONPATH="$REPO" "$PY" -m gateway.embedding_gateway \
 echo $! >"$EXP/runtime/embedding_gateway.pid"
 
 PYTHONPATH="$REPO" "$PY" -m gateway.llm_gateway \
-  --port "$QA_CHAT_PORT" --upstream-url "$LLM_UPSTREAM" \
+  --port "$QA_CHAT_PORT" \
   --config "$EXP/runtime/llm-gateway.json" --manifest "$GATEWAY_MANIFEST" \
   --state-file "$EXP/runtime/llm_gateway_state.json" \
   --audit-jsonl "$EXP/runtime/llm_gateway_audit.jsonl" \

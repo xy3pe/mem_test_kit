@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -143,6 +144,15 @@ class MemoryStoreLifecycleTests(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
+    def test_existing_allocation_is_reused_when_only_created_at_differs(self):
+        retry_allocation = replace(
+            self.allocation,
+            created_at="2026-10-27T00:00:00+00:00",
+        )
+        existing = self.lifecycle.ensure_allocation(retry_allocation)
+        self.assertEqual(existing.created_at, self.allocation.created_at)
+        self.assertEqual(existing.memory_store_id, self.allocation.memory_store_id)
+
     def test_manifest_is_measured_and_published(self):
         self.assertEqual(self.manifest.actual_unit_count, 2)
         self.assertEqual(self.manifest.measurements.elasticsearch.object_count, 4)
@@ -156,6 +166,124 @@ class MemoryStoreLifecycleTests(unittest.TestCase):
                 elasticsearch_client=self.es,
                 milvus_client=self.milvus,
             )
+
+    def test_failed_attempt_can_be_deleted_while_owner_run_is_active(self):
+        result = self.lifecycle.delete_failed_attempt(
+            self.allocation,
+            redis_client=self.redis,
+            elasticsearch_client=self.es,
+            milvus_client=self.milvus,
+            outcome_status="failed",
+            failure_class="BackendError",
+        )
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(
+            self.run_store.active_memory_store_references(
+                self.allocation.memory_store_id
+            ),
+            (),
+        )
+        intent = next(
+            event
+            for event in self.run_store.list_events(
+                "run-1", "memory_store.delete_intent"
+            )
+            if event.payload["memory_store_id"]
+            == self.allocation.memory_store_id
+        )
+        self.assertEqual(intent.payload["reason"], "attempt_failed")
+        self.assertEqual(intent.payload["failure_class"], "BackendError")
+
+    def test_failed_attempt_delete_rejects_other_active_reference(self):
+        self.run_store.add_memory_store_reference(
+            self.allocation.memory_store_id,
+            "run-1",
+            "unexpected-consumer",
+            active=True,
+        )
+        with self.assertRaisesRegex(
+            MemoryStoreLifecycleError, "unexpected-consumer"
+        ):
+            self.lifecycle.delete_failed_attempt(
+                self.allocation,
+                redis_client=self.redis,
+                elasticsearch_client=self.es,
+                milvus_client=self.milvus,
+                outcome_status="failed",
+                failure_class="BackendError",
+            )
+
+    def test_failed_attempt_delete_rejects_active_store_lease(self):
+        self.run_store.acquire_lease(
+            f"memory_store:{self.allocation.memory_store_id}",
+            "consumer",
+            60,
+        )
+        with self.assertRaisesRegex(MemoryStoreLifecycleError, "lease"):
+            self.lifecycle.delete_failed_attempt(
+                self.allocation,
+                redis_client=self.redis,
+                elasticsearch_client=self.es,
+                milvus_client=self.milvus,
+                outcome_status="blocked",
+                failure_class="content_policy",
+            )
+
+    def test_failed_attempt_partial_backend_failure_is_audited(self):
+        self.redis.fail = True
+
+        result = self.lifecycle.delete_failed_attempt(
+            self.allocation,
+            redis_client=self.redis,
+            elasticsearch_client=self.es,
+            milvus_client=self.milvus,
+            outcome_status="failed",
+            failure_class="BackendError",
+        )
+
+        self.assertFalse(result["ok"])
+        self.assertFalse(result["backends"]["redis"]["ok"])
+        failed = next(
+            event
+            for event in self.run_store.list_events(
+                "run-1", "memory_store.delete_failed"
+            )
+            if event.payload["memory_store_id"]
+            == self.allocation.memory_store_id
+        )
+        self.assertEqual(failed.payload["reason"], "attempt_failed")
+
+    def test_cleanup_failed_attempt_continues_after_backend_open_error(self):
+        calls = []
+
+        @contextmanager
+        def factory(allocation):
+            calls.append(allocation.memory_store_id)
+            raise RuntimeError("backend unavailable")
+            yield
+
+        results = self.lifecycle.cleanup_failed_attempt(
+            run_id="run-1",
+            sample_id=self.allocation.sample_id,
+            sample_attempt=self.allocation.sample_attempt,
+            outcome_status="failed",
+            failure_class="BackendError",
+            backend_factory=factory,
+        )
+
+        self.assertEqual(calls, [self.allocation.memory_store_id])
+        self.assertEqual(len(results), 1)
+        self.assertFalse(results[0]["ok"])
+        failed = next(
+            event
+            for event in self.run_store.list_events(
+                "run-1", "memory_store.delete_failed"
+            )
+            if event.payload["memory_store_id"]
+            == self.allocation.memory_store_id
+        )
+        self.assertEqual(failed.payload["error_type"], "RuntimeError")
 
     def test_completed_run_delete_is_scoped_and_audited(self):
         self.run_store.set_run_status("run-1", "completed")

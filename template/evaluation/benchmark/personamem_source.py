@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import csv
+import hashlib
 import json
 from collections import defaultdict
 from collections.abc import Mapping
@@ -12,6 +13,7 @@ from pathlib import Path
 from ..contracts.benchmark import (
     BenchmarkBundle,
     ContextProfile,
+    EvaluationSpec,
     HistoryCase,
     HistoryEvent,
     QueryCase,
@@ -27,6 +29,24 @@ PERSONAMEM_CONTEXT_PROFILES = {
     "32k": ContextProfile("32k", "chat_history_32k_link", 32768, "PersonaMem 32K history"),
     "128k": ContextProfile("128k", "chat_history_128k_link", 131072, "PersonaMem 128K history"),
 }
+
+
+def _stable_options(
+    query_id: str,
+    correct_answer: str,
+    incorrect_answers: list[str],
+) -> tuple[tuple[str, ...], str]:
+    options = [correct_answer, *incorrect_answers]
+    if len(options) != 4 or any(not option or not option.strip() for option in options):
+        raise ValueError(f"PersonaMem query {query_id} must have four non-empty options")
+    ordered = sorted(
+        options,
+        key=lambda option: hashlib.sha256(
+            f"{query_id}\0{option}".encode("utf-8")
+        ).hexdigest(),
+    )
+    correct_letter = chr(65 + ordered.index(correct_answer))
+    return tuple(ordered), correct_letter
 
 
 class PersonaMemSource:
@@ -77,12 +97,27 @@ class PersonaMemSource:
             raise ValueError(
                 f"unknown PersonaMem context profile: {request.context_profile_id}"
             ) from exc
-        policy = str(request.options.get("profile_policy", "dialogue_only"))
+        evaluation_profile = str(
+            request.options.get("evaluation_profile", "")
+        ).strip()
+        if evaluation_profile not in {
+            "personamem-v2-official-mcq",
+            "personamem-v2-official-open-ended-narrow",
+        }:
+            raise ValueError(
+                "PersonaMem requires an explicit official evaluation_profile"
+            )
+        policy = str(
+            request.options.get(
+                "profile_policy",
+                "official_system_profile",
+            )
+        )
         if policy not in {"official_system_profile", "dialogue_only"}:
             raise ValueError(f"unsupported PersonaMem profile_policy: {policy}")
         response_contract = (
             ResponseContract.MCQ4
-            if str(request.options.get("response_contract", "open_ended")) == "mcq4"
+            if evaluation_profile == "personamem-v2-official-mcq"
             else ResponseContract.OPEN_ENDED
         )
         with self.benchmark_path.open(newline="", encoding="utf-8") as handle:
@@ -156,15 +191,36 @@ class PersonaMemSource:
                     user_query = ast.literal_eval(row["user_query"])
                 query_text = str(user_query.get("content", "")).strip()
                 incorrect = json.loads(row.get("incorrect_answers") or "[]")
+                query_id = f"persona:{persona_id}:query:{row_index}"
+                correct_answer = str(row.get("correct_answer", ""))
+                answer_options: tuple[str, ...] = ()
+                correct_option_letter = ""
+                if response_contract == ResponseContract.MCQ4:
+                    answer_options, correct_option_letter = _stable_options(
+                        query_id,
+                        correct_answer,
+                        [str(item) for item in incorrect],
+                    )
                 queries.append(
                     QueryCase(
-                        query_id=f"persona:{persona_id}:query:{row_index}",
+                        query_id=query_id,
                         history_id=persona_id,
                         question=query_text,
                         canonical_family=mapping.family,
                         raw_family=raw_family,
                         response_contract=response_contract,
-                        gold=str(row.get("correct_answer", "")),
+                        evaluation=EvaluationSpec(
+                            profile_id=evaluation_profile,
+                            reference_answers=(correct_answer,),
+                            answer_options=answer_options,
+                            metadata={
+                                "preference": str(row.get("preference", "")),
+                                "prev_pref": str(row.get("prev_pref", "")),
+                                "incorrect_answers": incorrect,
+                                "profile_policy": policy,
+                                "correct_option_letter": correct_option_letter,
+                            },
+                        ),
                         tags={
                             "pref_type": raw_family,
                             "who": str(row.get("who", "")),

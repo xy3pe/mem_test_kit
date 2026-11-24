@@ -190,6 +190,16 @@ uv run --no-project --python 3.11 --with 'pyyaml==6.0.3' --with 'httpx==0.28.1' 
   method cache layout，需要新 run，不迁移旧 cache。
 - 未决事项：无。
 
+### 10.1 Recovery-only JSON response mode
+
+真实正式 run 暴露出少量 adversarial/prompt-injection 文本会让 extraction 模型返回自然语言而非
+JSON。受控重放验证 `response_format={"type":"json_object"}` 可使同一请求返回合法 JSON。
+
+该能力通过 `EXTRACT_JSON_RESPONSE_MODE` 显式开启，默认 `false`；开启时只影响
+`LLMStage.EXTRACT` 的请求 payload，不修改 system/user prompt、模型名、reasoning、token 限制或
+Gateway。正式 run 中只应用于协议失败样本的 recovery，不重跑已完成样本；每次使用都必须记录
+base method fingerprint、实际 recovery deployment hash、失败 sample 和 capture evidence。
+
 ## 10. 实施结果
 
 - 状态：implemented

@@ -139,6 +139,32 @@ class HistoryCase:
 
 
 @dataclass(frozen=True)
+class EvaluationSpec:
+    profile_id: str
+    reference_answers: tuple[str, ...] = ()
+    rubric_items: tuple[str, ...] = ()
+    answer_options: tuple[str, ...] = ()
+    metadata: Mapping[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        _text(self.profile_id, "evaluation profile_id")
+        for values, name in (
+            (self.reference_answers, "evaluation reference_answers"),
+            (self.rubric_items, "evaluation rubric_items"),
+            (self.answer_options, "evaluation answer_options"),
+        ):
+            if any(not isinstance(item, str) or not item for item in values):
+                raise ContractError(f"{name} must contain non-empty strings")
+            if len(values) != len(set(values)):
+                raise ContractError(f"{name} must not contain duplicates")
+        _mapping(self.metadata, "evaluation metadata")
+
+    @property
+    def primary_reference_answer(self) -> str:
+        return self.reference_answers[0] if self.reference_answers else ""
+
+
+@dataclass(frozen=True)
 class QueryCase:
     query_id: str
     history_id: str
@@ -147,7 +173,7 @@ class QueryCase:
     raw_family: str
     response_contract: ResponseContract = ResponseContract.OPEN_ENDED
     question_time: str | None = None
-    gold: str = ""
+    evaluation: EvaluationSpec = EvaluationSpec(profile_id="unset")
     evidence_event_ids: tuple[str, ...] = ()
     answer_session_ids: tuple[str, ...] = ()
     tags: Mapping[str, Any] = field(default_factory=dict)
@@ -166,8 +192,8 @@ class QueryCase:
         if not isinstance(self.response_contract, ResponseContract):
             raise ContractError("response_contract must be ResponseContract")
         _optional_text(self.question_time, "question_time")
-        if not isinstance(self.gold, str):
-            raise ContractError("gold must be a string")
+        if not isinstance(self.evaluation, EvaluationSpec):
+            raise ContractError("evaluation must be EvaluationSpec")
         for values, name in (
             (self.evidence_event_ids, "evidence_event_ids"),
             (self.answer_session_ids, "answer_session_ids"),
@@ -288,6 +314,7 @@ class SelectedBenchmarkBundle:
 __all__ = [
     "BenchmarkBundle",
     "ContextProfile",
+    "EvaluationSpec",
     "HistoryCase",
     "HistoryEvent",
     "QueryCase",

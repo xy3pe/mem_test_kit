@@ -19,9 +19,12 @@ from .uuid_normalization import (
 )
 
 
-CACHE_SCHEMA_VERSION = 1
+CACHE_KEY_VERSION = 2
+CACHE_DB_SCHEMA_VERSION = 1
 _DEDUP_DECISIONS = frozenset({"add", "update", "supersede", "noop"})
-_RESPONSE_CONTRACTS = frozenset({"extract", "dedup-single", "dedup-batch"})
+_RESPONSE_CONTRACTS = frozenset(
+    {"chat", "extract", "dedup-single", "dedup-batch"}
+)
 
 
 class CacheProfileError(ValueError):
@@ -49,8 +52,6 @@ class CacheProfile:
             raise ValueError("cache profile_id must be non-empty")
         if not self.normalization_roles:
             raise ValueError("cache profile normalization roles must not be empty")
-        if not self.normalization_patterns:
-            raise ValueError("cache profile normalization patterns must not be empty")
         if self.response_contract not in _RESPONSE_CONTRACTS:
             raise ValueError(
                 f"unsupported cache response contract: {self.response_contract!r}"
@@ -66,6 +67,7 @@ class CacheProfile:
 @dataclass(frozen=True)
 class CacheRequestIdentity:
     profile: CacheProfile
+    canonical_model_id: str
     canonical_payload: Mapping[str, Any]
     cache_key: bytes
     system_context_sha256: bytes
@@ -76,12 +78,34 @@ class CacheRequestIdentity:
     normalization: UUIDNormalization
 
 
+EXACT_CHAT_V1 = CacheProfile(
+    profile_id="exact-chat-v1",
+    normalization_roles=("user",),
+    normalization_patterns=(),
+    source_id_fields=(),
+    response_contract="chat",
+)
 EXTRACT_V1 = CacheProfile(
     profile_id="extract-v1",
     normalization_roles=("user",),
     normalization_patterns=(EXTRACT_UUID_MARKER,),
     source_id_fields=("source_id", "source_ids"),
     response_contract="extract",
+)
+SCHEMA_EXTRACT_V1 = CacheProfile(
+    profile_id="schema-extract-v1",
+    normalization_roles=("user",),
+    normalization_patterns=(
+        UUIDMarkerPattern(
+            pattern=re.compile(
+                rf"(?m)^\[unit_id=(?P<id>{UUID_VALUE})\]$"
+            ),
+            replacement="[unit_id={placeholder}]",
+        ),
+    ),
+    source_id_fields=("source_unit_ids",),
+    response_contract="extract",
+    minimum_source_count=1,
 )
 DEDUP_SINGLE_V1 = CacheProfile(
     profile_id="dedup-single-v1",
@@ -120,7 +144,13 @@ DEDUP_BATCH_V1 = CacheProfile(
 )
 CACHE_PROFILES = {
     profile.profile_id: profile
-    for profile in (EXTRACT_V1, DEDUP_SINGLE_V1, DEDUP_BATCH_V1)
+    for profile in (
+        EXACT_CHAT_V1,
+        EXTRACT_V1,
+        SCHEMA_EXTRACT_V1,
+        DEDUP_SINGLE_V1,
+        DEDUP_BATCH_V1,
+    )
 }
 
 
@@ -153,12 +183,13 @@ def prepare_cache_request(
     profile_id: str,
     body: bytes,
     *,
-    provider_route: str,
+    canonical_model_id: str,
 ) -> CacheRequestIdentity:
     """Build the only legal cross-run cache identity for an explicit profile."""
     profile = cache_profile(profile_id)
-    if not provider_route.strip():
-        raise CacheProfileError("provider route must be non-empty")
+    canonical_model_id = canonical_model_id.strip()
+    if not canonical_model_id:
+        raise CacheProfileError("canonical model id must be non-empty")
     try:
         payload = json.loads(body)
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
@@ -189,13 +220,13 @@ def prepare_cache_request(
         )
     normalized_payload = dict(payload)
     normalized_payload["messages"] = list(normalized_messages)
+    normalized_payload["model"] = canonical_model_id
     semantics_payload = {
         key: value for key, value in normalized_payload.items() if key != "messages"
     }
     key_payload = {
-        "cache_schema": CACHE_SCHEMA_VERSION,
+        "cache_key_version": CACHE_KEY_VERSION,
         "profile_id": profile.profile_id,
-        "provider_route": provider_route.rstrip("/"),
         "request": normalized_payload,
     }
     system_messages = [
@@ -206,6 +237,7 @@ def prepare_cache_request(
     ]
     return CacheRequestIdentity(
         profile=profile,
+        canonical_model_id=canonical_model_id,
         canonical_payload=normalized_payload,
         cache_key=sha256_bytes(canonical_json_bytes(key_payload)),
         system_context_sha256=sha256_bytes(canonical_json_bytes(system_messages)),
@@ -249,6 +281,8 @@ def validate_and_normalize_response(
         content = message.get("content")
         if not isinstance(content, str) or not content.strip():
             raise CacheResponseInvalid("response_content_empty")
+        if identity.profile.response_contract == "chat":
+            continue
         parsed_content = _first_json_value(content)
         if not isinstance(parsed_content, (dict, list)):
             raise CacheResponseInvalid("response_content_not_json_object_or_array")

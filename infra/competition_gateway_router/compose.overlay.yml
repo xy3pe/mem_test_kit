@@ -1,0 +1,133 @@
+services:
+  llm-proxy:
+    profiles: ["legacy"]
+    command:
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --config
+      - /app/gateway-runtime/llm-gateway.json
+      - --manifest
+      - /app/gateway-runtime/gateway-manifest.json
+      - --state-file
+      - /app/gateway-runtime/llm_gateway_state.json
+      - --audit-jsonl
+      - /app/gateway-runtime/llm_gateway_audit.jsonl
+      - --quota-probe-payload
+      - /app/gateway-runtime/llm-quota-probe.json
+      - --default-timeout-seconds
+      - "65"
+    volumes:
+      - ./gateway-runtime/cache:/app/gateway-cache
+
+  llm-proxy-green:
+    profiles: ["legacy"]
+    image: ${AML_PROXY_IMAGE:?AML_PROXY_IMAGE is required}
+    entrypoint: ["python", "-m", "gateway.llm_gateway"]
+    command:
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --config
+      - /app/gateway-runtime/llm-gateway.json
+      - --manifest
+      - /app/gateway-runtime/gateway-manifest.json
+      - --state-file
+      - /app/gateway-runtime/llm_gateway_state.json
+      - --audit-jsonl
+      - /app/gateway-runtime/llm_gateway_audit.jsonl
+      - --quota-probe-payload
+      - /app/gateway-runtime/llm-quota-probe.json
+      - --default-timeout-seconds
+      - "65"
+    environment:
+      PYTHONPATH: /app
+    volumes:
+      - ./gateway:/app/gateway:ro
+      - ./gateway-runtime-green:/app/gateway-runtime
+      - ./gateway-runtime/cache:/app/gateway-cache
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  llm-proxy-next:
+    image: ${AML_PROXY_IMAGE:?AML_PROXY_IMAGE is required}
+    entrypoint: ["python", "-m", "gateway.llm_gateway"]
+    command:
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --config
+      - /app/gateway-runtime/llm-gateway.json
+      - --manifest
+      - /app/gateway-runtime/gateway-manifest.json
+      - --state-file
+      - /app/gateway-runtime/llm_gateway_state.json
+      - --audit-jsonl
+      - /app/gateway-runtime/llm_gateway_audit.jsonl
+      - --quota-probe-payload
+      - /app/gateway-runtime/llm-quota-probe.json
+      - --default-timeout-seconds
+      - "905"
+    environment:
+      PYTHONPATH: /app
+    volumes:
+      - ./gateway-v3:/app/gateway:ro
+      - ./gateway-runtime-next:/app/gateway-runtime
+      - ./gateway-runtime/cache:/app/gateway-cache
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  gateway-router:
+    image: nginx:1.27-alpine
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - exec nginx -g 'daemon off;'
+    expose:
+      - "18000"
+    volumes:
+      - ./router:/etc/nginx/router.d:ro
+      - ./router-main.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      llm-proxy-next:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:18000/health >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  api:
+    environment:
+      AML_LLM_MODEL: Qwen3.8-Max
+      AML_LLM_BASE_URL: http://gateway-router:18000/v1
+    depends_on:
+      llm-proxy: !reset null
+      gateway-router:
+        condition: service_healthy

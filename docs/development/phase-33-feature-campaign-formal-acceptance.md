@@ -89,6 +89,15 @@ python -m evaluation.scripts.canonical_job_worker query
   --job-file PATH --history-artifact PATH --query-artifact PATH --output-dir PATH
 ```
 
+失败 history 的受控重试入口默认只输出计划；只有显式 `--confirm` 才清理失败 attempt store
+并原子重排 history 和 blocked query：
+
+```text
+python -m evaluation.scripts.canonical_retry
+  --experiment-root PATH --artifact-root PATH --run-store PATH
+  --run-id ID --attempt 1 --history-id ID [--confirm]
+```
+
 Coordinator 产物：
 
 ```text

@@ -1,21 +1,27 @@
 import tempfile
+import json
+import os
 from dataclasses import replace
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 from template.evaluation.control.canonical_launcher import (
     CanonicalLauncher,
     CanonicalLauncherError,
     CanonicalRunIdentity,
+    CANONICAL_CUTOFFS,
     _source_queries,
     history_build_path,
     query_manifest_sha256,
+    query_result_path,
     selection_digest,
     smoke_selection,
     validate_frozen_selection,
 )
 from template.evaluation.contracts.benchmark import (
     ContextProfile,
+    EvaluationSpec,
     HistoryCase,
     HistoryEvent,
     QueryCase,
@@ -25,13 +31,16 @@ from template.evaluation.contracts.benchmark import (
     TaskFamily,
 )
 from template.evaluation.contracts.specs import canonical_sha256
+from template.evaluation.control.canonical_query_recovery import retry_failed_query
 from template.evaluation.storage.artifact_store import ArtifactStore
 from template.evaluation.storage.evaluation_jobs import EvaluationJobStore
 from template.evaluation.storage.run_store import RunStore
 from template.evaluation.scripts.canonical_job_worker import (
+    _cleanup_failed_job,
     _ranked_event_sessions,
     _seeds_from_history,
 )
+from types import SimpleNamespace
 from jiuwen_memory.common.type_def import Scope
 
 
@@ -61,7 +70,10 @@ def _selection(source_id: str) -> SelectedBenchmarkBundle:
         canonical_family=TaskFamily.SINGLE_FACT_RECALL,
         raw_family="single_fact_recall",
         response_contract=ResponseContract.OPEN_ENDED,
-        gold="Paris",
+        evaluation=EvaluationSpec(
+            profile_id="fixture-v1",
+            reference_answers=("Paris",),
+        ),
         evidence_event_ids=(event.event_id,),
         answer_session_ids=(event.session_id,),
     )
@@ -168,7 +180,7 @@ class CanonicalLauncherTests(unittest.TestCase):
                         "session_id": "session-1",
                         "role": "user",
                         "content": "Paris is the capital of France.",
-                        "metadata": {"retain_source": "false"},
+                        "metadata": {},
                     }
                 ],
                 "metadata": {},
@@ -179,8 +191,8 @@ class CanonicalLauncherTests(unittest.TestCase):
             payload, Scope(org="run", user="history-1")
         )
 
-        self.assertEqual(seeds[0].metadata["infer"], "true")
-        self.assertEqual(seeds[0].metadata["retain_source"], "false")
+        self.assertIs(seeds[0].metadata["infer"], True)
+        self.assertNotIn("retain_source", seeds[0].metadata)
 
     def test_ranked_sessions_align_with_deduplicated_events(self):
         events, sessions = _ranked_event_sessions(
@@ -199,7 +211,7 @@ class CanonicalLauncherTests(unittest.TestCase):
         }
 
         manifest = {
-            "selection_key": "daily-v1",
+            "selection_key": "full-fixture-v1",
             "selection_digest": selection_digest(selections),
             "query_manifest_sha256": query_manifest_sha256(selections),
             "sources": {
@@ -247,6 +259,159 @@ class CanonicalLauncherTests(unittest.TestCase):
                 history_path = first.artifacts.history_paths[history.history_id]
                 self.assertTrue((root / "artifacts" / history_path).is_file())
                 self.assertTrue(history_build_path(history.history_id).startswith("canonical/"))
+
+    def test_execute_job_sets_business_audit_path(self):
+        selections = {"source_a": _selection("source_a")}
+        identity = CanonicalRunIdentity(
+            run_id="run-1",
+            attempt_id="1",
+            method_fingerprint="b" * 64,
+            deployment_id="deployment-1",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            run_store = RunStore(root / "runtime/run_store.sqlite3")
+            launcher = CanonicalLauncher(
+                identity=identity,
+                run_store=run_store,
+                artifact_store=ArtifactStore(root / "artifacts"),
+                experiment_root=root,
+                selections=selections,
+                frozen_manifest_sha256="c" * 64,
+                job_worker_command=("python", "worker.py"),
+                workers=1,
+                lease_seconds=30,
+            )
+            launcher.prepare()
+            job = EvaluationJobStore(run_store).list_jobs("run-1")[0]
+            with patch.dict(
+                os.environ,
+                {"CANONICAL_MEMORY_CONFIG": "/tmp/memory.yml"},
+            ), patch(
+                "template.evaluation.control.canonical_launcher.subprocess.run",
+                return_value=Mock(returncode=0),
+            ) as run:
+                launcher._execute_job(job)
+            audit_path = (
+                root
+                / "canonical-worker"
+                / job.kind
+                / job.job_id
+                / "api_audit.jsonl"
+            )
+            self.assertEqual(
+                run.call_args.kwargs["env"]["LME_CLIENT_API_AUDIT_PATH"],
+                str(audit_path),
+            )
+
+    def test_retry_resumes_only_failed_query_and_republishes_report(self):
+        bundle = _selection("source_a")
+        query = bundle.queries[0]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            database = root / "runtime/run_store.sqlite3"
+            store = RunStore(database)
+            artifacts = ArtifactStore(root / "artifacts")
+            options = dict(
+                identity=CanonicalRunIdentity("run-1", "1", "b" * 64, "deployment-1"),
+                run_store=store,
+                artifact_store=artifacts,
+                experiment_root=root,
+                selections={"source_a": bundle},
+                frozen_manifest_sha256="c" * 64,
+                job_worker_command=("python", "worker.py"),
+                workers=1,
+                lease_seconds=30,
+            )
+            launcher = CanonicalLauncher(**options)
+            launcher.prepare()
+            history_job = launcher.job_store.claim("run-1", "test", 30)
+            launcher.job_store.finish(history_job, "succeeded")
+            artifacts.put_json(history_build_path(query.history_id), {
+                "history_id": query.history_id, "source_id": "source_a",
+            })
+
+            def fail_once(job):
+                output = root / "canonical-worker/query_eval" / job.job_id
+                output.mkdir(parents=True)
+                (output / "outcome.json").write_text(json.dumps({
+                    "status": "failed", "failure_class": "ModelCallError",
+                }))
+                (output / "worker.log").write_text("first execution failed\n")
+                (output / "api_audit.jsonl").write_text(json.dumps({
+                    "event": "model_call_attempt", "stage": "answer",
+                    "query_id": query.query_id, "status": "error",
+                    "http_status": 429, "failure_class": "rate_limited",
+                }) + "\n")
+                return "failed"
+
+            with patch.object(launcher, "_execute_job", side_effect=fail_once):
+                self.assertFalse(launcher.run().complete)
+            retry_failed_query(
+                experiment_root=root, artifact_root=artifacts.root,
+                run_store_path=database, run_id="run-1", query_id=query.query_id,
+                apply=True,
+            )
+            resumed = CanonicalLauncher(**options)
+
+            def succeed(job):
+                self.assertEqual((job.kind, job.query_id), ("query_eval", query.query_id))
+                artifacts.put_json(query_result_path(query.query_id), {
+                    "cutoffs": {str(k): {"evaluation": {
+                        "query_id": query.query_id, "source_id": "source_a",
+                        "history_id": query.history_id,
+                        "canonical_family": query.canonical_family.value,
+                        "raw_family": query.raw_family, "protocol_id": "fixture-v1",
+                        "context_profile_id": "full", "feature_arm": "TS",
+                        "top_k": k, "status": "succeeded", "judge_passed": True,
+                        "primary_metric_name": "qa_accuracy", "primary_metric_value": 1.0,
+                    }} for k in CANONICAL_CUTOFFS}
+                })
+                return "succeeded"
+
+            with patch.object(resumed, "_execute_job", side_effect=succeed) as execute:
+                self.assertTrue(resumed.run().complete)
+            execute.assert_called_once()
+            self.assertTrue((root / "EXPERIMENT_COMPLETE").exists())
+            self.assertFalse((root / "EXPERIMENT_FAILED").exists())
+            self.assertEqual(len(list((root / "runtime/retry-history").glob("*/report.json"))), 1)
+            self.assertEqual(store.get_run("run-1").status, "completed")
+
+    def test_failed_history_job_cleans_allocated_store(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            history = root / "history.json"
+            history.write_text(json.dumps({"sample_id": 7}), encoding="utf-8")
+            args = SimpleNamespace(
+                kind="history_build",
+                history_artifact=str(history),
+                run_store=str(root / "runtime/run_store.sqlite3"),
+                artifact_root=str(root / "artifacts"),
+                run_id="run-1",
+                attempt="1",
+            )
+            lifecycle = Mock()
+            lifecycle.cleanup_failed_attempt.return_value = (
+                {"memory_store_id": "store-1", "ok": True},
+            )
+            with patch(
+                "template.evaluation.scripts.canonical_job_worker.MemoryStoreLifecycle",
+                return_value=lifecycle,
+            ):
+                result = _cleanup_failed_job(
+                    args,
+                    outcome_status="failed",
+                    failure_class="ModelCallError",
+                )
+            self.assertTrue(result["attempted"])
+            self.assertEqual(
+                result["results"],
+                [{"memory_store_id": "store-1", "ok": True}],
+            )
+            self.assertEqual(
+                lifecycle.cleanup_failed_attempt.call_args.kwargs["sample_id"],
+                7,
+            )
 
     def test_frozen_selection_mismatch_fails_closed(self):
         selections = {"source_a": _selection("source_a")}

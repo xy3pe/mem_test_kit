@@ -18,3 +18,5 @@ __pycache__/
 .pytest_cache/
 .DS_Store
 template/evaluation/benchmark/data/*.json
+.codex-staging-locomo-latest/
+docs/ali-api-key.txt

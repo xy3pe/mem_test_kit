@@ -18,9 +18,8 @@
   - 一个本地 Gateway request 最多产生一个 upstream request。
   - Gateway 不重试、不读取 prompt、不判断 stage、不修改 request payload。
   - 上游 `401`、`403`、`429`、`5xx` 响应状态和 body 原样返回；业务层决定下一 attempt。
-  - 普通 `429` 使 key 进入 cooling；带 quota marker 的 `429` 使 LLM key 进入 quota recovery；
-    embedding `429` 只进入 cooling。
-  - LLM `401/403` 和 embedding `401/403` 使 key exhausted；`5xx` 和网络错误不改变 key 生命周期。
+  - LLM 的 `429`、quota-marker `429` 和 `401/403` 都只进入 cooling；embedding `429` 只进入 cooling。
+  - Embedding `401/403` 使 key exhausted；LLM key 不存在永久失效状态；`5xx` 和网络错误不改变 key 生命周期。
   - LLM global concurrency、per-key inflight cap 和 per-key RPM 同时生效。
   - Embedding global concurrency、per-key RPM 和 per-key TPM 同时生效。
   - key 选择只使用 active key，按 least-inflight 优先、平局 round-robin。
@@ -165,9 +164,9 @@ active | cooling | quota_exceeded | probing | exhausted | draining
 LLM transition：
 
 ```text
-429 without quota marker -> cooling
-429 with budget_exceeded / budget has been exceeded -> quota_exceeded
-401 / 403 -> exhausted
+429 (including quota marker) -> cooling
+401 / 403 -> cooling
+persisted quota_exceeded / probing / exhausted -> active on config apply
 other status / transport error -> unchanged
 ```
 
@@ -179,9 +178,8 @@ Embedding transition：
 other status / transport error -> unchanged
 ```
 
-- LLM quota 到期时使用 opaque probe payload 发一次上游请求。
-- probe 成功恢复 active；auth failure 转 exhausted；其他失败按 fallback interval 再探测。
-- probing 与业务请求都经过同一 global/per-key/rate admission。
+- LLM 启动或热加载会把历史 quota/probing/exhausted 状态迁回 active。
+- 当前 LLM 策略不再生成需要 quota probe 的新状态；保留的 probe 代码不参与正常调度。
 - LLM 选择条件：active、inflight 小于 per-key cap、RPM 窗口可用。
 - embedding 选择条件：active、inflight 小于 per-key cap、RPM/TPM 窗口可用。
 - 所有等待受 request timeout 约束；超时返回 typed 503 `admission_timeout`。

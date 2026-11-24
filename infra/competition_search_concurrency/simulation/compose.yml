@@ -1,0 +1,395 @@
+name: ${COMPOSE_PROJECT_NAME}
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "5m"
+    max-file: "2"
+
+x-gateway-common: &gateway-common
+  image: ${AML_PROXY_IMAGE}
+  environment:
+    PYTHONPATH: /app
+  volumes:
+    - ../../../template/gateway:/app/gateway:ro
+    - gateway-runtime:/app/gateway-runtime
+    - ./runtime/gateway/${AML_GATEWAY_PROFILE}/gateway-manifest.json:/app/gateway-runtime/gateway-manifest.json:ro
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
+    interval: 5s
+    timeout: 5s
+    retries: 20
+    start_period: 5s
+  restart: unless-stopped
+  logging: *default-logging
+  mem_limit: 512m
+
+services:
+  volume-init:
+    image: ${AML_PROXY_IMAGE}
+    user: "0:0"
+    entrypoint:
+      - /bin/sh
+      - -c
+    command:
+      - |
+        mkdir -p /app/gateway-runtime /app/gateway-runtime-green /app/gateway-cache /app/state &&
+        chown -R appuser:appuser /app/gateway-runtime /app/gateway-runtime-green /app/gateway-cache /app/state
+    volumes:
+      - gateway-runtime:/app/gateway-runtime
+      - gateway-runtime-green:/app/gateway-runtime-green
+      - gateway-cache:/app/gateway-cache
+      - api-state:/app/state
+    restart: "no"
+    logging: *default-logging
+
+  mock-upstream:
+    image: ${AML_API_IMAGE}
+    entrypoint: ["python", "/app/simulation/mock_upstream.py"]
+    volumes:
+      - ./mock_upstream.py:/app/simulation/mock_upstream.py:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:18080/health', timeout=3)"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 256m
+
+  redis-index-init:
+    image: ${AML_API_IMAGE}
+    entrypoint:
+      - python
+    command:
+      - /app/competition-tools/prefix_index.py
+      - backfill
+      - --redis-url
+      - redis://redis:6379/0
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: "no"
+    logging: *default-logging
+    mem_limit: 256m
+
+  state-control:
+    depends_on:
+      volume-init:
+        condition: service_completed_successfully
+    image: ${AML_API_IMAGE}
+    entrypoint: ["python", "/app/simulation/state_control.py"]
+    environment:
+      E2E_STATE_DIR: /app/state/${AML_STATE_SLUG}
+      E2E_DIAGNOSTIC_LOG: /app/state/diagnostics.jsonl
+    volumes:
+      - api-state:/app/state
+      - ./state_control.py:/app/simulation/state_control.py:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:18082/health', timeout=3)"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 256m
+
+  llm-proxy:
+    <<: *gateway-common
+    entrypoint: ["python", "-m", "gateway.llm_gateway"]
+    command:
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --config
+      - /app/gateway-runtime/llm-gateway.json
+      - --manifest
+      - /app/gateway-runtime/gateway-manifest.json
+      - --state-file
+      - /app/gateway-runtime/llm_gateway_state.json
+      - --audit-jsonl
+      - /app/gateway-runtime/llm_gateway_audit.jsonl
+      - --quota-probe-payload
+      - /app/gateway-runtime/llm-quota-probe.json
+      - --default-timeout-seconds
+      - "120"
+    volumes:
+      - ../../../template/gateway:/app/gateway:ro
+      - gateway-runtime:/app/gateway-runtime
+      - gateway-cache:/app/gateway-cache
+      - ./runtime/gateway/${AML_GATEWAY_PROFILE}/gateway-manifest.json:/app/gateway-runtime/gateway-manifest.json:ro
+      - ./runtime/gateway/${AML_GATEWAY_PROFILE}/llm-gateway.json:/app/gateway-runtime/llm-gateway.json:ro
+      - ./runtime/gateway/${AML_GATEWAY_PROFILE}/llm-quota-probe.json:/app/gateway-runtime/llm-quota-probe.json:ro
+    depends_on:
+      volume-init:
+        condition: service_completed_successfully
+      mock-upstream:
+        condition: service_healthy
+
+  llm-proxy-green:
+    <<: *gateway-common
+    entrypoint: ["python", "-m", "gateway.llm_gateway"]
+    command:
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --config
+      - /app/gateway-runtime/llm-gateway.json
+      - --manifest
+      - /app/gateway-runtime/gateway-manifest.json
+      - --state-file
+      - /app/gateway-runtime/llm_gateway_green_state.json
+      - --audit-jsonl
+      - /app/gateway-runtime/llm_gateway_green_audit.jsonl
+      - --quota-probe-payload
+      - /app/gateway-runtime/llm-quota-probe.json
+      - --default-timeout-seconds
+      - "65"
+    volumes:
+      - ../../../template/gateway:/app/gateway:ro
+      - gateway-runtime-green:/app/gateway-runtime
+      - gateway-cache:/app/gateway-cache
+      - ./runtime/gateway/${AML_GATEWAY_PROFILE}/gateway-manifest.json:/app/gateway-runtime/gateway-manifest.json:ro
+      - ./runtime/gateway/${AML_GATEWAY_PROFILE}/llm-gateway.json:/app/gateway-runtime/llm-gateway.json:ro
+      - ./runtime/gateway/${AML_GATEWAY_PROFILE}/llm-quota-probe.json:/app/gateway-runtime/llm-quota-probe.json:ro
+    depends_on:
+      volume-init:
+        condition: service_completed_successfully
+      mock-upstream:
+        condition: service_healthy
+
+  gateway-router:
+    image: nginx:1.27-alpine
+    command: ["nginx", "-g", "daemon off;"]
+    expose:
+      - "18000"
+    volumes:
+      - ./runtime/gateway/${AML_GATEWAY_PROFILE}/router:/etc/nginx/router.d:ro
+      - ../../../infra/competition_gateway_router/nginx.main.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      llm-proxy:
+        condition: service_healthy
+      llm-proxy-green:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:18000/health >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 128m
+
+  embedding-proxy:
+    <<: *gateway-common
+    entrypoint: ["python", "-m", "gateway.embedding_gateway"]
+    command:
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --upstream-url
+      - "${AML_EMBED_UPSTREAM_URL}"
+      - --config
+      - /app/gateway-runtime/embedding-gateway.json
+      - --manifest
+      - /app/gateway-runtime/gateway-manifest.json
+      - --state-file
+      - /app/gateway-runtime/embedding_gateway_state.json
+      - --audit-jsonl
+      - /app/gateway-runtime/embedding_gateway_audit.jsonl
+      - --default-timeout-seconds
+      - "120"
+    volumes:
+      - ../../../template/gateway:/app/gateway:ro
+      - gateway-runtime:/app/gateway-runtime
+      - ./runtime/gateway/${AML_GATEWAY_PROFILE}/gateway-manifest.json:/app/gateway-runtime/gateway-manifest.json:ro
+      - ./runtime/gateway/${AML_GATEWAY_PROFILE}/embedding-gateway.json:/app/gateway-runtime/embedding-gateway.json:ro
+    depends_on:
+      volume-init:
+        condition: service_completed_successfully
+      mock-upstream:
+        condition: service_healthy
+
+  rerank-proxy:
+    <<: *gateway-common
+    entrypoint: ["python", "-m", "gateway.rerank_gateway"]
+    command:
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --upstream-url
+      - "${AML_RERANK_UPSTREAM_URL}"
+      - --config
+      - /app/gateway-runtime/rerank-gateway.json
+      - --manifest
+      - /app/gateway-runtime/gateway-manifest.json
+      - --state-file
+      - /app/gateway-runtime/rerank_gateway_state.json
+      - --audit-jsonl
+      - /app/gateway-runtime/rerank_gateway_audit.jsonl
+      - --default-timeout-seconds
+      - "120"
+    volumes:
+      - ../../../template/gateway:/app/gateway:ro
+      - gateway-runtime:/app/gateway-runtime
+      - ./runtime/gateway/${AML_GATEWAY_PROFILE}/gateway-manifest.json:/app/gateway-runtime/gateway-manifest.json:ro
+      - ./runtime/gateway/${AML_GATEWAY_PROFILE}/rerank-gateway.json:/app/gateway-runtime/rerank-gateway.json:ro
+    depends_on:
+      volume-init:
+        condition: service_completed_successfully
+      mock-upstream:
+        condition: service_healthy
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 256m
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.0
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: ${ES_JAVA_OPTS}
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    volumes:
+      - elasticsearch-data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS 'http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=5s' >/dev/null"]
+      interval: 5s
+      timeout: 8s
+      retries: 60
+      start_period: 15s
+    restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 1g
+
+  etcd:
+    image: quay.io/coreos/etcd:v3.5.5
+    environment:
+      ETCD_AUTO_COMPACTION_MODE: revision
+      ETCD_AUTO_COMPACTION_RETENTION: "1000"
+      ETCD_QUOTA_BACKEND_BYTES: "1073741824"
+      ETCD_SNAPSHOT_COUNT: "10000"
+    command: ["etcd", "-advertise-client-urls=http://127.0.0.1:2379", "-listen-client-urls=http://0.0.0.0:2379", "--data-dir=/etcd"]
+    volumes:
+      - etcd-data:/etcd
+    healthcheck:
+      test: ["CMD", "etcdctl", "endpoint", "health"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 256m
+
+  minio:
+    image: minio/minio:RELEASE.2023-03-20T20-16-18Z
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    command: minio server /minio_data
+    volumes:
+      - minio-data:/minio_data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:9000/minio/health/live"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 512m
+
+  milvus:
+    image: milvusdb/milvus:v2.4.13
+    command: ["milvus", "run", "standalone"]
+    environment:
+      ETCD_ENDPOINTS: etcd:2379
+      MINIO_ADDRESS: minio:9000
+      MINIO_ACCESS_KEY_ID: ${MINIO_ROOT_USER}
+      MINIO_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD}
+    volumes:
+      - milvus-data:/var/lib/milvus
+    depends_on:
+      etcd:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:9091/healthz"]
+      interval: 5s
+      timeout: 8s
+      retries: 60
+      start_period: 15s
+    restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 2g
+
+  api:
+    image: ${AML_API_IMAGE}
+    env_file: ${AML_SERVICE_ENV_FILE}
+    environment:
+      AML_STATE_DIR: /app/state/${AML_STATE_SLUG}
+      AML_MEMORY_CONFIG: /app/runtime/memory.yml
+      AML_REDIS_URL: redis://redis:6379/0
+      AML_ES_URL: http://elasticsearch:9200
+      AML_MILVUS_URI: http://milvus:19530
+    ports:
+      - "${AML_API_BIND}:${AML_API_PORT}:8000"
+    volumes:
+      - api-state:/app/state
+      - ./runtime/memory.${AML_GATEWAY_PROFILE}.yml:/app/runtime/memory.yml:ro
+    depends_on:
+      volume-init:
+        condition: service_completed_successfully
+      redis-index-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+      milvus:
+        condition: service_healthy
+      gateway-router:
+        condition: service_healthy
+      embedding-proxy:
+        condition: service_healthy
+      rerank-proxy:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
+      interval: 5s
+      timeout: 6s
+      retries: 30
+      start_period: 20s
+    restart: unless-stopped
+    stop_grace_period: 2m
+    logging: *default-logging
+    mem_limit: 2g
+
+volumes:
+  api-state:
+  gateway-runtime:
+  gateway-runtime-green:
+  gateway-cache:
+  redis-data:
+  elasticsearch-data:
+  etcd-data:
+  minio-data:
+  milvus-data:

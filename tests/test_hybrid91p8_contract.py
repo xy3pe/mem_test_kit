@@ -42,21 +42,15 @@ class Hybrid91p8ContractTests(unittest.TestCase):
         self.assertIn('"longmemeval",', worker)
         self.assertNotIn("--oracle-sessions", worker)
 
-    def test_long_turn_fidelity_and_source_contract_are_explicit(self) -> None:
+    def test_long_turns_use_native_source_retention(self) -> None:
         adapter = (
             ROOT / "template/evaluation/benchmark/longmemeval_adapter.py"
         ).read_text(encoding="utf-8")
-        no_source = (ROOT / "template/evaluation/sut/no_source.py").read_text(
-            encoding="utf-8"
-        )
-        self.assertIn('LONG_TURN_CONTEXT_KEY = "longmemeval_sentence_context"', adapter)
         self.assertIn("dialogue_turn_max_chars: int = 4096", adapter)
         self.assertIn("_sentence_fallback_groups", adapter)
-        self.assertIn('"retain_source": "false"', adapter)
+        self.assertNotIn('"retain_source"', adapter)
         self.assertNotIn('metadata["extraction_fidelity_mode"] = "true"', adapter)
-        self.assertIn('unit.source_ref = None', no_source)
-        self.assertIn('unit.system_metadata.pop("evidence", None)', no_source)
-        self.assertIn("MESSAGES_KEY_PREFIX", no_source)
+        self.assertFalse((ROOT / "template/evaluation/sut/no_source.py").exists())
 
     def test_old_nightly_speed_profile_remains_the_base(self) -> None:
         launch = (ROOT / "template/runtime_tools/launch.sh").read_text(
@@ -88,7 +82,8 @@ class Hybrid91p8ContractTests(unittest.TestCase):
         self.assertIn("echo answer_call_order=50,10,20", launch)
         self.assertIn("ANSWER_MAX_TOKENS=16384", config)
         self.assertIn("ANSWER_JUDGE_MODEL=", config)
-        self.assertIn("ANSWER_JUDGE_THINKING_ENABLED=true", config)
+        self.assertIn("ANSWER_JUDGE_THINKING_ENABLED=false", config)
+        self.assertIn("EXTRACT_THINKING_ENABLED=false", config)
         self.assertIn("QUERY_REWRITE_ENABLED=false", config)
         self.assertIn("JUDGE_MAX_TOKENS=4096", config)
         method_config = (
@@ -99,7 +94,7 @@ class Hybrid91p8ContractTests(unittest.TestCase):
             'rewrite_enabled: "${QUERY_REWRITE_ENABLED:-false}"', method_config
         )
         self.assertIn(
-            "FORMAL_BASE_COMMIT=e685df616bbe729335da3a357568c6347b036545",
+            "FORMAL_BASE_COMMIT=c64e5644d582cde3381e38c44f1268151c6d9146",
             config,
         )
         self.assertIn("layers_index_enabled: false", method_config)

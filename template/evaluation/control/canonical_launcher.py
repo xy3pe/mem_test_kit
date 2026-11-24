@@ -24,6 +24,7 @@ from ..benchmark.source import (
 from ..benchmark.task_family import DEFAULT_TASK_FAMILY_MAP
 from ..contracts.benchmark import (
     ContextProfile,
+    EvaluationSpec,
     HistoryCase,
     HistoryEvent,
     QueryCase,
@@ -33,7 +34,8 @@ from ..contracts.benchmark import (
 )
 from ..contracts.benchmark import ResponseContract
 from ..contracts.specs import ArtifactRef, canonical_json_bytes, canonical_sha256
-from ..metrics.evaluation_report import QueryEvaluation
+from ..metrics.add_usage import sum_add_usage
+from ..metrics.evaluation_report import CANONICAL_CUTOFFS, QueryEvaluation
 from ..storage.artifact_store import ArtifactStore
 from ..storage.evaluation_jobs import (
     EvaluationJob,
@@ -82,11 +84,11 @@ class CanonicalRunIdentity:
 
 @dataclass(frozen=True)
 class CanonicalSourcePaths:
-    longmemeval_data: Path
-    locomo_questions: Path
-    locomo_conversations: Path
-    personamem_root: Path
-    beam_parquet: Path
+    longmemeval_data: Path | None
+    locomo_questions: Path | None
+    locomo_conversations: Path | None
+    personamem_root: Path | None
+    beam_parquet: Path | None
 
 
 @dataclass(frozen=True)
@@ -225,7 +227,7 @@ def query_manifest_sha256(
 def _require_equal(actual: str, expected: object, name: str) -> None:
     if actual != str(expected):
         raise CanonicalLauncherError(
-            f"frozen daily manifest {name} mismatch: expected {expected!s}, got {actual}"
+            f"frozen selection {name} mismatch: expected {expected!s}, got {actual}"
         )
 
 
@@ -233,8 +235,9 @@ def validate_frozen_selection(
     selections: Mapping[str, SelectedBenchmarkBundle],
     manifest: Mapping[str, Any],
 ) -> None:
-    if manifest.get("selection_key") != "daily-v1":
-        raise CanonicalLauncherError("frozen daily manifest selection_key must be daily-v1")
+    key = manifest.get("selection_key")
+    if not isinstance(key, str) or not key.strip():
+        raise CanonicalLauncherError("frozen selection key must be non-empty")
     _require_equal(
         selection_digest(selections), manifest.get("selection_digest"), "selection_digest"
     )
@@ -244,13 +247,13 @@ def validate_frozen_selection(
         "query_manifest_sha256",
     )
     raw_sources = manifest.get("sources")
-    if not isinstance(raw_sources, Mapping):
-        raise CanonicalLauncherError("frozen daily manifest sources must be an object")
+    if not isinstance(raw_sources, Mapping) or set(raw_sources) != set(selections):
+        raise CanonicalLauncherError("frozen selection source set differs")
     for source_id, bundle in sorted(selections.items()):
         source_payload = raw_sources.get(source_id)
         if not isinstance(source_payload, Mapping):
             raise CanonicalLauncherError(
-                f"frozen daily manifest is missing source {source_id}"
+                f"frozen selection is missing source {source_id}"
             )
         _require_equal(
             canonical_sha256(bundle),
@@ -294,6 +297,9 @@ def history_from_mapping(payload: Mapping[str, Any]) -> HistoryCase:
 
 
 def query_from_mapping(payload: Mapping[str, Any]) -> QueryCase:
+    evaluation = payload.get("evaluation")
+    if not isinstance(evaluation, Mapping):
+        raise ValueError("query artifact requires evaluation object")
     return QueryCase(
         query_id=str(payload["query_id"]),
         history_id=str(payload["history_id"]),
@@ -302,7 +308,19 @@ def query_from_mapping(payload: Mapping[str, Any]) -> QueryCase:
         raw_family=str(payload["raw_family"]),
         response_contract=ResponseContract(str(payload["response_contract"])),
         question_time=payload.get("question_time"),
-        gold=str(payload.get("gold", "")),
+        evaluation=EvaluationSpec(
+            profile_id=str(evaluation["profile_id"]),
+            reference_answers=tuple(
+                str(item) for item in evaluation.get("reference_answers", ())
+            ),
+            rubric_items=tuple(
+                str(item) for item in evaluation.get("rubric_items", ())
+            ),
+            answer_options=tuple(
+                str(item) for item in evaluation.get("answer_options", ())
+            ),
+            metadata=dict(evaluation.get("metadata", {})),
+        ),
         evidence_event_ids=tuple(str(item) for item in payload.get("evidence_event_ids", ())),
         answer_session_ids=tuple(str(item) for item in payload.get("answer_session_ids", ())),
         tags=dict(payload.get("tags", {})),
@@ -423,7 +441,7 @@ def _write_selection_artifacts(
             artifact_store,
             history_path,
             {
-                "schema_version": 1,
+                "schema_version": 2,
                 "source_id": source_id,
                 "context_profile_id": history.context_profile_id,
                 "sample_id": sample_ids[history.history_id],
@@ -433,7 +451,7 @@ def _write_selection_artifacts(
                 },
                 "history": snapshot_value(history),
                 "queries": [
-                    snapshot_value(query)
+                    {"query_id": query.query_id, "answer_session_ids": query.answer_session_ids}
                     for query in selections[source_id].queries
                     if query.history_id == history.history_id
                 ],
@@ -447,7 +465,7 @@ def _write_selection_artifacts(
                 artifact_store,
                 query_path,
                 {
-                    "schema_version": 1,
+                    "schema_version": 2,
                     "source_id": source_id,
                     "history_id": query.history_id,
                     "context_profile_id": bundle.context_profile.profile_id,
@@ -491,6 +509,7 @@ def build_daily_source_registry(
     longmemeval_top_k: int = 200,
     longmemeval_answer_cutoffs: tuple[int, ...] = (50, 200),
     longmemeval_dialogue_turn_max_chars: int = 4096,
+    longmemeval_granularity: str = "turn",
 ) -> SourceRegistry:
     from ..benchmark.beam_source import BEAMSource
     from ..benchmark.locomo_refined_source import LoCoMoRefinedSource
@@ -498,18 +517,21 @@ def build_daily_source_registry(
     from ..benchmark.longmemeval_source import LongMemEvalSource
     from ..benchmark.personamem_source import PersonaMemSource
 
-    long_hash = str(
-        raw_inputs["longmemeval"]["longmemeval_s_cleaned_sha256"]
-    )
     locomo_hash = DAILY_V1_SOURCE_VERSIONS["locomo_refined"]
     personamem_hash = DAILY_V1_SOURCE_VERSIONS["personamem"]
 
     registry = SourceRegistry()
 
     def longmemeval() -> DatasetSource:
+        path = paths.longmemeval_data
+        if path is None:
+            raise CanonicalLauncherError("LongMemEval source requires --longmemeval-data")
+        long_hash = raw_inputs["longmemeval"]["longmemeval_s_cleaned_sha256"]
+        _require_equal(_sha256_file(path), long_hash, "longmemeval data hash")
         dataset = LongMemEvalDataset(
-            path=str(paths.longmemeval_data),
+            path=str(path),
             samples=None,
+            granularity=longmemeval_granularity,
             top_k=longmemeval_top_k,
             answer_cutoff=longmemeval_answer_cutoffs[0],
             answer_cutoffs=longmemeval_answer_cutoffs,
@@ -522,6 +544,13 @@ def build_daily_source_registry(
         )
 
     def locomo() -> DatasetSource:
+        for field, path in (
+            ("questions_sha256", paths.locomo_questions),
+            ("conversations_sha256", paths.locomo_conversations),
+        ):
+            if path is None:
+                raise CanonicalLauncherError(f"LoCoMo source requires input for {field}")
+            _require_equal(_sha256_file(path), raw_inputs["locomo_refined"][field], field)
         return LoCoMoRefinedSource(
             source_version=locomo_hash,
             questions_path=paths.locomo_questions,
@@ -530,6 +559,8 @@ def build_daily_source_registry(
         )
 
     def personamem() -> DatasetSource:
+        if paths.personamem_root is None:
+            raise CanonicalLauncherError("PersonaMem source requires --personamem-root")
         return PersonaMemSource(
             source_version=personamem_hash,
             dataset_root=paths.personamem_root,
@@ -537,6 +568,13 @@ def build_daily_source_registry(
         )
 
     def beam() -> DatasetSource:
+        if paths.beam_parquet is None:
+            raise CanonicalLauncherError("BEAM source requires --beam-parquet")
+        _require_equal(
+            _sha256_file(paths.beam_parquet),
+            raw_inputs["beam"]["100k_parquet_sha256"],
+            "BEAM parquet hash",
+        )
         return BEAMSource.from_parquet(
             source_version=beam_hash,
             paths_by_profile={"100k": paths.beam_parquet},
@@ -557,7 +595,9 @@ def materialize_daily_selection(
     source_registry: SourceRegistry,
     frozen_manifest: Mapping[str, Any],
 ) -> dict[str, SelectedBenchmarkBundle]:
-    requests = parse_sampling_config(sampling_config)
+    requests = parse_sampling_config(
+        sampling_config, selection_key=frozen_manifest.get("selection_key")
+    )
     selections = {
         source_id: source_registry.create(source_id).materialize(request)
         for source_id, request in sorted(requests.items())
@@ -572,6 +612,7 @@ def smoke_selection(
     source_id: str,
     history_events: int,
     queries: int,
+    query_id: str | None = None,
 ) -> dict[str, SelectedBenchmarkBundle]:
     """Keep one deterministic query path while exercising the full run chain."""
     if history_events <= 0 or queries <= 0:
@@ -596,7 +637,9 @@ def smoke_selection(
             (
                 query
                 for query in history_queries
-                if query.evidence_event_ids
+                if (query_id is None or query.query_id == query_id)
+                and 0 < len(query.evidence_event_ids) <= history_events
+                and len(history.events) >= history_events
                 and all(
                     event_id in event_by_id
                     for event_id in query.evidence_event_ids
@@ -617,13 +660,14 @@ def smoke_selection(
             for event in history.events
             if event.event_id not in evidence_ids
         ]
-        kept_events = tuple((evidence + remaining)[:history_events])
+        kept = {event.event_id for event in (evidence + remaining)[:history_events]}
+        kept_events = tuple(event for event in history.events if event.event_id in kept)
         kept_event_ids = {event.event_id for event in kept_events}
-        kept_queries = tuple(
+        kept_queries = (selected_query, *(
             query
             for query in history_queries
-            if set(query.evidence_event_ids) <= kept_event_ids
-        )[:queries]
+            if query != selected_query and set(query.evidence_event_ids) <= kept_event_ids
+        ))[:queries]
         if not kept_queries:
             continue
         return {
@@ -722,6 +766,7 @@ class CanonicalLauncher:
             extra={
                 "jobs": snapshot_value(snapshot),
                 "worker_result": snapshot_value(jobs),
+                "add": self._collect_add_metrics(),
             },
         )
         written = write_evaluation_report(report, self.experiment_root)
@@ -730,6 +775,10 @@ class CanonicalLauncher:
             and snapshot.failed == 0
             and snapshot.blocked == 0
             and snapshot.cancelled == 0
+            and len(evaluations) == sum(
+                len(bundle.queries) for bundle in self.selections.values()
+            ) * len(CANONICAL_CUTOFFS)
+            and all(item.status == "succeeded" for item in evaluations)
         )
         self.run_store.set_run_status(
             self.identity.run_id, "completed" if complete else "failed"
@@ -823,6 +872,7 @@ class CanonicalLauncher:
                 attempt=1,
             )
         )
+        env["LME_CLIENT_API_AUDIT_PATH"] = str(output_dir / "api_audit.jsonl")
         timeout = float(os.getenv("CANONICAL_JOB_TIMEOUT_SECONDS", "43200"))
         with (output_dir / "worker.log").open("w", encoding="utf-8") as log:
             try:
@@ -903,14 +953,20 @@ class CanonicalLauncher:
             target = self.artifact_store.root / result_path
             if job.status == "succeeded" and target.is_file():
                 payload = json.loads(target.read_text(encoding="utf-8"))
-                evaluations.append(_evaluation_from_mapping(payload["evaluation"]))
-                continue
+                rows = payload.get("cutoffs", {})
+                if set(rows) == set(map(str, CANONICAL_CUTOFFS)):
+                    parsed = [_evaluation_from_mapping(rows[str(k)]["evaluation"])
+                              for k in CANONICAL_CUTOFFS]
+                    if all(item.query_id == query.query_id and item.top_k == k
+                           for item, k in zip(parsed, CANONICAL_CUTOFFS)):
+                        evaluations.extend(parsed)
+                        continue
             status = (
                 "blocked"
                 if job.status == "blocked"
                 else "failed"
             )
-            evaluations.append(
+            evaluations.extend(
                 QueryEvaluation(
                     query_id=query.query_id,
                     source_id=bundle.source_id,
@@ -920,13 +976,41 @@ class CanonicalLauncher:
                     protocol_id="unresolved",
                     context_profile_id=bundle.context_profile.profile_id,
                     feature_arm=os.getenv("CANONICAL_FEATURE_ARM", "baseline"),
-                    top_k=200,
+                    top_k=cutoff,
                     status=status,
                     relevant_event_ids=query.evidence_event_ids,
                     gold_session_ids=query.answer_session_ids,
                 )
+                for cutoff in CANONICAL_CUTOFFS
             )
-        return sorted(evaluations, key=lambda item: item.query_id)
+        return sorted(evaluations, key=lambda item: (item.query_id, item.top_k))
+
+    def _collect_add_metrics(self) -> dict[str, Any]:
+        from ..metrics.evaluation_report import _distribution
+
+        by_source: dict[str, list[Mapping[str, Any]]] = {}
+        for job in self.scheduler.jobs():
+            if job.kind != "history_build" or job.status != "succeeded":
+                continue
+            path = (self.experiment_root / "canonical-worker" / job.kind
+                    / job.job_id / "add_metrics.json")
+            if not path.is_file():
+                continue
+            row = json.loads(path.read_text(encoding="utf-8"))
+            by_source.setdefault(row["source_id"], []).append(row)
+        result = {}
+        for source_id, histories in by_source.items():
+            turns = [turn for history in histories for turn in history["turns"]]
+            times = [turn["wall_ms"] for turn in turns]
+            result[source_id] = {
+                "history_count": len(histories),
+                "turn_count": len(turns),
+                "turn_total_wall_ms": sum(times),
+                "turn_wall_ms": _distribution(times),
+                "history_wall_ms": _distribution([row["wall_ms"] for row in histories]),
+                "usage": sum_add_usage(turns),
+            }
+        return result
 
 
 def _evaluation_from_mapping(payload: Mapping[str, Any]) -> QueryEvaluation:
@@ -952,9 +1036,19 @@ def _evaluation_from_mapping(payload: Mapping[str, Any]) -> QueryEvaluation:
         gold_session_ids=tuple(
             str(item) for item in payload.get("gold_session_ids", ())
         ),
+        events_by_item=(
+            tuple(map(tuple, payload["events_by_item"]))
+            if payload.get("events_by_item") is not None else None
+        ),
+        sessions_by_item=(
+            tuple(map(tuple, payload["sessions_by_item"]))
+            if payload.get("sessions_by_item") is not None else None
+        ),
         answer_score=payload.get("answer_score"),
         judge_score=payload.get("judge_score"),
         judge_passed=payload.get("judge_passed"),
+        primary_metric_name=str(payload.get("primary_metric_name", "")),
+        primary_metric_value=payload.get("primary_metric_value"),
         cache_status=str(payload.get("cache_status", "unknown")),
         prompt_tokens=int(payload.get("prompt_tokens", 0)),
         completion_tokens=int(payload.get("completion_tokens", 0)),

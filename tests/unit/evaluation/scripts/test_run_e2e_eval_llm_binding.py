@@ -319,8 +319,8 @@ class AnswerJudgeAdapterBindingTests(unittest.TestCase):
             )
 
         self.assertEqual(
-            transport.calls[0]["payload"]["thinking"],
-            {"type": "disabled"},
+            transport.calls[0]["payload"]["extra_body"],
+            {"thinking": {"type": "disabled"}},
         )
 
     def test_prompt_pair_bridge_omits_empty_system_message(self) -> None:

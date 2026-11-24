@@ -83,20 +83,24 @@ class EvaluationEvolver(OrchestratingEvolver):
         self,
         candidate: MemoryUnit,
         hits: list[tuple[MemoryUnit, float]],
+        *,
+        targets: dict[str, MemoryUnit] | None = None,
     ) -> DedupDecision:
         token = _ACTIVE_LLM.set(self._dedup_single_stage_llm)
         try:
-            return super()._llm_dedup_decide(candidate, hits)
+            return super()._llm_dedup_decide(candidate, hits, targets=targets)
         finally:
             _ACTIVE_LLM.reset(token)
 
     def _llm_dedup_decide_batch(
         self,
         items: list[tuple[MemoryUnit, list[tuple[MemoryUnit, float]]]],
+        *,
+        targets: dict[str, MemoryUnit] | None = None,
     ) -> dict[str, DedupDecision]:
         token = _ACTIVE_LLM.set(self._dedup_batch_stage_llm)
         try:
-            return super()._llm_dedup_decide_batch(items)
+            return super()._llm_dedup_decide_batch(items, targets=targets)
         finally:
             _ACTIVE_LLM.reset(token)
 

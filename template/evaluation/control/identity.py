@@ -347,20 +347,34 @@ def build_method_manifest(
         else TokenLimit(False)
     )
     extract_prompt_source = "jiuwen_memory/construction/extractor_impl/llm_extractor.py"
-    answer_judge_prompt_source = "evaluation/metrics/mem0_longmemeval_prompt.py"
+    protocol_prompt_sources = (
+        "evaluation/model_access/task_protocols.py",
+        "evaluation/model_access/task_protocol_runner.py",
+        "evaluation/model_access/dataset_protocols/longmemeval.py",
+        "evaluation/model_access/dataset_protocols/locomo_refined.py",
+        "evaluation/model_access/dataset_protocols/personamem.py",
+        "evaluation/model_access/dataset_protocols/beam.py",
+        "evaluation/model_access/dataset_protocols/registry.py",
+    )
+    protocol_prompt_digest = canonical_sha256(
+        {
+            path: _source_digest(sources, path)
+            for path in protocol_prompt_sources
+        }
+    )
     prompts = {
         "extract": _prompt_spec(
             "jiuwen-extract", "mem2.0", _source_digest(sources, extract_prompt_source)
         ),
         "answer": _prompt_spec(
-            "longmemeval-answer",
-            "0804",
-            _source_digest(sources, answer_judge_prompt_source),
+            "dataset-native-answer",
+            "phase35-v1",
+            protocol_prompt_digest,
         ),
         "judge": _prompt_spec(
-            "longmemeval-judge",
-            "0804",
-            _source_digest(sources, answer_judge_prompt_source),
+            "dataset-native-judge",
+            "phase35-v1",
+            protocol_prompt_digest,
         ),
         "query_rewrite": _prompt_spec(
             "jiuwen-query-rewrite",
@@ -455,6 +469,12 @@ def build_method_manifest(
                 "reported_cutoffs": [10, 20, 50],
                 "rrf": "vector2-keyword1-k20",
                 "sample_selection_sha256": sample_selection_sha256,
+                "evaluation_protocol_profiles": [
+                    "longmemeval-cleaned-2025-09",
+                    "locomo-refined-v1.0.0",
+                    "personamem-v2-official-mcq",
+                    "beam-b2da22e-official-rubric",
+                ],
             },
         ),
         memory=MemorySpec(

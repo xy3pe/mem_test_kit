@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import threading
 from dataclasses import dataclass, fields, is_dataclass
 from datetime import date, datetime
 from enum import Enum
@@ -71,27 +72,74 @@ class EvaluationObserver(Protocol):
         self, context: Mapping[str, str], observation: Mapping[str, Any]
     ) -> None: ...
 
+    def stage_completed(
+        self,
+        context: Mapping[str, str],
+        stage: str,
+        *,
+        started_at: str,
+        duration_ms: float,
+        input_count: int,
+        output_count: int,
+        detail: Mapping[str, Any],
+    ) -> None: ...
+
 
 class ArtifactObserver:
     """Collect immutable snapshots for later artifact publication."""
 
     def __init__(self) -> None:
+        self._lock = threading.Lock()
         self._extractions: list[dict[str, Any]] = []
         self._retrievals: list[dict[str, Any]] = []
+        self._stages: list[dict[str, Any]] = []
 
     def extraction_completed(
         self, context: Mapping[str, str], observation: Mapping[str, Any]
     ) -> None:
-        self._extractions.append(
-            {"context": dict(context), "observation": snapshot_value(observation)}
-        )
+        item = {
+            "context": dict(context),
+            "observation": snapshot_value(observation),
+        }
+        with self._lock:
+            self._extractions.append(item)
 
     def retrieval_completed(
         self, context: Mapping[str, str], observation: Mapping[str, Any]
     ) -> None:
-        self._retrievals.append(
-            {"context": dict(context), "observation": snapshot_value(observation)}
-        )
+        item = {
+            "context": dict(context),
+            "observation": snapshot_value(observation),
+        }
+        with self._lock:
+            self._retrievals.append(item)
+
+    def stage_completed(
+        self,
+        context: Mapping[str, str],
+        stage: str,
+        *,
+        started_at: str,
+        duration_ms: float,
+        input_count: int,
+        output_count: int,
+        detail: Mapping[str, Any],
+    ) -> None:
+        if not isinstance(stage, str) or not stage:
+            raise ValueError("observed stage must be non-empty")
+        if duration_ms < 0 or input_count < 0 or output_count < 0:
+            raise ValueError("observed stage counters must be non-negative")
+        item = {
+            "context": dict(context),
+            "stage": stage,
+            "started_at": started_at,
+            "duration_ms": float(duration_ms),
+            "input_count": int(input_count),
+            "output_count": int(output_count),
+            "detail": snapshot_value(detail),
+        }
+        with self._lock:
+            self._stages.append(item)
 
     @property
     def extraction_observations(self) -> list[dict[str, Any]]:
@@ -101,11 +149,17 @@ class ArtifactObserver:
     def retrieval_observations(self) -> list[dict[str, Any]]:
         return snapshot_value(self._retrievals)
 
+    @property
+    def stages(self) -> list[dict[str, Any]]:
+        return snapshot_value(self._stages)
+
     def snapshot(self) -> Mapping[str, Any]:
         return {
-            "schema_version": 1,
+            "schema_version": 2,
             "extraction_count": len(self._extractions),
             "retrieval_count": len(self._retrievals),
+            "stage_count": len(self._stages),
             "extractions": snapshot_value(self._extractions),
             "retrievals": snapshot_value(self._retrievals),
+            "stages": snapshot_value(self._stages),
         }

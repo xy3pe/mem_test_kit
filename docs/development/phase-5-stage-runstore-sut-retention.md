@@ -2,6 +2,9 @@
 
 状态：implemented
 
+> 后续变更：Phase 16 已把保留策略改为“成功 store 保留、failed/blocked attempt store 自动
+> 清理”。以下 Phase 5 内容保留当时实现历史；当前生产语义以最终架构和 Phase 16 为准。
+
 ## 1. 权威上下文
 
 - 最终架构：`docs/architecture/longmemeval-final-architecture.md` 第 3.2、3.3、4.1、4.2、4.8、5.8-5.11、6、8 和 12 节。
@@ -19,7 +22,7 @@
   Stage checkpoint、resume 和 doctor replay。
 - 将 JiuwenMemory 的私有访问集中到 `evaluation.sut` 的薄 adapter，observer 只采集，不改变业务
   输入、候选、MemoryUnit、检索结果或时间语义。
-- attempt 创建 Redis scope、ES indexes 或 Milvus collections 后不再自动删除；生成 sealed
+- Phase 5 当时不自动删除 attempt 创建的 Redis scope、ES indexes 或 Milvus collections；生成 sealed
   `memory_store_manifest.json`，提供只读 inventory 和带审计的人工删除。
 - 新的正式 sample 路径由 RunStore Stage 状态决定已完成工作，旧文件 marker 只允许作为运行报告和
   运维观测导出，不再作为新 formal run 的 resume 判定真源。
@@ -33,7 +36,7 @@
 - `method_fingerprint`、deployment id、runtime policy 和 runtime state 的现有边界不变。
 - Gateway 不读取 prompt、不判断 Stage、不修改 payload。
 - SUT observer 不调用模型、不重试、不修改业务对象，也不进入 method fingerprint。
-- sample memory store 一旦分配，成功或失败 attempt 都保留，删除只能由显式 CLI 发起。
+- Phase 5 当时 sample memory store 一旦分配，成功或失败 attempt 都保留，删除只能由显式 CLI 发起；Phase 16 覆盖此规则。
 - Redis 删除只删除 manifest 指定 scope prefix，禁止 `FLUSHDB`；ES/Milvus 只删除 manifest
   指定的三个 indexes/collections。
 - 任一 active run 或 in-flight attempt 查询强条件都必须在删除前拒绝；无法证明安全时 fail closed。
@@ -46,7 +49,7 @@
 - 不实现 dedup response cache。
 - 不新增 catalog 数据库、Redis 集群、Postgres、Kafka 或其他服务。
 - 不迁移旧 run，不双读旧 `run_fingerprint`、旧 COMPLETE/FAILED marker 或旧代理状态。
-- 不自动清理任何已经 sealed 的尝试级 memory store。
+- Phase 5 非目标是不自动清理任何已经 sealed 的尝试级 memory store；Phase 16 已新增 failed/blocked cleanup。
 - 不改变现有 Gateway key pool、admission、cache 和 retry 行为。
 
 ## 3. 当前事实
@@ -222,8 +225,8 @@ lease
 - completed state artifact 缺失/hash 错：doctor/diagnosis 报 corruption，拒绝 skip。
 - event 与 projection 不一致：`doctor replay` 从 `stage.completed` 事件重建 projection；不修改 artifact。
 - `sample.finalize` 成功是 sample 完成的 RunStore 条件；导出 marker 只能在其后写。
-- memory store 已 allocation 但未 sealed：inventory 显示 `incomplete`；不自动删除。
-- 新 attempt 使用新 scope/index/collection；旧 attempt store 原样保留。
+- memory store 已 allocation 但未 sealed：inventory 显示 `incomplete`；Phase 5 路径不自动删除。
+- 新 attempt 使用新 scope/index/collection；Phase 5 的旧 attempt store 原样保留，Phase 16 仅自动清理 failed/blocked store。
 
 ### 4.6 迁移和删除
 
@@ -354,7 +357,7 @@ for f in mem2-lme doctor.sh host_storage.sh infra.sh metrics.sh report.sh \
 回滚：
 
 - 停止新 deployment，回到上一 sealed deployment，并从新 attempt/run 开始。
-- 新 RunStore 不迁回旧 marker；已保留 memory store 不自动删除。
+- 新 RunStore 不迁回旧 marker；Phase 16 回滚不恢复已自动清理的失败 attempt store。
 - 旧 run 继续由旧 deployment 完成，不读取新 RunStore。
 
 ## 9. 风险与未决事项
@@ -365,8 +368,8 @@ for f in mem2-lme doctor.sh host_storage.sh infra.sh metrics.sh report.sh \
   prompt、record、cutoff 和异常路径继续使用现有实现并加 golden/record 回归。
 - 风险：Redis AOF 增加磁盘占用。缓解：inventory 分别报告 scope logical bytes 与全局 AOF bytes，
   由人工删除和容量监控处理。
-- 风险：ES/Milvus 资源跨 attempt 增长。缓解：默认保留并显式 inventory，人工删除必须经 active
-  引用检查；不在代码中自动回收。
+- 风险：ES/Milvus 资源跨 attempt 增长。Phase 16 缓解为成功 store 保留、failed/blocked store 自动
+  清理并审计；其他 retained store 的人工删除必须经 active 引用检查。
 - 风险：旧 finalizer 仍依赖导出 marker。缓解：marker 只能由 `sample.finalize` 成功后的控制面投影
   写入，RunStore 是 resume 事实源；不得反向从 marker 生成 Stage 状态。
 

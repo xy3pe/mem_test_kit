@@ -9,11 +9,15 @@ from ..contracts.benchmark import QueryCase, ResponseContract, TaskFamily
 from ..contracts.task_protocol import (
     AnswerInput,
     AnswerResult,
-    JudgeInput,
+    JudgePlan,
+    JudgeRequest,
     JudgeResult,
+    ModelPrompt,
+    PromptMessage,
     TaskBinding,
     TaskProtocol,
 )
+from .dataset_protocols import DEFAULT_DATASET_PROTOCOL_RESOLVER
 
 
 class TaskProtocolRegistryError(ValueError):
@@ -76,6 +80,18 @@ class PromptedTaskProtocol(TaskProtocol):
             task_family=query.canonical_family,
             response_contract=self.response_contract,
             contexts=tuple(contexts),
+            prompt=ModelPrompt(
+                (
+                    PromptMessage(
+                        "user",
+                        self.answer_instruction
+                        + "\n\nMemories:\n"
+                        + self._context_text(contexts)
+                        + "\n\nTask:\n"
+                        + query.question,
+                    ),
+                )
+            ),
             metadata={"protocol_id": self.protocol_id},
         )
 
@@ -83,27 +99,48 @@ class PromptedTaskProtocol(TaskProtocol):
         answer = raw_output.strip()
         return AnswerResult(answer=answer, raw=raw_output)
 
-    def build_judge_input(
+    def build_judge_plan(
         self,
         query: QueryCase,
         answer: AnswerResult,
-        contexts: list[str] | tuple[str, ...],
-    ) -> JudgeInput:
-        return JudgeInput(
-            query_id=query.query_id,
-            question=query.question,
-            expected_answer=query.gold,
-            task_family=query.canonical_family,
-            response_contract=self.response_contract,
-            answer=answer.answer,
-            contexts=tuple(contexts),
-            metadata={
-                "protocol_id": self.protocol_id,
-                "judge_instruction": self.judge_instruction,
-            },
+    ) -> JudgePlan:
+        reference = query.evaluation.primary_reference_answer
+        prompt = ModelPrompt(
+            (
+                PromptMessage(
+                    "user",
+                    self.judge_instruction
+                    + "\n\nQuestion:\n"
+                    + query.question
+                    + "\n\nExpected answer:\n"
+                    + reference
+                    + "\n\nModel answer:\n"
+                    + answer.answer
+                    + '\n\nReturn JSON: {"score": 0 or 1, "passed": true or false, '
+                    + '"rationale": "brief reason"}',
+                ),
+            )
+        )
+        return JudgePlan(
+            mode="llm",
+            requests=(
+                JudgeRequest(
+                    prompt=prompt,
+                    metadata={"kind": "generic_judge"},
+                ),
+            ),
         )
 
-    def parse_judge(self, raw_output: str) -> JudgeResult:
+    def parse_judge_results(
+        self,
+        query: QueryCase,
+        answer: AnswerResult,
+        plan: JudgePlan,
+        raw_outputs: tuple[str, ...],
+    ) -> JudgeResult:
+        if len(raw_outputs) != 1:
+            raise TaskProtocolRegistryError("generic protocol requires one judge output")
+        raw_output = raw_outputs[0]
         text = raw_output.strip()
         if text.startswith("```"):
             lines = text.splitlines()
@@ -121,13 +158,31 @@ class PromptedTaskProtocol(TaskProtocol):
                 raise TaskProtocolRegistryError(
                     "judge output must be JSON or a numeric score"
                 ) from exc
-            return JudgeResult(score=score, passed=score >= 0.5, rationale="")
+            return JudgeResult(
+                score=score,
+                passed=score >= 0.5,
+                primary_metric_name="judge_pass_rate",
+                primary_metric_value=1.0 if score >= 0.5 else 0.0,
+                rationale="",
+            )
         if isinstance(payload, bool):
             score = 1.0 if payload else 0.0
-            return JudgeResult(score=score, passed=payload, rationale="")
+            return JudgeResult(
+                score=score,
+                passed=payload,
+                primary_metric_name="judge_pass_rate",
+                primary_metric_value=1.0 if payload else 0.0,
+                rationale="",
+            )
         if isinstance(payload, (int, float)):
             score = float(payload)
-            return JudgeResult(score=score, passed=score >= 0.5, rationale="")
+            return JudgeResult(
+                score=score,
+                passed=score >= 0.5,
+                primary_metric_name="judge_pass_rate",
+                primary_metric_value=1.0 if score >= 0.5 else 0.0,
+                rationale="",
+            )
         if not isinstance(payload, Mapping):
             raise TaskProtocolRegistryError("judge JSON must be an object or number")
         score = float(payload.get("score", 1.0 if payload.get("passed") else 0.0))
@@ -135,6 +190,8 @@ class PromptedTaskProtocol(TaskProtocol):
         return JudgeResult(
             score=score,
             passed=passed,
+            primary_metric_name="judge_pass_rate",
+            primary_metric_value=1.0 if passed else 0.0,
             rationale=str(payload.get("rationale", "")),
             metadata={
                 key: value
@@ -268,11 +325,7 @@ def default_task_protocol_registry() -> TaskProtocolRegistry:
 
 
 DEFAULT_TASK_PROTOCOLS = default_task_protocol_registry()
-DEFAULT_TASK_PROTOCOL_RESOLVER = TaskProtocolResolver(
-    DEFAULT_TASK_PROTOCOLS,
-    family_bindings={},
-    global_bindings=DEFAULT_PROTOCOL_BINDINGS,
-)
+DEFAULT_TASK_PROTOCOL_RESOLVER = DEFAULT_DATASET_PROTOCOL_RESOLVER
 
 
 __all__ = [

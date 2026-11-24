@@ -9,6 +9,7 @@ from typing import Any
 from ..contracts.benchmark import (
     BenchmarkBundle,
     ContextProfile,
+    EvaluationSpec,
     HistoryCase,
     HistoryEvent,
     QueryCase,
@@ -103,10 +104,23 @@ class LongMemEvalSource:
             raise SourceRegistryError(
                 f"LongMemEval context profile is not loaded: {profile.profile_id}"
             )
-        bundle = self._bundle(dataset, profile)
+        evaluation_profile = str(
+            request.options.get("evaluation_profile", "")
+        ).strip()
+        if evaluation_profile != "longmemeval-cleaned-2025-09":
+            raise SourceRegistryError(
+                "LongMemEval requires evaluation_profile="
+                "'longmemeval-cleaned-2025-09'"
+            )
+        bundle = self._bundle(dataset, profile, evaluation_profile)
         return select_source_bundle(bundle, request)
 
-    def _bundle(self, dataset: Dataset, profile: ContextProfile) -> BenchmarkBundle:
+    def _bundle(
+        self,
+        dataset: Dataset,
+        profile: ContextProfile,
+        evaluation_profile: str,
+    ) -> BenchmarkBundle:
         seeds = list(dataset.seeds())
         queries = list(dataset.queries())
         events_by_history: dict[str, dict[str, HistoryEvent]] = defaultdict(dict)
@@ -179,7 +193,18 @@ class LongMemEvalSource:
                         if query.as_of is not None
                         else str(metadata.get("question_date", "")) or None
                     ),
-                    gold=query.expected_answer,
+                    evaluation=EvaluationSpec(
+                        profile_id=evaluation_profile,
+                        reference_answers=(
+                            (query.expected_answer,)
+                            if query.expected_answer
+                            else ()
+                        ),
+                        metadata={
+                            "question_type": raw_family,
+                            "abstention": abstention,
+                        },
+                    ),
                     evidence_event_ids=tuple(sorted(query.relevant_keys)),
                     answer_session_ids=answer_session_ids,
                     tags={

@@ -5,6 +5,7 @@
 ## 权威文档
 
 - [最终目标架构](longmemeval-final-architecture.md)：方法论、运行、网关、缓存、状态和发布边界的唯一目标架构。
+- [评测系统三阶段演进与架构介绍](evaluation-system-architecture-evolution.md)：LongMemEval 专用链路、工程优化和多数据集横向扩展架构的演进说明。
 - [最终实施计划](longmemeval-implementation-plan.md)：Phase 0-7 的文件级改动、测试、阻断验收、上线和回滚计划。
 - [工程结构与 Agent 开发约定](engineering-structure.md)：目录归属、依赖方向、测试布局和 `AGENTS.md` 层级。
 

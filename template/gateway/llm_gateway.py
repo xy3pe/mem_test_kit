@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import signal
 import sys
 from typing import Any
@@ -12,51 +13,182 @@ from .runtime import (
     GatewayHTTPServer,
     GatewayRequestHandler,
     GatewayRuntime,
+    GatewayError,
     KeyRecord,
-    next_quota_reset_monotonic,
+    KeyState,
+    KeySpec,
 )
-from .shared import is_quota_marker
 
 
 class LLMGatewayRuntime(GatewayRuntime):
     provider = "llm"
     business_path = "/v1/chat/completions"
+    requires_static_upstream = False
+
+    def key_specs_for_config(self, config: Any) -> tuple[KeySpec, ...]:
+        return tuple(
+            KeySpec(
+                id=credential.id,
+                value=credential.api_key,
+                upstream=credential.upstream,
+                max_inflight=credential.max_inflight,
+            )
+            for credential in config.credentials
+        )
+
+    def effective_timeout_seconds(self, headers: Any) -> float:
+        requested = super().effective_timeout_seconds(headers)
+        with self._config_lock:
+            config = self.config
+        if config is None:
+            return requested
+        return min(requested, float(config.request_timeout_seconds))
+
+    def _canonical_model_id(self, body: bytes, config: Any) -> str:
+        try:
+            payload = json.loads(body)
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise GatewayError(
+                400,
+                "invalid_request",
+                "invalid_request_body",
+                "request body must be a JSON object",
+            ) from exc
+        if not isinstance(payload, dict):
+            raise GatewayError(
+                400,
+                "invalid_request",
+                "invalid_request_body",
+                "request body must be a JSON object",
+            )
+        model = payload.get("model")
+        if not isinstance(model, str) or not model.strip():
+            raise GatewayError(
+                400,
+                "invalid_request",
+                "model_alias_missing",
+                "request model must be a non-empty string",
+            )
+        alias = model.strip()
+        canonical_model_id = config.model_routes.get(alias)
+        if canonical_model_id is None:
+            raise GatewayError(
+                400,
+                "invalid_request",
+                "model_alias_not_found",
+                f"no upstream is configured for model alias {alias!r}",
+            )
+        return canonical_model_id
+
+    def cache_model_identity(self, body: bytes, config: Any) -> str:
+        return self._canonical_model_id(body, config)
+
+    def key_filter_for_request(self, body: bytes, config: Any):
+        canonical_model_id = self._canonical_model_id(body, config)
+        return lambda record: (
+            record.upstream is not None
+            and record.upstream.canonical_model_id == canonical_model_id
+        )
+
+    def upstream_body_for_record(self, record: KeyRecord, body: bytes) -> bytes:
+        if record.upstream is None:
+            raise RuntimeError("LLM credential is missing an upstream")
+        payload = json.loads(body)
+        payload["model"] = record.upstream.model
+        return json.dumps(
+            payload, ensure_ascii=False, separators=(",", ":")
+        ).encode("utf-8")
+
+    def upstream_timeout_seconds_for_record(
+        self, record: KeyRecord, remaining_seconds: float
+    ) -> float:
+        if record.upstream is None:
+            return remaining_seconds
+        return min(
+            remaining_seconds,
+            record.upstream.request_timeout_seconds,
+        )
+
+    def apply_config(self, config: Any) -> None:
+        super().apply_config(config)
+        if self.pool is not None and self.pool.recover_states(
+            {
+                KeyState.EXHAUSTED,
+                KeyState.QUOTA_EXCEEDED,
+                KeyState.PROBING,
+            }
+        ):
+            self.state_store.save(self.pool)
+
+
+    def _cool_key(
+        self,
+        record: KeyRecord,
+        *,
+        status: int,
+        event: str,
+        rotation: str,
+    ) -> bool:
+        assert self.pool is not None
+        assert self.config is not None
+        transitioned = self.pool.mark_rate_limited(
+            record, self.config.rate_limit_cooldown_seconds
+        )
+        if transitioned:
+            self.audit_key_transition(event, record, status)
+            self.metrics.rotation(rotation)
+        return transitioned
+
+    def mark_auth_failure(self, record: KeyRecord) -> bool:
+        return self._cool_key(
+            record,
+            status=401,
+            event="upstream_key_auth_cooldown",
+            rotation="auth",
+        )
+
+    def transition_transport_error(
+        self, record: KeyRecord, status: int, code: str
+    ) -> bool:
+        rotation = "timeout" if status == 504 else "transport"
+        return self._cool_key(
+            record,
+            status=status,
+            event="upstream_key_error_cooldown",
+            rotation=rotation,
+        )
 
     def transition_response(
         self, record: KeyRecord, status: int, body_text: str
     ) -> bool:
-        assert self.pool is not None
-        assert self.config is not None
-        if status == 429 and is_quota_marker(status, body_text):
-            if self.pool.mark_quota_exceeded(
-                record,
-                next_quota_reset_monotonic(
-                    self.config.quota_reset_time,
-                    self.config.quota_reset_timezone,
-                ),
-            ):
-                self.audit_key_transition(
-                    "upstream_key_quota_exceeded", record, status
-                )
-                self.metrics.rotation("quota")
-            return True
         if status == 429:
-            if self.pool.mark_rate_limited(
+            return self._cool_key(
                 record,
-                self.config.rate_limit_cooldown_seconds,
-            ):
-                self.audit_key_transition(
-                    "upstream_key_rate_limited", record, status
-                )
-                self.metrics.rotation("rate_limit")
-            return True
+                status=status,
+                event="upstream_key_rate_limited",
+                rotation="rate_limit",
+            )
         if status in {401, 403}:
-            if self.pool.mark_exhausted(record):
-                self.audit_key_transition(
-                    "upstream_key_auth_failure", record, status
-                )
-                self.metrics.rotation("auth")
-            return True
+            return self._cool_key(
+                record,
+                status=status,
+                event="upstream_key_auth_cooldown",
+                rotation="auth",
+            )
+        if status in {408, 425}:
+            return self._cool_key(
+                record,
+                status=status,
+                event="upstream_key_error_cooldown",
+                rotation="timeout",
+            )
+        if status >= 500:
+            return self._cool_key(
+                record,
+                status=status,
+                event="upstream_key_error_cooldown",
+                rotation="upstream_error",
+            )
         return False
 
 
@@ -81,7 +213,6 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", required=True, type=int)
-    parser.add_argument("--upstream-url", required=True)
     parser.add_argument("--config", required=True)
     parser.add_argument("--manifest", required=True)
     parser.add_argument("--state-file", required=True)
@@ -95,7 +226,7 @@ def _run(args: argparse.Namespace) -> int:
     providers = load_gateway_manifest(args.manifest)
     provider = providers["llm"]
     runtime = LLMGatewayRuntime(
-        upstream_url=args.upstream_url,
+        upstream_url=None,
         local_tokens=list(provider.local_tokens),
         config_path=args.config,
         state_file=args.state_file,

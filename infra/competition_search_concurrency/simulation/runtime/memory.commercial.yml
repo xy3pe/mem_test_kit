@@ -1,0 +1,170 @@
+globals:
+  vector_enabled: true
+  graph_enabled: false
+  rerank_enabled: true
+  layers_index_enabled: false
+  schema_enabled: true
+  entity_enabled: true
+  embedder_dim: 1024
+  chunk_size: 1024
+  log_level: WARNING
+  llm_model: ${AML_LLM_MODEL}
+  llm_base_url: ${AML_LLM_BASE_URL}
+  llm_api_key: ${AML_LLM_API_KEY}
+  llm_temperature: ${AML_LLM_TEMPERATURE}
+  llm_max_tokens: null
+  llm_timeout: 1800
+  llm_ssl_verify: false
+  embedder_model: ${AML_EMBED_MODEL}
+  embedder_base_url: ${AML_EMBED_BASE_URL}
+  embedder_api_key: ${AML_EMBED_API_KEY}
+  embedder_max_batch: 64
+  embedder_timeout: 300
+  embedder_ssl_verify: false
+  reranker_model: ${AML_RERANK_MODEL}
+  reranker_base_url: ${AML_RERANK_BASE_URL}
+  reranker_api_key: ${AML_RERANK_API_KEY}
+  reranker_dialect: cohere
+  reranker_timeout: 300
+  reranker_ssl_verify: false
+  schema_temporal_enabled: true
+  schema_temporal_force_enabled: true
+llm:
+  default:
+    target: ${AML_LLM_PROVIDER:-dashscope}
+    params:
+      enable_thinking: false
+embedder:
+  default:
+    target: openai
+reranker:
+  default:
+    target: api
+    params:
+      reranker_model: ${AML_RERANK_MODEL}
+      reranker_base_url: ${AML_RERANK_BASE_URL}
+      reranker_api_key: ${AML_RERANK_API_KEY}
+      reranker_dialect: cohere
+      reranker_timeout: 300
+      reranker_ssl_verify: false
+tokenizer:
+  default:
+    target: jieba
+extractor:
+  default:
+    target: entity_schema
+    params:
+      llm: default
+      chunker: default
+      extract_batch_size: 10
+      schema_path: /app/agent-memory/examples/entity_schema_locomo_person.json
+      enable_schema_selection: true
+      schema_validation_attempts: 2
+evolver:
+  default:
+    target: schema_orchestrating
+    params:
+      extractor: default
+      index_builder: default
+      message_store: default
+      dedup: default
+      llm: default
+constructor:
+  default:
+    target: hybrid
+    params:
+      chunker: default
+      embedder: default
+kv_store:
+  default:
+    target: redis
+    params:
+      url: ${AML_REDIS_URL}
+fulltext_store:
+  default:
+    target: elasticsearch
+    params:
+      hosts: ${AML_ES_URL}
+      index: ${AML_ES_INDEX}
+      refresh: wait_for
+  schema_entities:
+    target: elasticsearch
+    params:
+      hosts: ${AML_ES_URL}
+      index: ${AML_SCHEMA_ENTITY_ES_INDEX}
+      refresh: wait_for
+vector_store:
+  default:
+    target: milvus
+    params:
+      uri: ${AML_MILVUS_URI}
+      collection: ${AML_MILVUS_COLLECTION}
+      dim: 1024
+      metric_type: COSINE
+      consistency_level: Strong
+  schema_entities:
+    target: milvus
+    params:
+      uri: ${AML_MILVUS_URI}
+      collection: ${AML_SCHEMA_ENTITY_MILVUS_COLLECTION}
+      dim: 1024
+      metric_type: COSINE
+      consistency_level: Strong
+query_parser:
+  default:
+    target: simple
+    params:
+      tokenizer: default
+      embedder: default
+      feature_extractor: default
+      llm: default
+      rewrite_enabled: false
+      sanitize_enabled: false
+fuser:
+  default:
+    target: weighted_rrf
+    params:
+      fusion_rrf_k: 20
+      fusion_channel_weights:
+        vector: 2.0
+        keyword: 1.0
+retriever:
+  default:
+    target: pipeline
+    params:
+      query_parser: default
+      fuser: default
+      reranker: default
+      discloser: default
+      over_fetch_factor: 4
+      over_fetch_floor: 60
+      recall_max: 400
+      rerank_max: 100
+      min_score: 0.0
+      min_score_ratio: 0.0
+      min_score_ratio_uncalibrated: 0.0
+      min_results: 0
+      schema_temporal_auto_enabled: true
+      schema_temporal_entity_top_k: 20
+      schema_temporal_property_top_k: 50
+      schema_temporal_property_top_n: 25
+      schema_temporal_rrf_k: 60
+      schema_temporal_max_properties_per_entity: 20
+      schema_temporal_property_extension_step: 3
+      schema_temporal_formatting_enabled: true
+      schema_temporal_formatting_max_chars: 16000
+      schema_temporal_source_fallback_enabled: true
+      schema_temporal_source_policy: missing_or_incomplete
+      schema_temporal_source_top_k: 20
+      schema_temporal_source_ratio: 0.3
+      schema_temporal_source_max_chars: 1200
+      schema_temporal_property_rerank_enabled: true
+      schema_temporal_direct_property_rerank_enabled: false
+      schema_temporal_entity_rerank_enabled: false
+entity_store:
+  default:
+    target: elasticsearch
+    params:
+      hosts: ${AML_ES_URL}
+      index: ${AML_ENTITY_ES_INDEX}
+      number_of_shards: 1

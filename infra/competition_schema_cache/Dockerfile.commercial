@@ -1,0 +1,12 @@
+ARG COMPETITION_BASE_IMAGE=aml-commercial-v1-api:20261102-r4-redis-index-v1
+FROM ${COMPETITION_BASE_IMAGE}
+
+USER root
+COPY llm_extractor.py \
+     /usr/local/lib/python3.11/site-packages/jiuwen_memory/construction/extractor_impl/llm_extractor.py
+COPY entity_schema_extractor.py \
+     /usr/local/lib/python3.11/site-packages/jiuwen_memory/construction/extractor_impl/entity_schema_extractor.py
+RUN python -m compileall -q \
+      /usr/local/lib/python3.11/site-packages/jiuwen_memory/construction/extractor_impl/llm_extractor.py \
+      /usr/local/lib/python3.11/site-packages/jiuwen_memory/construction/extractor_impl/entity_schema_extractor.py
+USER appuser

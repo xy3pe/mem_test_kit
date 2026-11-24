@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import json
 import os
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -52,7 +53,6 @@ _DEFAULT_DATA = os.path.join(_DATA_DIR, "longmemeval_s_cleaned.json")
 _LEGACY_DATA = os.path.join(_DATA_DIR, "longmemeval_s.json")
 _DATE_FMT = "%Y/%m/%d (%a) %H:%M"  # 如 "2023/05/20 (Sat) 10:30"
 _GRANULARITIES = {"turn", "dialogue_turn", "session"}
-LONG_TURN_CONTEXT_KEY = "longmemeval_sentence_context"
 _SENTENCE_ENDINGS = frozenset("。！？!?；;\n\r")
 _SENTENCE_CLOSERS = frozenset("\"'”’）)]}")
 _SOFT_BREAKS = frozenset("，,、：: \t")
@@ -65,7 +65,6 @@ class _IngestGroup:
     turns: tuple[dict[str, Any], ...]
     suffix: str
     granularity: str
-    context: str = ""
 
 
 def _parse_dt(date_str: str) -> datetime | None:
@@ -184,6 +183,8 @@ class LongMemEvalDataset(Dataset):
         answer_session_ids = {str(sid) for sid in sample.get("answer_session_ids", [])}
         answer_sessions = tuple(sorted(answer_session_ids))
         qtype = str(sample.get("question_type", ""))
+        session_id_counts = Counter(str(sid) for sid in session_ids)
+        session_occurrences: dict[str, int] = {}
         selected_session_count = 0
 
         evidence_keys: set[str] = set()
@@ -191,6 +192,12 @@ class LongMemEvalDataset(Dataset):
         sentence_fallback_request_count = 0
         for s_idx, turns in enumerate(sessions):
             sid = str(session_ids[s_idx])
+            session_occurrences[sid] = session_occurrences.get(sid, 0) + 1
+            key_sid = (
+                f"{sid}@{session_occurrences[sid]}"
+                if session_id_counts[sid] > 1
+                else sid
+            )
             if self._oracle_sessions and sid not in answer_session_ids:
                 continue
             selected_session_count += 1
@@ -198,7 +205,7 @@ class LongMemEvalDataset(Dataset):
             base_dt = _parse_dt(date_text)
             session_keys.setdefault(sid, [])
             if self._granularity == "session":
-                key = f"{qid}/{sid}"
+                key = f"{qid}/{key_sid}"
                 session_keys[sid].append(key)
                 content = "\n".join(self._turn_content(turn) for turn in turns)
                 self._seeds.append(
@@ -224,7 +231,7 @@ class LongMemEvalDataset(Dataset):
                     dialogue_turn = list(group.turns)
                     if group.granularity == "sentence":
                         sentence_fallback_request_count += 1
-                    key = f"{qid}/{sid}#{group.suffix}"
+                    key = f"{qid}/{key_sid}#{group.suffix}"
                     session_keys[sid].append(key)
                     metadata = self._seed_metadata(
                         sid, group.granularity, date_text
@@ -238,8 +245,6 @@ class LongMemEvalDataset(Dataset):
                             ),
                         }
                     )
-                    if group.context:
-                        metadata[LONG_TURN_CONTEXT_KEY] = group.context
                     self._seeds.append(
                         MemorySeed(
                             key=key,
@@ -262,7 +267,7 @@ class LongMemEvalDataset(Dataset):
                 continue
 
             for t_idx, turn in enumerate(turns):
-                key = f"{qid}/{sid}#{t_idx}"
+                key = f"{qid}/{key_sid}#{t_idx}"
                 session_keys[sid].append(key)
                 self._seeds.append(
                     MemorySeed(
@@ -398,7 +403,6 @@ class LongMemEvalDataset(Dataset):
         max_chars: int,
     ) -> list[_IngestGroup]:
         groups: list[_IngestGroup] = []
-        previous_lines: list[str] = []
         fallback_index = 0
         for relative_index, original in enumerate(dialogue_turn):
             turn_index = start + relative_index
@@ -414,9 +418,6 @@ class LongMemEvalDataset(Dataset):
             ):
                 synthetic = dict(original)
                 synthetic["content"] = sentence
-                current_line = cls._turn_content(synthetic)
-                context_budget = max(0, max_chars - len(current_line))
-                context = cls._tail_context(previous_lines, context_budget)
                 groups.append(
                     _IngestGroup(
                         start=turn_index,
@@ -427,10 +428,8 @@ class LongMemEvalDataset(Dataset):
                             f"sentence-{fallback_index}"
                         ),
                         granularity="sentence",
-                        context=context,
                     )
                 )
-                previous_lines.append(current_line)
                 fallback_index += 1
         return groups
 
@@ -499,20 +498,6 @@ class LongMemEvalDataset(Dataset):
             parts.append(remaining)
         return parts
 
-    @staticmethod
-    def _tail_context(lines: list[str], max_chars: int) -> str:
-        if max_chars <= 0:
-            return ""
-        selected: list[str] = []
-        used = 0
-        for line in reversed(lines):
-            extra = len(line) + (1 if selected else 0)
-            if used + extra > max_chars:
-                break
-            selected.append(line)
-            used += extra
-        return "\n".join(reversed(selected))
-
     def _seed_metadata(self, sid: str, role: str, date_text: str) -> dict[str, str]:
         occurred_at = _parse_dt(date_text)
         metadata = {
@@ -521,7 +506,6 @@ class LongMemEvalDataset(Dataset):
             "session_date": date_text,
             "observation_date": occurred_at.strftime("%Y-%m-%d") if occurred_at else "",
             "granularity": self._granularity,
-            "retain_source": "false",
         }
         if self._infer:
             metadata["infer"] = "true"

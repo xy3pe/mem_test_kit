@@ -10,6 +10,7 @@ import sys
 import traceback
 from datetime import datetime
 from pathlib import Path
+from time import perf_counter
 from typing import Any, Mapping
 
 _ROOT = Path(__file__).resolve().parents[2]
@@ -36,14 +37,18 @@ from evaluation.control.memory_store_lifecycle import (
 from evaluation.control.memory_store_reuse import persisted_unit_content
 from evaluation.core.harness import EvalHarness
 from evaluation.core.types import MemorySeed
-from evaluation.metrics.evaluation_report import QueryEvaluation
-from evaluation.model_access.common_call import ContentPolicyRejected
-from evaluation.model_access.llm_adapter import LLMAdapter, bool_from_config
-from evaluation.model_access.llm_stage import LLMStage, resolve_stage_policy
+from evaluation.metrics.add_usage import collect_add_usage, sum_add_usage
+from evaluation.metrics.evaluation_report import CANONICAL_CUTOFFS, QueryEvaluation
+from evaluation.model_access.common_call import (
+    ContentPolicyRejected, ModelCallContext, model_call_boundary,
+)
+from evaluation.model_access.llm_adapter import LLMAdapter
+from evaluation.model_access.qa_adapter_factory import build_qa_adapters
 from evaluation.model_access.task_protocol_runner import TaskProtocolRunner
 from evaluation.model_access.task_protocols import DEFAULT_TASK_PROTOCOL_RESOLVER
 from evaluation.sut.backend_clients import open_memory_store_backends
 from evaluation.sut.observer import snapshot_value
+from evaluation.sut.schema_temporal import ranked_provenance_units, temporal_extensions
 
 
 def _read_json(path: str | Path) -> Mapping[str, Any]:
@@ -128,7 +133,7 @@ def _seeds_from_history(
                 "session_id": event.session_id,
                 "turn_id": event.turn_id,
                 "role": event.role,
-                "infer": "true",
+                "infer": True,
             }
         )
         seeds.append(
@@ -182,10 +187,25 @@ def _history_job(args: argparse.Namespace) -> int:
     apply_allocation_to_environment(allocation)
 
     harness = EvalHarness(config=config, artifact_dir=output_dir)
-    with harness.sut.no_source_extraction():
-        harness.ingest(seeds)
+    started = perf_counter()
+    add_wall_ms = harness.ingest(seeds)
+    history_wall_ms = (perf_counter() - started) * 1000
+    usage = collect_add_usage(output_dir / "api_audit.jsonl", set(add_wall_ms))
+    turns = [
+        {
+            "event_id": seed.key,
+            "session_id": seed.source_session_id,
+            "turn_id": seed.metadata["turn_id"],
+            "wall_ms": add_wall_ms[seed.key],
+            "usage": usage.get(seed.key, {}),
+        }
+        for seed in seeds
+    ]
+    _write_json(output_dir / "add_metrics.json", {
+        "history_id": history.history_id, "source_id": class_payload["source_id"],
+        "wall_ms": history_wall_ms, "turns": turns, "usage": sum_add_usage(turns),
+    })
     persisted = harness.persisted_units(scope)
-    harness.sut.assert_no_source(scope, persisted)
     query_ids = [
         str(item["query_id"])
         for item in class_payload.get("queries", ())
@@ -258,60 +278,10 @@ def _build_adapters(
     *,
     timeout_seconds: float,
 ) -> tuple[LLMAdapter, LLMAdapter]:
-    globals_config = memory_payload.get("globals", {})
-    if not isinstance(globals_config, Mapping):
-        raise ValueError("memory config globals must be a mapping")
-    model = os.getenv("ANSWER_JUDGE_MODEL") or os.getenv("JUDGE_MODEL")
-    base_url = os.getenv("JUDGE_BASE_URL")
-    api_key = os.getenv("JUDGE_API_KEY")
-    if not model or not base_url or not api_key:
-        raise ValueError("answer/judge model, base URL, and local API key are required")
-    thinking_raw = os.getenv("ANSWER_JUDGE_THINKING_ENABLED")
-    if thinking_raw is None:
-        raise ValueError("ANSWER_JUDGE_THINKING_ENABLED is required")
-    thinking = bool_from_config(
-        thinking_raw, name="ANSWER_JUDGE_THINKING_ENABLED"
+    return build_qa_adapters(
+        memory_payload,
+        timeout_seconds=timeout_seconds,
     )
-    reasoning = os.getenv("ANSWER_JUDGE_REASONING_EFFORT")
-    reasoning = reasoning.strip() if reasoning is not None else None
-    if not thinking and reasoning:
-        raise ValueError(
-            "ANSWER_JUDGE_REASONING_EFFORT must be empty when thinking is disabled"
-        )
-    token_limit = bool_from_config(
-        globals_config.get("llm_token_limit_enabled", False),
-        name="llm_token_limit_enabled",
-    )
-    common = {
-        "model": model,
-        "base_url": base_url,
-        "api_key": api_key,
-        "default_temperature": 0.0,
-        "token_limit_enabled": token_limit,
-        "reasoning_effort": reasoning or None,
-        "thinking_enabled": thinking,
-    }
-    answer = LLMAdapter(
-        stage=LLMStage.ANSWER,
-        default_max_tokens=int(os.getenv("ANSWER_MAX_TOKENS", "16384")),
-        policy=resolve_stage_policy(
-            LLMStage.ANSWER,
-            globals_config.get,
-            attempt_timeout_override=timeout_seconds,
-        ).call,
-        **common,
-    )
-    judge = LLMAdapter(
-        stage=LLMStage.JUDGE,
-        default_max_tokens=int(os.getenv("JUDGE_MAX_TOKENS", "4096")),
-        policy=resolve_stage_policy(
-            LLMStage.JUDGE,
-            globals_config.get,
-            attempt_timeout_override=timeout_seconds,
-        ).call,
-        **common,
-    )
-    return answer, judge
 
 
 def _inverse_units(key2ids: Mapping[str, list[str]]) -> dict[str, list[str]]:
@@ -322,6 +292,27 @@ def _inverse_units(key2ids: Mapping[str, list[str]]) -> dict[str, list[str]]:
     for values in inverse.values():
         values.sort()
     return inverse
+
+
+def _provenance_index(build: Mapping[str, Any]) -> dict[str, tuple[str, ...]]:
+    direct = _inverse_units(build["key2ids"])
+    units = {unit["id"]: unit for unit in build["persisted_units"]}
+    resolved: dict[str, tuple[str, ...]] = {}
+
+    def resolve(uid: str, visited: frozenset[str]) -> tuple[str, ...]:
+        if uid in visited:
+            return ()
+        if uid in resolved:
+            return resolved[uid]
+        unit = units.get(uid, {})
+        parents = [*(unit.get("provenance") or ()), unit.get("source_ref")]
+        sources = {event for parent in parents if parent
+                   for event in resolve(parent, visited | {uid})}
+        return tuple(sorted(sources or set(direct.get(uid, ()))))
+
+    for uid in units.keys() | direct.keys():
+        resolved[uid] = resolve(uid, frozenset())
+    return resolved
 
 
 def _ranked_event_sessions(
@@ -357,43 +348,36 @@ def _query_job(args: argparse.Namespace) -> int:
     job = _validate_job(args.job_file, "query_eval")
     if job.get("history_id") != history.history_id or job.get("query_id") != query.query_id:
         raise ValueError("query job does not match query artifact")
-    retrieval_key2ids = {
-        str(key): [str(value) for value in values]
-        for key, values in build_payload["key2ids"].items()
-    }
     key_sessions = {
         str(key): [str(value) for value in values]
         for key, values in build_payload["key_sessions"].items()
     }
     config, memory_payload = _load_memory_config(args.memory_config)
     harness = EvalHarness(config=config, artifact_dir=args.output_dir)
-    harness.hydrate_history_state(
-        key2ids=retrieval_key2ids,
-        key_sessions=key_sessions,
+    schema_enabled = memory_payload.get("globals", {}).get("schema_temporal_enabled") is True
+    extensions = temporal_extensions(query.question, enabled=schema_enabled)
+    call_context = ModelCallContext.from_environment(
+        query_id=query.query_id, metadata={"history_id": history.history_id}
     )
-    top_k = int(os.getenv("CANONICAL_RECALL_TOP_K", "200"))
-    from evaluation.core.types import QueryCase as CoreQueryCase
-
-    core_query = CoreQueryCase(
-        query_id=query.query_id,
-        text=query.question,
-        scope=scope,
-        relevant_keys=set(query.evidence_event_ids),
-        expected_answer=query.gold,
-        top_k=top_k,
-        disclosure=DisclosureLevel.L0,
-        as_of=_parse_datetime(query.question_time),
-        metadata={
-            **{
-                str(key): str(value)
-                for key, value in query.metadata.items()
-            },
-            "query_id": query.query_id,
-            "question_type": query.raw_family,
-            "answer_session_ids": ",".join(query.answer_session_ids),
-        },
-    )
-    outcome = harness.run_query(core_query)
+    with model_call_boundary(call_context):
+        outcome = harness.sut.search(
+            query.question, Context(scope=scope, extensions=extensions),
+            # Dataset question time is an event anchor, not SUT transaction time.
+            filters=None, as_of=None if extensions else _parse_datetime(query.question_time),
+            top_k=CANONICAL_CUTOFFS[-1],
+            disclosure=DisclosureLevel.L2 if schema_enabled else DisclosureLevel.L0,
+            query_id=query.query_id, sample_id=scope.user,
+        )
+    items = outcome.result.items
+    inverse = _provenance_index(build_payload)
+    events_by_item = [
+        tuple(sorted({event for uid in ids for event in inverse.get(uid, ())}))
+        for ids in ranked_provenance_units(outcome.result)
+    ]
+    sessions_by_item = [
+        tuple(sorted({session for event in events for session in key_sessions.get(event, ())}))
+        for events in events_by_item
+    ]
     from dataclasses import replace
 
     protocol_query = replace(
@@ -408,28 +392,28 @@ def _query_job(args: argparse.Namespace) -> int:
     protocol, binding = DEFAULT_TASK_PROTOCOL_RESOLVER.resolve(
         protocol_query,
         source_id=str(query_payload["source_id"]),
-        domain="text",
     )
     answer_adapter, judge_adapter = _build_adapters(
         memory_payload,
         timeout_seconds=float(os.getenv("CANONICAL_LLM_TIMEOUT_SECONDS", "120")),
     )
-    execution = TaskProtocolRunner(
+    runner = TaskProtocolRunner(
         protocol=protocol,
         binding=binding,
         answer_adapter=answer_adapter,
         judge_adapter=judge_adapter,
-    ).execute(
-        protocol_query,
-        outcome.contents,
-        context_session_ids=outcome.context_session_ids,
     )
-    ranked_events, ranked_event_sessions = _ranked_event_sessions(
-        list(outcome.ranked_unit_ids),
-        _inverse_units(retrieval_key2ids),
-        key_sessions,
-    )
-    evaluation = QueryEvaluation(
+    rows = {}
+    for top_k in CANONICAL_CUTOFFS:
+        execution = runner.execute(
+            protocol_query,
+            [item.content for item in items[:top_k]],
+            context_session_ids=sessions_by_item[:top_k],
+        )
+        ranked_events = tuple(dict.fromkeys(
+            event for row in events_by_item[:top_k] for event in row
+        ))
+        evaluation = QueryEvaluation(
         query_id=query.query_id,
         source_id=str(query_payload["source_id"]),
         history_id=history.history_id,
@@ -442,52 +426,63 @@ def _query_job(args: argparse.Namespace) -> int:
         status="succeeded",
         ranked_event_ids=ranked_events,
         relevant_event_ids=query.evidence_event_ids,
-        returned_session_ids=ranked_event_sessions,
+        events_by_item=tuple(events_by_item[:top_k]),
+        sessions_by_item=tuple(sessions_by_item[:top_k]),
         gold_session_ids=query.answer_session_ids,
         judge_score=execution.judge.score,
         judge_passed=execution.judge.passed,
+        primary_metric_name=execution.judge.primary_metric_name,
+        primary_metric_value=execution.judge.primary_metric_value,
         cache_status=execution.cache_status,
         prompt_tokens=execution.prompt_tokens,
         completion_tokens=execution.completion_tokens,
         upstream_requests=execution.upstream_requests,
         latency_ms=(
-            outcome.memory_retrieval_e2e_wall_ms
+            outcome.public_wall_ms
             + execution.answer_latency_ms
             + execution.judge_latency_ms
         ),
         metrics={
-            "memory_retrieval_e2e_wall_ms": outcome.memory_retrieval_e2e_wall_ms,
+            "memory_retrieval_e2e_wall_ms": outcome.public_wall_ms,
             "storage_recall_wall_ms": outcome.storage_recall_wall_ms,
             "answer_latency_ms": execution.answer_latency_ms,
             "judge_latency_ms": execution.judge_latency_ms,
-            "retrieved_context_count": float(len(outcome.contents)),
+            "retrieved_context_count": float(len(items[:top_k])),
+            **{
+                f"judge_{key}": float(value)
+                for key, value in execution.judge.metadata.items()
+                if isinstance(value, (int, float))
+                and not isinstance(value, bool)
+            },
         },
-    )
+        )
+        rows[str(top_k)] = {
+            "protocol_binding": snapshot_value(execution.binding),
+            "answer": snapshot_value(execution.answer),
+            "answer_raw": execution.answer_raw,
+            "judge": snapshot_value(execution.judge),
+            "judge_outputs": execution.judge_outputs,
+            "evaluation": snapshot_value(evaluation),
+        }
     _write_json(
         Path(args.artifact_root) / query_result_path(query.query_id),
         {
-            "schema_version": 1,
-            "protocol_binding": snapshot_value(execution.binding),
-            "answer": snapshot_value(execution.answer),
-            "judge": snapshot_value(execution.judge),
-            "evaluation": snapshot_value(evaluation),
+            "schema_version": 3,
+            "cutoffs": rows,
         },
     )
     _write_json(
         Path(args.output_dir) / "query_execution.json",
         {
-            "schema_version": 1,
+            "schema_version": 3,
             "query_id": query.query_id,
             "history_id": history.history_id,
-            "answer_raw": execution.answer_raw,
-            "judge_raw": execution.judge_raw,
-            "cache_status": execution.cache_status,
-            "prompt_tokens": execution.prompt_tokens,
-            "completion_tokens": execution.completion_tokens,
-            "upstream_requests": execution.upstream_requests,
-            "ranked_unit_ids": list(outcome.ranked_unit_ids),
-            "ranked_event_ids": list(ranked_events),
-            "context_session_ids": outcome.context_session_ids,
+            "extensions": extensions,
+            "ranked_unit_ids": [item.unit_id for item in items],
+            "ranked_items": snapshot_value(items),
+            "events_by_item": events_by_item,
+            "context_session_ids": sessions_by_item,
+            "cutoffs": rows,
         },
     )
     return 0
@@ -520,6 +515,40 @@ def _parse_args() -> argparse.Namespace:
     return args
 
 
+def _cleanup_failed_job(args, *, outcome_status, failure_class):
+    if args.kind != "history_build":
+        return {"attempted": False, "results": []}
+    try:
+        payload = _read_json(args.history_artifact)
+        sample_id = int(payload["sample_id"])
+        from evaluation.storage.artifact_store import ArtifactStore
+        from evaluation.storage.run_store import RunStore
+
+        lifecycle = MemoryStoreLifecycle(
+            RunStore(Path(args.run_store).resolve()),
+            ArtifactStore(Path(args.artifact_root).resolve()),
+        )
+        results = lifecycle.cleanup_failed_attempt(
+            run_id=args.run_id,
+            sample_id=sample_id,
+            sample_attempt=int(args.attempt),
+            outcome_status=outcome_status,
+            failure_class=failure_class,
+            backend_factory=open_memory_store_backends,
+        )
+        return {
+            "attempted": True,
+            "results": [snapshot_value(item) for item in results],
+        }
+    except Exception as exc:
+        return {
+            "attempted": True,
+            "results": [],
+            "error_type": type(exc).__name__,
+            "error": str(exc)[:1000],
+        }
+
+
 def main() -> int:
     args = _parse_args()
     output_dir = Path(args.output_dir)
@@ -529,16 +558,27 @@ def main() -> int:
             return _history_job(args)
         return _query_job(args)
     except ContentPolicyRejected as exc:
+        cleanup = _cleanup_failed_job(
+            args,
+            outcome_status="blocked",
+            failure_class="content_policy",
+        )
         _write_json(
             output_dir / "outcome.json",
             {
                 "status": "blocked",
                 "failure_class": "content_policy",
                 "error": str(exc)[:2000],
+                "memory_store_cleanup": cleanup,
             },
         )
         return 86
     except Exception as exc:
+        cleanup = _cleanup_failed_job(
+            args,
+            outcome_status="failed",
+            failure_class=type(exc).__name__,
+        )
         _write_json(
             output_dir / "outcome.json",
             {
@@ -546,6 +586,7 @@ def main() -> int:
                 "failure_class": type(exc).__name__,
                 "error": str(exc)[:4000],
                 "traceback": traceback.format_exc()[-12000:],
+                "memory_store_cleanup": cleanup,
             },
         )
         return 1

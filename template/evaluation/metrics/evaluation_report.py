@@ -18,12 +18,13 @@ from ..contracts.benchmark import SelectedBenchmarkBundle, TaskFamily
 from ..contracts.specs import ContractError, canonical_sha256
 
 
-REPORT_SCHEMA_VERSION = 1
+REPORT_SCHEMA_VERSION = 2
 _REPORT_STATUSES = frozenset(
     {"succeeded", "failed", "blocked", "excluded", "quarantined"}
 )
 _CACHE_STATUSES = frozenset({"hit", "miss", "bypass", "unknown"})
-_CUTOFFS = (1, 5, 10, 20, 50)
+CANONICAL_CUTOFFS = (10, 20, 50, 100, 200)
+_CUTOFFS = (1, 5, *CANONICAL_CUTOFFS)
 
 
 def _require_text(value: str, name: str) -> None:
@@ -65,10 +66,14 @@ class QueryEvaluation:
     ranked_event_ids: tuple[str, ...] = ()
     relevant_event_ids: tuple[str, ...] = ()
     returned_session_ids: tuple[tuple[str, ...], ...] = ()
+    events_by_item: tuple[tuple[str, ...], ...] | None = None
+    sessions_by_item: tuple[tuple[str, ...], ...] | None = None
     gold_session_ids: tuple[str, ...] = ()
     answer_score: float | None = None
     judge_score: float | None = None
     judge_passed: bool | None = None
+    primary_metric_name: str = ""
+    primary_metric_value: float | None = None
     cache_status: str = "unknown"
     prompt_tokens: int = 0
     completion_tokens: int = 0
@@ -119,6 +124,15 @@ class QueryEvaluation:
         _optional_score(self.judge_score, "judge_score")
         if self.judge_passed is not None and not isinstance(self.judge_passed, bool):
             raise ContractError("judge_passed must be boolean or None")
+        if not isinstance(self.primary_metric_name, str):
+            raise ContractError("primary_metric_name must be a string")
+        _optional_score(self.primary_metric_value, "primary_metric_value")
+        if bool(self.primary_metric_name) != (
+            self.primary_metric_value is not None
+        ):
+            raise ContractError(
+                "primary metric name and value must be set together"
+            )
         if self.cache_status not in _CACHE_STATUSES:
             raise ContractError(f"unknown cache_status: {self.cache_status}")
         for value, name in (
@@ -184,22 +198,28 @@ def _distribution(values: Sequence[float]) -> Mapping[str, float | int | None]:
 
 def _event_metrics(evaluations: Sequence[QueryEvaluation]) -> dict[str, Any]:
     graded = [item for item in evaluations if item.relevant_event_ids]
+    event_ranks = [
+        (item, _first_ranks(
+            tuple((event,) for event in item.ranked_event_ids)
+            if item.events_by_item is None else item.events_by_item
+        ))
+        for item in graded
+    ]
     result: dict[str, Any] = {"graded_events": len(graded)}
     for cutoff in _CUTOFFS:
         recalls: list[float] = []
         hits: list[float] = []
         ndcgs: list[float] = []
-        for item in graded:
+        for item, ranks in event_ranks:
             relevant = set(item.relevant_event_ids)
-            ranked = item.ranked_event_ids[:cutoff]
-            hit_count = sum(1 for event_id in ranked if event_id in relevant)
+            matched = [rank for event, rank in ranks.items()
+                       if event in relevant and rank <= cutoff]
+            hit_count = len(matched)
             recalls.append(hit_count / len(relevant))
             hits.append(1.0 if hit_count else 0.0)
-            dcg = sum(
-                1.0 / math.log2(index + 2)
-                for index, event_id in enumerate(ranked)
-                if event_id in relevant
-            )
+            if item.events_by_item is not None:
+                continue
+            dcg = sum(1.0 / math.log2(rank + 1) for rank in matched)
             ideal = sum(
                 1.0 / math.log2(index + 2)
                 for index in range(min(len(relevant), cutoff))
@@ -209,13 +229,13 @@ def _event_metrics(evaluations: Sequence[QueryEvaluation]) -> dict[str, Any]:
         result[f"hit@{cutoff}"] = _mean(hits)
         result[f"ndcg@{cutoff}"] = _mean(ndcgs)
     reciprocal_ranks = []
-    for item in graded:
+    for item, ranks in event_ranks:
         relevant = set(item.relevant_event_ids)
         reciprocal_ranks.append(
             next(
                 (
-                    1.0 / (index + 1)
-                    for index, event_id in enumerate(item.ranked_event_ids)
+                    1.0 / rank
+                    for event_id, rank in ranks.items()
                     if event_id in relevant
                 ),
                 0.0,
@@ -223,6 +243,14 @@ def _event_metrics(evaluations: Sequence[QueryEvaluation]) -> dict[str, Any]:
         )
     result["mrr"] = _mean(reciprocal_ranks)
     return result
+
+
+def _first_ranks(rows: Sequence[Sequence[str]]) -> dict[str, int]:
+    ranks: dict[str, int] = {}
+    for rank, values in enumerate(rows, 1):
+        for value in values:
+            ranks.setdefault(value, rank)
+    return ranks
 
 
 def _ordered_sessions(item: QueryEvaluation) -> tuple[str, ...]:
@@ -245,11 +273,17 @@ def _session_metrics(evaluations: Sequence[QueryEvaluation]) -> dict[str, Any]:
         enrichments: list[float] = []
         for item in graded:
             gold = set(item.gold_session_ids)
-            sessions = _ordered_sessions(item)[:cutoff]
+            aligned = (
+                item.returned_session_ids if item.sessions_by_item is None
+                else item.sessions_by_item
+            )[:cutoff]
+            sessions = (
+                _ordered_sessions(item)[:cutoff] if item.sessions_by_item is None
+                else {session for row in aligned for session in row}
+            )
             recalls.append(
                 len(gold.intersection(sessions)) / len(gold) if gold else 0.0
             )
-            aligned = item.returned_session_ids[:cutoff]
             enrichments.append(
                 sum(1 for sessions in aligned if gold.intersection(sessions))
                 / len(aligned)
@@ -264,8 +298,11 @@ def _session_metrics(evaluations: Sequence[QueryEvaluation]) -> dict[str, Any]:
             next(
                 (
                     float(index + 1)
-                    for index, session_id in enumerate(_ordered_sessions(item))
-                    if session_id in gold
+                    for index, sessions in enumerate(
+                        tuple((session,) for session in _ordered_sessions(item))
+                        if item.sessions_by_item is None else item.sessions_by_item
+                    )
+                    if gold.intersection(sessions)
                 ),
                 0.0,
             )
@@ -294,10 +331,14 @@ def _rank_distribution(evaluations: Sequence[QueryEvaluation]) -> Mapping[str, i
         relevant = set(item.relevant_event_ids)
         if not relevant:
             continue
+        ranks = _first_ranks(
+            tuple((event,) for event in item.ranked_event_ids)
+            if item.events_by_item is None else item.events_by_item
+        )
         rank = next(
             (
-                index + 1
-                for index, event_id in enumerate(item.ranked_event_ids)
+                rank
+                for event_id, rank in ranks.items()
                 if event_id in relevant
             ),
             None,
@@ -323,6 +364,26 @@ def _rank_distribution(evaluations: Sequence[QueryEvaluation]) -> Mapping[str, i
 
 def _group_metrics(evaluations: Sequence[QueryEvaluation]) -> dict[str, Any]:
     formal = [item for item in evaluations if item.status == "succeeded"]
+    metric_names = {
+        item.primary_metric_name
+        for item in formal
+        if item.primary_metric_name
+    }
+    if formal and len(metric_names) != 1:
+        raise ContractError(
+            "successful evaluations in one report group must share one primary metric"
+        )
+    if formal and any(
+        item.primary_metric_value is None for item in formal
+    ):
+        raise ContractError(
+            "successful evaluations must provide primary_metric_value"
+        )
+    primary_values = [
+        float(item.primary_metric_value)
+        for item in formal
+        if item.primary_metric_value is not None
+    ]
     status_counts = Counter(item.status for item in evaluations)
     cache_counts = Counter(item.cache_status for item in formal)
     answer_scores = [
@@ -358,10 +419,15 @@ def _group_metrics(evaluations: Sequence[QueryEvaluation]) -> dict[str, Any]:
         "judge": {
             "count": len(judge_scores),
             "mean_score": _mean(judge_scores),
-            "pass_count": len(judge_passed),
+            "pass_count": int(sum(judge_passed)),
             "pass_rate": _mean(judge_passed),
         },
-        "qa_accuracy": _mean(judge_passed),
+        "primary_score": {
+            "name": next(iter(metric_names), ""),
+            "value": _mean(primary_values),
+            "count": len(primary_values),
+            "aggregation": "mean",
+        },
         "cache": {
             "counts": dict(sorted(cache_counts.items())),
             "hit_rate": (
@@ -439,9 +505,9 @@ def build_evaluation_report(
 ) -> dict[str, Any]:
     if any(not isinstance(item, QueryEvaluation) for item in evaluations):
         raise ContractError("evaluations must contain QueryEvaluation values")
-    query_ids = [item.query_id for item in evaluations]
+    query_ids = [(item.query_id, item.top_k) for item in evaluations]
     if len(query_ids) != len(set(query_ids)):
-        raise ContractError("evaluation query ids must be unique")
+        raise ContractError("evaluation query ids must be unique within each cutoff")
     selection_payloads: dict[str, Any] = {}
     for bundle in selections:
         if not isinstance(bundle, SelectedBenchmarkBundle):
@@ -488,12 +554,26 @@ def build_evaluation_report(
         "schema_version": REPORT_SCHEMA_VERSION,
         "report_kind": "canonical_memory_evaluation",
         "status_counts": dict(sorted(status_counts.items())),
-        "query_count": len(evaluations),
+        "query_count": len({item.query_id for item in evaluations}),
+        "query_cutoff_count": len(evaluations),
         "source_ids": sorted({item.source_id for item in evaluations}),
         "selections": selection_payloads,
         "campaign": dict(campaign or {}),
         "extra": dict(extra or {}),
         "groups": groups,
+        "source_cutoffs": [
+            {
+                "source_id": source_id,
+                "top_k": top_k,
+                "metrics": _group_metrics([
+                    item for item in evaluations
+                    if item.source_id == source_id and item.top_k == top_k
+                ]),
+            }
+            for source_id, top_k in sorted({
+                (item.source_id, item.top_k) for item in evaluations
+            })
+        ],
     }
     report["report_content_sha256"] = canonical_sha256(report)
     return report
@@ -536,13 +616,13 @@ def render_evaluation_markdown(report: Mapping[str, Any]) -> str:
         f"- Queries: {report.get('query_count', 0)}",
         f"- Sources: {', '.join(report.get('source_ids', [])) or '-'}",
         "",
-        "| Source | Family | Protocol | Raw family | Top K | Arm | QA pass | Recall@10 | Cache hit |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| Source | Family | Protocol | Raw family | Top K | Arm | Primary metric | Score | Recall@10 | Cache hit |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for group in report.get("groups", []):
         metrics = group["metrics"]
-        judge = metrics["judge"]
         event_metrics = metrics["event_metrics"]
+        primary = metrics["primary_score"]
         cache = metrics["cache"]
         lines.append(
             "| "
@@ -555,13 +635,27 @@ def render_evaluation_markdown(report: Mapping[str, Any]) -> str:
                     group["raw_family"],
                     group["top_k"],
                     group["feature_arm"],
-                    judge["pass_rate"],
+                    primary["name"],
+                    primary["value"],
                     event_metrics["recall@10"],
                     cache["hit_rate"],
                 )
             )
             + " |"
         )
+    lines.extend((
+        "", "| Source | Top K | Graded QA | Accuracy | Graded recall | Event recall | Session recall |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
+    ))
+    for row in report.get("source_cutoffs", []):
+        metrics = row["metrics"]
+        cutoff = row["top_k"]
+        lines.append("| " + " | ".join(map(_markdown_cell, (
+            row["source_id"], cutoff, metrics["judge"]["count"],
+            metrics["judge"]["pass_rate"], metrics["event_metrics"]["graded_events"],
+            metrics["event_metrics"].get(f"recall@{cutoff}"),
+            metrics["session_metrics"].get(f"session_recall@{cutoff}"),
+        ))) + " |")
     return "\n".join(lines) + "\n"
 
 
@@ -588,10 +682,49 @@ def write_evaluation_report(
     }
 
 
+def summarize_primary_scores(
+    evaluations: Sequence[QueryEvaluation],
+) -> tuple[Mapping[str, Any], ...]:
+    grouped: dict[tuple[str, str, str], list[QueryEvaluation]] = defaultdict(list)
+    for item in evaluations:
+        if item.status != "succeeded":
+            continue
+        grouped[(item.source_id, item.protocol_id, item.raw_family)].append(item)
+    result = []
+    for key in sorted(grouped):
+        items = grouped[key]
+        names = {
+            item.primary_metric_name
+            for item in items
+            if item.primary_metric_name
+        }
+        if len(names) != 1 or any(
+            item.primary_metric_value is None for item in items
+        ):
+            raise ContractError(
+                "successful evaluations must share one explicit primary metric"
+            )
+        result.append(
+            {
+                "source_id": key[0],
+                "protocol_id": key[1],
+                "raw_family": key[2],
+                "name": next(iter(names)),
+                "value": _mean(
+                    [float(item.primary_metric_value) for item in items]
+                ),
+                "count": len(items),
+                "aggregation": "mean",
+            }
+        )
+    return tuple(result)
+
+
 __all__ = [
     "QueryEvaluation",
     "REPORT_SCHEMA_VERSION",
     "build_evaluation_report",
     "render_evaluation_markdown",
+    "summarize_primary_scores",
     "write_evaluation_report",
 ]

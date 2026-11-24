@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -11,6 +12,7 @@ class FakeUpstream:
         self.status = 200
         self.body = b'{"ok":true}'
         self.content_type = "application/json"
+        self.delay_seconds = 0.0
         self.requests: list[dict[str, Any]] = []
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
         self._server.daemon_threads = True
@@ -37,8 +39,10 @@ class FakeUpstream:
         payload: dict[str, Any] | None = None,
         raw_body: bytes | None = None,
         content_type: str = "application/json",
+        delay_seconds: float = 0.0,
     ) -> None:
         self.status = status
+        self.delay_seconds = max(0.0, float(delay_seconds))
         self.body = raw_body if raw_body is not None else json.dumps(payload or {}).encode()
         self.content_type = content_type
 
@@ -60,6 +64,8 @@ class FakeUpstream:
                         "body": self.rfile.read(length),
                     }
                 )
+                if upstream.delay_seconds:
+                    time.sleep(upstream.delay_seconds)
                 self.send_response(upstream.status)
                 self.send_header("Content-Type", upstream.content_type)
                 self.send_header("Content-Length", str(len(upstream.body)))

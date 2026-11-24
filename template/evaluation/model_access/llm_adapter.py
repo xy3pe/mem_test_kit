@@ -82,6 +82,12 @@ class LLMAdapter:
             int(requested_max_tokens) if self._token_limit_enabled else None
         )
         extra = {str(key): value for key, value in options.items()}
+        if (
+            self._stage == LLMStage.EXTRACT
+            and os.getenv("EXTRACT_JSON_RESPONSE_MODE", "false").strip().lower()
+            in {"true", "1", "yes", "on"}
+        ):
+            extra["response_format"] = {"type": "json_object"}
         reasoning_effort = self._reasoning_effort
         if not self._thinking_enabled:
             if self._model.casefold().startswith("qwen"):
