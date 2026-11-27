@@ -1,3 +1,4 @@
+import hashlib
 import unittest
 
 from template.evaluation.contracts.benchmark import (
@@ -8,6 +9,10 @@ from template.evaluation.contracts.benchmark import (
 )
 from template.evaluation.model_access.dataset_protocols.longmemeval import (
     LongMemEvalProtocol,
+)
+from template.evaluation.metrics.mem0_longmemeval_prompt import (
+    ANSWER_GENERATION_PROMPT,
+    JUDGE_PROMPT,
 )
 
 
@@ -29,23 +34,37 @@ def _query(*, raw_family: str, abstention: bool = False) -> QueryCase:
 
 
 class LongMemEvalProtocolTests(unittest.TestCase):
-    def test_answer_and_judge_prompts_are_source_native(self):
+    def test_prompts_match_jiuwenmemory_revision(self):
+        self.assertEqual(
+            hashlib.sha256(ANSWER_GENERATION_PROMPT.encode()).hexdigest(),
+            "59f155c1c77e3000c6c75494232f669357f77a352d5ac5042decbacea230eebf",
+        )
+        self.assertEqual(
+            hashlib.sha256(JUDGE_PROMPT.encode()).hexdigest(),
+            "c4dc2f6e34e92f9958b62222a0ed520b3ce80dede68bba164dc7961c27dae515",
+        )
+
+    def test_answer_and_judge_prompts_use_jiuwenmemory_rules(self):
         protocol = LongMemEvalProtocol()
         query = _query(raw_family="temporal-reasoning")
         answer = protocol.parse_answer("18 days")
         answer_input = protocol.build_answer_input(query, ["Ada left on June 2."])
         plan = protocol.build_judge_plan(query, answer)
 
-        self.assertIn("Current Date: 2024-06-01", answer_input.prompt.messages[0].content)
-        self.assertNotIn("not enough", answer_input.prompt.messages[0].content)
-        self.assertIn("off-by-one", plan.requests[0].prompt.messages[0].content)
+        self.assertIn("Today's date is 2024-06-01", answer_input.prompt.messages[0].content)
+        self.assertIn("Always try to answer", answer_input.prompt.messages[0].content)
+        self.assertIn("<mem_thinking>", answer_input.prompt.messages[0].content)
+        self.assertIn("Off-by-one", plan.requests[0].prompt.messages[0].content)
+        self.assertIn("FINAL CHECK", plan.requests[0].prompt.messages[0].content)
         self.assertNotIn("Ada left on June 2", plan.requests[0].prompt.messages[0].content)
 
-    def test_abstention_override_uses_unanswerable_prompt(self):
+    def test_abstention_uses_the_same_unified_judge_with_gold_explanation(self):
         protocol = LongMemEvalProtocol()
         query = _query(raw_family="temporal-reasoning", abstention=True)
         plan = protocol.build_judge_plan(query, protocol.parse_answer("I do not know"))
-        self.assertIn("unanswerable question", plan.requests[0].prompt.messages[0].content)
+        prompt = plan.requests[0].prompt.messages[0].content
+        self.assertIn("Correct Answer: the information is not enough", prompt)
+        self.assertIn("Abstention Matching", prompt)
 
     def test_judge_parser_accepts_thinking_then_yes(self):
         protocol = LongMemEvalProtocol()

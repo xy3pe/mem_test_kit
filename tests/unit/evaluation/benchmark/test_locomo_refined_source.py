@@ -79,6 +79,7 @@ class LoCoMoRefinedSourceTests(unittest.TestCase):
                 bundle.queries[0].evaluation.reference_answers,
                 ("tea",),
             )
+            self.assertEqual(bundle.queries[0].question_time, "May 08, 2023")
             self.assertEqual(
                 bundle.histories[0].events[0].timestamp,
                 "2023-05-08T13:56:00",

@@ -49,7 +49,7 @@ YAML sampling config
 | Source | 推荐 context profile | evaluation profile | 主指标 |
 | --- | --- | --- | --- |
 | LoCoMo Refined | `full` | `locomo-refined-v1.0.0` | refined LLM judge pass rate，附 token F1 / BLEU1 |
-| LongMemEval | `longmemeval_s` | `longmemeval-cleaned-2025-09` | 官方题型 judge accuracy |
+| LongMemEval | `longmemeval_s` | `longmemeval-cleaned-2025-09` | JiuwenMemory 语义 judge accuracy |
 | PersonaMem-v2 | `32k` | `personamem-v2-official-mcq` | 四选一 deterministic accuracy |
 | BEAM | `100k` | `beam-b2da22e-official-rubric` | rubric mean；event ordering 使用 `tau_norm` |
 
@@ -213,12 +213,14 @@ python3 mem2-run-health/scripts/check_mem2_run.py \
 BEAM。正式配置必须为每个 source 显式指定 `evaluation_profile`；缺失、未知或 source/profile
 不匹配都会 fail closed，不再解析到通用 13 类短 prompt。
 
-- LongMemEval：`longmemeval-cleaned-2025-09`，按题型和 abstention 选择官方 judge。
-- LoCoMo Refined：`locomo-refined-v1.0.0`，多个 reference answer 逐个 judge，任一通过即通过。
+- LongMemEval：`longmemeval-cleaned-2025-09`，使用 JiuwenMemory 完整 answer/judge prompt。
+- LoCoMo Refined：`locomo-refined-v1.0.0`，使用 JiuwenMemory 完整 answer/judge prompt，多个
+  reference answer 逐个 judge，任一通过即通过。
 - PersonaMem-v2：正式默认 `personamem-v2-official-mcq`，deterministic judge，不调用 LLM。
 - BEAM：`beam-b2da22e-official-rubric`，逐 rubric 调用 judge；event ordering 的主指标为 `tau_norm`。
 
-answer prompt 只包含 query 和召回 memories；judge prompt 不包含本次 retrieved memories。
+answer prompt 只包含 query、reference date 和召回 memories；judge prompt 不包含本次
+retrieved memories。Prompt 内容进入 method fingerprint。
 `query_execution.json` 记录完整 `judge_outputs[]`，`report.json` 使用 source-specific
 `primary_score`，不会把不同 source 的准确率、rubric mean 和 tau 混成一个 `qa_accuracy`。
 

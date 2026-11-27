@@ -355,6 +355,7 @@ def build_method_manifest(
         "evaluation/model_access/dataset_protocols/personamem.py",
         "evaluation/model_access/dataset_protocols/beam.py",
         "evaluation/model_access/dataset_protocols/registry.py",
+        "evaluation/metrics/mem0_longmemeval_prompt.py",
     )
     protocol_prompt_digest = canonical_sha256(
         {
@@ -368,12 +369,12 @@ def build_method_manifest(
         ),
         "answer": _prompt_spec(
             "dataset-native-answer",
-            "phase35-v1",
+            "phase37-v1",
             protocol_prompt_digest,
         ),
         "judge": _prompt_spec(
             "dataset-native-judge",
-            "phase35-v1",
+            "phase37-v1",
             protocol_prompt_digest,
         ),
         "query_rewrite": _prompt_spec(

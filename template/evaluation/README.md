@@ -60,6 +60,10 @@ YAML sampling config
 协议由 `model_access/dataset_protocols/registry.py` 按 `(source_id, profile_id)` 精确解析。
 未知 source/profile 直接失败，不存在通用 13 类短 prompt 的 formal fallback。
 
+LongMemEval 和 LoCoMo Refined 的 canonical answer/judge prompt 与 JiuwenMemory
+`evaluation/longmemeval`、`evaluation/locomo` 对齐，并有固定 SHA256 测试防止漂移。
+PersonaMem 和 BEAM 继续使用各自来源原生 prompt。
+
 ## 4. Sampling 配置
 
 正式 daily 配置：

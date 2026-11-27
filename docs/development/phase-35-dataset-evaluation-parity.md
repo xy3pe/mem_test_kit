@@ -2,6 +2,9 @@
 
 状态：implemented（2026-11-19）
 
+> Prompt 口径已由 Phase 37 更新：canonical LoCoMo 和 LongMemEval 现在使用 JiuwenMemory
+> 当前完整 answer/judge prompt，不再使用本文 5.1/5.2 描述的旧短模板。其余 source 契约仍有效。
+
 ## 1. 权威上下文
 
 - 最终架构：`docs/architecture/longmemeval-final-architecture.md` 第 3.2 节职责边界、
@@ -200,17 +203,13 @@ Search：
 Answer：
 
 - profile：`longmemeval-cleaned-2025-09`。
-- context mode：`extracted_facts`，对应官方 generation 的 `replace` 模式。
-- CoT：`false`。answer prompt 使用官方 fact-only 模板，包含固定的 `Current Date` 和 question。
-- abstention 不单独改变 answer prompt；官方 judge 通过 `_abs` 识别。
+- Phase 37 起使用 JiuwenMemory `evaluation/longmemeval` 的完整 answer prompt。
+- context 保持 RRF 顺序；question time 作为相对时间锚点进入 prompt。
 
 Judge/evaluate：
 
-- `single-session-user`、`single-session-assistant`、`multi-session` 使用官方 general judge。
-- `temporal-reasoning` 使用官方 off-by-one 规则 prompt。
-- `knowledge-update` 使用官方 updated-answer rule prompt。
-- `single-session-preference` 使用官方 personalized rubric prompt。
-- `_abs` query 使用官方 unanswerable prompt，优先于上述 question type。
+- Phase 37 起所有题型共用 JiuwenMemory 的统一语义 judge prompt。
+- abstention 通过 gold explanation 和统一 abstention matching 规则判断。
 - 一次 judge 调用，解析最终 `yes`/`no`。
 - 报告 overall、task-averaged accuracy、各 question type 和 abstention accuracy。
 - 检索指标跳过 30 道 abstention query。
@@ -235,14 +234,14 @@ Search：
 Answer：
 
 - official LoCoMo Refined 只规定 prediction schema 和 judge，没有规定唯一 answer prompt。
-- 使用固定 `locomo-refined-grounded-answer.v1`：memories + question，要求直接、简洁、只基于
-  memories，不附加 LongMemEval 的题型规则。
+- Phase 37 起使用 JiuwenMemory `evaluation/locomo` 的完整 answer prompt，并渲染
+  `reference_date`。
 - 该 profile 的 metadata 必须明确记录 `official_answer_prompt=false`，避免声称官方定义了 answer
   prompt。
 
 Judge/evaluate：
 
-- 使用 `src/llm_judge.py` 的 refined prompt，固定为不修改的本地 prompt 常量。
+- Phase 37 起使用 JiuwenMemory 的统一 CORRECT/WRONG judge prompt。
 - 对 `reference_answers` 每个候选分别 judge；任一 CORRECT 即 query 通过。
 - judge prompt 只包含 question、gold candidate 和 generated answer，不包含 retrieved memories。
 - 主指标是 official refined LLM judge pass。
@@ -450,7 +449,7 @@ canonical fingerprint 的 prompt 来源。
 
 | 风险或不变量 | 层级 | 测试文件/命令 | 为什么这一层足够 |
 | --- | --- | --- | --- |
-| LongMemEval 题型 judge 和 abstention override | unit | `uv_test python -m unittest tests.unit.evaluation.model_access.test_longmemeval_protocol -v` | 直接验证官方 prompt 分支和 parser |
+| LongMemEval JiuwenMemory prompt 和 abstention 语义 | unit | `uv_test python -m unittest tests.unit.evaluation.model_access.test_longmemeval_protocol -v` | 直接验证完整 prompt 和 parser |
 | LoCoMo 多 gold、日期和 judge 不读 evidence | unit | `uv_test python -m unittest tests.unit.evaluation.model_access.test_locomo_refined_protocol -v` | 覆盖最高风险的评分语义偏差 |
 | PersonaMem official system profile 和 MCQ | unit | `uv_test python -m unittest tests.unit.evaluation.model_access.test_personamem_protocol tests.unit.evaluation.benchmark.test_personamem_source -v` | 覆盖 build 和 deterministic judge |
 | BEAM rubric 逐项评分和 event ordering | unit | `uv_test python -m unittest tests.unit.evaluation.model_access.test_beam_protocol -v` | 覆盖多 judge 调用和分数聚合 |
@@ -494,10 +493,10 @@ uv_test python -m unittest discover -s tests -v
 
 行为验收：
 
-- 四个 source 的 answer/judge prompt 与固定官方版本逐字一致，只有 context 注入位置按
-  memory-answer adapter 明确替换。
+- LongMemEval 和 LoCoMo 使用 JiuwenMemory 固定 prompt；PersonaMem 和 BEAM 使用来源原生
+  prompt，均只有 context 注入位置按 memory-answer adapter 明确替换。
 - LoCoMo temporal query 不再出现 2026 年错误日期。
-- LongMemEval task-level judge 分支实际命中。
+- LongMemEval 统一语义 judge 实际命中。
 - PersonaMem 正式结果来自官方 MCQ，不使用通用 open-ended 判断。
 - BEAM 每个 query 的 rubric 项数和 judge 调用数可审计，event ordering 使用 tau_norm。
 - judge-gold sanity 证明合法参考答案不会被 retrieved evidence 反向判错。
@@ -542,9 +541,9 @@ uv_test python -m unittest discover -s tests -v
 
 - 状态：implemented（2026-11-19）
 - 实际偏离：
-  - 四个 source-native prompt 和评分算法固定为仓库内常量，运行时不联网拉取官方仓库。
-  - LoCoMo Refined 使用 `locomo-refined-grounded-answer.v1` 作为本框架 answer projection；
-    artifact 明确记录 `official_answer_prompt=false`，judge 使用官方 refined prompt。
+  - 四个 source 的 prompt 和评分算法固定为仓库内常量，运行时不联网拉取外部仓库。
+  - LoCoMo Refined 使用 JiuwenMemory 完整 answer/judge prompt；artifact 明确记录
+    `official_answer_prompt=false`。
   - PersonaMem MCQ 使用稳定 SHA-256 选项排序，替代官方进程相关 shuffle，并在 protocol metadata
     记录稳定的正确选项字母。
   - canonical report 用每个 protocol 提供的 `primary_score` 取代未标注口径的 `qa_accuracy`。

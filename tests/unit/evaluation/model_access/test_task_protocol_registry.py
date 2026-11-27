@@ -33,8 +33,8 @@ class DatasetProtocolResolverTests(unittest.TestCase):
             "beam": "beam-b2da22e-official-rubric",
         }
         expected = {
-            "longmemeval": "longmemeval.cleaned-2025-09.v1",
-            "locomo_refined": "locomo.refined-1.0.0.v1",
+            "longmemeval": "longmemeval.cleaned-2025-09.v2",
+            "locomo_refined": "locomo.refined-1.0.0.v2",
             "personamem": "personamem.v2.official-mcq.v1",
             "beam": "beam.b2da22e.official-rubric.v1",
         }

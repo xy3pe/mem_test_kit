@@ -103,8 +103,10 @@ class LoCoMoRefinedSource:
                 row = json.loads(line)
                 conversations[str(row["sample_id"])] = row
         histories: list[HistoryCase] = []
+        reference_dates: dict[str, str] = {}
         for sample_id, conversation in sorted(conversations.items()):
             events: list[HistoryEvent] = []
+            first_session_timestamp: str | None = None
             for session in conversation.get("sessions", []):
                 session_id = f"D{session.get('session_index', '')}"
                 timestamp = _parse_session_datetime(
@@ -112,6 +114,8 @@ class LoCoMoRefinedSource:
                     sample_id=sample_id,
                     session_index=session.get("session_index"),
                 )
+                if first_session_timestamp is None:
+                    first_session_timestamp = timestamp
                 for message in session.get("messages", []):
                     event_id = str(message.get("dia_id", ""))
                     if not event_id:
@@ -140,6 +144,10 @@ class LoCoMoRefinedSource:
                             },
                         )
                     )
+            if first_session_timestamp is not None:
+                reference_dates[sample_id] = datetime.fromisoformat(
+                    first_session_timestamp
+                ).strftime("%B %d, %Y")
             if events:
                 histories.append(
                     HistoryCase(
@@ -176,6 +184,7 @@ class LoCoMoRefinedSource:
                     canonical_family=mapping.family,
                     raw_family=raw_family,
                     response_contract=ResponseContract.OPEN_ENDED,
+                    question_time=reference_dates.get(str(row["sample_id"])),
                     evaluation=EvaluationSpec(
                         profile_id=evaluation_profile,
                         reference_answers=tuple(

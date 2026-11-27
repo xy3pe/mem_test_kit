@@ -51,7 +51,7 @@ def _query() -> QueryCase:
         response_contract=ResponseContract.OPEN_ENDED,
         evaluation=EvaluationSpec(
             profile_id="locomo-refined-v1.0.0",
-            reference_answers=("Paris",),
+            reference_answers=("Aurora",),
         ),
     )
 
@@ -70,7 +70,7 @@ class TaskProtocolRunnerTests(unittest.TestCase):
         answer = FakeAdapter(
             [
                 _result(
-                    "Paris",
+                    "Aurora",
                     cache_status="miss",
                     prompt_tokens=10,
                     completion_tokens=2,
@@ -95,17 +95,17 @@ class TaskProtocolRunnerTests(unittest.TestCase):
             judge_adapter=judge,
         ).execute(query, ["Ada traveled to the French capital."])
 
-        self.assertEqual(execution.answer.answer, "Paris")
+        self.assertEqual(execution.answer.answer, "Aurora")
         self.assertTrue(execution.judge.passed)
         self.assertEqual(execution.cache_status, "unknown")
         self.assertEqual(execution.upstream_requests, 1)
         self.assertEqual(execution.prompt_tokens, 30)
         self.assertEqual(execution.completion_tokens, 5)
-        self.assertNotIn("Paris", answer.calls[0][0][0]["content"])
-        self.assertIn("Gold answer", judge.calls[0][0][0]["content"])
+        self.assertNotIn("Aurora", answer.calls[0][0][0]["content"])
+        self.assertIn("Gold answer", judge.calls[0][0][1]["content"])
         self.assertNotIn(
             "Ada traveled to the French capital",
-            judge.calls[0][0][0]["content"],
+            judge.calls[0][0][1]["content"],
         )
 
     def test_multiple_reference_judges_are_aggregated(self):
