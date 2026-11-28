@@ -6,6 +6,10 @@ from pathlib import Path
 from template.evaluation.benchmark.locomo_refined_source import LoCoMoRefinedSource
 from template.evaluation.benchmark.source import SourceSelectionRequest
 from template.evaluation.contracts.benchmark import TaskFamily
+from template.evaluation.model_access.dataset_protocols.qa_prompt_profiles import (
+    AML_COMPETITION_PROFILE_ID,
+    DAILY_NATIVE_PROFILE_ID,
+)
 
 
 class LoCoMoRefinedSourceTests(unittest.TestCase):
@@ -68,7 +72,10 @@ class LoCoMoRefinedSourceTests(unittest.TestCase):
                     "full",
                     {"single_fact_recall": 1},
                     "smoke",
-                    {"evaluation_profile": "locomo-refined-v1.0.0"},
+                    {
+                        "evaluation_profile": "locomo-refined-v1.0.0",
+                        "qa_prompt_profile": DAILY_NATIVE_PROFILE_ID,
+                    },
                 )
             )
             self.assertEqual(bundle.context_profile.profile_id, "full")
@@ -78,6 +85,10 @@ class LoCoMoRefinedSourceTests(unittest.TestCase):
             self.assertEqual(
                 bundle.queries[0].evaluation.reference_answers,
                 ("tea",),
+            )
+            self.assertEqual(
+                bundle.queries[0].evaluation.qa_prompt_profile_id,
+                DAILY_NATIVE_PROFILE_ID,
             )
             self.assertEqual(bundle.queries[0].question_time, "May 08, 2023")
             self.assertEqual(
@@ -98,6 +109,31 @@ class LoCoMoRefinedSourceTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(ValueError, "date_time must match"):
                 invalid_source.materialize(
+                    SourceSelectionRequest(
+                        "full",
+                        {"single_fact_recall": 1},
+                        "smoke",
+                        {
+                            "evaluation_profile": "locomo-refined-v1.0.0",
+                            "qa_prompt_profile": DAILY_NATIVE_PROFILE_ID,
+                        },
+                    )
+                )
+
+    def test_prompt_profile_is_required_and_fails_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            conversations = root / "conversations.jsonl"
+            questions = root / "questions.jsonl"
+            conversations.write_text("{}\n", encoding="utf-8")
+            questions.write_text("", encoding="utf-8")
+            source = LoCoMoRefinedSource(
+                source_version="fixture",
+                questions_path=questions,
+                conversations_path=conversations,
+            )
+            with self.assertRaisesRegex(ValueError, "qa_prompt_profile"):
+                source.materialize(
                     SourceSelectionRequest(
                         "full",
                         {"single_fact_recall": 1},

@@ -24,6 +24,7 @@ evaluation/model_access/llm_request.py
 evaluation/model_access/llm_stage.py
 evaluation/model_access/sut_integration.py
 evaluation/contracts/benchmark.py
+evaluation/contracts/qa_prompt_profiles.py
 evaluation/contracts/task_protocol.py
 evaluation/model_access/task_protocols.py
 evaluation/model_access/task_protocol_runner.py
@@ -31,6 +32,7 @@ evaluation/model_access/dataset_protocols/longmemeval.py
 evaluation/model_access/dataset_protocols/locomo_refined.py
 evaluation/model_access/dataset_protocols/personamem.py
 evaluation/model_access/dataset_protocols/beam.py
+evaluation/model_access/dataset_protocols/qa_prompt_profiles.py
 evaluation/model_access/dataset_protocols/registry.py
 evaluation/metrics/evaluation_report.py
 evaluation/scripts/run_e2e_eval.py

@@ -69,8 +69,7 @@
 ```text
 python -m evaluation.scripts.run_canonical_eval
   --exp PATH --run-store PATH --artifact-root PATH
-  --run-id ID --run-attempt-id ID --method-fingerprint SHA256
-  --deployment-id ID
+  --run-id ID --attempt-id ID --identity-file /path/to/.release/identity.json
   --sampling-config PATH --selection-manifest PATH
   --longmemeval-data PATH --locomo-questions PATH --locomo-conversations PATH
   --personamem-root PATH --beam-parquet PATH

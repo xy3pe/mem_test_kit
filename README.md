@@ -37,7 +37,8 @@ YAML sampling config
 - Source Adapter 只把原生数据转换为 canonical history/query，不调用 SUT、模型或 RunStore。
 - 每条 query 恰好属于一个 canonical family 和一个 history；同一 history 的多个 query 只构建一次记忆库。
 - YAML 以 family query quota 表达评测目标，选出覆盖 quota 的最小 history 集合，并在集合内均衡 query。
-- Answer、Judge 和 Score 由 `(source_id, evaluation_profile)` 精确解析；缺失或未知 profile 直接失败。
+- Answer、Judge 和 Score 由
+  `(source_id, evaluation_profile, qa_prompt_profile)` 精确解析；缺失或未知组合直接失败。
 - formal、smoke 和 replay 使用隔离目录与终态标记，不能把 replay 结果当作 formal 结论。
 - Gateway 只负责认证、准入、key 调度、单次转发和 cache；业务 attempt、timeout、retry 和错误语义在 model access。
 
@@ -46,16 +47,18 @@ YAML sampling config
 
 ## 支持的数据集与评测口径
 
-| Source | 推荐 context profile | evaluation profile | 主指标 |
-| --- | --- | --- | --- |
-| LoCoMo Refined | `full` | `locomo-refined-v1.0.0` | refined LLM judge pass rate，附 token F1 / BLEU1 |
-| LongMemEval | `longmemeval_s` | `longmemeval-cleaned-2025-09` | JiuwenMemory 语义 judge accuracy |
-| PersonaMem-v2 | `32k` | `personamem-v2-official-mcq` | 四选一 deterministic accuracy |
-| BEAM | `100k` | `beam-b2da22e-official-rubric` | rubric mean；event ordering 使用 `tau_norm` |
+| Source | 推荐 context profile | evaluation profile | QA prompt profiles | 主指标 |
+| --- | --- | --- | --- | --- |
+| LoCoMo Refined | `full` | `locomo-refined-v1.0.0` | daily / AML | refined LLM judge pass rate，附 token F1 / BLEU1 |
+| LongMemEval | `longmemeval_s` | `longmemeval-cleaned-2025-09` | daily / AML | 语义 judge accuracy |
+| PersonaMem-v2 | `32k` | `personamem-v2-official-mcq` | daily / AML | 四选一 deterministic accuracy |
+| BEAM | `100k` | `beam-b2da22e-official-rubric` | daily / AML | rubric mean；event ordering 使用 `tau_norm` |
 
 当前 daily 配置固定 13 个 canonical family，每个 family 30 条 query，共 390 条：
-LoCoMo 60、LongMemEval 70、PersonaMem 100、BEAM 160。配置见
-[multi_dataset_sampling.daily.yml](template/evaluation/configs/multi_dataset_sampling.daily.yml)，
+LoCoMo 60、LongMemEval 70、PersonaMem 100、BEAM 160。日测配置见
+[multi_dataset_sampling.daily.yml](template/evaluation/configs/multi_dataset_sampling.daily.yml)；
+AML 竞赛配置见
+[multi_dataset_sampling.aml-competition.yml](template/evaluation/configs/multi_dataset_sampling.aml-competition.yml)；
 配额说明见 [daily-multi-dataset-sampling.md](docs/development/daily-multi-dataset-sampling.md)。
 
 不同 source 的 accuracy、rubric mean、tau 和确定性 MCQ 分数不会合并成一个无口径的
@@ -127,6 +130,7 @@ RunStore 的服务状态 projection 是正常恢复读路径，artifact file + S
 | daily 390 题如何分配 | [daily-multi-dataset-sampling.md](docs/development/daily-multi-dataset-sampling.md) |
 | canonical coordinator、smoke、resume 和报告 | [phase-33-feature-campaign-formal-acceptance.md](docs/development/phase-33-feature-campaign-formal-acceptance.md) |
 | 四数据集官方 Answer/Judge 对齐 | [phase-35-dataset-evaluation-parity.md](docs/development/phase-35-dataset-evaluation-parity.md) |
+| daily/AML 双 prompt profile 与三元解析 | [phase-39-dataset-qa-prompt-profiles.md](docs/development/phase-39-dataset-qa-prompt-profiles.md) |
 | QA cutoff replay | [phase-34-qa-cutoff-replay.md](docs/development/phase-34-qa-cutoff-replay.md) |
 | 模块内部 API 和边界 | [template/evaluation/README.md](template/evaluation/README.md) |
 
@@ -210,22 +214,29 @@ python3 mem2-run-health/scripts/check_mem2_run.py \
 ### 多数据集 canonical 评测
 
 `template/evaluation/` 的 canonical 路径支持 LongMemEval、LoCoMo Refined、PersonaMem-v2 和
-BEAM。正式配置必须为每个 source 显式指定 `evaluation_profile`；缺失、未知或 source/profile
-不匹配都会 fail closed，不再解析到通用 13 类短 prompt。
+BEAM。正式配置必须为每个 source 显式指定 `evaluation_profile` 和 `qa_prompt_profile`；
+缺失、未知或 source/profile 不匹配都会 fail closed，不再解析到通用 13 类短 prompt。
 
-- LongMemEval：`longmemeval-cleaned-2025-09`，使用 JiuwenMemory 完整 answer/judge prompt。
-- LoCoMo Refined：`locomo-refined-v1.0.0`，使用 JiuwenMemory 完整 answer/judge prompt，多个
-  reference answer 逐个 judge，任一通过即通过。
+- LongMemEval：`longmemeval-cleaned-2025-09`。`daily-native-v1` 使用 JiuwenMemory 完整
+  answer/judge prompt；`aml-competition-v1` 使用 AML 竞赛口径。
+- LoCoMo Refined：`locomo-refined-v1.0.0`。daily 使用 JiuwenMemory 完整 answer/judge prompt；
+  AML 使用竞赛口径。多个 reference answer 逐个 judge，任一通过即通过。
 - PersonaMem-v2：正式默认 `personamem-v2-official-mcq`，deterministic judge，不调用 LLM。
-- BEAM：`beam-b2da22e-official-rubric`，逐 rubric 调用 judge；event ordering 的主指标为 `tau_norm`。
+  open-ended narrow 和 AML MCQ 均保留。
+- BEAM：`beam-b2da22e-official-rubric`。daily 逐 rubric 调用 judge；AML 使用一次 batch
+  rubric judge。event ordering 的主指标为 `tau_norm`。
 
 answer prompt 只包含 query、reference date 和召回 memories；judge prompt 不包含本次
 retrieved memories。Prompt 内容进入 method fingerprint。
 `query_execution.json` 记录完整 `judge_outputs[]`，`report.json` 使用 source-specific
 `primary_score`，不会把不同 source 的准确率、rubric mean 和 tau 混成一个 `qa_accuracy`。
 
-Daily 采样配置见 `template/evaluation/configs/multi_dataset_sampling.daily.yml`，评测 profile 和
-指标口径见 `docs/development/daily-multi-dataset-sampling.md`。
+Daily 与 AML 配置分别为
+`template/evaluation/configs/multi_dataset_sampling.daily.yml` 和
+`template/evaluation/configs/multi_dataset_sampling.aml-competition.yml`。`qa_prompt_profile`
+进入 `EvaluationSpec`、query artifact 和 replay manifest；同一 query 的不同 prompt 口径不能
+复用 completed result。评测 profile 和指标口径见
+`docs/development/daily-multi-dataset-sampling.md`。
 
 canonical run 终态失败后，可用 `evaluation.scripts.canonical_retry --query-id` 检查一
 道因 429 耗尽重试的题；默认只读，`--confirm` 才归档失败日志并重新排队。使用原封存

@@ -14,6 +14,10 @@ from template.evaluation.model_access.dataset_protocols.locomo_refined import (
 from template.evaluation.model_access.dataset_protocols.personamem import (
     PersonaMemMCQProtocol,
 )
+from template.evaluation.model_access.dataset_protocols.qa_prompt_profiles import (
+    DAILY_NATIVE_PROFILE_ID,
+    get_qa_prompt_profile,
+)
 from template.evaluation.model_access.llm_call import LLMResult
 from template.evaluation.model_access.task_protocol_runner import TaskProtocolRunner
 
@@ -51,6 +55,7 @@ def _query() -> QueryCase:
         response_contract=ResponseContract.OPEN_ENDED,
         evaluation=EvaluationSpec(
             profile_id="locomo-refined-v1.0.0",
+            qa_prompt_profile_id=DAILY_NATIVE_PROFILE_ID,
             reference_answers=("Aurora",),
         ),
     )
@@ -59,13 +64,16 @@ def _query() -> QueryCase:
 class TaskProtocolRunnerTests(unittest.TestCase):
     def test_executes_source_native_answer_and_judge(self):
         query = _query()
-        protocol = LoCoMoRefinedProtocol()
+        protocol = LoCoMoRefinedProtocol(
+            get_qa_prompt_profile("locomo_refined", DAILY_NATIVE_PROFILE_ID)
+        )
         binding = TaskBinding(
             requested_protocol=protocol.protocol_id,
             resolved_protocol=protocol.protocol_id,
             fallback_reason=None,
             fallback_source=None,
             protocol_version=protocol.protocol_version,
+            qa_prompt_profile_id=DAILY_NATIVE_PROFILE_ID,
         )
         answer = FakeAdapter(
             [
@@ -117,13 +125,16 @@ class TaskProtocolRunnerTests(unittest.TestCase):
                 reference_answers=("Paris", "the French capital"),
             ),
         )
-        protocol = LoCoMoRefinedProtocol()
+        protocol = LoCoMoRefinedProtocol(
+            get_qa_prompt_profile("locomo_refined", DAILY_NATIVE_PROFILE_ID)
+        )
         binding = TaskBinding(
             requested_protocol=protocol.protocol_id,
             resolved_protocol=protocol.protocol_id,
             fallback_reason=None,
             fallback_source=None,
             protocol_version=protocol.protocol_version,
+            qa_prompt_profile_id=DAILY_NATIVE_PROFILE_ID,
         )
         answer = FakeAdapter(
             [_result("Lyon", cache_status="miss", prompt_tokens=1, completion_tokens=1)]
@@ -155,18 +166,22 @@ class TaskProtocolRunnerTests(unittest.TestCase):
             response_contract=ResponseContract.MCQ4,
             evaluation=EvaluationSpec(
                 profile_id="personamem-v2-official-mcq",
+                qa_prompt_profile_id=DAILY_NATIVE_PROFILE_ID,
                 reference_answers=("tea",),
                 answer_options=("tea", "coffee", "juice", "water"),
                 metadata={"correct_option_letter": "A"},
             ),
         )
-        protocol = PersonaMemMCQProtocol()
+        protocol = PersonaMemMCQProtocol(
+            get_qa_prompt_profile("personamem", DAILY_NATIVE_PROFILE_ID)
+        )
         binding = TaskBinding(
             requested_protocol=protocol.protocol_id,
             resolved_protocol=protocol.protocol_id,
             fallback_reason=None,
             fallback_source=None,
             protocol_version=protocol.protocol_version,
+            qa_prompt_profile_id=DAILY_NATIVE_PROFILE_ID,
         )
         answer = FakeAdapter(
             [_result("Final Answer: A", cache_status="miss", prompt_tokens=1, completion_tokens=1)]
@@ -185,13 +200,16 @@ class TaskProtocolRunnerTests(unittest.TestCase):
     def test_both_cache_hits_are_reported_as_hit(self):
 
         query = _query()
-        protocol = LoCoMoRefinedProtocol()
+        protocol = LoCoMoRefinedProtocol(
+            get_qa_prompt_profile("locomo_refined", DAILY_NATIVE_PROFILE_ID)
+        )
         binding = TaskBinding(
             requested_protocol=protocol.protocol_id,
             resolved_protocol=protocol.protocol_id,
             fallback_reason=None,
             fallback_source=None,
             protocol_version=protocol.protocol_version,
+            qa_prompt_profile_id=DAILY_NATIVE_PROFILE_ID,
         )
         answer = FakeAdapter(
             [_result("Paris", cache_status="hit", prompt_tokens=1, completion_tokens=1)]

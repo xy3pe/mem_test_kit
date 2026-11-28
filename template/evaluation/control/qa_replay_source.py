@@ -312,6 +312,15 @@ def _projection_manifest(
         )
         for source_id, bundle in sorted(selections.items())
     }
+    qa_prompt_profiles_by_source = {
+        source_id: sorted(
+            {
+                query.evaluation.qa_prompt_profile_id
+                for query in bundle.queries
+            }
+        )
+        for source_id, bundle in sorted(selections.items())
+    }
     return {
         "schema_version": QA_REPLAY_SOURCE_SCHEMA_VERSION,
         "migration_kind": "legacy-retrieval-to-qa-source-v2",
@@ -326,6 +335,7 @@ def _projection_manifest(
         "history_count": sum(len(bundle.histories) for bundle in selections.values()),
         "source_query_counts": source_query_counts,
         "evaluation_profiles": profile_by_source,
+        "qa_prompt_profiles": qa_prompt_profiles_by_source,
         "required_top_k": required_top_k,
         "query_manifest_sha256": query_manifest_sha256,
         "current_selection_sha256": canonical_sha256(selections),

@@ -57,12 +57,19 @@ YAML sampling config
 | `personamem` | `benchmark/personamem_source.py` | `32k` | `personamem-v2-official-mcq` |
 | `beam` | `benchmark/beam_source.py` | `100k` | `beam-b2da22e-official-rubric` |
 
-协议由 `model_access/dataset_protocols/registry.py` 按 `(source_id, profile_id)` 精确解析。
-未知 source/profile 直接失败，不存在通用 13 类短 prompt 的 formal fallback。
+协议由 `model_access/dataset_protocols/registry.py` 按
+`(source_id, evaluation_profile_id, qa_prompt_profile_id)` 精确解析。未知组合直接失败，
+不存在通用 13 类短 prompt 的 formal fallback。
 
 LongMemEval 和 LoCoMo Refined 的 canonical answer/judge prompt 与 JiuwenMemory
 `evaluation/longmemeval`、`evaluation/locomo` 对齐，并有固定 SHA256 测试防止漂移。
-PersonaMem 和 BEAM 继续使用各自来源原生 prompt。
+PersonaMem 和 BEAM 的 `daily-native-v1` 继续使用各自来源原生 prompt。
+
+同一数据集还支持 `aml-competition-v1`，冻结来源为
+`AML-memory/agent-memory-leaderboard@44c725793fec72b9c9e90a1e85cc1093377d39c8`。
+PersonaMem 的 MCQ/open-ended 两个 evaluation profile 都支持 daily 和 AML，因此四数据集共注册
+10 个正式组合。AML 只改变 Answer/Judge 口径与执行结构，不改变 retrieval、cutoff、模型或
+Gateway policy。
 
 ## 4. Sampling 配置
 
@@ -82,6 +89,7 @@ sampling:
       context_profile_id: longmemeval_s
       options:
         evaluation_profile: longmemeval-cleaned-2025-09
+        qa_prompt_profile: daily-native-v1
       family_query_quotas:
         single_fact_recall: 10
         temporal_reasoning: 10
@@ -90,11 +98,22 @@ sampling:
 规则：
 
 - `selection_key` 必须稳定，不能按运行日期生成。
+- 每个 source 必须显式写 `qa_prompt_profile`；缺失、未知或 source 不支持时 fail closed。
 - `family_query_quotas` 是 query 配额，不是 history 数量。
 - 候选 query 不足时 fail closed。
 - 同一 history 的多个 query 只构建一次 memory store。
 - 相同 source、配置和算法版本必须产生相同 selection digest。
 - daily 配置共 390 条 query：LoCoMo 60、LongMemEval 70、PersonaMem 100、BEAM 160。
+
+可用配置：
+
+| 用途 | 文件 | `qa_prompt_profile` |
+| --- | --- | --- |
+| 日常测评 | `configs/multi_dataset_sampling.daily.yml` | `daily-native-v1` |
+| AML 竞赛口径 | `configs/multi_dataset_sampling.aml-competition.yml` | `aml-competition-v1` |
+
+日测与 AML 使用不同 `selection_key` 和 query identity。切换 profile 后必须新建 run，不能续跑或
+复用另一口径的 completed job/cache result。
 
 ## 5. 主要 CLI
 
@@ -109,7 +128,7 @@ $PYTHON_BIN -m evaluation.scripts.run_canonical_eval \
   --run-store /path/to/run/runtime/run_store.sqlite3 \
   --artifact-root /path/to/run/artifacts \
   --run-id RUN_ID --attempt-id 1 \
-  --method-fingerprint SHA256 --deployment-id DEPLOYMENT_ID \
+  --identity-file /path/to/.release/identity.json \
   --sampling-config /path/to/evaluation/configs/multi_dataset_sampling.daily.yml \
   --selection-manifest /path/to/daily-v1/manifest.json \
   --longmemeval-data /path/to/longmemeval_s_cleaned.json \
@@ -120,6 +139,10 @@ $PYTHON_BIN -m evaluation.scripts.run_canonical_eval \
   --memory-config /path/to/evaluation/configs/longmemeval_0804.yml \
   --workers 40 --prepare-only
 ```
+
+`identity.json` 必须使用与这次 `--selection-manifest` 对应的
+`--sample-selection-sha256` 构建；launcher 会验证该绑定，并从 identity 读取
+`method_fingerprint` 和 `runtime_deployment_id`。
 
 检查 `selection.json`、history/query 数和 raw input hash 后，去掉 `--prepare-only` 才启动 job。
 需要真实启动、smoke 参数和恢复流程时，以
@@ -187,7 +210,8 @@ source run
 1. 实现 `DatasetSource`，把原始记录转换为 `BenchmarkBundle`。
 2. 在 launcher 装配处显式注册 source；禁止动态插件扫描。
 3. 声明 family、context profiles、source version 和原始输入 hash。
-4. 实现 `(source_id, evaluation_profile)` 对应的 answer/judge/score protocol。
+4. 实现 `(source_id, evaluation_profile, qa_prompt_profile)` 对应的
+   answer/judge/score protocol，并显式定义支持的 prompt profile。
 5. 更新 sampling YAML、frozen manifest 生成流程、文档和最小 fixture。
 
 YAML 只能选择已实现的 source/profile，不能单独定义新的数据解析逻辑。

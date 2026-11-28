@@ -396,7 +396,12 @@ def _result_path(output_root: Path, cutoff: int, query_id: str) -> Path:
     )
 
 
-def _completed_result(path: Path, cutoff: int, query_id: str) -> Mapping[str, Any] | None:
+def _completed_result(
+    path: Path,
+    cutoff: int,
+    query_id: str,
+    qa_prompt_profile_id: str,
+) -> Mapping[str, Any] | None:
     if not path.is_file():
         return None
     try:
@@ -412,6 +417,13 @@ def _completed_result(path: Path, cutoff: int, query_id: str) -> Mapping[str, An
         str(evaluation.get("query_id", "")) != query_id
         or int(evaluation.get("top_k", 0)) != cutoff
         or str(evaluation.get("status", "")) != "succeeded"
+    ):
+        return None
+    binding = payload.get("protocol_binding")
+    if (
+        not isinstance(binding, Mapping)
+        or str(binding.get("qa_prompt_profile_id", ""))
+        != qa_prompt_profile_id
     ):
         return None
     return payload
@@ -634,6 +646,49 @@ def run_qa_cutoff_replay(
         )
     root = Path(output_root).expanduser().resolve()
     root.mkdir(parents=True, exist_ok=True)
+    prompt_profiles: dict[str, dict[str, str]] = {}
+    for case in selected_cases:
+        source_profiles = prompt_profiles.setdefault(case.source_id, {})
+        query_id = case.query.query_id
+        profile_id = case.query.evaluation.qa_prompt_profile_id
+        previous = source_profiles.get(query_id)
+        if previous is not None and previous != profile_id:
+            raise QACutoffReplayError(
+                f"replay query {query_id!r} has conflicting QA prompt profiles"
+            )
+        source_profiles[query_id] = profile_id
+    prompt_manifest_path = root / "qa-prompt-profiles.json"
+    prompt_manifest = {
+        "schema_version": 2,
+        "profiles_by_source": {
+            source_id: dict(sorted(profiles.items()))
+            for source_id, profiles in sorted(prompt_profiles.items())
+        },
+    }
+    if prompt_manifest_path.exists():
+        existing = _read_json(prompt_manifest_path)
+        existing_profiles = existing.get("profiles_by_source")
+        if existing.get("schema_version") != 2 or not isinstance(
+            existing_profiles, Mapping
+        ):
+            raise QACutoffReplayError(
+                "replay output directory has an incompatible QA prompt profile manifest"
+            )
+        for source_id, profiles in prompt_profiles.items():
+            frozen = existing_profiles.get(source_id)
+            if not isinstance(frozen, Mapping):
+                raise QACutoffReplayError(
+                    "replay output directory contains a different QA prompt "
+                    "profile mapping"
+                )
+            for query_id, profile_id in profiles.items():
+                if frozen.get(query_id) != profile_id:
+                    raise QACutoffReplayError(
+                        "replay output directory contains a different QA prompt "
+                        "profile mapping"
+                    )
+    else:
+        _write_json(prompt_manifest_path, prompt_manifest)
     errors_path = root / "task-errors.jsonl"
     lock = threading.Lock()
     completed: Counter[int] = Counter()
@@ -668,7 +723,15 @@ def run_qa_cutoff_replay(
 
     def execute(case: ReplayCase, cutoff: int) -> tuple[str, int]:
         path = _result_path(root, cutoff, case.query.query_id)
-        if _completed_result(path, cutoff, case.query.query_id) is not None:
+        if (
+            _completed_result(
+                path,
+                cutoff,
+                case.query.query_id,
+                case.query.evaluation.qa_prompt_profile_id,
+            )
+            is not None
+        ):
             return ("skipped", cutoff)
         for attempt in range(1, task_attempts + 1):
             try:
@@ -752,6 +815,7 @@ def run_qa_cutoff_replay(
                 _result_path(root, cutoff, case.query.query_id),
                 cutoff,
                 case.query.query_id,
+                case.query.evaluation.qa_prompt_profile_id,
             )
             if payload is not None:
                 items.append(_evaluation_from_result(payload))

@@ -38,7 +38,8 @@
 4. **协议化 answer / judge / evaluate**
    - answer、judge、evaluate 由 Task Protocol Registry 分发。
    - 数据集 Source Adapter 只提供默认协议绑定，不直接执行模型调用。
-   - 协议由 `(source_id, evaluation_profile)` 精确解析；缺失或不匹配时 fail closed，不执行通用 fallback。
+   - 协议由 `(source_id, evaluation_profile, qa_prompt_profile)` 精确解析；缺失或不匹配时
+     fail closed，不执行通用 fallback。
 
 ### 1.2 Non-goals
 

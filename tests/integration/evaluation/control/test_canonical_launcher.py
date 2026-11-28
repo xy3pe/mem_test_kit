@@ -12,6 +12,7 @@ from template.evaluation.control.canonical_launcher import (
     CanonicalRunIdentity,
     CANONICAL_CUTOFFS,
     _source_queries,
+    canonical_run_identity_from_payload,
     history_build_path,
     query_manifest_sha256,
     query_result_path,
@@ -31,6 +32,9 @@ from template.evaluation.contracts.benchmark import (
     TaskFamily,
 )
 from template.evaluation.contracts.specs import canonical_sha256
+from template.evaluation.model_access.dataset_protocols.qa_prompt_profiles import (
+    DAILY_NATIVE_PROFILE_ID,
+)
 from template.evaluation.control.canonical_query_recovery import retry_failed_query
 from template.evaluation.storage.artifact_store import ArtifactStore
 from template.evaluation.storage.evaluation_jobs import EvaluationJobStore
@@ -72,6 +76,7 @@ def _selection(source_id: str) -> SelectedBenchmarkBundle:
         response_contract=ResponseContract.OPEN_ENDED,
         evaluation=EvaluationSpec(
             profile_id="fixture-v1",
+            qa_prompt_profile_id=DAILY_NATIVE_PROFILE_ID,
             reference_answers=("Paris",),
         ),
         evidence_event_ids=(event.event_id,),
@@ -103,6 +108,36 @@ def _selection(source_id: str) -> SelectedBenchmarkBundle:
 
 
 class CanonicalLauncherTests(unittest.TestCase):
+    def test_identity_binds_method_fingerprint_to_selection_manifest(self):
+        payload = {
+            "method_fingerprint": "b" * 64,
+            "runtime_deployment_id": "deployment-1",
+            "method_manifest": {
+                "protocol": {
+                    "parameters": {
+                        "sample_selection_sha256": "c" * 64,
+                    }
+                }
+            },
+        }
+        identity = canonical_run_identity_from_payload(
+            payload,
+            run_id="run-1",
+            attempt_id="1",
+            selection_manifest_sha256="c" * 64,
+        )
+        self.assertEqual(identity.method_fingerprint, "b" * 64)
+        with self.assertRaisesRegex(
+            CanonicalLauncherError,
+            "selection does not match",
+        ):
+            canonical_run_identity_from_payload(
+                payload,
+                run_id="run-1",
+                attempt_id="1",
+                selection_manifest_sha256="d" * 64,
+            )
+
     def test_query_manifest_uses_source_then_query_id_order(self):
         source_a = _selection("source_a")
         source_b = _selection("source_b")
@@ -254,10 +289,32 @@ class CanonicalLauncherTests(unittest.TestCase):
             self.assertEqual(snapshot.queued, 4)
             self.assertEqual(snapshot.running, 0)
             self.assertTrue((root / "artifacts/canonical/selection.json").is_file())
+            selection_payload = json.loads(
+                (root / "artifacts/canonical/selection.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+            for source_id in selections:
+                self.assertEqual(
+                    selection_payload["source_summaries"][source_id][
+                        "qa_prompt_profile_ids"
+                    ],
+                    [DAILY_NATIVE_PROFILE_ID],
+                )
             for bundle in selections.values():
                 history = bundle.histories[0]
                 history_path = first.artifacts.history_paths[history.history_id]
                 self.assertTrue((root / "artifacts" / history_path).is_file())
+                query = bundle.queries[0]
+                query_payload = json.loads(
+                    (
+                        root / "artifacts" / first.artifacts.query_paths[query.query_id]
+                    ).read_text(encoding="utf-8")
+                )
+                self.assertEqual(
+                    query_payload["query"]["evaluation"]["qa_prompt_profile_id"],
+                    DAILY_NATIVE_PROFILE_ID,
+                )
                 self.assertTrue(history_build_path(history.history_id).startswith("canonical/"))
 
     def test_execute_job_sets_business_audit_path(self):

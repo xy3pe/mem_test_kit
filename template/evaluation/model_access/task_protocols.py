@@ -272,6 +272,7 @@ class TaskProtocolResolver:
                 fallback_reason=fallback_reason,
                 fallback_source=fallback_source,
                 protocol_version=protocol.protocol_version,
+                qa_prompt_profile_id=query.evaluation.qa_prompt_profile_id,
             )
         raise TaskProtocolRegistryError(
             f"no resolvable task protocol for {query.canonical_family.value}"

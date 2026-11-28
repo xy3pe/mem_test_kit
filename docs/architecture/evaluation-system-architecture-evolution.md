@@ -402,6 +402,7 @@ sampling:
       context_profile_id: longmemeval_s
       options:
         evaluation_profile: longmemeval-cleaned-2025-09
+        qa_prompt_profile: daily-native-v1
       family_query_quotas:
         single_fact_recall: 20
         multi_fact_synthesis: 10
@@ -414,6 +415,7 @@ sampling:
       context_profile_id: full
       options:
         evaluation_profile: locomo-refined-v1.0.0
+        qa_prompt_profile: daily-native-v1
       family_query_quotas:
         single_fact_recall: 20
         multi_fact_synthesis: 10
@@ -429,12 +431,14 @@ sampling:
         ownership_attribution: 40
       options:
         evaluation_profile: personamem-v2-official-mcq
+        qa_prompt_profile: daily-native-v1
         profile_policy: official_system_profile
 
     beam:
       context_profile_id: 1m
       options:
         evaluation_profile: beam-b2da22e-official-rubric
+        qa_prompt_profile: daily-native-v1
       family_query_quotas:
         single_fact_recall: 10
         multi_fact_synthesis: 10
@@ -453,7 +457,9 @@ sampling:
 - `context_profile_id`：上下文档位，必须显式声明，不允许静默回退。
 - `family_query_quotas`：按 canonical family 控制采样数量。
 - `options.profile_policy`：数据集特有选项，例如 PersonaMem 是否使用 system profile。
-- `options.evaluation_profile`：精确选择 source-native answer/judge/evaluate 协议；缺失或未知值直接失败。
+- `options.evaluation_profile`：选择数据集原生评分语义；缺失或未知值直接失败。
+- `options.qa_prompt_profile`：选择 `daily-native-v1` 或 `aml-competition-v1`。协议由
+  `(source_id, evaluation_profile, qa_prompt_profile)` 三元键精确解析，不允许隐式 fallback。
 
 关键规则：
 

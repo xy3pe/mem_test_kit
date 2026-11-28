@@ -158,6 +158,7 @@ class TaskBinding:
     fallback_reason: str | None
     fallback_source: str | None
     protocol_version: str
+    qa_prompt_profile_id: str
 
 
 class TaskProtocol(ABC):

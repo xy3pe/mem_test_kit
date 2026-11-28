@@ -21,6 +21,8 @@ from ..contracts.benchmark import (
     SelectedBenchmarkBundle,
     TaskFamily,
 )
+from ..contracts.qa_prompt_profiles import get_qa_prompt_profile
+from ..contracts.specs import ContractError
 from .source import Capability, SourceSelectionRequest, select_source_bundle
 from .task_family import DEFAULT_TASK_FAMILY_MAP, TaskFamilyMap
 
@@ -107,6 +109,16 @@ class PersonaMemSource:
             raise ValueError(
                 "PersonaMem requires an explicit official evaluation_profile"
             )
+        qa_prompt_profile = str(
+            request.options.get("qa_prompt_profile", "")
+        ).strip()
+        try:
+            get_qa_prompt_profile(self.source_id, qa_prompt_profile)
+        except ContractError as exc:
+            raise ValueError(
+                "PersonaMem requires qa_prompt_profile="
+                "'daily-native-v1' or 'aml-competition-v1'"
+            ) from exc
         policy = str(
             request.options.get(
                 "profile_policy",
@@ -211,6 +223,7 @@ class PersonaMemSource:
                         response_contract=response_contract,
                         evaluation=EvaluationSpec(
                             profile_id=evaluation_profile,
+                            qa_prompt_profile_id=qa_prompt_profile,
                             reference_answers=(correct_answer,),
                             answer_options=answer_options,
                             metadata={

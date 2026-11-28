@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Sequence
 
@@ -19,6 +20,12 @@ from ...contracts.task_protocol import (
 from ...metrics.mem0_longmemeval_prompt import (
     get_answer_generation_prompt as _get_answer_generation_prompt,
     get_judge_prompt as _get_judge_prompt,
+)
+from .qa_prompt_profiles import (
+    AML_COMPETITION_PROFILE_ID,
+    QAPromptProfile,
+    render_aml_accuracy_prompt,
+    render_aml_answer_prompt,
 )
 
 PROFILE_ID = "longmemeval-cleaned-2025-09"
@@ -48,22 +55,55 @@ def _parse_yes_no(text: str) -> bool:
     raise ValueError("LongMemEval judge output is not a yes/no verdict")
 
 
+def _parse_aml_label(text: str) -> bool:
+    stripped = text.strip()
+    if stripped.startswith("```"):
+        lines = stripped.splitlines()
+        stripped = "\n".join(
+            lines[1:-1] if lines[-1].strip() == "```" else lines[1:]
+        )
+    start = stripped.find("{")
+    end = stripped.rfind("}")
+    if start < 0 or end < start:
+        raise ValueError("LongMemEval AML judge output has no JSON object")
+    payload = json.loads(stripped[start : end + 1])
+    if not isinstance(payload, dict):
+        raise ValueError("LongMemEval AML judge output must be a JSON object")
+    label = str(payload.get("label", "")).strip().upper()
+    if label not in {"CORRECT", "WRONG"}:
+        raise ValueError("LongMemEval AML judge output has no CORRECT/WRONG label")
+    return label == "CORRECT"
+
+
 class LongMemEvalProtocol(TaskProtocol):
     protocol_id = PROTOCOL_ID
     protocol_version = "1"
     response_contract = ResponseContract.OPEN_ENDED
 
+    def __init__(self, qa_prompt_profile: QAPromptProfile) -> None:
+        if qa_prompt_profile.source_id != "longmemeval":
+            raise ValueError("LongMemEval protocol requires a LongMemEval prompt profile")
+        self.qa_prompt_profile = qa_prompt_profile
+
     def build_answer_input(
         self, query: QueryCase, contexts: list[str] | tuple[str, ...]
     ) -> AnswerInput:
-        prompt_text = _get_answer_generation_prompt(
-            question=query.question,
-            search_results=[
-                {"memory": content, "created_at": ""}
-                for content in contexts
-            ],
-            question_date=query.question_time or "",
-        )
+        if self.qa_prompt_profile.profile_id == AML_COMPETITION_PROFILE_ID:
+            prompt_text = render_aml_answer_prompt(
+                question=query.question,
+                memories=contexts,
+            )
+            answer_prompt_id = "aml-longmemeval-answer-v1"
+        else:
+            prompt_text = _get_answer_generation_prompt(
+                question=query.question,
+                search_results=[
+                    {"memory": content, "created_at": ""}
+                    for content in contexts
+                ],
+                question_date=query.question_time or "",
+            )
+            answer_prompt_id = "longmemeval-jiuwen-answer-v1"
         return AnswerInput(
             query_id=query.query_id,
             question=query.question,
@@ -73,7 +113,8 @@ class LongMemEvalProtocol(TaskProtocol):
             prompt=ModelPrompt((PromptMessage("user", prompt_text),)),
             metadata={
                 "evaluation_profile_id": query.evaluation.profile_id,
-                "answer_prompt": "longmemeval-jiuwen-answer-v1",
+                "qa_prompt_profile_id": self.qa_prompt_profile.profile_id,
+                "answer_prompt": answer_prompt_id,
             },
         )
 
@@ -90,25 +131,36 @@ class LongMemEvalProtocol(TaskProtocol):
             raise ValueError(
                 f"LongMemEval query {query.query_id} must have one reference answer"
             )
-        prompt = _get_judge_prompt(
-            question_type=query.raw_family,
-            question_id=query.query_id,
-            question=query.question,
-            answer=references[0],
-            response=answer.answer,
-            question_date=query.question_time or "",
-        )
+        if self.qa_prompt_profile.profile_id == AML_COMPETITION_PROFILE_ID:
+            prompt = render_aml_accuracy_prompt(
+                question=query.question,
+                gold_answer=references[0],
+                generated_answer=answer.answer,
+            )
+        else:
+            prompt = _get_judge_prompt(
+                question_type=query.raw_family,
+                question_id=query.query_id,
+                question=query.question,
+                answer=references[0],
+                response=answer.answer,
+                question_date=query.question_time or "",
+            )
         return JudgePlan(
             mode="llm",
             requests=(
                 JudgeRequest(
                     prompt=ModelPrompt((PromptMessage("user", prompt),)),
-                    metadata={"kind": "longmemeval_verdict"},
+                    metadata={
+                        "kind": "longmemeval_verdict",
+                        "qa_prompt_profile_id": self.qa_prompt_profile.profile_id,
+                    },
                 ),
             ),
             metadata={
                 "question_type": query.raw_family,
                 "abstention": _is_abstention(query),
+                "qa_prompt_profile_id": self.qa_prompt_profile.profile_id,
             },
         )
 
@@ -121,7 +173,11 @@ class LongMemEvalProtocol(TaskProtocol):
     ) -> JudgeResult:
         if len(raw_outputs) != 1:
             raise ValueError("LongMemEval requires exactly one judge output")
-        passed = _parse_yes_no(raw_outputs[0])
+        passed = (
+            _parse_aml_label(raw_outputs[0])
+            if self.qa_prompt_profile.profile_id == AML_COMPETITION_PROFILE_ID
+            else _parse_yes_no(raw_outputs[0])
+        )
         return JudgeResult(
             score=1.0 if passed else 0.0,
             passed=passed,
@@ -131,6 +187,7 @@ class LongMemEvalProtocol(TaskProtocol):
             metadata={
                 "question_type": query.raw_family,
                 "abstention": _is_abstention(query),
+                "qa_prompt_profile_id": self.qa_prompt_profile.profile_id,
             },
         )
 

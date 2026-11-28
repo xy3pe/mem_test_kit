@@ -14,6 +14,8 @@
 - 其余数据集使用当前最小上下文档位：LoCoMo `full`、PersonaMem `32k`、BEAM `100k`。
 - PersonaMem 正式默认 `profile_policy=official_system_profile`，评测协议固定为
   `personamem-v2-official-mcq`；`dialogue_only` 和 open-ended narrow 只能在隔离诊断中显式选择。
+- 每个 source 必须显式设置 `qa_prompt_profile=daily-native-v1`。AML 竞赛使用独立配置
+  `multi_dataset_sampling.aml-competition.yml` 和 `aml-competition-v1`。
 - 固定 `selection_key=daily-v1`，不能按运行日期生成，否则每日样本会漂移。
 - query-first 先选出覆盖来源配额所需的最小 history 集合，再把同一 family 的题量在该集合内尽量均分；容量不足时允许不等分配。
 - 当前均衡算法版本为 `query-first-balanced-v2`，算法版本变化必须改变 selection fingerprint。
@@ -42,15 +44,15 @@
 
 ### 评测口径
 
-| 来源 | context profile | evaluation profile | 主指标 |
-| --- | --- | --- | --- |
-| LoCoMo Refined | `full` | `locomo-refined-v1.0.0` | refined LLM judge pass rate，附 token F1/BLEU1 |
-| LongMemEval | `longmemeval_s` | `longmemeval-cleaned-2025-09` | 官方题型 judge accuracy |
-| PersonaMem-v2 | `32k` | `personamem-v2-official-mcq` | 四选一 deterministic accuracy |
-| BEAM | `100k` | `beam-b2da22e-official-rubric` | rubric mean；event ordering 使用 `tau_norm` |
+| 来源 | context profile | evaluation profile | daily QA prompt | 主指标 |
+| --- | --- | --- | --- | --- |
+| LoCoMo Refined | `full` | `locomo-refined-v1.0.0` | `daily-native-v1` | refined LLM judge pass rate，附 token F1/BLEU1 |
+| LongMemEval | `longmemeval_s` | `longmemeval-cleaned-2025-09` | `daily-native-v1` | 官方题型 judge accuracy |
+| PersonaMem-v2 | `32k` | `personamem-v2-official-mcq` | `daily-native-v1` | 四选一 deterministic accuracy |
+| BEAM | `100k` | `beam-b2da22e-official-rubric` | `daily-native-v1` | rubric mean；event ordering 使用 `tau_norm` |
 
-上述 `evaluation_profile` 必须写入每个 source 的 `options`。缺失或拼写错误时 materialize
-直接失败，不允许回退到通用 13 类短 prompt。
+上述 `evaluation_profile` 和 `qa_prompt_profile` 必须写入每个 source 的 `options`。任一字段
+缺失或拼写错误时 materialize 直接失败，不允许回退到通用 prompt 或另一 QA 口径。
 
 ### Query 配额
 

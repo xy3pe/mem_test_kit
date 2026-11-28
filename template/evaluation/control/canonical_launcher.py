@@ -82,6 +82,37 @@ class CanonicalRunIdentity:
             raise ValueError("canonical run identity fields are required")
 
 
+def canonical_run_identity_from_payload(
+    payload: Mapping[str, Any],
+    *,
+    run_id: str,
+    attempt_id: str,
+    selection_manifest_sha256: str,
+) -> CanonicalRunIdentity:
+    try:
+        method_fingerprint = str(payload["method_fingerprint"])
+        deployment_id = str(payload["runtime_deployment_id"])
+        selection_binding = str(
+            payload["method_manifest"]["protocol"]["parameters"][
+                "sample_selection_sha256"
+            ]
+        )
+    except (KeyError, TypeError) as exc:
+        raise CanonicalLauncherError(
+            "identity cannot bind canonical selection identity"
+        ) from exc
+    if selection_binding != selection_manifest_sha256:
+        raise CanonicalLauncherError(
+            "identity sample selection does not match canonical selection manifest"
+        )
+    return CanonicalRunIdentity(
+        run_id=run_id,
+        attempt_id=attempt_id,
+        method_fingerprint=method_fingerprint,
+        deployment_id=deployment_id,
+    )
+
+
 @dataclass(frozen=True)
 class CanonicalSourcePaths:
     longmemeval_data: Path | None
@@ -300,6 +331,12 @@ def query_from_mapping(payload: Mapping[str, Any]) -> QueryCase:
     evaluation = payload.get("evaluation")
     if not isinstance(evaluation, Mapping):
         raise ValueError("query artifact requires evaluation object")
+    try:
+        qa_prompt_profile_id = str(evaluation["qa_prompt_profile_id"])
+    except KeyError as exc:
+        raise ValueError(
+            "query artifact requires evaluation.qa_prompt_profile_id"
+        ) from exc
     return QueryCase(
         query_id=str(payload["query_id"]),
         history_id=str(payload["history_id"]),
@@ -310,6 +347,7 @@ def query_from_mapping(payload: Mapping[str, Any]) -> QueryCase:
         question_time=payload.get("question_time"),
         evaluation=EvaluationSpec(
             profile_id=str(evaluation["profile_id"]),
+            qa_prompt_profile_id=qa_prompt_profile_id,
             reference_answers=tuple(
                 str(item) for item in evaluation.get("reference_answers", ())
             ),
@@ -491,6 +529,12 @@ def _write_selection_artifacts(
                     "context_profile_id": bundle.context_profile.profile_id,
                     "history_count": len(bundle.histories),
                     "query_count": len(bundle.queries),
+                    "qa_prompt_profile_ids": sorted(
+                        {
+                            query.evaluation.qa_prompt_profile_id
+                            for query in bundle.queries
+                        }
+                    ),
                     "diagnostics": snapshot_value(bundle.diagnostics),
                 }
                 for source_id, bundle in sorted(selections.items())
@@ -1067,6 +1111,7 @@ __all__ = [
     "CanonicalRunResult",
     "CanonicalSourcePaths",
     "build_daily_source_registry",
+    "canonical_run_identity_from_payload",
     "history_build_path",
     "load_selection_index",
     "materialize_daily_selection",

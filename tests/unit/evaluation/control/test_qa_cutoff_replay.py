@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 from template.evaluation.control.qa_cutoff_replay import (
@@ -16,12 +17,75 @@ from template.evaluation.contracts.benchmark import (
     ResponseContract,
     TaskFamily,
 )
+from template.evaluation.model_access.dataset_protocols.qa_prompt_profiles import (
+    AML_COMPETITION_PROFILE_ID,
+    DAILY_NATIVE_PROFILE_ID,
+)
 from template.evaluation.model_access.llm_call import LLMResult
 
 
 def _write_json(path: Path, payload: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload), encoding="utf-8")
+
+
+def _locomo_query(
+    query_id: str,
+    profile_id: str = DAILY_NATIVE_PROFILE_ID,
+) -> QueryCase:
+    return QueryCase(
+        query_id=query_id,
+        history_id="h1",
+        question="Where did Ada travel?",
+        canonical_family=TaskFamily.SINGLE_FACT_RECALL,
+        raw_family="4",
+        response_contract=ResponseContract.OPEN_ENDED,
+        evaluation=EvaluationSpec(
+            profile_id="locomo-refined-v1.0.0",
+            qa_prompt_profile_id=profile_id,
+            reference_answers=("Paris",),
+        ),
+    )
+
+
+def _locomo_case(query: QueryCase) -> ReplayCase:
+    return ReplayCase(
+        source_run_id="source",
+        query=query,
+        source_id="locomo_refined",
+        context_profile_id="full",
+        ranked_unit_ids=("u1",),
+        contents=("Ada traveled to Paris.",),
+        context_session_ids=(("s1",),),
+        key2ids={"e1": ["u1"]},
+        key_sessions={"e1": ["s1"]},
+        source_query_execution_sha256="a" * 64,
+        source_history_build_sha256="b" * 64,
+        source_memory_retrieval_e2e_wall_ms=1.0,
+        source_storage_recall_wall_ms=0.5,
+    )
+
+
+def _replay_adapters() -> tuple[object, object]:
+    answer = _ReplayAdapter(
+        LLMResult(
+            content="Paris",
+            usage={},
+            correlation_id="answer",
+            cache_status="miss",
+            attempts=1,
+        )
+    )
+    judge = _ReplayAdapter(
+        LLMResult(
+            content='{"label":"CORRECT"}',
+            usage={},
+            correlation_id="judge",
+            cache_status="miss",
+            attempts=1,
+        )
+    )
+    return answer, judge
 
 
 class QACutoffReplayLoaderTests(unittest.TestCase):
@@ -84,6 +148,7 @@ class QACutoffReplayLoaderTests(unittest.TestCase):
                         "question_time": None,
                         "evaluation": {
                             "profile_id": "longmemeval-cleaned-2025-09",
+                            "qa_prompt_profile_id": DAILY_NATIVE_PROFILE_ID,
                             "reference_answers": ["answer"],
                             "rubric_items": [],
                             "answer_options": [],
@@ -179,6 +244,7 @@ class QACutoffReplayLoaderTests(unittest.TestCase):
             response_contract=ResponseContract.OPEN_ENDED,
             evaluation=EvaluationSpec(
                 profile_id="locomo-refined-v1.0.0",
+                qa_prompt_profile_id=DAILY_NATIVE_PROFILE_ID,
                 reference_answers=("Paris",),
             ),
         )
@@ -234,6 +300,147 @@ class QACutoffReplayLoaderTests(unittest.TestCase):
         self.assertEqual(payload["evaluation"]["metrics"]["judge_output_count"], 1.0)
         summary = json.loads((output / "summary.json").read_text(encoding="utf-8"))
         self.assertEqual(summary["cutoffs"]["1"]["judge_output_count"], 1)
+        profile_manifest = json.loads(
+            (output / "qa-prompt-profiles.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            profile_manifest["profiles_by_source"],
+            {"locomo_refined": {"q1": DAILY_NATIVE_PROFILE_ID}},
+        )
+
+    def test_replay_refuses_to_mix_prompt_profiles_in_one_output(self) -> None:
+        query = QueryCase(
+            query_id="q1",
+            history_id="h1",
+            question="Where did Ada travel?",
+            canonical_family=TaskFamily.SINGLE_FACT_RECALL,
+            raw_family="4",
+            response_contract=ResponseContract.OPEN_ENDED,
+            evaluation=EvaluationSpec(
+                profile_id="locomo-refined-v1.0.0",
+                qa_prompt_profile_id=DAILY_NATIVE_PROFILE_ID,
+                reference_answers=("Paris",),
+            ),
+        )
+        daily_case = ReplayCase(
+            source_run_id="source",
+            query=query,
+            source_id="locomo_refined",
+            context_profile_id="full",
+            ranked_unit_ids=("u1",),
+            contents=("Ada traveled to Paris.",),
+            context_session_ids=(("s1",),),
+            key2ids={"e1": ["u1"]},
+            key_sessions={"e1": ["s1"]},
+            source_query_execution_sha256="a" * 64,
+            source_history_build_sha256="b" * 64,
+            source_memory_retrieval_e2e_wall_ms=1.0,
+            source_storage_recall_wall_ms=0.5,
+        )
+        answer = _ReplayAdapter(
+            LLMResult(
+                content="Paris",
+                usage={},
+                correlation_id="answer",
+                cache_status="miss",
+                attempts=1,
+            )
+        )
+        judge = _ReplayAdapter(
+            LLMResult(
+                content='{"label":"CORRECT"}',
+                usage={},
+                correlation_id="judge",
+                cache_status="miss",
+                attempts=1,
+            )
+        )
+        output = Path(self.temporary.name) / "replay-mixed"
+        run_qa_cutoff_replay((daily_case,), (1,), output, answer, judge, 1)
+        aml_query = replace(
+            query,
+            evaluation=replace(
+                query.evaluation,
+                qa_prompt_profile_id=AML_COMPETITION_PROFILE_ID,
+            ),
+        )
+        with self.assertRaisesRegex(
+            QACutoffReplayError,
+            "different QA prompt profile mapping",
+        ):
+            run_qa_cutoff_replay(
+                (replace(daily_case, query=aml_query),),
+                (1,),
+                output,
+                answer,
+                judge,
+                1,
+            )
+
+    def test_replay_rejects_swapped_query_profile_mapping(self) -> None:
+        q1 = _locomo_query("q1")
+        q2 = _locomo_query("q2", AML_COMPETITION_PROFILE_ID)
+        answer, judge = _replay_adapters()
+        output = Path(self.temporary.name) / "replay-swapped"
+        outcome = run_qa_cutoff_replay(
+            (_locomo_case(q1), _locomo_case(q2)),
+            (1,),
+            output,
+            answer,
+            judge,
+            1,
+        )
+        self.assertTrue(outcome.ok)
+        with self.assertRaisesRegex(
+            QACutoffReplayError,
+            "different QA prompt profile mapping",
+        ):
+            run_qa_cutoff_replay(
+                (
+                    _locomo_case(
+                        replace(
+                            q1,
+                            evaluation=replace(
+                                q1.evaluation,
+                                qa_prompt_profile_id=AML_COMPETITION_PROFILE_ID,
+                            ),
+                        )
+                    ),
+                    _locomo_case(
+                        replace(
+                            q2,
+                            evaluation=replace(
+                                q2.evaluation,
+                                qa_prompt_profile_id=DAILY_NATIVE_PROFILE_ID,
+                            ),
+                        )
+                    ),
+                ),
+                (1,),
+                output,
+                answer,
+                judge,
+                1,
+            )
+
+    def test_replay_allows_query_subset_with_same_profile_mapping(self) -> None:
+        cases = (_locomo_case(_locomo_query("q1")), _locomo_case(_locomo_query("q2")))
+        answer, judge = _replay_adapters()
+        output = Path(self.temporary.name) / "replay-subset"
+        first = run_qa_cutoff_replay(cases, (1,), output, answer, judge, 1)
+        second = run_qa_cutoff_replay(
+            cases[:1],
+            (1,),
+            output,
+            answer,
+            judge,
+            1,
+            query_ids=("q1",),
+        )
+        self.assertTrue(first.ok)
+        self.assertTrue(second.ok)
+        self.assertEqual(second.skipped[1], 1)
+        self.assertEqual(second.completed.get(1, 0), 0)
 
 
 class _ReplayAdapter:

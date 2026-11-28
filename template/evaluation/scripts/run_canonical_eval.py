@@ -18,12 +18,13 @@ if str(_ROOT) not in sys.path:
 
 from evaluation.control.canonical_launcher import (
     CanonicalLauncher,
-    CanonicalRunIdentity,
     CanonicalSourcePaths,
     build_daily_source_registry,
+    canonical_run_identity_from_payload,
     materialize_daily_selection,
     smoke_selection,
 )
+from evaluation.control.identity import load_identity, verify_identity_payload
 from evaluation.storage.artifact_store import ArtifactStore
 from evaluation.storage.run_store import RunStore
 
@@ -50,8 +51,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--artifact-root", required=True)
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--attempt-id", required=True)
-    parser.add_argument("--method-fingerprint", required=True)
-    parser.add_argument("--deployment-id", required=True)
+    parser.add_argument("--identity-file", required=True)
     parser.add_argument("--sampling-config", required=True)
     parser.add_argument("--selection-manifest", required=True)
     parser.add_argument("--longmemeval-data", type=Path)
@@ -98,6 +98,8 @@ def main() -> int:
             raise FileNotFoundError(f"canonical input does not exist: {path}")
 
     frozen_manifest = _read_json(manifest_path)
+    identity_payload = load_identity(args.identity_file)
+    verify_identity_payload(identity_payload, _ROOT)
     sampling_config = yaml.safe_load(sampling_path.read_text(encoding="utf-8"))
     if not isinstance(sampling_config, dict):
         raise ValueError("sampling config must be a mapping")
@@ -133,11 +135,11 @@ def main() -> int:
         )
     manifest_sha = _sha256_file(manifest_path)
     os.environ["CANONICAL_MEMORY_CONFIG"] = str(memory_config)
-    identity = CanonicalRunIdentity(
+    identity = canonical_run_identity_from_payload(
+        identity_payload,
         run_id=args.run_id,
         attempt_id=args.attempt_id,
-        method_fingerprint=args.method_fingerprint,
-        deployment_id=args.deployment_id,
+        selection_manifest_sha256=manifest_sha,
     )
     launcher = CanonicalLauncher(
         identity=identity,

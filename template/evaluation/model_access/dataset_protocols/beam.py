@@ -19,6 +19,12 @@ from ...contracts.task_protocol import (
     PromptMessage,
     TaskProtocol,
 )
+from .qa_prompt_profiles import (
+    AML_BEAM_EQUIVALENCE_SYSTEM_PROMPT,
+    AML_COMPETITION_PROFILE_ID,
+    QAPromptProfile,
+    render_aml_beam_batch_judge_prompt,
+)
 
 PROFILE_ID = "beam-b2da22e-official-rubric"
 PROTOCOL_ID = "beam.b2da22e.official-rubric.v1"
@@ -103,6 +109,43 @@ def _extract_json_object(text: str) -> dict[str, object]:
     return payload
 
 
+def _parse_batch_rubric_scores(
+    text: str,
+    rubric_count: int,
+) -> tuple[list[float], list[str]]:
+    payload = _extract_json_object(text)
+    raw_scores = payload.get("scores")
+    if not isinstance(raw_scores, list):
+        raise ValueError("BEAM AML judge output must contain a scores list")
+    scores: dict[int, float] = {}
+    reasons: dict[int, str] = {}
+    for item in raw_scores:
+        if not isinstance(item, dict):
+            raise ValueError("BEAM AML rubric scores must be objects")
+        try:
+            index = int(item["index"])
+            score = float(item["score"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError(
+                "BEAM AML rubric score requires numeric index and score"
+            ) from exc
+        if index in scores or not 0 <= index < rubric_count:
+            raise ValueError("BEAM AML rubric indices must be unique and in range")
+        if score not in {0.0, 0.5, 1.0}:
+            raise ValueError(f"unsupported BEAM rubric score: {score}")
+        reason = str(item.get("reason", "")).strip()
+        if not reason:
+            raise ValueError("BEAM AML rubric score requires a reason")
+        scores[index] = score
+        reasons[index] = reason
+    if set(scores) != set(range(rubric_count)):
+        raise ValueError("BEAM AML judge must return every rubric index exactly once")
+    return (
+        [scores[index] for index in range(rubric_count)],
+        [reasons[index] for index in range(rubric_count)],
+    )
+
+
 def _parse_yes_no(text: str) -> bool:
     normalized = text.strip().lower()
     if "yes" in normalized and "no" not in normalized:
@@ -174,6 +217,11 @@ class BEAMProtocol(TaskProtocol):
     protocol_version = "1"
     response_contract = ResponseContract.OPEN_ENDED
 
+    def __init__(self, qa_prompt_profile: QAPromptProfile) -> None:
+        if qa_prompt_profile.source_id != "beam":
+            raise ValueError("BEAM protocol requires a BEAM prompt profile")
+        self.qa_prompt_profile = qa_prompt_profile
+
     def build_answer_input(
         self, query: QueryCase, contexts: list[str] | tuple[str, ...]
     ) -> AnswerInput:
@@ -190,6 +238,7 @@ class BEAMProtocol(TaskProtocol):
             prompt=ModelPrompt((PromptMessage("user", prompt),)),
             metadata={
                 "evaluation_profile_id": query.evaluation.profile_id,
+                "qa_prompt_profile_id": self.qa_prompt_profile.profile_id,
                 "answer_prompt": "beam-official-rag",
             },
         )
@@ -205,33 +254,58 @@ class BEAMProtocol(TaskProtocol):
         rubric_items = query.evaluation.rubric_items
         if not rubric_items:
             raise ValueError(f"BEAM query {query.query_id} has no rubric")
-        requests = [
-            JudgeRequest(
-                prompt=ModelPrompt(
-                    (
-                        PromptMessage(
-                            "user",
-                            _RUBRIC_JUDGE.format(
-                                rubric_item=item,
-                                response=answer.answer,
+        aml = self.qa_prompt_profile.profile_id == AML_COMPETITION_PROFILE_ID
+        if aml:
+            requests = [
+                JudgeRequest(
+                    prompt=ModelPrompt(
+                        (
+                            PromptMessage(
+                                "user",
+                                render_aml_beam_batch_judge_prompt(
+                                    question=query.question,
+                                    response=answer.answer,
+                                    rubrics=rubric_items,
+                                ),
                             ),
-                        ),
-                    )
-                ),
-                metadata={"kind": "beam_rubric", "rubric_index": index},
-            )
-            for index, item in enumerate(rubric_items)
-        ]
+                        )
+                    ),
+                    metadata={"kind": "beam_aml_rubric_batch"},
+                )
+            ]
+        else:
+            requests = [
+                JudgeRequest(
+                    prompt=ModelPrompt(
+                        (
+                            PromptMessage(
+                                "user",
+                                _RUBRIC_JUDGE.format(
+                                    rubric_item=item,
+                                    response=answer.answer,
+                                ),
+                            ),
+                        )
+                    ),
+                    metadata={"kind": "beam_rubric", "rubric_index": index},
+                )
+                for index, item in enumerate(rubric_items)
+            ]
         alignment_pairs: list[tuple[int, int]] = []
         if query.raw_family == "event_ordering":
             system_items = _answer_items(answer.answer)
+            equivalence_system = (
+                AML_BEAM_EQUIVALENCE_SYSTEM_PROMPT
+                if aml
+                else _EQUIVALENCE_SYSTEM
+            )
             for system_index, system_item in enumerate(system_items):
                 for reference_index, reference_item in enumerate(rubric_items):
                     requests.append(
                         JudgeRequest(
                             prompt=ModelPrompt(
                                 (
-                                    PromptMessage("system", _EQUIVALENCE_SYSTEM),
+                                    PromptMessage("system", equivalence_system),
                                     PromptMessage(
                                         "user",
                                         f"First snippet: {reference_item}\n\n"
@@ -253,8 +327,11 @@ class BEAMProtocol(TaskProtocol):
             metadata={
                 "raw_family": query.raw_family,
                 "rubric_count": len(rubric_items),
+                "rubric_mode": "batch" if aml else "individual",
                 "alignment_pairs": alignment_pairs,
                 "system_items": _answer_items(answer.answer),
+                "qa_prompt_profile_id": self.qa_prompt_profile.profile_id,
+                "rubric_output_count": 1 if aml else len(rubric_items),
             },
         )
 
@@ -268,15 +345,25 @@ class BEAMProtocol(TaskProtocol):
         if len(raw_outputs) != len(plan.requests):
             raise ValueError("BEAM judge output count differs from judge plan")
         rubric_count = int(plan.metadata["rubric_count"])
-        rubric_scores: list[float] = []
-        reasons: list[str] = []
-        for raw in raw_outputs[:rubric_count]:
-            payload = _extract_json_object(raw)
-            score = float(payload.get("score", -1))
-            if score not in {0.0, 0.5, 1.0}:
-                raise ValueError(f"unsupported BEAM rubric score: {score}")
-            rubric_scores.append(score)
-            reasons.append(str(payload.get("reason", "")))
+        rubric_output_count = int(plan.metadata["rubric_output_count"])
+        rubric_mode = str(plan.metadata["rubric_mode"])
+        if rubric_mode == "batch":
+            rubric_scores, reasons = _parse_batch_rubric_scores(
+                raw_outputs[0],
+                rubric_count,
+            )
+        elif rubric_mode == "individual":
+            rubric_scores = []
+            reasons = []
+            for raw in raw_outputs[:rubric_count]:
+                payload = _extract_json_object(raw)
+                score = float(payload.get("score", -1))
+                if score not in {0.0, 0.5, 1.0}:
+                    raise ValueError(f"unsupported BEAM rubric score: {score}")
+                rubric_scores.append(score)
+                reasons.append(str(payload.get("reason", "")))
+        else:
+            raise ValueError(f"unsupported BEAM rubric mode: {rubric_mode}")
         rubric_mean = statistics.fmean(rubric_scores)
         if query.raw_family != "event_ordering":
             return JudgeResult(
@@ -299,7 +386,7 @@ class BEAMProtocol(TaskProtocol):
         rubric_items = query.evaluation.rubric_items
         used: set[int] = set()
         canonical_system: list[str] = []
-        start = rubric_count
+        start = rubric_output_count
         for system_index, system_item in enumerate(system_items):
             matched: str | None = None
             for reference_index, reference_item in enumerate(rubric_items):

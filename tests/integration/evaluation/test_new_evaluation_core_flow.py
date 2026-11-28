@@ -13,6 +13,9 @@ from template.evaluation.control.history_query_scheduler import (
 )
 from template.evaluation.contracts.benchmark import TaskFamily
 from template.evaluation.model_access.task_protocols import DEFAULT_TASK_PROTOCOL_RESOLVER
+from template.evaluation.model_access.dataset_protocols.qa_prompt_profiles import (
+    DAILY_NATIVE_PROFILE_ID,
+)
 from template.evaluation.storage.evaluation_jobs import EvaluationJobStore
 from template.evaluation.storage.run_store import RunStore
 
@@ -33,7 +36,10 @@ class NewEvaluationCoreFlowTests(unittest.TestCase):
                 "longmemeval_s",
                 {"single_fact_recall": 1, "abstention": 1},
                 "campaign-1",
-                {"evaluation_profile": "longmemeval-cleaned-2025-09"},
+                {
+                    "evaluation_profile": "longmemeval-cleaned-2025-09",
+                    "qa_prompt_profile": DAILY_NATIVE_PROFILE_ID,
+                },
             )
         )
         queries = {query.query_id: query for query in selected.queries}
@@ -74,11 +80,11 @@ class NewEvaluationCoreFlowTests(unittest.TestCase):
                 [
                     (
                         TaskFamily.SINGLE_FACT_RECALL,
-                        "longmemeval.cleaned-2025-09.v1",
+                        "longmemeval.cleaned-2025-09.v2",
                     ),
                     (
                         TaskFamily.ABSTENTION,
-                        "longmemeval.cleaned-2025-09.v1",
+                        "longmemeval.cleaned-2025-09.v2",
                     ),
                 ],
             )

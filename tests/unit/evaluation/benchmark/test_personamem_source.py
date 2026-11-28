@@ -7,6 +7,9 @@ from pathlib import Path
 from template.evaluation.benchmark.personamem_source import PersonaMemSource
 from template.evaluation.benchmark.source import SourceSelectionRequest
 from template.evaluation.contracts.benchmark import TaskFamily
+from template.evaluation.model_access.dataset_protocols.qa_prompt_profiles import (
+    DAILY_NATIVE_PROFILE_ID,
+)
 
 
 FIELDS = [
@@ -100,6 +103,7 @@ class PersonaMemSourceTests(unittest.TestCase):
                     "smoke",
                     {
                         "evaluation_profile": "personamem-v2-official-mcq",
+                        "qa_prompt_profile": DAILY_NATIVE_PROFILE_ID,
                         "profile_policy": "dialogue_only",
                     },
                 )
@@ -114,6 +118,30 @@ class PersonaMemSourceTests(unittest.TestCase):
             self.assertTrue(
                 all(query.evaluation.answer_options for query in bundle.queries)
             )
+            self.assertTrue(
+                all(
+                    query.evaluation.qa_prompt_profile_id
+                    == DAILY_NATIVE_PROFILE_ID
+                    for query in bundle.queries
+                )
+            )
+
+    def test_missing_prompt_profile_fails_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._fixture(directory)
+            source = PersonaMemSource(source_version="fixture", dataset_root=root)
+            with self.assertRaisesRegex(ValueError, "qa_prompt_profile"):
+                source.materialize(
+                    SourceSelectionRequest(
+                        "32k",
+                        {"preference_personalization": 1},
+                        "smoke",
+                        {
+                            "evaluation_profile": "personamem-v2-official-mcq",
+                            "profile_policy": "official_system_profile",
+                        },
+                    )
+                )
 
 
 if __name__ == "__main__":

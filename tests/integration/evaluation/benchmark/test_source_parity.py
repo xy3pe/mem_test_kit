@@ -13,6 +13,9 @@ from template.evaluation.benchmark.source import SourceSelectionRequest
 from template.evaluation.model_access.task_protocols import (
     DEFAULT_TASK_PROTOCOL_RESOLVER,
 )
+from template.evaluation.model_access.dataset_protocols.qa_prompt_profiles import (
+    DAILY_NATIVE_PROFILE_ID,
+)
 
 
 def _selected_query(bundle):
@@ -35,7 +38,10 @@ class SourceProtocolParityTests(unittest.TestCase):
                 "longmemeval_s",
                 {"single_fact_recall": 1},
                 "parity",
-                {"evaluation_profile": "longmemeval-cleaned-2025-09"},
+                {
+                    "evaluation_profile": "longmemeval-cleaned-2025-09",
+                    "qa_prompt_profile": DAILY_NATIVE_PROFILE_ID,
+                },
             )
         )
         query = _selected_query(bundle)
@@ -47,7 +53,7 @@ class SourceProtocolParityTests(unittest.TestCase):
             query,
             source_id="longmemeval",
         )
-        self.assertEqual(binding.resolved_protocol, "longmemeval.cleaned-2025-09.v1")
+        self.assertEqual(binding.resolved_protocol, "longmemeval.cleaned-2025-09.v2")
         answer_prompt = protocol.build_answer_input(
             query,
             ["retrieved context sentinel"],
@@ -118,7 +124,10 @@ class SourceProtocolParityTests(unittest.TestCase):
                     "full",
                     {"single_fact_recall": 1},
                     "parity",
-                    {"evaluation_profile": "locomo-refined-v1.0.0"},
+                    {
+                        "evaluation_profile": "locomo-refined-v1.0.0",
+                        "qa_prompt_profile": DAILY_NATIVE_PROFILE_ID,
+                    },
                 )
             )
             query = _selected_query(bundle)
@@ -207,6 +216,7 @@ class SourceProtocolParityTests(unittest.TestCase):
                     "parity",
                     {
                         "evaluation_profile": "personamem-v2-official-mcq",
+                        "qa_prompt_profile": DAILY_NATIVE_PROFILE_ID,
                         "profile_policy": "official_system_profile",
                     },
                 )
@@ -256,7 +266,10 @@ class SourceProtocolParityTests(unittest.TestCase):
                 "100k",
                 {"temporal_reasoning": 1},
                 "parity",
-                {"evaluation_profile": "beam-b2da22e-official-rubric"},
+                {
+                    "evaluation_profile": "beam-b2da22e-official-rubric",
+                    "qa_prompt_profile": DAILY_NATIVE_PROFILE_ID,
+                },
             )
         )
         query = _selected_query(bundle)

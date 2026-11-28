@@ -141,6 +141,7 @@ class HistoryCase:
 @dataclass(frozen=True)
 class EvaluationSpec:
     profile_id: str
+    qa_prompt_profile_id: str
     reference_answers: tuple[str, ...] = ()
     rubric_items: tuple[str, ...] = ()
     answer_options: tuple[str, ...] = ()
@@ -148,6 +149,7 @@ class EvaluationSpec:
 
     def __post_init__(self) -> None:
         _text(self.profile_id, "evaluation profile_id")
+        _text(self.qa_prompt_profile_id, "evaluation qa_prompt_profile_id")
         for values, name in (
             (self.reference_answers, "evaluation reference_answers"),
             (self.rubric_items, "evaluation rubric_items"),
@@ -173,7 +175,10 @@ class QueryCase:
     raw_family: str
     response_contract: ResponseContract = ResponseContract.OPEN_ENDED
     question_time: str | None = None
-    evaluation: EvaluationSpec = EvaluationSpec(profile_id="unset")
+    evaluation: EvaluationSpec = EvaluationSpec(
+        profile_id="unset",
+        qa_prompt_profile_id="unset",
+    )
     evidence_event_ids: tuple[str, ...] = ()
     answer_session_ids: tuple[str, ...] = ()
     tags: Mapping[str, Any] = field(default_factory=dict)

@@ -36,6 +36,12 @@ from .runtime_identity import (
     runtime_deployment_id,
     runtime_policy_revision,
 )
+from .qa_prompt_profiles import (
+    AML_COMPETITION_PROFILE_ID,
+    DAILY_NATIVE_PROFILE_ID,
+    QAPromptProfile,
+    get_qa_prompt_profile,
+)
 from .specs import (
     ArtifactRef,
     ChatModelSpec,
@@ -74,6 +80,7 @@ from .task_protocol import (
 
 __all__ = [
     "ArtifactRef",
+    "AML_COMPETITION_PROFILE_ID",
     "AnswerInput",
     "AnswerResult",
     "BenchmarkBundle",
@@ -85,6 +92,7 @@ __all__ = [
     "ContentPolicyAttribution",
     "ContentPolicyIncident",
     "DatasetSpec",
+    "DAILY_NATIVE_PROFILE_ID",
     "DeploymentContract",
     "EmbeddingModelSpec",
     "Event",
@@ -109,6 +117,7 @@ __all__ = [
     "ModelPrompt",
     "ProtocolSpec",
     "ProtocolEvaluation",
+    "QAPromptProfile",
     "ProviderPolicy",
     "ReleaseIdentity",
     "ReleaseIdentityError",
@@ -132,6 +141,7 @@ __all__ = [
     "materialize_method_manifest",
     "materialize_method_sources",
     "method_fingerprint",
+    "get_qa_prompt_profile",
     "resolve_release_identity",
     "runtime_deployment_id",
     "runtime_policy_revision",

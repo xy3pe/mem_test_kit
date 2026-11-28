@@ -19,6 +19,12 @@ from ...contracts.task_protocol import (
     PromptMessage,
     TaskProtocol,
 )
+from .qa_prompt_profiles import (
+    AML_COMPETITION_PROFILE_ID,
+    QAPromptProfile,
+    render_aml_accuracy_prompt,
+    render_aml_answer_prompt,
+)
 
 PROFILE_ID = "locomo-refined-v1.0.0"
 PROTOCOL_ID = "locomo.refined-1.0.0.v2"
@@ -179,14 +185,27 @@ class LoCoMoRefinedProtocol(TaskProtocol):
     protocol_version = "1"
     response_contract = ResponseContract.OPEN_ENDED
 
+    def __init__(self, qa_prompt_profile: QAPromptProfile) -> None:
+        if qa_prompt_profile.source_id != "locomo_refined":
+            raise ValueError("LoCoMo protocol requires a LoCoMo prompt profile")
+        self.qa_prompt_profile = qa_prompt_profile
+
     def build_answer_input(
         self, query: QueryCase, contexts: list[str] | tuple[str, ...]
     ) -> AnswerInput:
-        prompt = _ANSWER_PROMPT.format(
-            memories=_memories(contexts),
-            question=query.question,
-            reference_date=query.question_time or "2023",
-        )
+        if self.qa_prompt_profile.profile_id == AML_COMPETITION_PROFILE_ID:
+            prompt = render_aml_answer_prompt(
+                question=query.question,
+                memories=contexts,
+            )
+            answer_prompt_id = "aml-locomo-answer-v1"
+        else:
+            prompt = _ANSWER_PROMPT.format(
+                memories=_memories(contexts),
+                question=query.question,
+                reference_date=query.question_time or "2023",
+            )
+            answer_prompt_id = "locomo-jiuwen-answer-v1"
         return AnswerInput(
             query_id=query.query_id,
             question=query.question,
@@ -196,7 +215,8 @@ class LoCoMoRefinedProtocol(TaskProtocol):
             prompt=ModelPrompt((PromptMessage("user", prompt),)),
             metadata={
                 "evaluation_profile_id": query.evaluation.profile_id,
-                "answer_prompt": "locomo-jiuwen-answer-v1",
+                "qa_prompt_profile_id": self.qa_prompt_profile.profile_id,
+                "answer_prompt": answer_prompt_id,
                 "official_answer_prompt": False,
             },
         )
@@ -212,29 +232,50 @@ class LoCoMoRefinedProtocol(TaskProtocol):
         references = query.evaluation.reference_answers
         if not references:
             raise ValueError(f"LoCoMo query {query.query_id} has no reference answer")
+        aml = (
+            self.qa_prompt_profile.profile_id == AML_COMPETITION_PROFILE_ID
+        )
         requests = tuple(
             JudgeRequest(
                 prompt=ModelPrompt(
                     (
-                        PromptMessage("system", _JUDGE_SYSTEM_PROMPT),
-                        PromptMessage(
-                            "user",
-                            _JUDGE_PROMPT.format(
-                                question=query.question,
-                                answer=reference,
-                                response=answer.answer,
+                        (
+                            PromptMessage(
+                                "user",
+                                render_aml_accuracy_prompt(
+                                    question=query.question,
+                                    gold_answer=reference,
+                                    generated_answer=answer.answer,
+                                ),
                             ),
-                        ),
+                        )
+                        if aml
+                        else (
+                            PromptMessage("system", _JUDGE_SYSTEM_PROMPT),
+                            PromptMessage(
+                                "user",
+                                _JUDGE_PROMPT.format(
+                                    question=query.question,
+                                    answer=reference,
+                                    response=answer.answer,
+                                ),
+                            ),
+                        )
                     )
                 ),
                 metadata={
                     "kind": "locomo_refined_verdict",
                     "reference_index": index,
+                    "qa_prompt_profile_id": self.qa_prompt_profile.profile_id,
                 },
             )
             for index, reference in enumerate(references)
         )
-        return JudgePlan(mode="llm", requests=requests)
+        return JudgePlan(
+            mode="llm",
+            requests=requests,
+            metadata={"qa_prompt_profile_id": self.qa_prompt_profile.profile_id},
+        )
 
     def parse_judge_results(
         self,

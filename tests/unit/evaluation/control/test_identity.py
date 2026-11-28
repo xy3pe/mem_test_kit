@@ -44,12 +44,14 @@ def materialize_method_root(root: Path) -> None:
             (
                 "evaluation/configs/longmemeval_0804.yml",
                 "evaluation/metrics/mem0_longmemeval_prompt.py",
+                "evaluation/contracts/qa_prompt_profiles.py",
                 "evaluation/model_access/task_protocols.py",
                 "evaluation/model_access/task_protocol_runner.py",
                 "evaluation/model_access/dataset_protocols/longmemeval.py",
                 "evaluation/model_access/dataset_protocols/locomo_refined.py",
                 "evaluation/model_access/dataset_protocols/personamem.py",
                 "evaluation/model_access/dataset_protocols/beam.py",
+                "evaluation/model_access/dataset_protocols/qa_prompt_profiles.py",
                 "evaluation/model_access/dataset_protocols/registry.py",
                 "jiuwen_memory/construction/extractor_impl/llm_extractor.py",
                 "jiuwen_memory/retrieval/query_parser_impl/simple_query_parser.py",
@@ -68,12 +70,16 @@ def materialize_method_root(root: Path) -> None:
             "  embedder_max_batch: 64\n"
         ),
         "evaluation/metrics/mem0_longmemeval_prompt.py": "ANSWER = 'answer'\n",
+        "evaluation/contracts/qa_prompt_profiles.py": "PROFILE = 'prompt'\n",
         "evaluation/model_access/task_protocols.py": "REGISTRY = 'registry'\n",
         "evaluation/model_access/task_protocol_runner.py": "RUNNER = 'runner'\n",
         "evaluation/model_access/dataset_protocols/longmemeval.py": "PROMPT = 'lme'\n",
         "evaluation/model_access/dataset_protocols/locomo_refined.py": "PROMPT = 'locomo'\n",
         "evaluation/model_access/dataset_protocols/personamem.py": "PROMPT = 'persona'\n",
         "evaluation/model_access/dataset_protocols/beam.py": "PROMPT = 'beam'\n",
+        "evaluation/model_access/dataset_protocols/qa_prompt_profiles.py": (
+            "PROMPT = 'profiles'\n"
+        ),
         "evaluation/model_access/dataset_protocols/registry.py": "REGISTRY = 'datasets'\n",
         "jiuwen_memory/construction/extractor_impl/llm_extractor.py": "PROMPT = 'extract'\n",
         "jiuwen_memory/retrieval/query_parser_impl/simple_query_parser.py": (

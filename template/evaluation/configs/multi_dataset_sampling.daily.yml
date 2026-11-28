@@ -10,6 +10,7 @@ sampling:
       context_profile_id: full
       options:
         evaluation_profile: locomo-refined-v1.0.0
+        qa_prompt_profile: daily-native-v1
       family_query_quotas:
         single_fact_recall: 10
         multi_fact_synthesis: 10
@@ -20,6 +21,7 @@ sampling:
       context_profile_id: longmemeval_s
       options:
         evaluation_profile: longmemeval-cleaned-2025-09
+        qa_prompt_profile: daily-native-v1
       family_query_quotas:
         single_fact_recall: 10
         multi_fact_synthesis: 10
@@ -37,12 +39,14 @@ sampling:
         ownership_attribution: 30
       options:
         evaluation_profile: personamem-v2-official-mcq
+        qa_prompt_profile: daily-native-v1
         profile_policy: official_system_profile
 
     beam:
       context_profile_id: 100k
       options:
         evaluation_profile: beam-b2da22e-official-rubric
+        qa_prompt_profile: daily-native-v1
       family_query_quotas:
         single_fact_recall: 10
         multi_fact_synthesis: 10

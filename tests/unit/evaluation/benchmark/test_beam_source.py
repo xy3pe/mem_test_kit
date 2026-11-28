@@ -3,6 +3,9 @@ import unittest
 from template.evaluation.benchmark.beam_source import BEAMSource
 from template.evaluation.benchmark.source import SourceSelectionRequest
 from template.evaluation.contracts.benchmark import TaskFamily
+from template.evaluation.model_access.dataset_protocols.qa_prompt_profiles import (
+    DAILY_NATIVE_PROFILE_ID,
+)
 
 
 def beam_row(conversation_id, ability="event_ordering"):
@@ -40,7 +43,10 @@ class BEAMSourceTests(unittest.TestCase):
                 "100k",
                 {"temporal_reasoning": 1},
                 "smoke",
-                {"evaluation_profile": "beam-b2da22e-official-rubric"},
+                {
+                    "evaluation_profile": "beam-b2da22e-official-rubric",
+                    "qa_prompt_profile": DAILY_NATIVE_PROFILE_ID,
+                },
             )
         )
         self.assertEqual(bundle.context_profile.profile_id, "100k")
@@ -51,6 +57,27 @@ class BEAMSourceTests(unittest.TestCase):
             3,
         )
         self.assertEqual(bundle.histories[0].context_profile_id, "100k")
+        self.assertEqual(
+            bundle.queries[0].evaluation.qa_prompt_profile_id,
+            DAILY_NATIVE_PROFILE_ID,
+        )
+
+    def test_missing_prompt_profile_fails_closed(self):
+        source = BEAMSource(
+            source_version="fixture",
+            rows_by_profile={"100k": [beam_row("1")]},
+        )
+        with self.assertRaisesRegex(ValueError, "qa_prompt_profile"):
+            source.materialize(
+                SourceSelectionRequest(
+                    "100k",
+                    {"temporal_reasoning": 1},
+                    "smoke",
+                    {
+                        "evaluation_profile": "beam-b2da22e-official-rubric",
+                    },
+                )
+            )
 
 
 if __name__ == "__main__":

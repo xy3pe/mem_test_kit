@@ -11,6 +11,10 @@ from template.evaluation.benchmark.source import (
 )
 from template.evaluation.contracts.benchmark import ContextProfile, TaskFamily
 from template.evaluation.benchmark.source import Capability
+from template.evaluation.model_access.dataset_protocols.qa_prompt_profiles import (
+    AML_COMPETITION_PROFILE_ID,
+    DAILY_NATIVE_PROFILE_ID,
+)
 
 
 class FakeSource:
@@ -138,6 +142,7 @@ class SourceRegistryTests(unittest.TestCase):
             requests["personamem"].options,
             {
                 "evaluation_profile": "personamem-v2-official-mcq",
+                "qa_prompt_profile": DAILY_NATIVE_PROFILE_ID,
                 "profile_policy": "official_system_profile",
             },
         )
@@ -152,6 +157,29 @@ class SourceRegistryTests(unittest.TestCase):
             {"locomo_refined", "longmemeval", "personamem", "beam"},
         )
         self.assertEqual(requests["personamem"].context_profile_id, "32k")
+
+    def test_aml_competition_sampling_selects_one_prompt_contract(self):
+        path = Path(
+            "template/evaluation/configs/"
+            "multi_dataset_sampling.aml-competition.yml"
+        )
+        config = yaml.safe_load(path.read_text(encoding="utf-8"))
+        requests = parse_sampling_config(config)
+        self.assertEqual(
+            set(requests),
+            {"locomo_refined", "longmemeval", "personamem", "beam"},
+        )
+        self.assertTrue(
+            all(
+                request.options["qa_prompt_profile"]
+                == AML_COMPETITION_PROFILE_ID
+                for request in requests.values()
+            )
+        )
+        self.assertEqual(
+            requests["beam"].selection_key,
+            "aml-competition-v1:beam",
+        )
 
 
 if __name__ == "__main__":

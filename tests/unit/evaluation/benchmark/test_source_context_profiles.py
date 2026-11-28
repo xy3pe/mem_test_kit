@@ -6,6 +6,9 @@ from template.evaluation.benchmark.longmemeval_source import LongMemEvalSource
 from template.evaluation.benchmark.selection import selection_fingerprint
 from template.evaluation.benchmark.source import SourceSelectionRequest
 from template.evaluation.contracts.specs import canonical_sha256
+from template.evaluation.model_access.dataset_protocols.qa_prompt_profiles import (
+    DAILY_NATIVE_PROFILE_ID,
+)
 
 
 class SourceContextProfileTests(unittest.TestCase):
@@ -21,7 +24,10 @@ class SourceContextProfileTests(unittest.TestCase):
             {"longmemeval_s", "longmemeval_m"},
         )
         quotas = {"single_fact_recall": 1}
-        options = {"evaluation_profile": "longmemeval-cleaned-2025-09"}
+        options = {
+            "evaluation_profile": "longmemeval-cleaned-2025-09",
+            "qa_prompt_profile": DAILY_NATIVE_PROFILE_ID,
+        }
         first = source.materialize(
             SourceSelectionRequest(
                 "longmemeval_s", quotas, "campaign-1", options

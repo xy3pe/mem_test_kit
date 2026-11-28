@@ -6,13 +6,21 @@ from template.evaluation.contracts.benchmark import (
     ResponseContract,
     TaskFamily,
 )
+from template.evaluation.contracts.specs import canonical_sha256
 from template.evaluation.model_access.dataset_protocols.registry import (
     DatasetProtocolResolutionError,
     DEFAULT_DATASET_PROTOCOL_RESOLVER,
 )
+from template.evaluation.model_access.dataset_protocols.qa_prompt_profiles import (
+    AML_COMPETITION_PROFILE_ID,
+    DAILY_NATIVE_PROFILE_ID,
+)
 
 
-def _query(profile_id: str) -> QueryCase:
+def _query(
+    profile_id: str,
+    qa_prompt_profile_id: str = DAILY_NATIVE_PROFILE_ID,
+) -> QueryCase:
     return QueryCase(
         query_id="q1",
         history_id="h1",
@@ -20,7 +28,10 @@ def _query(profile_id: str) -> QueryCase:
         canonical_family=TaskFamily.SINGLE_FACT_RECALL,
         raw_family="single-session-user",
         response_contract=ResponseContract.OPEN_ENDED,
-        evaluation=EvaluationSpec(profile_id=profile_id),
+        evaluation=EvaluationSpec(
+            profile_id=profile_id,
+            qa_prompt_profile_id=qa_prompt_profile_id,
+        ),
     )
 
 
@@ -39,13 +50,37 @@ class DatasetProtocolResolverTests(unittest.TestCase):
             "beam": "beam.b2da22e.official-rubric.v1",
         }
         for source_id, profile_id in cases.items():
-            protocol, binding = DEFAULT_DATASET_PROTOCOL_RESOLVER.resolve(
-                _query(profile_id),
-                source_id=source_id,
-            )
-            self.assertEqual(protocol.protocol_id, expected[source_id])
-            self.assertEqual(binding.resolved_protocol, expected[source_id])
-            self.assertIsNone(binding.fallback_reason)
+            for qa_prompt_profile_id in (
+                DAILY_NATIVE_PROFILE_ID,
+                AML_COMPETITION_PROFILE_ID,
+            ):
+                protocol, binding = DEFAULT_DATASET_PROTOCOL_RESOLVER.resolve(
+                    _query(profile_id, qa_prompt_profile_id),
+                    source_id=source_id,
+                )
+                self.assertEqual(protocol.protocol_id, expected[source_id])
+                self.assertEqual(binding.resolved_protocol, expected[source_id])
+                self.assertEqual(
+                    binding.qa_prompt_profile_id,
+                    qa_prompt_profile_id,
+                )
+                self.assertIsNone(binding.fallback_reason)
+
+    def test_personamem_registers_both_evaluation_profiles_for_both_prompt_profiles(self):
+        self.assertEqual(
+            len(DEFAULT_DATASET_PROTOCOL_RESOLVER.profiles()),
+            10,
+        )
+        self.assertEqual(
+            len(
+                [
+                    profile
+                    for profile in DEFAULT_DATASET_PROTOCOL_RESOLVER.profiles()
+                    if profile[0] == "personamem"
+                ]
+            ),
+            4,
+        )
 
     def test_unknown_profile_fails_without_generic_fallback(self):
         with self.assertRaises(DatasetProtocolResolutionError):
@@ -60,6 +95,27 @@ class DatasetProtocolResolverTests(unittest.TestCase):
                 _query("locomo-refined-v1.0.0"),
                 source_id="beam",
             )
+
+    def test_unknown_prompt_profile_fails_without_prompt_fallback(self):
+        with self.assertRaisesRegex(
+            DatasetProtocolResolutionError,
+            "qa_prompt_profile='unknown'",
+        ):
+            DEFAULT_DATASET_PROTOCOL_RESOLVER.resolve(
+                _query("longmemeval-cleaned-2025-09", "unknown"),
+                source_id="longmemeval",
+            )
+
+    def test_prompt_profile_changes_query_identity(self):
+        profile_id = "longmemeval-cleaned-2025-09"
+        self.assertNotEqual(
+            canonical_sha256(
+                _query(profile_id, DAILY_NATIVE_PROFILE_ID)
+            ),
+            canonical_sha256(
+                _query(profile_id, AML_COMPETITION_PROFILE_ID)
+            ),
+        )
 
 
 if __name__ == "__main__":

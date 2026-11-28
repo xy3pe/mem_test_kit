@@ -354,7 +354,9 @@ def build_method_manifest(
         "evaluation/model_access/dataset_protocols/locomo_refined.py",
         "evaluation/model_access/dataset_protocols/personamem.py",
         "evaluation/model_access/dataset_protocols/beam.py",
+        "evaluation/model_access/dataset_protocols/qa_prompt_profiles.py",
         "evaluation/model_access/dataset_protocols/registry.py",
+        "evaluation/contracts/qa_prompt_profiles.py",
         "evaluation/metrics/mem0_longmemeval_prompt.py",
     )
     protocol_prompt_digest = canonical_sha256(

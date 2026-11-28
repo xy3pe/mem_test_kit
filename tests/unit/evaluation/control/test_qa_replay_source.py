@@ -19,6 +19,9 @@ from template.evaluation.contracts.benchmark import (
     SelectionDiagnostics,
     TaskFamily,
 )
+from template.evaluation.model_access.dataset_protocols.qa_prompt_profiles import (
+    DAILY_NATIVE_PROFILE_ID,
+)
 
 
 def _write_json(path: Path, payload: object) -> None:
@@ -53,6 +56,7 @@ def _selection(*, question: str = "Where did Ada travel?") -> dict[str, Selected
         response_contract=ResponseContract.OPEN_ENDED,
         evaluation=EvaluationSpec(
             profile_id="longmemeval-cleaned-2025-09",
+            qa_prompt_profile_id=DAILY_NATIVE_PROFILE_ID,
             reference_answers=("Paris",),
         ),
         evidence_event_ids=("e1",),
@@ -203,6 +207,10 @@ class QAReplaySourceMigrationTests(unittest.TestCase):
         )
         self.assertEqual(manifest["query_count"], 1)
         self.assertEqual(manifest["source_query_counts"], {"longmemeval": 1})
+        self.assertEqual(
+            manifest["qa_prompt_profiles"],
+            {"longmemeval": [DAILY_NATIVE_PROFILE_ID]},
+        )
         self.assertEqual(len(manifest["migration_module_sha256"]), 64)
         legacy = json.loads(
             (

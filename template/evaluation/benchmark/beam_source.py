@@ -18,6 +18,8 @@ from ..contracts.benchmark import (
     SelectedBenchmarkBundle,
     TaskFamily,
 )
+from ..contracts.qa_prompt_profiles import get_qa_prompt_profile
+from ..contracts.specs import ContractError
 from .source import Capability, SourceSelectionRequest, select_source_bundle
 from .task_family import DEFAULT_TASK_FAMILY_MAP, TaskFamilyMap
 
@@ -158,6 +160,16 @@ class BEAMSource:
                 "BEAM requires evaluation_profile="
                 "'beam-b2da22e-official-rubric'"
             )
+        qa_prompt_profile = str(
+            request.options.get("qa_prompt_profile", "")
+        ).strip()
+        try:
+            get_qa_prompt_profile(self.source_id, qa_prompt_profile)
+        except ContractError as exc:
+            raise ValueError(
+                "BEAM requires qa_prompt_profile="
+                "'daily-native-v1' or 'aml-competition-v1'"
+            ) from exc
         histories: list[HistoryCase] = []
         queries: list[QueryCase] = []
         for row in rows:
@@ -254,6 +266,7 @@ class BEAMSource:
                             response_contract=contract,
                             evaluation=EvaluationSpec(
                                 profile_id=evaluation_profile,
+                                qa_prompt_profile_id=qa_prompt_profile,
                                 reference_answers=((gold,) if gold else ()),
                                 rubric_items=rubric,
                                 metadata={

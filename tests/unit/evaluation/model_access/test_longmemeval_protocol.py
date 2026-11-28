@@ -10,13 +10,23 @@ from template.evaluation.contracts.benchmark import (
 from template.evaluation.model_access.dataset_protocols.longmemeval import (
     LongMemEvalProtocol,
 )
+from template.evaluation.model_access.dataset_protocols.qa_prompt_profiles import (
+    AML_COMPETITION_PROFILE_ID,
+    DAILY_NATIVE_PROFILE_ID,
+    get_qa_prompt_profile,
+)
 from template.evaluation.metrics.mem0_longmemeval_prompt import (
     ANSWER_GENERATION_PROMPT,
     JUDGE_PROMPT,
 )
 
 
-def _query(*, raw_family: str, abstention: bool = False) -> QueryCase:
+def _query(
+    *,
+    raw_family: str,
+    abstention: bool = False,
+    qa_prompt_profile_id: str = DAILY_NATIVE_PROFILE_ID,
+) -> QueryCase:
     return QueryCase(
         query_id="lme-q1",
         history_id="lme-h1",
@@ -27,6 +37,7 @@ def _query(*, raw_family: str, abstention: bool = False) -> QueryCase:
         question_time="2024-06-01",
         evaluation=EvaluationSpec(
             profile_id="longmemeval-cleaned-2025-09",
+            qa_prompt_profile_id=qa_prompt_profile_id,
             reference_answers=("the information is not enough",),
         ),
         tags={"abstention": abstention},
@@ -45,7 +56,9 @@ class LongMemEvalProtocolTests(unittest.TestCase):
         )
 
     def test_answer_and_judge_prompts_use_jiuwenmemory_rules(self):
-        protocol = LongMemEvalProtocol()
+        protocol = LongMemEvalProtocol(
+            get_qa_prompt_profile("longmemeval", DAILY_NATIVE_PROFILE_ID)
+        )
         query = _query(raw_family="temporal-reasoning")
         answer = protocol.parse_answer("18 days")
         answer_input = protocol.build_answer_input(query, ["Ada left on June 2."])
@@ -59,7 +72,9 @@ class LongMemEvalProtocolTests(unittest.TestCase):
         self.assertNotIn("Ada left on June 2", plan.requests[0].prompt.messages[0].content)
 
     def test_abstention_uses_the_same_unified_judge_with_gold_explanation(self):
-        protocol = LongMemEvalProtocol()
+        protocol = LongMemEvalProtocol(
+            get_qa_prompt_profile("longmemeval", DAILY_NATIVE_PROFILE_ID)
+        )
         query = _query(raw_family="temporal-reasoning", abstention=True)
         plan = protocol.build_judge_plan(query, protocol.parse_answer("I do not know"))
         prompt = plan.requests[0].prompt.messages[0].content
@@ -67,7 +82,9 @@ class LongMemEvalProtocolTests(unittest.TestCase):
         self.assertIn("Abstention Matching", prompt)
 
     def test_judge_parser_accepts_thinking_then_yes(self):
-        protocol = LongMemEvalProtocol()
+        protocol = LongMemEvalProtocol(
+            get_qa_prompt_profile("longmemeval", DAILY_NATIVE_PROFILE_ID)
+        )
         query = _query(raw_family="temporal-reasoning")
         answer = protocol.parse_answer("18 days")
         plan = protocol.build_judge_plan(query, answer)
@@ -79,6 +96,44 @@ class LongMemEvalProtocolTests(unittest.TestCase):
         )
         self.assertTrue(result.passed)
         self.assertEqual(result.score, 1.0)
+
+    def test_aml_uses_flat_context_answer_and_label_judge(self):
+        protocol = LongMemEvalProtocol(
+            get_qa_prompt_profile(
+                "longmemeval",
+                AML_COMPETITION_PROFILE_ID,
+            )
+        )
+        query = _query(
+            raw_family="temporal-reasoning",
+            qa_prompt_profile_id=AML_COMPETITION_PROFILE_ID,
+        )
+        answer_input = protocol.build_answer_input(
+            query,
+            ["Ada left on June 2."],
+        )
+        self.assertIn(
+            "Memories for user speaker 1:\n\nAda left on June 2.",
+            answer_input.prompt.messages[0].content,
+        )
+        self.assertNotIn("Today's date is", answer_input.prompt.messages[0].content)
+        plan = protocol.build_judge_plan(query, protocol.parse_answer("June 2"))
+        self.assertIn(
+            "Just return the label CORRECT or WRONG",
+            plan.requests[0].prompt.messages[0].content,
+        )
+        result = protocol.parse_judge_results(
+            query,
+            protocol.parse_answer("June 2"),
+            plan,
+            ('```json\n{"label":"CORRECT"}\n```',),
+        )
+        self.assertTrue(result.passed)
+        self.assertEqual(result.score, 1.0)
+        self.assertEqual(
+            result.metadata["qa_prompt_profile_id"],
+            AML_COMPETITION_PROFILE_ID,
+        )
 
 
 if __name__ == "__main__":

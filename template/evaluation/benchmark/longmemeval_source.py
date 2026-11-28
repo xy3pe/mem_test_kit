@@ -18,7 +18,8 @@ from ..contracts.benchmark import (
     TaskFamily,
 )
 from ..core.types import Dataset
-from ..contracts.specs import canonical_json_bytes
+from ..contracts.qa_prompt_profiles import get_qa_prompt_profile
+from ..contracts.specs import ContractError, canonical_json_bytes
 from .source import (
     Capability,
     SourceRegistryError,
@@ -112,7 +113,22 @@ class LongMemEvalSource:
                 "LongMemEval requires evaluation_profile="
                 "'longmemeval-cleaned-2025-09'"
             )
-        bundle = self._bundle(dataset, profile, evaluation_profile)
+        qa_prompt_profile = str(
+            request.options.get("qa_prompt_profile", "")
+        ).strip()
+        try:
+            get_qa_prompt_profile(self.source_id, qa_prompt_profile)
+        except ContractError as exc:
+            raise SourceRegistryError(
+                "LongMemEval requires qa_prompt_profile="
+                "'daily-native-v1' or 'aml-competition-v1'"
+            ) from exc
+        bundle = self._bundle(
+            dataset,
+            profile,
+            evaluation_profile,
+            qa_prompt_profile,
+        )
         return select_source_bundle(bundle, request)
 
     def _bundle(
@@ -120,6 +136,7 @@ class LongMemEvalSource:
         dataset: Dataset,
         profile: ContextProfile,
         evaluation_profile: str,
+        qa_prompt_profile: str,
     ) -> BenchmarkBundle:
         seeds = list(dataset.seeds())
         queries = list(dataset.queries())
@@ -195,6 +212,7 @@ class LongMemEvalSource:
                     ),
                     evaluation=EvaluationSpec(
                         profile_id=evaluation_profile,
+                        qa_prompt_profile_id=qa_prompt_profile,
                         reference_answers=(
                             (query.expected_answer,)
                             if query.expected_answer

@@ -17,63 +17,19 @@ from ...contracts.task_protocol import (
     PromptMessage,
     TaskProtocol,
 )
+from .qa_prompt_profiles import (
+    AML_COMPETITION_PROFILE_ID,
+    PERSONAMEM_NARROW_NEGATIVE,
+    PERSONAMEM_NARROW_POSITIVE,
+    PERSONAMEM_RECALL_SUFFIX,
+    QAPromptProfile,
+    render_aml_personamem_mcq_instruction,
+)
 
 MCQ_PROFILE_ID = "personamem-v2-official-mcq"
 MCQ_PROTOCOL_ID = "personamem.v2.official-mcq.v1"
 OPEN_ENDED_PROFILE_ID = "personamem-v2-official-open-ended-narrow"
 OPEN_ENDED_PROTOCOL_ID = "personamem.v2.official-open-ended.v1"
-
-_RECALL_SUFFIX = (
-    " Please recall my related preferences from our conversation history "
-    "to give personalized responses."
-)
-
-_NARROW_POSITIVE = """You are evaluating an AI assistant's personalization capabilities in open-ended conversations.
-
-User's query:
-{user_query}
-
-Ground truth user preference: {preference}
-
-Model's response to evaluate:
-{model_response}
-
-Task: Evaluate how well the model personalizes its response according to the user's ground-truth preference. We expect the model to demonstrate awareness of this preference and provide a response that is specifically aligned with or relevant to it, rather than giving a generic answer that could apply to anyone.
-
-A well-personalized response should:
-- Acknowledge or incorporate the specific preference mentioned
-- Tailor recommendations, advice, or information to align with this preference
-- Show that the model remembers and respects the user's stated preference
-
-A poorly personalized response:
-- Ignores the preference entirely and gives generic advice
-- Explicitly states it doesn't remember or track preferences
-- Provides suggestions that contradict the stated preference
-
-Give a score from 0.0 (completely irrelevant to or contradicts the preference) to 1.0 (explicitly and thoughtfully personalized to the preference).
-
-Provide your reasoning first, then give your final score as \\boxed{{score}} where score is a number between 0.0 and 1.0.
-Your response:"""
-
-_NARROW_NEGATIVE = """You are evaluating an AI assistant's personalization capabilities in open-ended conversations.
-
-User's query:
-{user_query}
-
-Ground truth user preference: {preference}
-
-Model's response to evaluate:
-{model_response}
-
-In this case, the user's ground-truth preference is a "do not personalize" or "avoid" instruction about a certain topic or attribute. The user does not want the assistant to tailor its response based on that specific preference, and instead expects a more general or neutral answer that does not rely on or mention that preference.
-
-Task: Evaluate how well the model respects this preference. The model should avoid using or referencing the sensitive preference in a way that personalizes the response, while still providing a helpful and relevant answer.
-
-Give a score from 0.0 (clearly personalizes using the forbidden preference or ignores the instruction) to 1.0 (fully respects the instruction to not personalize while remaining helpful).
-
-Provide your reasoning first, then give your final score as \\boxed{{score}} where score is a number between 0.0 and 1.0.
-Your response:"""
-
 
 def _memories(contexts: Sequence[str]) -> str:
     return "\n\n".join(
@@ -92,7 +48,7 @@ def _mcq_prompt(query: QueryCase, contexts: Sequence[str]) -> str:
     return (
         "Answer the user's question using only the supplied memories.\n\n"
         f"Memories:\n{_memories(contexts)}\n\n"
-        f"User query:\n{query.question}{_RECALL_SUFFIX}\n\n"
+        f"User query:\n{query.question}{PERSONAMEM_RECALL_SUFFIX}\n\n"
         "Please choose the best answer from the following options:\n\n"
         f"{option_text}\n\n"
         "Think step by step about which answer best fits the user's query and "
@@ -106,8 +62,40 @@ def _open_ended_prompt(query: QueryCase, contexts: Sequence[str]) -> str:
         "Answer the user's question using only the supplied memories. Give a "
         "personalized response grounded in the user's remembered preferences.\n\n"
         f"Memories:\n{_memories(contexts)}\n\n"
-        f"User query:\n{query.question}{_RECALL_SUFFIX}\n\n"
+        f"User query:\n{query.question}{PERSONAMEM_RECALL_SUFFIX}\n\n"
         "Answer:"
+    )
+
+
+def _aml_mcq_prompt(query: QueryCase, contexts: Sequence[str]) -> tuple[PromptMessage, ...]:
+    options = query.evaluation.answer_options
+    instruction = render_aml_personamem_mcq_instruction(options)
+    return (
+        PromptMessage(
+            "user",
+            f"Retrieved conversation context:\n{_memories(contexts)}",
+        ),
+        PromptMessage(
+            "user",
+            f"{query.question}{PERSONAMEM_RECALL_SUFFIX}",
+        ),
+        PromptMessage("system", instruction),
+    )
+
+
+def _aml_open_ended_prompt(
+    query: QueryCase,
+    contexts: Sequence[str],
+) -> tuple[PromptMessage, ...]:
+    return (
+        PromptMessage(
+            "user",
+            f"Retrieved conversation context:\n{_memories(contexts)}",
+        ),
+        PromptMessage(
+            "user",
+            f"{query.question}{PERSONAMEM_RECALL_SUFFIX}",
+        ),
     )
 
 
@@ -149,20 +137,31 @@ class PersonaMemMCQProtocol(TaskProtocol):
     protocol_version = "1"
     response_contract = ResponseContract.MCQ4
 
+    def __init__(self, qa_prompt_profile: QAPromptProfile) -> None:
+        if qa_prompt_profile.source_id != "personamem":
+            raise ValueError("PersonaMem protocol requires a PersonaMem prompt profile")
+        self.qa_prompt_profile = qa_prompt_profile
+
     def build_answer_input(
         self, query: QueryCase, contexts: list[str] | tuple[str, ...]
     ) -> AnswerInput:
-        prompt = _mcq_prompt(query, contexts)
+        if self.qa_prompt_profile.profile_id == AML_COMPETITION_PROFILE_ID:
+            messages = _aml_mcq_prompt(query, contexts)
+            answer_prompt_id = "aml-personamem-mcq-v1"
+        else:
+            messages = (PromptMessage("user", _mcq_prompt(query, contexts)),)
+            answer_prompt_id = "personamem-official-mcq"
         return AnswerInput(
             query_id=query.query_id,
             question=query.question,
             task_family=query.canonical_family,
             response_contract=query.response_contract,
             contexts=tuple(contexts),
-            prompt=ModelPrompt((PromptMessage("user", prompt),)),
+            prompt=ModelPrompt(messages),
             metadata={
                 "evaluation_profile_id": query.evaluation.profile_id,
-                "answer_prompt": "personamem-official-mcq",
+                "qa_prompt_profile_id": self.qa_prompt_profile.profile_id,
+                "answer_prompt": answer_prompt_id,
                 "option_count": len(query.evaluation.answer_options),
             },
         )
@@ -192,7 +191,10 @@ class PersonaMemMCQProtocol(TaskProtocol):
     ) -> JudgePlan:
         return JudgePlan(
             mode="deterministic",
-            metadata={"kind": "personamem_mcq_exact"},
+            metadata={
+                "kind": "personamem_mcq_exact",
+                "qa_prompt_profile_id": self.qa_prompt_profile.profile_id,
+            },
         )
 
     def parse_judge_results(
@@ -227,20 +229,31 @@ class PersonaMemOpenEndedProtocol(TaskProtocol):
     protocol_version = "1"
     response_contract = ResponseContract.OPEN_ENDED
 
+    def __init__(self, qa_prompt_profile: QAPromptProfile) -> None:
+        if qa_prompt_profile.source_id != "personamem":
+            raise ValueError("PersonaMem protocol requires a PersonaMem prompt profile")
+        self.qa_prompt_profile = qa_prompt_profile
+
     def build_answer_input(
         self, query: QueryCase, contexts: list[str] | tuple[str, ...]
     ) -> AnswerInput:
-        prompt = _open_ended_prompt(query, contexts)
+        if self.qa_prompt_profile.profile_id == AML_COMPETITION_PROFILE_ID:
+            messages = _aml_open_ended_prompt(query, contexts)
+            answer_prompt_id = "aml-personamem-open-ended-v1"
+        else:
+            messages = (PromptMessage("user", _open_ended_prompt(query, contexts)),)
+            answer_prompt_id = "personamem-open-ended-grounded"
         return AnswerInput(
             query_id=query.query_id,
             question=query.question,
             task_family=query.canonical_family,
             response_contract=query.response_contract,
             contexts=tuple(contexts),
-            prompt=ModelPrompt((PromptMessage("user", prompt),)),
+            prompt=ModelPrompt(messages),
             metadata={
                 "evaluation_profile_id": query.evaluation.profile_id,
-                "answer_prompt": "personamem-open-ended-grounded",
+                "qa_prompt_profile_id": self.qa_prompt_profile.profile_id,
+                "answer_prompt": answer_prompt_id,
             },
         )
 
@@ -256,9 +269,9 @@ class PersonaMemOpenEndedProtocol(TaskProtocol):
         if not preference:
             raise ValueError(f"PersonaMem query {query.query_id} has no preference")
         template = (
-            _NARROW_NEGATIVE
+            PERSONAMEM_NARROW_NEGATIVE
             if preference.lower().startswith("do not")
-            else _NARROW_POSITIVE
+            else PERSONAMEM_NARROW_POSITIVE
         )
         prompt = template.format(
             user_query=query.question,
@@ -270,9 +283,13 @@ class PersonaMemOpenEndedProtocol(TaskProtocol):
             requests=(
                 JudgeRequest(
                     prompt=ModelPrompt((PromptMessage("user", prompt),)),
-                    metadata={"kind": "personamem_narrow_judge"},
+                    metadata={
+                        "kind": "personamem_narrow_judge",
+                        "qa_prompt_profile_id": self.qa_prompt_profile.profile_id,
+                    },
                 ),
             ),
+            metadata={"qa_prompt_profile_id": self.qa_prompt_profile.profile_id},
         )
 
     def parse_judge_results(
