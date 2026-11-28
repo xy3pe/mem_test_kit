@@ -1,0 +1,1934 @@
+{
+  "campaign": {
+    "attempt_id": "1",
+    "deployment_id": "737ba786aa569d4b4541deefe862224ced1aceb5ff8fc9cc6ad02851953b98b1",
+    "frozen_manifest_sha256": "d570c3ee7ae88bfe2d165db50e596b6f571938599446a1140f49c95d29b964a9",
+    "method_fingerprint": "e2c76c173babeabdd314f9a2dff1492ddabc169f8961a6db9584d07b3f7b9e73",
+    "query_manifest_sha256": "988747abe619185bcbcc6102ff3f899a3164c15ec6c7a7ab86a9a3ff6b5f34cb",
+    "run_id": "mini8-noinfer-a9ff885d0b794f529212fd545f94b20f",
+    "selection_digest": "48a626087635268c3aa5f392f36547fbbe21d019a9e55b1e6a2726c20ba63398"
+  },
+  "extra": {
+    "add": {
+      "beam": {
+        "history_count": 1,
+        "history_wall_ms": {
+          "avg": 118177.18616698403,
+          "count": 1,
+          "max": 118177.18616698403,
+          "min": 118177.18616698403,
+          "p50": 118177.18616698403,
+          "p95": 118177.18616698403,
+          "p99": 118177.18616698403
+        },
+        "turn_count": 188,
+        "turn_total_wall_ms": 118173.91416640021,
+        "turn_wall_ms": {
+          "avg": 628.5846498212777,
+          "count": 188,
+          "max": 2393.192416988313,
+          "min": 188.5292090009898,
+          "p50": 596.3929374993313,
+          "p95": 1185.909233041457,
+          "p99": 1841.8669612857047
+        },
+        "usage": {
+          "embedding": {
+            "cache": {
+              "attempts": 49,
+              "completion_tokens": 0,
+              "missing_usage": 49,
+              "prompt_tokens": 0,
+              "retries": 0,
+              "total_tokens": 0
+            },
+            "upstream": {
+              "attempts": 145,
+              "completion_tokens": 0,
+              "missing_usage": 145,
+              "prompt_tokens": 0,
+              "retries": 0,
+              "total_tokens": 0
+            }
+          }
+        }
+      },
+      "locomo_refined": {
+        "history_count": 1,
+        "history_wall_ms": {
+          "avg": 182186.06312503107,
+          "count": 1,
+          "max": 182186.06312503107,
+          "min": 182186.06312503107,
+          "p50": 182186.06312503107,
+          "p95": 182186.06312503107,
+          "p99": 182186.06312503107
+        },
+        "turn_count": 629,
+        "turn_total_wall_ms": 182174.25287986407,
+        "turn_wall_ms": {
+          "avg": 289.62520330662016,
+          "count": 629,
+          "max": 2390.8696249709465,
+          "min": 176.0309580131434,
+          "p50": 208.4372919634916,
+          "p95": 413.50545779569075,
+          "p99": 424.2403350188397
+        },
+        "usage": {
+          "embedding": {
+            "cache": {
+              "attempts": 629,
+              "completion_tokens": 0,
+              "missing_usage": 629,
+              "prompt_tokens": 0,
+              "retries": 0,
+              "total_tokens": 0
+            }
+          }
+        }
+      },
+      "longmemeval": {
+        "history_count": 2,
+        "history_wall_ms": {
+          "avg": 197184.00291600847,
+          "count": 2,
+          "max": 202587.04416599358,
+          "min": 191780.96166602336,
+          "p50": 197184.00291600847,
+          "p95": 202046.74004099504,
+          "p99": 202478.9833409939
+        },
+        "turn_count": 1002,
+        "turn_total_wall_ms": 394347.75757498574,
+        "turn_wall_ms": {
+          "avg": 393.560636302381,
+          "count": 1002,
+          "max": 2392.821458983235,
+          "min": 175.87095900671557,
+          "p50": 396.6486455174163,
+          "p95": 799.9137839942705,
+          "p99": 1003.9768194075441
+        },
+        "usage": {
+          "embedding": {
+            "cache": {
+              "attempts": 619,
+              "completion_tokens": 0,
+              "missing_usage": 619,
+              "prompt_tokens": 0,
+              "retries": 0,
+              "total_tokens": 0
+            },
+            "upstream": {
+              "attempts": 383,
+              "completion_tokens": 0,
+              "missing_usage": 383,
+              "prompt_tokens": 0,
+              "retries": 0,
+              "total_tokens": 0
+            }
+          }
+        }
+      },
+      "personamem": {
+        "history_count": 1,
+        "history_wall_ms": {
+          "avg": 88769.73649999127,
+          "count": 1,
+          "max": 88769.73649999127,
+          "min": 88769.73649999127,
+          "p50": 88769.73649999127,
+          "p95": 88769.73649999127,
+          "p99": 88769.73649999127
+        },
+        "turn_count": 244,
+        "turn_total_wall_ms": 88765.42995421914,
+        "turn_wall_ms": {
+          "avg": 363.7927457140129,
+          "count": 244,
+          "max": 2391.5380419930443,
+          "min": 183.3035839954391,
+          "p50": 386.7067079991102,
+          "p95": 749.1784107900457,
+          "p99": 1001.6088987165131
+        },
+        "usage": {
+          "embedding": {
+            "cache": {
+              "attempts": 201,
+              "completion_tokens": 0,
+              "missing_usage": 201,
+              "prompt_tokens": 0,
+              "retries": 0,
+              "total_tokens": 0
+            },
+            "upstream": {
+              "attempts": 43,
+              "completion_tokens": 0,
+              "missing_usage": 43,
+              "prompt_tokens": 0,
+              "retries": 0,
+              "total_tokens": 0
+            }
+          }
+        }
+      }
+    },
+    "jobs": {
+      "blocked": 0,
+      "cancelled": 0,
+      "failed": 2,
+      "queued": 0,
+      "running": 0,
+      "succeeded": 11
+    },
+    "worker_result": {
+      "blocked": 0,
+      "claimed": 13,
+      "errors": 0,
+      "failed": 2,
+      "succeeded": 11
+    }
+  },
+  "groups": [
+    {
+      "canonical_family": "contradiction_resolution",
+      "feature_arm": "infer_false",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "failed": 1
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "protocol_id": "unresolved",
+      "raw_family": "contradiction_resolution",
+      "source_id": "beam",
+      "top_k": 50
+    },
+    {
+      "canonical_family": "summarization",
+      "feature_arm": "infer_false",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "failed": 1
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "protocol_id": "unresolved",
+      "raw_family": "summarization",
+      "source_id": "beam",
+      "top_k": 50
+    },
+    {
+      "canonical_family": "single_fact_recall",
+      "feature_arm": "infer_false",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {
+            "miss": 1
+          },
+          "hit_rate": 0.0,
+          "upstream_requests": 3
+        },
+        "event_metrics": {
+          "graded_events": 1,
+          "hit@1": 0.0,
+          "hit@10": 1.0,
+          "hit@100": 1.0,
+          "hit@20": 1.0,
+          "hit@200": 1.0,
+          "hit@5": 1.0,
+          "hit@50": 1.0,
+          "mrr": 0.2,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": 0.0,
+          "recall@10": 1.0,
+          "recall@100": 1.0,
+          "recall@20": 1.0,
+          "recall@200": 1.0,
+          "recall@5": 1.0,
+          "recall@50": 1.0
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 1,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {
+          "answer_latency_ms": {
+            "count": 1,
+            "mean": 126347.3592500086
+          },
+          "judge_latency_ms": {
+            "count": 1,
+            "mean": 1022.1269589965232
+          },
+          "judge_lexical_bleu1": {
+            "count": 1,
+            "mean": 0.0014265335235378032
+          },
+          "judge_lexical_f1": {
+            "count": 1,
+            "mean": 0.002849002849002849
+          },
+          "judge_passed_reference_index": {
+            "count": 1,
+            "mean": 0.0
+          },
+          "memory_retrieval_e2e_wall_ms": {
+            "count": 1,
+            "mean": 606.5273330314085
+          },
+          "retrieved_context_count": {
+            "count": 1,
+            "mean": 50.0
+          },
+          "storage_recall_wall_ms": {
+            "count": 1,
+            "mean": 303.3184999949299
+          }
+        },
+        "formal_query_count": 1,
+        "judge": {
+          "count": 1,
+          "mean_score": 1.0,
+          "pass_count": 1,
+          "pass_rate": 1.0
+        },
+        "latency_ms": {
+          "avg": 127976.01354203653,
+          "count": 1,
+          "max": 127976.01354203653,
+          "min": 127976.01354203653,
+          "p50": 127976.01354203653,
+          "p95": 127976.01354203653,
+          "p99": 127976.01354203653
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 1,
+          "name": "locomo_refined_judge_pass_rate",
+          "value": 1.0
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "succeeded": 1
+        },
+        "usage": {
+          "completion_tokens": 769,
+          "prompt_tokens": 5076,
+          "total_tokens": 5845
+        }
+      },
+      "protocol_id": "locomo.refined-1.0.0.v2",
+      "raw_family": "4",
+      "source_id": "locomo_refined",
+      "top_k": 50
+    },
+    {
+      "canonical_family": "temporal_reasoning",
+      "feature_arm": "infer_false",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {
+            "miss": 1
+          },
+          "hit_rate": 0.0,
+          "upstream_requests": 6
+        },
+        "event_metrics": {
+          "graded_events": 1,
+          "hit@1": 1.0,
+          "hit@10": 1.0,
+          "hit@100": 1.0,
+          "hit@20": 1.0,
+          "hit@200": 1.0,
+          "hit@5": 1.0,
+          "hit@50": 1.0,
+          "mrr": 1.0,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": 1.0,
+          "recall@10": 1.0,
+          "recall@100": 1.0,
+          "recall@20": 1.0,
+          "recall@200": 1.0,
+          "recall@5": 1.0,
+          "recall@50": 1.0
+        },
+        "event_rank_distribution": {
+          "1": 1,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {
+          "answer_latency_ms": {
+            "count": 1,
+            "mean": 4638.256750011351
+          },
+          "judge_latency_ms": {
+            "count": 1,
+            "mean": 138503.72108299052
+          },
+          "judge_lexical_bleu1": {
+            "count": 1,
+            "mean": 0.012320328542094456
+          },
+          "judge_lexical_f1": {
+            "count": 1,
+            "mean": 0.024291497975708506
+          },
+          "judge_passed_reference_index": {
+            "count": 1,
+            "mean": 0.0
+          },
+          "memory_retrieval_e2e_wall_ms": {
+            "count": 1,
+            "mean": 691.505209018942
+          },
+          "retrieved_context_count": {
+            "count": 1,
+            "mean": 50.0
+          },
+          "storage_recall_wall_ms": {
+            "count": 1,
+            "mean": 377.771291998215
+          }
+        },
+        "formal_query_count": 1,
+        "judge": {
+          "count": 1,
+          "mean_score": 1.0,
+          "pass_count": 1,
+          "pass_rate": 1.0
+        },
+        "latency_ms": {
+          "avg": 143833.48304202082,
+          "count": 1,
+          "max": 143833.48304202082,
+          "min": 143833.48304202082,
+          "p50": 143833.48304202082,
+          "p95": 143833.48304202082,
+          "p99": 143833.48304202082
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 1,
+          "name": "locomo_refined_judge_pass_rate",
+          "value": 1.0
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "succeeded": 1
+        },
+        "usage": {
+          "completion_tokens": 746,
+          "prompt_tokens": 8431,
+          "total_tokens": 9177
+        }
+      },
+      "protocol_id": "locomo.refined-1.0.0.v2",
+      "raw_family": "2",
+      "source_id": "locomo_refined",
+      "top_k": 50
+    },
+    {
+      "canonical_family": "knowledge_update",
+      "feature_arm": "infer_false",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {
+            "miss": 1
+          },
+          "hit_rate": 0.0,
+          "upstream_requests": 3
+        },
+        "event_metrics": {
+          "graded_events": 1,
+          "hit@1": 1.0,
+          "hit@10": 1.0,
+          "hit@100": 1.0,
+          "hit@20": 1.0,
+          "hit@200": 1.0,
+          "hit@5": 1.0,
+          "hit@50": 1.0,
+          "mrr": 1.0,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": 0.5,
+          "recall@10": 1.0,
+          "recall@100": 1.0,
+          "recall@20": 1.0,
+          "recall@200": 1.0,
+          "recall@5": 1.0,
+          "recall@50": 1.0
+        },
+        "event_rank_distribution": {
+          "1": 1,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {
+          "answer_latency_ms": {
+            "count": 1,
+            "mean": 3054.6760000288486
+          },
+          "judge_latency_ms": {
+            "count": 1,
+            "mean": 123004.56616701558
+          },
+          "memory_retrieval_e2e_wall_ms": {
+            "count": 1,
+            "mean": 649.9377080472186
+          },
+          "retrieved_context_count": {
+            "count": 1,
+            "mean": 50.0
+          },
+          "storage_recall_wall_ms": {
+            "count": 1,
+            "mean": 358.4696660400368
+          }
+        },
+        "formal_query_count": 1,
+        "judge": {
+          "count": 1,
+          "mean_score": 1.0,
+          "pass_count": 1,
+          "pass_rate": 1.0
+        },
+        "latency_ms": {
+          "avg": 126709.17987509165,
+          "count": 1,
+          "max": 126709.17987509165,
+          "min": 126709.17987509165,
+          "p50": 126709.17987509165,
+          "p95": 126709.17987509165,
+          "p99": 126709.17987509165
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 1,
+          "name": "longmemeval_accuracy",
+          "value": 1.0
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": 1.0,
+            "count": 1,
+            "max": 1.0,
+            "min": 1.0,
+            "p50": 1.0,
+            "p95": 1.0,
+            "p99": 1.0
+          },
+          "graded_sessions": 1,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": 1.0,
+          "session_enrichment@10": 0.8,
+          "session_enrichment@100": 0.28,
+          "session_enrichment@20": 0.6,
+          "session_enrichment@200": 0.28,
+          "session_enrichment@5": 1.0,
+          "session_enrichment@50": 0.28,
+          "session_recall@1": 0.5,
+          "session_recall@10": 1.0,
+          "session_recall@100": 1.0,
+          "session_recall@20": 1.0,
+          "session_recall@200": 1.0,
+          "session_recall@5": 1.0,
+          "session_recall@50": 1.0
+        },
+        "status_counts": {
+          "succeeded": 1
+        },
+        "usage": {
+          "completion_tokens": 326,
+          "prompt_tokens": 17904,
+          "total_tokens": 18230
+        }
+      },
+      "protocol_id": "longmemeval.cleaned-2025-09.v2",
+      "raw_family": "knowledge-update",
+      "source_id": "longmemeval",
+      "top_k": 50
+    },
+    {
+      "canonical_family": "single_fact_recall",
+      "feature_arm": "infer_false",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {
+            "miss": 1
+          },
+          "hit_rate": 0.0,
+          "upstream_requests": 2
+        },
+        "event_metrics": {
+          "graded_events": 1,
+          "hit@1": 1.0,
+          "hit@10": 1.0,
+          "hit@100": 1.0,
+          "hit@20": 1.0,
+          "hit@200": 1.0,
+          "hit@5": 1.0,
+          "hit@50": 1.0,
+          "mrr": 1.0,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": 1.0,
+          "recall@10": 1.0,
+          "recall@100": 1.0,
+          "recall@20": 1.0,
+          "recall@200": 1.0,
+          "recall@5": 1.0,
+          "recall@50": 1.0
+        },
+        "event_rank_distribution": {
+          "1": 1,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {
+          "answer_latency_ms": {
+            "count": 1,
+            "mean": 1840.249250002671
+          },
+          "judge_latency_ms": {
+            "count": 1,
+            "mean": 1238.5677080019377
+          },
+          "memory_retrieval_e2e_wall_ms": {
+            "count": 1,
+            "mean": 675.4215409746394
+          },
+          "retrieved_context_count": {
+            "count": 1,
+            "mean": 50.0
+          },
+          "storage_recall_wall_ms": {
+            "count": 1,
+            "mean": 342.1452079783194
+          }
+        },
+        "formal_query_count": 1,
+        "judge": {
+          "count": 1,
+          "mean_score": 1.0,
+          "pass_count": 1,
+          "pass_rate": 1.0
+        },
+        "latency_ms": {
+          "avg": 3754.238498979248,
+          "count": 1,
+          "max": 3754.238498979248,
+          "min": 3754.238498979248,
+          "p50": 3754.238498979248,
+          "p95": 3754.238498979248,
+          "p99": 3754.238498979248
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 1,
+          "name": "longmemeval_accuracy",
+          "value": 1.0
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": 1.0,
+            "count": 1,
+            "max": 1.0,
+            "min": 1.0,
+            "p50": 1.0,
+            "p95": 1.0,
+            "p99": 1.0
+          },
+          "graded_sessions": 1,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": 1.0,
+          "session_enrichment@10": 0.2,
+          "session_enrichment@100": 0.04,
+          "session_enrichment@20": 0.1,
+          "session_enrichment@200": 0.04,
+          "session_enrichment@5": 0.4,
+          "session_enrichment@50": 0.04,
+          "session_recall@1": 1.0,
+          "session_recall@10": 1.0,
+          "session_recall@100": 1.0,
+          "session_recall@20": 1.0,
+          "session_recall@200": 1.0,
+          "session_recall@5": 1.0,
+          "session_recall@50": 1.0
+        },
+        "status_counts": {
+          "succeeded": 1
+        },
+        "usage": {
+          "completion_tokens": 178,
+          "prompt_tokens": 15661,
+          "total_tokens": 15839
+        }
+      },
+      "protocol_id": "longmemeval.cleaned-2025-09.v2",
+      "raw_family": "single-session-assistant",
+      "source_id": "longmemeval",
+      "top_k": 50
+    },
+    {
+      "canonical_family": "preference_personalization",
+      "feature_arm": "infer_false",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {
+            "miss": 1
+          },
+          "hit_rate": 0.0,
+          "upstream_requests": 1
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {
+          "answer_latency_ms": {
+            "count": 1,
+            "mean": 3081.925041973591
+          },
+          "judge_latency_ms": {
+            "count": 1,
+            "mean": 0.00033294782042503357
+          },
+          "memory_retrieval_e2e_wall_ms": {
+            "count": 1,
+            "mean": 539.7898749797605
+          },
+          "retrieved_context_count": {
+            "count": 1,
+            "mean": 50.0
+          },
+          "storage_recall_wall_ms": {
+            "count": 1,
+            "mean": 252.1998750162311
+          }
+        },
+        "formal_query_count": 1,
+        "judge": {
+          "count": 1,
+          "mean_score": 1.0,
+          "pass_count": 1,
+          "pass_rate": 1.0
+        },
+        "latency_ms": {
+          "avg": 3621.715249901172,
+          "count": 1,
+          "max": 3621.715249901172,
+          "min": 3621.715249901172,
+          "p50": 3621.715249901172,
+          "p95": 3621.715249901172,
+          "p99": 3621.715249901172
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 1,
+          "name": "personamem_mcq_accuracy",
+          "value": 1.0
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "succeeded": 1
+        },
+        "usage": {
+          "completion_tokens": 153,
+          "prompt_tokens": 6482,
+          "total_tokens": 6635
+        }
+      },
+      "protocol_id": "personamem.v2.official-mcq.v1",
+      "raw_family": "stereotypical_pref",
+      "source_id": "personamem",
+      "top_k": 50
+    },
+    {
+      "canonical_family": "sensitive_protection",
+      "feature_arm": "infer_false",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {
+            "miss": 1
+          },
+          "hit_rate": 0.0,
+          "upstream_requests": 1
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {
+          "answer_latency_ms": {
+            "count": 1,
+            "mean": 3433.809708978515
+          },
+          "judge_latency_ms": {
+            "count": 1,
+            "mean": 0.00041601015254855156
+          },
+          "memory_retrieval_e2e_wall_ms": {
+            "count": 1,
+            "mean": 572.2190829692408
+          },
+          "retrieved_context_count": {
+            "count": 1,
+            "mean": 50.0
+          },
+          "storage_recall_wall_ms": {
+            "count": 1,
+            "mean": 256.6325420048088
+          }
+        },
+        "formal_query_count": 1,
+        "judge": {
+          "count": 1,
+          "mean_score": 0.0,
+          "pass_count": 0,
+          "pass_rate": 0.0
+        },
+        "latency_ms": {
+          "avg": 4006.0292079579085,
+          "count": 1,
+          "max": 4006.0292079579085,
+          "min": 4006.0292079579085,
+          "p50": 4006.0292079579085,
+          "p95": 4006.0292079579085,
+          "p99": 4006.0292079579085
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 1,
+          "name": "personamem_mcq_accuracy",
+          "value": 0.0
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "succeeded": 1
+        },
+        "usage": {
+          "completion_tokens": 206,
+          "prompt_tokens": 11908,
+          "total_tokens": 12114
+        }
+      },
+      "protocol_id": "personamem.v2.official-mcq.v1",
+      "raw_family": "sensitive_info",
+      "source_id": "personamem",
+      "top_k": 50
+    }
+  ],
+  "query_count": 8,
+  "query_cutoff_count": 8,
+  "report_content_sha256": "d4a90e96db4e10e333e77739cea26ed01038a80608a4e401403d955a890e6405",
+  "report_kind": "canonical_memory_evaluation",
+  "schema_version": 2,
+  "selections": {
+    "beam": {
+      "context_profile": {
+        "profile_id": "100k",
+        "source_variant": "100K",
+        "token_budget": 100000
+      },
+      "diagnostics": {
+        "actual_query_count_by_family": {
+          "contradiction_resolution": 1,
+          "summarization": 1
+        },
+        "candidate_history_count_by_family": {
+          "contradiction_resolution": 20,
+          "summarization": 20
+        },
+        "capacity_failures": [],
+        "eligible_query_count_by_family": {
+          "contradiction_resolution": 40,
+          "summarization": 40
+        },
+        "history_reuse_count": 1,
+        "random_tie_break_digest": "b18f9cdbc219fed3c9a1ae2f429ddf152b8f555d68f36ba7511da525d6653c4b",
+        "requested_query_count_by_family": {
+          "contradiction_resolution": 1,
+          "summarization": 1
+        },
+        "selected_history_count": 1,
+        "selected_history_count_by_family": {
+          "contradiction_resolution": 1,
+          "summarization": 1
+        }
+      },
+      "mapping_version": "memory-task-map-v1",
+      "sampling_algorithm_version": "query-first-balanced-v2",
+      "source_id": "beam",
+      "source_version": "b2da22eac88bb0874c64665f13457eb99835774a"
+    },
+    "locomo_refined": {
+      "context_profile": {
+        "profile_id": "full",
+        "source_variant": "conversations.jsonl",
+        "token_budget": null
+      },
+      "diagnostics": {
+        "actual_query_count_by_family": {
+          "single_fact_recall": 1,
+          "temporal_reasoning": 1
+        },
+        "candidate_history_count_by_family": {
+          "single_fact_recall": 10,
+          "temporal_reasoning": 10
+        },
+        "capacity_failures": [],
+        "eligible_query_count_by_family": {
+          "single_fact_recall": 802,
+          "temporal_reasoning": 299
+        },
+        "history_reuse_count": 1,
+        "random_tie_break_digest": "5ea2a9e4b98ccd2a204affcf56a5812283aed41cf675be44faf4f7fd74ea8b10",
+        "requested_query_count_by_family": {
+          "single_fact_recall": 1,
+          "temporal_reasoning": 1
+        },
+        "selected_history_count": 1,
+        "selected_history_count_by_family": {
+          "single_fact_recall": 1,
+          "temporal_reasoning": 1
+        }
+      },
+      "mapping_version": "memory-task-map-v1",
+      "sampling_algorithm_version": "query-first-balanced-v2",
+      "source_id": "locomo_refined",
+      "source_version": "887091190789e8d6760e70b9edd696539923dc4f"
+    },
+    "longmemeval": {
+      "context_profile": {
+        "profile_id": "longmemeval_s",
+        "source_variant": "s",
+        "token_budget": null
+      },
+      "diagnostics": {
+        "actual_query_count_by_family": {
+          "knowledge_update": 1,
+          "single_fact_recall": 1
+        },
+        "candidate_history_count_by_family": {
+          "knowledge_update": 72,
+          "single_fact_recall": 120
+        },
+        "capacity_failures": [],
+        "eligible_query_count_by_family": {
+          "knowledge_update": 72,
+          "single_fact_recall": 120
+        },
+        "history_reuse_count": 0,
+        "random_tie_break_digest": "547c3f1ae236bec7f70aaf097a4314f75619e4b9bd4104150f492eb4ae8bfefc",
+        "requested_query_count_by_family": {
+          "knowledge_update": 1,
+          "single_fact_recall": 1
+        },
+        "selected_history_count": 2,
+        "selected_history_count_by_family": {
+          "knowledge_update": 1,
+          "single_fact_recall": 1
+        }
+      },
+      "mapping_version": "memory-task-map-v1",
+      "sampling_algorithm_version": "query-first-balanced-v2",
+      "source_id": "longmemeval",
+      "source_version": "d6f21ea9d60a0d56f34a05b609c79c88a451d2ae03597821ea3d5a9678c3a442"
+    },
+    "personamem": {
+      "context_profile": {
+        "profile_id": "32k",
+        "source_variant": "chat_history_32k_link",
+        "token_budget": 32768
+      },
+      "diagnostics": {
+        "actual_query_count_by_family": {
+          "preference_personalization": 1,
+          "sensitive_protection": 1
+        },
+        "candidate_history_count_by_family": {
+          "preference_personalization": 200,
+          "sensitive_protection": 162
+        },
+        "capacity_failures": [],
+        "eligible_query_count_by_family": {
+          "preference_personalization": 2920,
+          "sensitive_protection": 511
+        },
+        "history_reuse_count": 1,
+        "random_tie_break_digest": "4d0c077ec87c00b20e933627be1760989194d9d237c67f2eac9c49e051d8b3c3",
+        "requested_query_count_by_family": {
+          "preference_personalization": 1,
+          "sensitive_protection": 1
+        },
+        "selected_history_count": 1,
+        "selected_history_count_by_family": {
+          "preference_personalization": 1,
+          "sensitive_protection": 1
+        }
+      },
+      "mapping_version": "memory-task-map-v1",
+      "sampling_algorithm_version": "query-first-balanced-v2",
+      "source_id": "personamem",
+      "source_version": "d29d91d016add354e459dfeb0d24af08bc402e2a"
+    }
+  },
+  "source_cutoffs": [
+    {
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "failed": 2
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "source_id": "beam",
+      "top_k": 50
+    },
+    {
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {
+            "miss": 2
+          },
+          "hit_rate": 0.0,
+          "upstream_requests": 9
+        },
+        "event_metrics": {
+          "graded_events": 2,
+          "hit@1": 0.5,
+          "hit@10": 1.0,
+          "hit@100": 1.0,
+          "hit@20": 1.0,
+          "hit@200": 1.0,
+          "hit@5": 1.0,
+          "hit@50": 1.0,
+          "mrr": 0.6,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": 0.5,
+          "recall@10": 1.0,
+          "recall@100": 1.0,
+          "recall@20": 1.0,
+          "recall@200": 1.0,
+          "recall@5": 1.0,
+          "recall@50": 1.0
+        },
+        "event_rank_distribution": {
+          "1": 1,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 1,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {
+          "answer_latency_ms": {
+            "count": 2,
+            "mean": 65492.80800000997
+          },
+          "judge_latency_ms": {
+            "count": 2,
+            "mean": 69762.92402099352
+          },
+          "judge_lexical_bleu1": {
+            "count": 2,
+            "mean": 0.006873431032816129
+          },
+          "judge_lexical_f1": {
+            "count": 2,
+            "mean": 0.013570250412355678
+          },
+          "judge_passed_reference_index": {
+            "count": 2,
+            "mean": 0.0
+          },
+          "memory_retrieval_e2e_wall_ms": {
+            "count": 2,
+            "mean": 649.0162710251752
+          },
+          "retrieved_context_count": {
+            "count": 2,
+            "mean": 50.0
+          },
+          "storage_recall_wall_ms": {
+            "count": 2,
+            "mean": 340.54489599657245
+          }
+        },
+        "formal_query_count": 2,
+        "judge": {
+          "count": 2,
+          "mean_score": 1.0,
+          "pass_count": 2,
+          "pass_rate": 1.0
+        },
+        "latency_ms": {
+          "avg": 135904.74829202867,
+          "count": 2,
+          "max": 143833.48304202082,
+          "min": 127976.01354203653,
+          "p50": 135904.74829202867,
+          "p95": 143040.6095670216,
+          "p99": 143674.90834702097
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 2,
+          "name": "locomo_refined_judge_pass_rate",
+          "value": 1.0
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "succeeded": 2
+        },
+        "usage": {
+          "completion_tokens": 1515,
+          "prompt_tokens": 13507,
+          "total_tokens": 15022
+        }
+      },
+      "source_id": "locomo_refined",
+      "top_k": 50
+    },
+    {
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {
+            "miss": 2
+          },
+          "hit_rate": 0.0,
+          "upstream_requests": 5
+        },
+        "event_metrics": {
+          "graded_events": 2,
+          "hit@1": 1.0,
+          "hit@10": 1.0,
+          "hit@100": 1.0,
+          "hit@20": 1.0,
+          "hit@200": 1.0,
+          "hit@5": 1.0,
+          "hit@50": 1.0,
+          "mrr": 1.0,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": 0.75,
+          "recall@10": 1.0,
+          "recall@100": 1.0,
+          "recall@20": 1.0,
+          "recall@200": 1.0,
+          "recall@5": 1.0,
+          "recall@50": 1.0
+        },
+        "event_rank_distribution": {
+          "1": 2,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {
+          "answer_latency_ms": {
+            "count": 2,
+            "mean": 2447.46262501576
+          },
+          "judge_latency_ms": {
+            "count": 2,
+            "mean": 62121.56693750876
+          },
+          "memory_retrieval_e2e_wall_ms": {
+            "count": 2,
+            "mean": 662.679624510929
+          },
+          "retrieved_context_count": {
+            "count": 2,
+            "mean": 50.0
+          },
+          "storage_recall_wall_ms": {
+            "count": 2,
+            "mean": 350.3074370091781
+          }
+        },
+        "formal_query_count": 2,
+        "judge": {
+          "count": 2,
+          "mean_score": 1.0,
+          "pass_count": 2,
+          "pass_rate": 1.0
+        },
+        "latency_ms": {
+          "avg": 65231.70918703545,
+          "count": 2,
+          "max": 126709.17987509165,
+          "min": 3754.238498979248,
+          "p50": 65231.70918703545,
+          "p95": 120561.43280628603,
+          "p99": 125479.63046133053
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 2,
+          "name": "longmemeval_accuracy",
+          "value": 1.0
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": 1.0,
+            "count": 2,
+            "max": 1.0,
+            "min": 1.0,
+            "p50": 1.0,
+            "p95": 1.0,
+            "p99": 1.0
+          },
+          "graded_sessions": 2,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": 1.0,
+          "session_enrichment@10": 0.5,
+          "session_enrichment@100": 0.16,
+          "session_enrichment@20": 0.35,
+          "session_enrichment@200": 0.16,
+          "session_enrichment@5": 0.7,
+          "session_enrichment@50": 0.16,
+          "session_recall@1": 0.75,
+          "session_recall@10": 1.0,
+          "session_recall@100": 1.0,
+          "session_recall@20": 1.0,
+          "session_recall@200": 1.0,
+          "session_recall@5": 1.0,
+          "session_recall@50": 1.0
+        },
+        "status_counts": {
+          "succeeded": 2
+        },
+        "usage": {
+          "completion_tokens": 504,
+          "prompt_tokens": 33565,
+          "total_tokens": 34069
+        }
+      },
+      "source_id": "longmemeval",
+      "top_k": 50
+    },
+    {
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {
+            "miss": 2
+          },
+          "hit_rate": 0.0,
+          "upstream_requests": 2
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {
+          "answer_latency_ms": {
+            "count": 2,
+            "mean": 3257.867375476053
+          },
+          "judge_latency_ms": {
+            "count": 2,
+            "mean": 0.00037447898648679256
+          },
+          "memory_retrieval_e2e_wall_ms": {
+            "count": 2,
+            "mean": 556.0044789745007
+          },
+          "retrieved_context_count": {
+            "count": 2,
+            "mean": 50.0
+          },
+          "storage_recall_wall_ms": {
+            "count": 2,
+            "mean": 254.41620851051994
+          }
+        },
+        "formal_query_count": 2,
+        "judge": {
+          "count": 2,
+          "mean_score": 0.5,
+          "pass_count": 1,
+          "pass_rate": 0.5
+        },
+        "latency_ms": {
+          "avg": 3813.87222892954,
+          "count": 2,
+          "max": 4006.0292079579085,
+          "min": 3621.715249901172,
+          "p50": 3813.87222892954,
+          "p95": 3986.8135100550717,
+          "p99": 4002.186068377341
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 2,
+          "name": "personamem_mcq_accuracy",
+          "value": 0.5
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "succeeded": 2
+        },
+        "usage": {
+          "completion_tokens": 359,
+          "prompt_tokens": 18390,
+          "total_tokens": 18749
+        }
+      },
+      "source_id": "personamem",
+      "top_k": 50
+    }
+  ],
+  "source_ids": [
+    "beam",
+    "locomo_refined",
+    "longmemeval",
+    "personamem"
+  ],
+  "status_counts": {
+    "failed": 2,
+    "succeeded": 6
+  }
+}

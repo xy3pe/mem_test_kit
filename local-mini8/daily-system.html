@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Agent Memory 每日评测 · 本地部署与运行</title>
+  <style>
+    :root {
+      --ink:#162d35; --sub:#465f65; --muted:#556d72; --line:#cad7d4;
+      --paper:#f6f7f2; --white:#fff; --teal:#00685c; --pale:#e5f5ec;
+      --blue:#274e86; --amber:#925015; --warm:#fff1db;
+      --sans:"Inter","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+      --mono:"IBM Plex Mono","SFMono-Regular",Consolas,monospace;
+    }
+    * { box-sizing:border-box }
+    body { margin:0; background:var(--paper); color:var(--ink); font:16px/1.65 var(--sans) }
+    h1,h2,h3,p,ol,ul,dl,dd,figure { margin:0 }
+    a { color:var(--teal); text-underline-offset:4px }
+    :focus-visible { outline:3px solid #e28c30; outline-offset:3px }
+    code,pre,.mono { font-family:var(--mono); overflow-wrap:anywhere }
+    .wrap { width:min(1180px,calc(100% - 80px)); margin-inline:auto }
+    header { border-bottom:1px solid var(--line) }
+    .mast { display:flex; align-items:center; justify-content:space-between; gap:12px 30px; min-height:59px }
+    .brand { font-family:var(--mono); font-size:14px; font-weight:650; letter-spacing:.025em; display:flex; align-items:center; gap:10px }
+    .brandmark { display:flex; gap:3px; align-items:flex-end; height:18px }
+    .brandmark i { display:block; width:4px; height:18px; background:var(--teal) }
+    .brandmark i:nth-child(2) { height:12px }
+    .brandmark i:nth-child(3) { height:16px }
+    nav { display:flex; align-items:center; gap:24px }
+    nav a { color:var(--sub); text-decoration:none; font-size:14px; padding-block:10px }
+    nav a:hover,.source-links a:hover { text-decoration:underline }
+    .hero { padding:40px 0 26px; display:grid; grid-template-columns:minmax(0,1fr) auto; gap:30px; align-items:end }
+    .kicker { display:flex; align-items:center; gap:10px; color:var(--teal); font-size:13px; font-weight:650; letter-spacing:.06em }
+    .kicker:before { content:""; display:inline-block; width:26px; height:2px; background:var(--teal) }
+    h1 { margin:8px 0 10px; font-size:clamp(34px,4.1vw,58px); letter-spacing:-.055em; font-weight:650; line-height:1.18 }
+    h1 span { margin-right:.15em }
+    .lead { color:var(--sub); max-width:730px; line-height:1.7 }
+    .budget { border-left:3px solid var(--teal); padding-left:19px; min-width:210px }
+    .budget p { font-size:13px; color:var(--sub) }
+    .budget b { display:block; margin:3px 0; font:650 44px/1.12 var(--sans); letter-spacing:-.055em; color:var(--teal) }
+    .budget b small { font-size:19px; letter-spacing:0 }
+    .scope { display:flex; flex-wrap:wrap; align-items:center; gap:7px 25px; padding:12px 0; border-block:1px solid var(--line); color:var(--sub); font-size:14px }
+    .scope strong { color:var(--ink); margin-right:4px }
+    .scope .revision { margin-left:auto; font-size:12px }
+    main { padding-bottom:40px }
+    section { padding-top:36px; scroll-margin-top:12px }
+    .section-head { display:flex; align-items:baseline; flex-wrap:wrap; gap:5px 20px; margin-bottom:13px }
+    h2 { font-size:clamp(22px,2.2vw,30px); font-weight:650; line-height:1.35; letter-spacing:-.035em }
+    .section-head p,.caption { color:var(--sub); font-size:14px }
+    .topology { background-color:#102f35; background-image:radial-gradient(#2c494c 1px,transparent 1px); background-size:16px 16px; border-radius:12px; color:#f0f7f5; padding:9px }
+    .topology svg { width:100%; height:auto; display:block }
+    .topology .zone { fill:#16393e; stroke:#638384; stroke-width:1.2; stroke-dasharray:5 5 }
+    .topology .remotezone { fill:#18313b; stroke:#64829a }
+    .topology .node { fill:#1f4549; stroke:#618384; stroke-width:1 }
+    .topology .external { fill:#233f4d; stroke:#648295 }
+    .topology .worker { fill:#184f4c; stroke:#80d7b7; stroke-width:1.6 }
+    .topology .wire { fill:none; stroke:#a2bdbb; stroke-width:1.6; stroke-linejoin:round; marker-end:url(#arrow-local) }
+    .topology .api { stroke:#9ec7e3; marker-end:url(#arrow-api) }
+    .topology text { font-family:var(--sans); fill:#f0f7f5 }
+    .topology .zt { font-size:20px; font-weight:650 }
+    .topology .nt { font-size:17px; font-weight:600 }
+    .topology .st { fill:#c2d6d3; font-size:14px }
+    .topology .hw { fill:#a0e7c9; font-size:14px }
+    .topology .addr { fill:#ccdeda; font:13px var(--mono) }
+    .topology .edgeLabel { fill:#bfd2d1; font-size:13px }
+    .topology .chip { fill:#86cda8 }
+    .mobile-map { display:none }
+    .caption { padding:9px 0 0; line-height:1.6 }
+    .prep { background:var(--white); border:1px solid var(--line); border-radius:10px; padding:15px 19px; margin:0 0 17px }
+    .prep h3 { font-size:16px; margin-bottom:7px }
+    .prep-list { list-style:none; padding:0; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:0 }
+    .prep-list li { padding:0 18px; border-left:1px solid var(--line); color:var(--sub); font-size:14px }
+    .prep-list li:first-child { padding-left:0; border:0 }
+    .prep-list strong,.prep-list time { color:var(--ink); font-weight:650 }
+    .prep-list time { color:var(--teal); white-space:nowrap; margin-left:5px }
+    .prep-list p { margin-top:3px }
+    .run-flow { background:var(--white); border:1px solid var(--line); border-radius:10px; padding:3px 24px 6px; list-style:none; counter-reset:steps }
+    .run-step { display:grid; grid-template-columns:34px minmax(170px,.8fr) minmax(0,2fr); gap:0 18px; align-items:start; position:relative; padding:15px 0; counter-increment:steps }
+    .run-step:not(:last-child) { border-bottom:1px solid #e2e9e5 }
+    .run-step:before { content:counter(steps,decimal-leading-zero); font:600 13px/30px var(--mono); text-align:center; border-radius:50%; color:var(--teal); background:var(--pale); border:1px solid #b7d6c9; z-index:1; width:30px; height:30px }
+    .run-step:not(:last-child):after { content:""; position:absolute; left:14.5px; width:1px; background:#9cbab0; top:45px; bottom:-16px }
+    .run-step.hot:before { background:var(--warm); border-color:#ebc283; color:var(--amber) }
+    .stage h3 { font-size:17px; font-weight:650; line-height:1.55 }
+    .timing { display:inline-block; font-size:14px; color:var(--teal); font-weight:650 }
+    .hot .timing { color:var(--amber) }
+    .why { color:var(--sub); font-size:15px; align-self:center }
+    .why b { color:var(--ink); font-weight:600 }
+    .why small { display:block; color:var(--muted); font-size:13px; margin-top:4px }
+    .per-query { display:flex; flex-wrap:wrap; align-items:center; gap:4px 9px; margin-bottom:4px; color:var(--teal); font-weight:600 }
+    .per-query i { font-style:normal; color:var(--muted) }
+    .calc { display:grid; grid-template-columns:minmax(190px,0.72fr) minmax(0,1.55fr); gap:24px; border-block:1px solid var(--line); padding:18px 0 }
+    .calc h3 { font-size:18px }
+    .rate { margin-top:10px; display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:14px; color:var(--sub) }
+    select { font:inherit; color:var(--ink); background:var(--white); border:1px solid #8ca59e; border-radius:6px; padding:7px 8px }
+    .calc-output { color:var(--teal); font-size:22px; font-weight:650; margin-top:7px; font-variant-numeric:tabular-nums }
+    .calc-note { font-size:13px; max-width:36em; color:var(--sub); margin-top:3px }
+    table { width:100%; border-collapse:collapse; font-size:14px; line-height:1.45; font-variant-numeric:tabular-nums }
+    th,td { text-align:right; padding:7px 5px; border-bottom:1px solid #dbe3df; vertical-align:middle }
+    th:first-child,td:first-child { text-align:left; padding-left:0 }
+    thead th { color:var(--sub); font-weight:500; font-size:13px }
+    tbody th { font-weight:550 }
+    tbody tr:last-child > * { border-bottom:0 }
+    .method { margin:12px 0 0; font-size:14px; color:var(--sub) }
+    details { margin-top:15px; background:var(--white); border:1px solid var(--line); border-radius:9px; padding:0 17px }
+    summary { padding:13px 0; color:var(--ink); font-weight:620; cursor:pointer }
+    .detailbody { padding-bottom:15px }
+    .detailbody p { font-size:14px; color:var(--sub) }
+    pre { background:#14343a; color:#eaf5ee; font-size:13px; line-height:1.65; border-radius:7px; padding:14px; white-space:pre-wrap; word-break:break-word; margin:9px 0 }
+    .source-links { display:flex; gap:8px 18px; flex-wrap:wrap; font-size:14px; padding-top:10px }
+    @media(max-width:960px) {
+      .wrap { width:calc(100% - 44px) }
+      .topology svg { display:none }
+      .mobile-map { display:grid; grid-template-columns:1.2fr 1fr; gap:14px; padding:9px }
+      .mzone { border:1px dashed #739494; border-radius:7px; padding:13px; background:#16393e }
+      .mzone.remote { background:#18333d }
+      .mzone h3 { margin-bottom:8px; font-size:17px }
+      .m-node { padding:7px 0; border-top:1px solid #416065; font-size:14px }
+      .m-node b,.m-node span { display:block }
+      .m-node span,.mzone p { color:#d2e2dd; font-size:14px }
+      .m-arrow { color:#9ae2c7; font-size:13px; font-weight:550 }
+      .scope .revision { margin-left:0 }
+    }
+    @media(max-width:720px) {
+      .wrap { width:calc(100% - 32px) }
+      .mast { flex-wrap:wrap; gap:0 12px; padding-top:4px }
+      nav { gap:14px }
+      nav a { padding:11px 0 }
+      .hero { align-items:start; grid-template-columns:1fr; gap:16px; padding:23px 0 18px }
+      .budget { display:flex; align-items:baseline; flex-wrap:wrap; gap:3px 10px; padding-left:10px; min-width:0 }
+      .budget b { font-size:26px; margin:0 }
+      .budget b small { font-size:15px }
+      .scope { gap:4px 14px; font-size:13px }
+      section { padding-top:27px }
+      .prep-list { grid-template-columns:1fr; gap:9px }
+      .prep-list li,.prep-list li:first-child { padding:0; border:0 }
+      .run-flow { padding:0 12px }
+      .run-step { grid-template-columns:29px minmax(0,1fr); gap:4px 10px }
+      .run-step:before { width:27px; height:27px; line-height:25px }
+      .run-step:not(:last-child):after { left:13px; top:40px }
+      .stage { display:flex; align-items:baseline; flex-wrap:wrap; gap:0 9px }
+      .why { grid-column:2 }
+      .calc { grid-template-columns:1fr; gap:10px }
+      .revision { width:100% }
+    }
+    @media(max-width:600px) {
+      .mobile-map { grid-template-columns:1fr; gap:8px; padding:3px }
+      .topology { padding:8px }
+      table { font-size:13px }
+      thead th { font-size:12px }
+      th,td { padding:7px 3px }
+      select { min-height:44px }
+    }
+    @media print {
+      @page { margin:12mm; size:A4 }
+      body { background:white; color:#101b1d; font-size:11pt }
+      .wrap { width:100% }
+      nav,.rate select { display:none }
+      .topology,.run-step:before { print-color-adjust:exact; -webkit-print-color-adjust:exact }
+      .topology svg { display:block }
+      .mobile-map { display:none }
+      .hero { padding-top:14px }
+      section { padding-top:16px }
+      .topology,.run-step,.prep,.calc,tr { break-inside:avoid }
+      h2,h3,summary { break-after:avoid }
+      .section-head { margin-bottom:6px }
+    }
+  </style>
+</head>
+<body>
+<header>
+  <div class="wrap mast">
+    <div class="brand"><span class="brandmark" aria-hidden="true"><i></i><i></i><i></i></span>mem2-lme-nightly-kit</div>
+    <nav aria-label="页内导航"><a href="#deployment">部署图</a><a href="#workflow">运行步骤</a><a href="#estimate">耗时依据</a></nav>
+  </div>
+</header>
+<main class="wrap">
+  <div class="hero">
+    <div>
+      <p class="kicker">开发分支 · 本地抽样方案</p>
+      <h1><span lang="en">Agent Memory</span> 每日评测</h1>
+      <p class="lead">把完整对话写入 JiuwenMemory，每天用同一组 8 道题比较五档检索深度下的回答与得分。</p>
+    </div>
+    <aside class="budget" aria-label="每日运行时间预算"><p>每日重新建库 · 整轮预算</p><b>8–12 <small>小时</small></b><p>排期估算，尚无本机整轮实测</p></aside>
+  </div>
+  <div class="scope"><span><strong>4</strong> 个评测集 × <strong>2</strong> 题</span><span><strong>4</strong> 个执行槽</span><span><strong>5</strong> 档检索深度</span><span><strong>40</strong> 条评分结果</span><span class="revision mono">kit 2594ac9 · SUT c64e564</span></div>
+
+  <section id="deployment" aria-labelledby="dep-title">
+    <div class="section-head"><h2 id="dep-title">部署图</h2><p>评测在本机编排，模型推理走配置的服务端点。箭头表示数据流或请求方向。</p></div>
+    <figure>
+      <div class="topology">
+        <svg viewBox="0 0 1100 393" role="img" aria-labelledby="map-title map-desc" xmlns="http://www.w3.org/2000/svg">
+          <title id="map-title">本地评测主机与上游推理服务</title>
+          <desc id="map-desc">本地语料和抽样配置进入运行入口。入口登记 SQLite 任务，调度四个 JiuwenMemory worker，结束后生成报告。worker 读写本地 Redis、Elasticsearch、Milvus，并经 Chat 和 BGE 网关请求远端模型。</desc>
+          <defs>
+            <marker id="arrow-local" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="m2 1 6 4-6 4" fill="none" stroke="#a2bdbb" stroke-width="1.5"/></marker>
+            <marker id="arrow-api" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="m2 1 6 4-6 4" fill="none" stroke="#9ec7e3" stroke-width="1.5"/></marker>
+          </defs>
+          <rect class="zone" x="10" y="10" width="746" height="373" rx="9"/>
+          <rect class="zone remotezone" x="800" y="10" width="290" height="373" rx="9"/>
+          <text x="30" y="44" class="zt">本地评测主机</text>
+          <text x="30" y="66" class="st">按日期创建运行目录</text>
+          <text x="820" y="44" class="zt">上游推理服务</text>
+          <text x="820" y="66" class="st">由网关转发请求</text>
+          <path class="wire" d="M210 124H260"/>
+          <path class="wire" d="M372 168V243"/>
+          <path class="wire" d="M292 168V186H235V232H211"/>
+          <path class="wire" d="M235 232V325H211"/>
+          <path class="wire" d="M482 291H513V123H548"/>
+          <path class="wire" d="M513 208H548"/>
+          <path class="wire" d="M513 291V314H548"/>
+          <path class="wire api" d="M739 125H817"/>
+          <path class="wire api" d="M739 209H817"/>
+          <text x="381" y="211" class="edgeLabel">调度任务</text>
+          <rect class="node" x="30" y="86" width="180" height="81" rx="6"/>
+          <text x="43" y="112" class="nt">四套本地语料</text><text x="43" y="135" class="st">对话、题目、评分依据</text><text x="43" y="155" class="addr">+ sampling.yml</text>
+          <rect class="node" x="263" y="86" width="219" height="81" rx="6"/>
+          <text x="278" y="112" class="nt">运行入口与调度器</text><text x="278" y="135" class="st">冻结样本、排队、汇总</text><text x="278" y="155" class="addr">run.py  prepare / run</text>
+          <rect class="node" x="30" y="199" width="180" height="68" rx="6"/>
+          <text x="43" y="226" class="nt">SQLite 任务库</text><text x="43" y="250" class="st">任务、依赖和执行状态</text>
+          <rect class="node" x="30" y="291" width="180" height="68" rx="6"/>
+          <text x="43" y="317" class="nt">当日报告</text><text x="43" y="341" class="addr">report.md / .json</text>
+          <rect class="worker" x="263" y="246" width="219" height="113" rx="6"/>
+          <text x="278" y="274" class="nt">JiuwenMemory worker</text>
+          <g class="chip"><rect x="278" y="287" width="20" height="6" rx="1"/><rect x="303" y="287" width="20" height="6" rx="1"/><rect x="328" y="287" width="20" height="6" rx="1"/><rect x="353" y="287" width="20" height="6" rx="1"/></g>
+          <text x="278" y="318" class="hw">4 个并发执行槽</text><text x="278" y="341" class="st">建库、检索、作答与判分</text>
+          <rect class="node" x="550" y="86" width="188" height="77" rx="6"/>
+          <text x="562" y="114" class="nt">Chat 网关</text><text x="562" y="140" class="addr">127.0.0.1:18939</text>
+          <rect class="node" x="550" y="175" width="188" height="69" rx="6"/>
+          <text x="562" y="202" class="nt">BGE 网关</text><text x="562" y="226" class="addr">127.0.0.1:18937</text>
+          <rect class="node" x="550" y="260" width="188" height="99" rx="6"/>
+          <text x="562" y="285" class="nt">记忆存储</text><text x="562" y="307" class="addr">Redis :16483</text><text x="562" y="327" class="addr">ES :19200</text><text x="562" y="347" class="addr">Milvus :19539 / :19540</text>
+          <rect class="node external" x="820" y="86" width="250" height="77" rx="6"/>
+          <text x="834" y="111" class="nt">对话模型</text><text x="834" y="134" class="st">Qwen3.8-Flash · 抽取 / 去重</text><text x="834" y="154" class="st">GLM-5.2 · 作答 / 判分</text>
+          <rect class="node external" x="820" y="175" width="250" height="69" rx="6"/>
+          <text x="834" y="202" class="nt">向量模型</text><text x="834" y="226" class="st">BAAI/bge-m3 · 1024 维</text>
+          <text x="820" y="288" class="nt">约 15 秒 / 请求</text><text x="820" y="314" class="st">项目容量规划采用的平均值。</text><text x="820" y="338" class="st">排队会拉长建库及问答时间。</text>
+        </svg>
+        <div class="mobile-map" aria-label="部署关系">
+          <div class="mzone"><h3>本地评测主机</h3>
+            <div class="m-node"><b>四套语料 + sampling.yml</b><span>对话、题目和评分依据 → run.py</span></div>
+            <div class="m-node"><b>运行入口与调度器</b><span>登记 SQLite 任务 → 调度 4 个 JiuwenMemory worker → 汇总 report.md 和 report.json</span></div>
+            <div class="m-node"><b>Worker → 本地记忆存储</b><span>Redis 16483、ES 19200、Milvus 19539 / 19540</span></div>
+            <div class="m-node"><b>Worker → 本地模型网关</b><span>Chat 18939 · BGE 18937</span></div>
+          </div>
+          <div class="mzone remote"><div class="m-arrow">本地网关 → 上游模型</div><h3>上游推理服务</h3>
+            <div class="m-node"><b>Chat 请求</b><span>Qwen3.8-Flash 抽取与去重，GLM-5.2 作答与判分。</span></div>
+            <div class="m-node"><b>BGE 请求</b><span>BAAI/bge-m3 生成 1024 维向量。</span></div><p>项目容量规划按平均 15 秒 / 上游请求估算。</p>
+          </div>
+        </div>
+      </div>
+      <figcaption class="caption">本图采用示例端口。每段历史使用一路 Milvus。配置也支持直接连接兼容的模型端点。</figcaption>
+    </figure>
+  </section>
+
+  <section id="workflow" aria-labelledby="flow-title">
+    <div class="section-head"><h2 id="flow-title">运行步骤与耗时</h2><p>同一段历史建好即可开始问答，其他执行槽可以继续建库。</p></div>
+    <aside class="prep">
+      <h3>首次准备 <span class="caption"> · 单独预留，之后复用</span></h3>
+      <ol class="prep-list">
+        <li><strong>安装评测环境</strong> <time>约 10–40 分钟</time><p>检出固定代码，创建 Python 3.12 环境并安装依赖。包缓存和下载速度影响耗时。</p></li>
+        <li><strong>下载四套语料</strong> <time>约 10–60 分钟</time><p>从 Hugging Face 和 GitHub 下载源文件，包括 PersonaMem 32k 对话与 BEAM 100k 分片。</p></li>
+        <li><strong>启动依赖服务</strong> <time>约 2–10 分钟</time><p>按已有镜像、网关已配置估算，等存储就绪。首次拉镜像或申请模型端点需另计。</p></li>
+      </ol>
+    </aside>
+    <ol class="run-flow" aria-label="每轮运行流程">
+      <li class="run-step"><div class="stage"><h3>冻结当天样本</h3><span class="timing">约 1–10 分钟 / 轮</span></div><div class="why"><b>prepare</b> 读取四套原始文件，计算哈希，按固定键与题型配额各选 2 题。启动器再次核验，写出清单，并为历史和问题分别建任务。</div></li>
+      <li class="run-step"><div class="stage"><h3>校验并启动执行槽</h3><span class="timing">约 1–5 分钟 / 轮</span></div><div class="why"><b>run</b> 核对输入、模型配置和运行指纹，探测 Redis、ES 和两个 Milvus 端点，复核队列后启动 4 个执行槽。具体耗时取决于磁盘与服务响应。</div></li>
+      <li class="run-step hot"><div class="stage"><h3>把对话写入记忆库</h3><span class="timing">约 4–10 小时 / 批，粗估</span></div><div class="why">每段不同的历史建库一次。同一历史内要逐轮抽取、去重、计算向量并写库；长对话和模型排队主导耗时。抽到 2 题仍要处理它们引用的完整历史。<small>同一轮里，引用同一段历史的题目共用已建好的记忆库。</small></div></li>
+      <li class="run-step"><div class="stage"><h3>检索一次，保留排序</h3><span class="timing">约 1–30 秒 / 题，粗估</span></div><div class="why">每题用 <b>top_k=200</b> 搜索一次，耗时取决于查询向量和存储响应。8 题共 8 次搜索，同一份排序供后续五档复用。</div></li>
+      <li class="run-step"><div class="stage"><h3>逐档作答与判分</h3><span class="timing">按约 15 秒 / 模型请求估算</span></div><div class="why"><div class="per-query"><span>取前 k 条</span><i>→</i><span>生成回答</span><i>→</i><span>按该数据集判分</span><i>↻</i></div>每题依次运行 <b>k = 10、20、50、100、200</b>。8 题合计 40 次作答。PersonaMem 在本地判定选项，BEAM 按评分细则逐项调用裁判。<small>按 15 秒算，作答和裁判合计至少 26 分 15 秒串行请求时间。不同题可并行。</small></div></li>
+      <li class="run-step"><div class="stage"><h3>汇总并写出日报</h3><span class="timing">约 1 秒–1 分钟 / 轮</span></div><div class="why">从本地任务状态和评分产物汇总检索、判分与耗时指标，写出 <b>report.md</b> 与 <b>report.json</b>。验收要求四个来源齐全、8 道独立题、40 条结果均执行成功。<small>执行成功表示拿到了评分，低分同样进入报告。若汇总时仍有失败或缺失项，启动器写入 EXPERIMENT_FAILED。</small></div></li>
+    </ol>
+    <p class="caption">整轮 8–12 小时从 prepare 到报告落盘，假设依赖已就绪、当天重新建库、4 个执行槽共享上游额度。阶段会重叠；限流、重试或很长的历史都可能使整轮超出预算。</p>
+  </section>
+
+  <section id="estimate" aria-labelledby="estimate-title">
+    <div class="section-head"><h2 id="estimate-title">耗时为什么不同</h2><p>同样抽 2 题，各评测集仍会产生不同数量的裁判请求。</p></div>
+    <div class="calc">
+      <div>
+        <h3>问答与判分的请求时间</h3>
+        <label class="rate" for="latency">假设每次模型请求平均用时
+          <select id="latency"><option value="5">5 秒</option><option value="15" selected>15 秒</option><option value="30">30 秒</option><option value="60">60 秒</option></select>
+        </label>
+        <p class="calc-output" aria-live="polite" id="total-time">合计 ≥ 26 分 15 秒</p>
+        <p class="calc-note">将各请求耗时相加，按无缓存命中、无重试计算。此值仅覆盖问答与判分；整轮排期还取决于建库和并发调度。</p>
+      </div>
+      <div>
+        <table aria-label="固定八题的模型调用量与请求耗时之和">
+          <thead><tr><th scope="col">评测集 · 每集 2 题</th><th scope="col">作答</th><th scope="col">模型裁判</th><th scope="col">请求耗时之和</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">LoCoMo Refined</th><td>10</td><td>≥ 10</td><td data-calls="20" data-min="true">≥ 5 分</td></tr>
+            <tr><th scope="row">LongMemEval-S-cleaned</th><td>10</td><td>10</td><td data-calls="20">5 分</td></tr>
+            <tr><th scope="row">PersonaMem-v2 · 32k</th><td>10</td><td>0</td><td data-calls="10">2 分 30 秒</td></tr>
+            <tr><th scope="row">BEAM · 100k</th><td>10</td><td>45</td><td data-calls="55">13 分 45 秒</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <p class="method">LoCoMo 每个可接受的参考答案都需要一次裁判。此次 BEAM 抽到的矛盾消解题有 4 项细则，摘要题有 5 项，因此五档共需 (4 + 5) × 5 = 45 次裁判。</p>
+    <p class="method">整轮预算的参照来自项目容量规划。在 4 个 API key、上游最多 40 并发的条件下，项目记载单道 LongMemEval 从写入到判分约 4 小时，并以每个上游请求约 15 秒估算容量。这里的 4 个本地执行槽是任务并发度。四套数据各抽 2 题的整轮和各阶段区间仍待本机实测。</p>
+  </section>
+
+  <section id="reproduce" aria-labelledby="repro-title">
+    <div class="section-head"><h2 id="repro-title">配置与运行入口</h2></div>
+    <p class="caption">当前 main 的内置夜间计划针对 LongMemEval-S-cleaned 500 题。图中四集方案来自 <code>codex/phase-7-scheduler-campaign</code>。该分支的每日配置为 LoCoMo 60、LongMemEval 70、PersonaMem 100、BEAM 160，共 390 题；本页用固定 8 题配置替换配额。mini8 由下面的命令启动，如需每天自动运行，可将这组每日命令接入本机定时器。</p>
+    <details>
+      <summary>查看本地命令与报告路径</summary>
+      <div class="detailbody">
+        <p>在仓库根目录用 Bash 执行。首次准备需要 Git、uv 和可访问的数据源。先按本地部署修改端点配置，确保图中的存储服务和模型入口可用。</p>
+        <pre><code># 首次准备
+bash local-mini8/setup.sh install
+bash local-mini8/setup.sh data
+
+# 每日执行
+source local-mini8/local.env.example
+RUN="$MINI8_WORK/results/$(date +%F)-mini8"
+"$MINI8_WORK/venv/bin/python" local-mini8/run.py prepare "$RUN" &amp;&amp; \
+  "$MINI8_WORK/venv/bin/python" local-mini8/run.py run "$RUN"</code></pre>
+        <p>默认结果目录为 <code>work/mini8/results/YYYY-MM-DD-mini8/</code>。阅读 <code>report.md</code> 可查看当日汇总，程序可读取 <code>report.json</code>。同时检查目录内的 <code>EXPERIMENT_COMPLETE</code>。</p>
+      </div>
+    </details>
+    <div class="source-links" aria-label="配置和来源">
+      <a href="sampling.yml">8 题抽样配置</a><a href="local.env.example">端点与模型配置</a><a href="run.py">本地运行入口</a>
+      <a href="https://gitcode.com/flyman986250/mem2-lme-nightly-kit/blob/2594ac9c4d1f79f8947f210cbe01e2209e400937/template/evaluation/scripts/canonical_job_worker.py">开发分支执行逻辑 ↗</a>
+      <a href="https://gitcode.com/flyman986250/mem2-lme-nightly-kit/blob/2594ac9c4d1f79f8947f210cbe01e2209e400937/docs/research/jiuwen-memory-feature-evaluation-upgrade-plan.md">项目容量规划 ↗</a>
+    </div>
+  </section>
+</main>
+<script>
+  const latency = document.getElementById('latency');
+  const totalTime = document.getElementById('total-time');
+  const durations = document.querySelectorAll('td[data-calls]');
+  function formatDuration(seconds) {
+    const minutes = Math.floor(seconds / 60);
+    const remainder = seconds % 60;
+    return [minutes && minutes + ' 分', remainder && remainder + ' 秒'].filter(Boolean).join(' ');
+  }
+  function updateEstimate() {
+    let total = 0;
+    for (const cell of durations) {
+      const seconds = Number(cell.dataset.calls) * Number(latency.value);
+      cell.textContent = (cell.dataset.min ? '≥ ' : '') + formatDuration(seconds);
+      total += seconds;
+    }
+    totalTime.textContent = '合计 ≥ ' + formatDuration(total);
+  }
+  latency.addEventListener('change', updateEstimate);
+  updateEstimate();
+</script>
+</body>
+</html>

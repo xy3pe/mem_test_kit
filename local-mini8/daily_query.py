@@ -1,0 +1,179 @@
+"""Pinned canonical query protocol with durable, independent cutoff outcomes."""
+import os
+from dataclasses import replace
+from pathlib import Path
+from evaluation.contracts.specs import canonical_sha256
+from evaluation.scripts.canonical_job_worker import (
+    CANONICAL_CUTOFFS, Context, DEFAULT_TASK_PROTOCOL_RESOLVER, DisclosureLevel, EvalHarness,
+    ModelCallContext, QueryEvaluation, TaskProtocolRunner, _build_adapters, _load_memory_config,
+    _parse_datetime, _provenance_index, _read_json, _runtime_scope, _validate_job, _write_json,
+    history_build_path, history_from_mapping, model_call_boundary, query_from_mapping,
+    query_result_path, ranked_provenance_units, snapshot_value, temporal_extensions,
+)
+
+
+def query_job(args) -> int:
+    history_payload = _read_json(args.history_artifact)
+    query_payload = _read_json(args.query_artifact)
+    build_payload = _read_json(
+        Path(args.artifact_root) / history_build_path(str(history_payload["history"]["history_id"]))
+    )
+    history = history_from_mapping(history_payload["history"])
+    scope = _runtime_scope(history_payload)
+    query = query_from_mapping(query_payload["query"])
+    job = _validate_job(args.job_file, "query_eval")
+    if job.get("history_id") != history.history_id or job.get("query_id") != query.query_id:
+        raise ValueError("query job does not match query artifact")
+    key_sessions = {
+        str(key): [str(value) for value in values]
+        for key, values in build_payload["key_sessions"].items()
+    }
+    config, memory_payload = _load_memory_config(args.memory_config)
+    harness = EvalHarness(config=config, artifact_dir=args.output_dir)
+    schema_enabled = memory_payload.get("globals", {}).get("schema_temporal_enabled") is True
+    extensions = temporal_extensions(query.question, enabled=schema_enabled)
+    call_context = ModelCallContext.from_environment(
+        query_id=query.query_id, metadata={"history_id": history.history_id}
+    )
+    with model_call_boundary(call_context):
+        outcome = harness.sut.search(
+            query.question, Context(scope=scope, extensions=extensions),
+            # Dataset question time is an event anchor, not SUT transaction time.
+            filters=None, as_of=None if extensions else _parse_datetime(query.question_time),
+            top_k=CANONICAL_CUTOFFS[-1],
+            disclosure=DisclosureLevel.L2 if schema_enabled else DisclosureLevel.L0,
+            query_id=query.query_id, sample_id=scope.user,
+        )
+    items = outcome.result.items
+    inverse = _provenance_index(build_payload)
+    events_by_item = [
+        tuple(sorted({event for uid in ids for event in inverse.get(uid, ())}))
+        for ids in ranked_provenance_units(outcome.result)
+    ]
+    sessions_by_item = [
+        tuple(sorted({session for event in events for session in key_sessions.get(event, ())}))
+        for events in events_by_item
+    ]
+
+    protocol_query = replace(
+        query,
+        metadata={
+            **query.metadata,
+            "source_id": query_payload["source_id"],
+            "query_id": query.query_id,
+            "question_type": query.raw_family,
+        },
+    )
+    protocol, binding = DEFAULT_TASK_PROTOCOL_RESOLVER.resolve(
+        protocol_query,
+        source_id=str(query_payload["source_id"]),
+    )
+    answer_adapter, judge_adapter = _build_adapters(
+        memory_payload,
+        timeout_seconds=float(os.getenv("CANONICAL_LLM_TIMEOUT_SECONDS", "120")),
+    )
+    runner = TaskProtocolRunner(
+        protocol=protocol,
+        binding=binding,
+        answer_adapter=answer_adapter,
+        judge_adapter=judge_adapter,
+    )
+    rows = {}
+    for top_k in CANONICAL_CUTOFFS:
+        checkpoint = Path(args.output_dir) / f"cutoff-{top_k}.json"
+        fingerprint = canonical_sha256({
+            "run": args.run_id, "method": args.method_fingerprint, "query": query_payload,
+            "cutoff": top_k, "ranked": snapshot_value(items[:top_k]),
+            "events": events_by_item[:top_k], "sessions": sessions_by_item[:top_k],
+        })
+        if checkpoint.exists():
+            saved = _read_json(checkpoint)
+            if saved.get("fingerprint") == fingerprint and saved["row"]["evaluation"]["status"] == "succeeded":
+                rows[str(top_k)] = saved["row"]
+                continue
+        identity = dict(query_id=query.query_id, source_id=str(query_payload["source_id"]),
+                        history_id=history.history_id, canonical_family=query.canonical_family,
+                        raw_family=query.raw_family, context_profile_id=str(query_payload["context_profile_id"]),
+                        feature_arm=os.getenv("CANONICAL_FEATURE_ARM","baseline"), top_k=top_k)
+        try:
+            execution = runner.execute(
+                protocol_query, [item.content for item in items[:top_k]],
+                context_session_ids=sessions_by_item[:top_k])
+        except Exception as exc:
+            failed = QueryEvaluation(**identity, protocol_id=protocol.protocol_id, status="failed",
+                                     relevant_event_ids=query.evidence_event_ids, gold_session_ids=query.answer_session_ids)
+            row = {"evaluation": snapshot_value(failed), "error_class": type(exc).__name__,
+                   "error": str(exc)[:500]}
+            rows[str(top_k)] = row
+            _write_json(checkpoint, {"fingerprint": fingerprint, "row": row})
+            continue
+        ranked_events = tuple(dict.fromkeys(
+            event for row in events_by_item[:top_k] for event in row
+        ))
+        evaluation = QueryEvaluation(
+            **identity,
+            protocol_id=execution.protocol_id,
+            status="succeeded",
+            ranked_event_ids=ranked_events,
+            relevant_event_ids=query.evidence_event_ids,
+            events_by_item=tuple(events_by_item[:top_k]),
+            sessions_by_item=tuple(sessions_by_item[:top_k]),
+            gold_session_ids=query.answer_session_ids,
+            judge_score=execution.judge.score,
+            judge_passed=execution.judge.passed,
+            primary_metric_name=execution.judge.primary_metric_name,
+            primary_metric_value=execution.judge.primary_metric_value,
+            cache_status=execution.cache_status,
+            prompt_tokens=execution.prompt_tokens,
+            completion_tokens=execution.completion_tokens,
+            upstream_requests=execution.upstream_requests,
+            latency_ms=(
+                outcome.public_wall_ms
+                + execution.answer_latency_ms
+                + execution.judge_latency_ms
+            ),
+            metrics={
+                "memory_retrieval_e2e_wall_ms": outcome.public_wall_ms,
+                "storage_recall_wall_ms": outcome.storage_recall_wall_ms,
+                "answer_latency_ms": execution.answer_latency_ms,
+                "judge_latency_ms": execution.judge_latency_ms,
+                "retrieved_context_count": float(len(items[:top_k])),
+                **{
+                    f"judge_{key}": float(value)
+                    for key, value in execution.judge.metadata.items()
+                    if isinstance(value, (int, float))
+                    and not isinstance(value, bool)
+                },
+            },
+        )
+        rows[str(top_k)] = {
+            "protocol_binding": snapshot_value(execution.binding),
+            "answer": snapshot_value(execution.answer),
+            "answer_raw": execution.answer_raw,
+            "judge": snapshot_value(execution.judge),
+            "judge_outputs": execution.judge_outputs,
+            "evaluation": snapshot_value(evaluation),
+        }
+        _write_json(checkpoint, {"fingerprint": fingerprint, "row": rows[str(top_k)]})
+    _write_json(
+        Path(args.artifact_root) / query_result_path(query.query_id),
+        {
+            "schema_version": 3,
+            "cutoffs": rows,
+        },
+    )
+    _write_json(
+        Path(args.output_dir) / "query_execution.json",
+        {
+            "schema_version": 3,
+            "query_id": query.query_id,
+            "history_id": history.history_id,
+            "extensions": extensions,
+            "ranked_unit_ids": [item.unit_id for item in items],
+            "ranked_items": snapshot_value(items),
+            "events_by_item": events_by_item,
+            "context_session_ids": sessions_by_item,
+            "cutoffs": rows,
+        },
+    )
+    return 0

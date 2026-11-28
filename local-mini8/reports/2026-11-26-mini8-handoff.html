@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agent Memory 每日评测交接记录 · 2026-11-26</title>
+  <style>
+    :root { color-scheme: light; --ink:#182f38; --muted:#465b63; --line:#c7d3d5; --accent:#00665a; }
+    * { box-sizing:border-box; }
+    body { margin:0; color:var(--ink); background:#fbfcfa; font:16px/1.7 Inter,"PingFang SC","Microsoft YaHei",system-ui,sans-serif; }
+    main { max-width:970px; margin:auto; padding:38px clamp(18px,4vw,48px) 64px; }
+    h1,h2 { line-height:1.3; } h1 { font-size:clamp(27px,4vw,40px); margin:.2em 0 .55em; } h2 { font-size:23px; margin:1.6em 0 .45em; }
+    p { margin:.5em 0; } .meta { color:var(--muted); font-size:14px; } .summary { padding:12px 16px; background:#e9f3ef; border-left:4px solid var(--accent); }
+    .scroll { overflow:auto; } table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums; }
+    th,td { padding:7px 10px 7px 0; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; } th { font-size:14px; color:var(--muted); }
+    .num { text-align:right; white-space:nowrap; } a { color:var(--accent); text-underline-offset:3px; } code { font-size:.9em; overflow-wrap:anywhere; }
+    ol,ul { padding-left:1.5em; } li { margin:.45em 0; } @media print { body { background:white; font-size:10.5pt; } main { max-width:none; padding:0; } h2 { break-after:avoid; } tr,li { break-inside:avoid; } .scroll { overflow:visible; } }
+  </style>
+</head>
+<body><main>
+  <header>
+    <p class="meta">2026 年 11 月 26 日 · 北京时间 · 最后一条 DeepSeek 审计记录 17:24:14</p>
+    <h1>Agent Memory 每日评测交接记录</h1>
+    <p class="summary"><strong>本地环境和四套语料已就绪，评测暂停在历史建库阶段。</strong>两个相关进程组的 9 个进程均已核对为暂停态。三次尝试累计发起 4,909 次 DeepSeek 请求，有用量记录的调用合计 10,112,562 token。当前生成 <strong>0 / 40</strong> 条评分，尚无可发布的 daily 成绩。</p>
+  </header>
+  <section>
+    <h2>环境与固定样本</h2>
+    <p>工程根目录为 <code>/Volumes/data1/agent-memory-daily-bench</code>。<code>env/</code> 存放 Python 3.12.13、虚拟环境、评测工具与被测代码，<code>datasets/</code> 存放语料，<code>reports/</code> 保存运行清单、审计和报告。开发分支为 <code>codex/phase-7-scheduler-campaign</code>，评测工具和 Agent Memory 分别固定在 <code>2594ac9c4d1f</code>、<code>c64e5644d582</code>。</p>
+    <p>Redis、Elasticsearch、Milvus 打包在 <code>image/backends-linux-arm64.tar</code>。评测启动脚本将宿主机 <code>data/</code> 挂载到容器的 <code>/bench-data</code>，三个服务分别监听本机 16483、19200、19539 端口。抽取及需要模型的作答、裁判使用 <code>https://api.deepseek.com</code> 的 OpenAI 兼容接口，模型为 <code>deepseek-flash</code>，思考模式关闭。向量由本地 Ollama 的 <code>bge-m3:567m</code> 生成，维度为 1,024。<a href="../backend-up.sh">后端启动脚本</a></p>
+    <div class="scroll"><table>
+      <thead><tr><th>评测集</th><th class="num">开发分支 daily 配额</th><th>本次抽样的 2 题</th><th>本次所需历史事件</th></tr></thead>
+      <tbody>
+        <tr><td>LoCoMo Refined</td><td class="num">60</td><td>单事实回忆、时间推理</td><td>conv-42，共 629 条</td></tr>
+        <tr><td>LongMemEval-S cleaned</td><td class="num">70</td><td>单事实回忆、知识更新</td><td>0ddfec37 和 e3fc4d6e，分别 483、519 条</td></tr>
+        <tr><td>PersonaMem-v2 · 32k</td><td class="num">100</td><td>偏好个性化、敏感信息保护</td><td>历史 55，共 244 条</td></tr>
+        <tr><td>BEAM · 100k</td><td class="num">160</td><td>矛盾消解、总结</td><td>beam:100k:1，共 188 条</td></tr>
+      </tbody>
+    </table></div>
+    <p>开发分支的 daily 配额共 390 题。本地固定抽取 8 题，覆盖 5 段完整历史、2,063 条事件。各题按检索深度 10、20、50、100、200 作答和评分，预期输出 40 条结果。固定选样标识为 <code>local-mini8-v1</code>，三次尝试中对应题目保持一致。<a href="../../template/evaluation/configs/multi_dataset_sampling.daily.yml">开发分支配额</a> · <a href="../sampling.yml">本地抽样配置</a> · <a href="2026-11-26-deepseek-mini8-64k/mini8-selection-manifest.json">实跑题目、语料哈希和选样摘要</a></p>
+  </section>
+  <section>
+    <h2>三次运行停在哪里</h2>
+    <div class="scroll"><table>
+      <thead><tr><th>开始时间 / 运行记录</th><th class="num">DeepSeek 请求</th><th class="num">已报告 token</th><th>结果</th></tr></thead>
+      <tbody>
+        <tr><td>16:30 <a href="2026-11-26-deepseek-mini8/run-status.md">首次四集抽样</a></td><td class="num">2,375</td><td class="num">4,938,770</td><td>BEAM 第 109 条历史事件的抽取输出截断，随后中止本轮。</td></tr>
+        <tr><td>16:56 <a href="2026-11-26-deepseek-mini8-64k/run-status.md">相同八题复跑</a></td><td class="num">2,518</td><td class="num">5,144,660</td><td>适配器默认上限升到 65,536，但抽取调用显式传入 8,192，BEAM 在同一事件再次截断。其他三套语料的 4 个历史任务已暂停。</td></tr>
+        <tr><td>17:23 <a href="2026-11-26-deepseek-beam-recovery/run-status.md">仅恢复 BEAM</a></td><td class="num">16</td><td class="num">29,132</td><td>为截断的抽取请求增加一次 65,536 上限的重试。暂时只触及前 5 个事件，尚待验证第 109 条能否通过。</td></tr>
+      </tbody>
+    </table></div>
+    <p>三轮去重后，审计触及 774 个不同历史事件，其中包含失败事件。该数字不能用作已持久化的断点。三轮用量全部来自建库，尚无端到端耗时或准确率。</p>
+  </section>
+  <section>
+    <h2>建库用量与可复用的部分</h2>
+    <p>4,897 次成功调用返回了用量，另有 12 次错误。抽取占 6,281,729 token（62.1%），单条去重占 1,833,941（18.1%），批量去重占 1,996,892（19.7%）。供应商前缀缓存命中约 44.6% 的输入 token，仍需发出请求并生成回答。按暂停时记录的价格估算，成功调用约 2.61 美元，实际费用以账单为准。独立探针、无用量的错误和暂停时尚在途的响应未计入。<a href="2026-11-26-ingest-cost.html">用量明细与估算口径</a></p>
+    <p>三轮实际发出的请求中，仅 8 次完整输入哈希与先前一次成功请求相同，对应 9,532 token。两轮四集评测有 731 个共同事件成功做了抽取，系统消息全部一致，用户消息只有 29 个一致。每条抽取会读取近期对话和召回的已有记忆，较早的回答可以改变后续请求。当前日志保存了哈希，缺少完整成功响应，无法据此还原首批回放数据。</p>
+    <p>本地向量化另有 14,028 次成功调用，其中 9,109 次重复使用相同输入，约占 65%。这些重复调用的耗时加总约 7 分钟，实际可缩短的总运行时间还需在并发条件下实测。</p>
+  </section>
+  <section>
+    <h2>相同请求能否复用上次回答？</h2>
+    <p><strong>建议先在代码回归中小范围试验。能否推广到 daily，取决于实际覆盖率和评测目的，目前尚未决定。</strong></p>
+    <p>离线比对了 8 次完整请求重复且两次都成功的调用。3 次的助手回复文本与先前完全一致，5 次有差异（4 次单条去重、1 次抽取）。比较使用助手正文的 <code>output_sha256</code>，排除了响应 ID 和时间戳的干扰。哈希能证明文本变化，是否改变了记忆事实、去重决策或最终得分仍未知。<a href="../../template/evaluation/model_access/llm_call.py">审计字段实现</a></p>
+    <p>回归试验可以有意固定模型回答。比如只改 Agent Memory 的解析逻辑，将同一份原始回答交给新旧代码，仍然能测出解析或写库差异。如果后续召回的记忆或提示词发生变化，这次请求就应算作未命中。匹配范围应覆盖完整有序消息、模型基线、思考模式、采样参数、输出上限和工具等有效配置。BEAM 把上限从 8,192 调到 65,536 的重试就应产生新键。代码提交本身只用于追溯。<a href="../../template/gateway/cache_profiles.py">工程中的请求匹配与校验</a></p>
+    <p>如果 daily 还要回答“今天的模型会抽取出什么、会不会截断、整条链实际要花多久”，这部分需要独立的在线样本。只回放成功响应也无法检验截断后的重试，可把已知失败作为单独的测试用例。报告中应区分离线回归、在线测量和缺失覆盖的用例。</p>
+    <p>已有审计中直接重复的 9,532 token 约占总量的 0.094%。首次就固定回答可能让后续请求更一致，本轮数据无法预测这种情况下的命中率。若要验证，建议选一段短历史，在预算获准后录制一次完整交互；从相同初态断网重跑，对照记忆写入和检索结果；再有意改一处提示词，确认该处未命中。记录外部请求数、实际耗时和覆盖事件数，再决定是否扩大。<a href="../../template/gateway/response_cache.py">现有响应存储</a></p>
+  </section>
+  <section>
+    <h2>恢复条件与验收</h2>
+    <p>当前决定是暂停计费、先看分析。恢复联网需另行确认预算，并先检查进程、任务租约、超时和在途请求。断点与存储一致性可验证时，只恢复受影响的历史。此次 BEAM 的放宽上限重试需要单独注明运行来源。</p>
+    <p>可独立评估的两项优化是事件断点和向量缓存。前者需要校验已提交的事件位置、来源映射和三个后端的数据状态，后者要求固定向量模型版本、维度和输入。<a href="../../template/evaluation/control/turn_checkpointing.py">事件断点实现</a> · <a href="../../template/evaluation/control/memory_store_reuse.py">存储复用实现</a></p>
+    <p>本轮 daily 的完成条件为四套各 2 题、每题五档、共 40 条可追溯且无重复的有效评分。回放试验另行评估。后续恢复产生的新结果应另行归档。</p>
+  </section>
+</main></body>
+</html>

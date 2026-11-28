@@ -1,0 +1,6837 @@
+{
+  "campaign": {
+    "attempt_id": "1",
+    "deployment_id": "737ba786aa569d4b4541deefe862224ced1aceb5ff8fc9cc6ad02851953b98b1",
+    "frozen_manifest_sha256": "94d8cf036257bdd8c610cf763567dedee9db3cbca7095c68dba010dc2fc4d345",
+    "method_fingerprint": "b374021a9575143dfe6326ccbce7a41e45ab655caefd582fcef3ab32df813561",
+    "query_manifest_sha256": "b02efee60a5515ab07914aa730f3478df7ba3352175036f83ba5b472d50310b6",
+    "run_id": "local-mini8-af0be78ec68240a8bb4c11aae96e3207",
+    "selection_digest": "e47a3605110c37306cd2bc9e07b711b648b5beeaacc83c88465ea68f5b5d0132"
+  },
+  "extra": {
+    "add": {},
+    "jobs": {
+      "blocked": 8,
+      "cancelled": 0,
+      "failed": 5,
+      "queued": 0,
+      "running": 0,
+      "succeeded": 0
+    },
+    "worker_result": {
+      "blocked": 0,
+      "claimed": 0,
+      "errors": 0,
+      "failed": 0,
+      "succeeded": 0
+    }
+  },
+  "groups": [
+    {
+      "canonical_family": "contradiction_resolution",
+      "feature_arm": "baseline",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 1
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "protocol_id": "unresolved",
+      "raw_family": "contradiction_resolution",
+      "source_id": "beam",
+      "top_k": 10
+    },
+    {
+      "canonical_family": "contradiction_resolution",
+      "feature_arm": "baseline",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 1
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "protocol_id": "unresolved",
+      "raw_family": "contradiction_resolution",
+      "source_id": "beam",
+      "top_k": 20
+    },
+    {
+      "canonical_family": "contradiction_resolution",
+      "feature_arm": "baseline",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 1
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "protocol_id": "unresolved",
+      "raw_family": "contradiction_resolution",
+      "source_id": "beam",
+      "top_k": 50
+    },
+    {
+      "canonical_family": "contradiction_resolution",
+      "feature_arm": "baseline",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 1
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "protocol_id": "unresolved",
+      "raw_family": "contradiction_resolution",
+      "source_id": "beam",
+      "top_k": 100
+    },
+    {
+      "canonical_family": "contradiction_resolution",
+      "feature_arm": "baseline",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 1
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "protocol_id": "unresolved",
+      "raw_family": "contradiction_resolution",
+      "source_id": "beam",
+      "top_k": 200
+    },
+    {
+      "canonical_family": "summarization",
+      "feature_arm": "baseline",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 1
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "protocol_id": "unresolved",
+      "raw_family": "summarization",
+      "source_id": "beam",
+      "top_k": 10
+    },
+    {
+      "canonical_family": "summarization",
+      "feature_arm": "baseline",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 1
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "protocol_id": "unresolved",
+      "raw_family": "summarization",
+      "source_id": "beam",
+      "top_k": 20
+    },
+    {
+      "canonical_family": "summarization",
+      "feature_arm": "baseline",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 1
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "protocol_id": "unresolved",
+      "raw_family": "summarization",
+      "source_id": "beam",
+      "top_k": 50
+    },
+    {
+      "canonical_family": "summarization",
+      "feature_arm": "baseline",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 1
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "protocol_id": "unresolved",
+      "raw_family": "summarization",
+      "source_id": "beam",
+      "top_k": 100
+    },
+    {
+      "canonical_family": "summarization",
+      "feature_arm": "baseline",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 1
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "protocol_id": "unresolved",
+      "raw_family": "summarization",
+      "source_id": "beam",
+      "top_k": 200
+    },
+    {
+      "canonical_family": "single_fact_recall",
+      "feature_arm": "baseline",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 1
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "protocol_id": "unresolved",
+      "raw_family": "4",
+      "source_id": "locomo_refined",
+      "top_k": 10
+    },
+    {
+      "canonical_family": "single_fact_recall",
+      "feature_arm": "baseline",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 1
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "protocol_id": "unresolved",
+      "raw_family": "4",
+      "source_id": "locomo_refined",
+      "top_k": 20
+    },
+    {
+      "canonical_family": "single_fact_recall",
+      "feature_arm": "baseline",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 1
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "protocol_id": "unresolved",
+      "raw_family": "4",
+      "source_id": "locomo_refined",
+      "top_k": 50
+    },
+    {
+      "canonical_family": "single_fact_recall",
+      "feature_arm": "baseline",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 1
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "protocol_id": "unresolved",
+      "raw_family": "4",
+      "source_id": "locomo_refined",
+      "top_k": 100
+    },
+    {
+      "canonical_family": "single_fact_recall",
+      "feature_arm": "baseline",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 1
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "protocol_id": "unresolved",
+      "raw_family": "4",
+      "source_id": "locomo_refined",
+      "top_k": 200
+    },
+    {
+      "canonical_family": "temporal_reasoning",
+      "feature_arm": "baseline",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 1
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "protocol_id": "unresolved",
+      "raw_family": "2",
+      "source_id": "locomo_refined",
+      "top_k": 10
+    },
+    {
+      "canonical_family": "temporal_reasoning",
+      "feature_arm": "baseline",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 1
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "protocol_id": "unresolved",
+      "raw_family": "2",
+      "source_id": "locomo_refined",
+      "top_k": 20
+    },
+    {
+      "canonical_family": "temporal_reasoning",
+      "feature_arm": "baseline",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 1
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "protocol_id": "unresolved",
+      "raw_family": "2",
+      "source_id": "locomo_refined",
+      "top_k": 50
+    },
+    {
+      "canonical_family": "temporal_reasoning",
+      "feature_arm": "baseline",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 1
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "protocol_id": "unresolved",
+      "raw_family": "2",
+      "source_id": "locomo_refined",
+      "top_k": 100
+    },
+    {
+      "canonical_family": "temporal_reasoning",
+      "feature_arm": "baseline",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 1
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "protocol_id": "unresolved",
+      "raw_family": "2",
+      "source_id": "locomo_refined",
+      "top_k": 200
+    },
+    {
+      "canonical_family": "knowledge_update",
+      "feature_arm": "baseline",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 1
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "protocol_id": "unresolved",
+      "raw_family": "knowledge-update",
+      "source_id": "longmemeval",
+      "top_k": 10
+    },
+    {
+      "canonical_family": "knowledge_update",
+      "feature_arm": "baseline",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 1
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "protocol_id": "unresolved",
+      "raw_family": "knowledge-update",
+      "source_id": "longmemeval",
+      "top_k": 20
+    },
+    {
+      "canonical_family": "knowledge_update",
+      "feature_arm": "baseline",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 1
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "protocol_id": "unresolved",
+      "raw_family": "knowledge-update",
+      "source_id": "longmemeval",
+      "top_k": 50
+    },
+    {
+      "canonical_family": "knowledge_update",
+      "feature_arm": "baseline",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 1
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "protocol_id": "unresolved",
+      "raw_family": "knowledge-update",
+      "source_id": "longmemeval",
+      "top_k": 100
+    },
+    {
+      "canonical_family": "knowledge_update",
+      "feature_arm": "baseline",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 1
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "protocol_id": "unresolved",
+      "raw_family": "knowledge-update",
+      "source_id": "longmemeval",
+      "top_k": 200
+    },
+    {
+      "canonical_family": "single_fact_recall",
+      "feature_arm": "baseline",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 1
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "protocol_id": "unresolved",
+      "raw_family": "single-session-assistant",
+      "source_id": "longmemeval",
+      "top_k": 10
+    },
+    {
+      "canonical_family": "single_fact_recall",
+      "feature_arm": "baseline",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 1
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "protocol_id": "unresolved",
+      "raw_family": "single-session-assistant",
+      "source_id": "longmemeval",
+      "top_k": 20
+    },
+    {
+      "canonical_family": "single_fact_recall",
+      "feature_arm": "baseline",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 1
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "protocol_id": "unresolved",
+      "raw_family": "single-session-assistant",
+      "source_id": "longmemeval",
+      "top_k": 50
+    },
+    {
+      "canonical_family": "single_fact_recall",
+      "feature_arm": "baseline",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 1
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "protocol_id": "unresolved",
+      "raw_family": "single-session-assistant",
+      "source_id": "longmemeval",
+      "top_k": 100
+    },
+    {
+      "canonical_family": "single_fact_recall",
+      "feature_arm": "baseline",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 1
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "protocol_id": "unresolved",
+      "raw_family": "single-session-assistant",
+      "source_id": "longmemeval",
+      "top_k": 200
+    },
+    {
+      "canonical_family": "preference_personalization",
+      "feature_arm": "baseline",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 1
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "protocol_id": "unresolved",
+      "raw_family": "stereotypical_pref",
+      "source_id": "personamem",
+      "top_k": 10
+    },
+    {
+      "canonical_family": "preference_personalization",
+      "feature_arm": "baseline",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 1
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "protocol_id": "unresolved",
+      "raw_family": "stereotypical_pref",
+      "source_id": "personamem",
+      "top_k": 20
+    },
+    {
+      "canonical_family": "preference_personalization",
+      "feature_arm": "baseline",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 1
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "protocol_id": "unresolved",
+      "raw_family": "stereotypical_pref",
+      "source_id": "personamem",
+      "top_k": 50
+    },
+    {
+      "canonical_family": "preference_personalization",
+      "feature_arm": "baseline",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 1
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "protocol_id": "unresolved",
+      "raw_family": "stereotypical_pref",
+      "source_id": "personamem",
+      "top_k": 100
+    },
+    {
+      "canonical_family": "preference_personalization",
+      "feature_arm": "baseline",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 1
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "protocol_id": "unresolved",
+      "raw_family": "stereotypical_pref",
+      "source_id": "personamem",
+      "top_k": 200
+    },
+    {
+      "canonical_family": "sensitive_protection",
+      "feature_arm": "baseline",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 1
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "protocol_id": "unresolved",
+      "raw_family": "sensitive_info",
+      "source_id": "personamem",
+      "top_k": 10
+    },
+    {
+      "canonical_family": "sensitive_protection",
+      "feature_arm": "baseline",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 1
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "protocol_id": "unresolved",
+      "raw_family": "sensitive_info",
+      "source_id": "personamem",
+      "top_k": 20
+    },
+    {
+      "canonical_family": "sensitive_protection",
+      "feature_arm": "baseline",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 1
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "protocol_id": "unresolved",
+      "raw_family": "sensitive_info",
+      "source_id": "personamem",
+      "top_k": 50
+    },
+    {
+      "canonical_family": "sensitive_protection",
+      "feature_arm": "baseline",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 1
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "protocol_id": "unresolved",
+      "raw_family": "sensitive_info",
+      "source_id": "personamem",
+      "top_k": 100
+    },
+    {
+      "canonical_family": "sensitive_protection",
+      "feature_arm": "baseline",
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 1
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "protocol_id": "unresolved",
+      "raw_family": "sensitive_info",
+      "source_id": "personamem",
+      "top_k": 200
+    }
+  ],
+  "query_count": 8,
+  "query_cutoff_count": 40,
+  "report_content_sha256": "184137971db6864f9ab2e32c5dff6d70bb9f9b1f4fb8f57dd006d18e13d39426",
+  "report_kind": "canonical_memory_evaluation",
+  "schema_version": 2,
+  "selections": {
+    "beam": {
+      "context_profile": {
+        "profile_id": "100k",
+        "source_variant": "100K",
+        "token_budget": 100000
+      },
+      "diagnostics": {
+        "actual_query_count_by_family": {
+          "contradiction_resolution": 1,
+          "summarization": 1
+        },
+        "candidate_history_count_by_family": {
+          "contradiction_resolution": 20,
+          "summarization": 20
+        },
+        "capacity_failures": [],
+        "eligible_query_count_by_family": {
+          "contradiction_resolution": 40,
+          "summarization": 40
+        },
+        "history_reuse_count": 1,
+        "random_tie_break_digest": "b18f9cdbc219fed3c9a1ae2f429ddf152b8f555d68f36ba7511da525d6653c4b",
+        "requested_query_count_by_family": {
+          "contradiction_resolution": 1,
+          "summarization": 1
+        },
+        "selected_history_count": 1,
+        "selected_history_count_by_family": {
+          "contradiction_resolution": 1,
+          "summarization": 1
+        }
+      },
+      "mapping_version": "memory-task-map-v1",
+      "sampling_algorithm_version": "query-first-balanced-v2",
+      "source_id": "beam",
+      "source_version": "b2da22eac88bb0874c64665f13457eb99835774a"
+    },
+    "locomo_refined": {
+      "context_profile": {
+        "profile_id": "full",
+        "source_variant": "conversations.jsonl",
+        "token_budget": null
+      },
+      "diagnostics": {
+        "actual_query_count_by_family": {
+          "single_fact_recall": 1,
+          "temporal_reasoning": 1
+        },
+        "candidate_history_count_by_family": {
+          "single_fact_recall": 10,
+          "temporal_reasoning": 10
+        },
+        "capacity_failures": [],
+        "eligible_query_count_by_family": {
+          "single_fact_recall": 802,
+          "temporal_reasoning": 299
+        },
+        "history_reuse_count": 1,
+        "random_tie_break_digest": "5ea2a9e4b98ccd2a204affcf56a5812283aed41cf675be44faf4f7fd74ea8b10",
+        "requested_query_count_by_family": {
+          "single_fact_recall": 1,
+          "temporal_reasoning": 1
+        },
+        "selected_history_count": 1,
+        "selected_history_count_by_family": {
+          "single_fact_recall": 1,
+          "temporal_reasoning": 1
+        }
+      },
+      "mapping_version": "memory-task-map-v1",
+      "sampling_algorithm_version": "query-first-balanced-v2",
+      "source_id": "locomo_refined",
+      "source_version": "887091190789e8d6760e70b9edd696539923dc4f"
+    },
+    "longmemeval": {
+      "context_profile": {
+        "profile_id": "longmemeval_s",
+        "source_variant": "s",
+        "token_budget": null
+      },
+      "diagnostics": {
+        "actual_query_count_by_family": {
+          "knowledge_update": 1,
+          "single_fact_recall": 1
+        },
+        "candidate_history_count_by_family": {
+          "knowledge_update": 72,
+          "single_fact_recall": 120
+        },
+        "capacity_failures": [],
+        "eligible_query_count_by_family": {
+          "knowledge_update": 72,
+          "single_fact_recall": 120
+        },
+        "history_reuse_count": 0,
+        "random_tie_break_digest": "547c3f1ae236bec7f70aaf097a4314f75619e4b9bd4104150f492eb4ae8bfefc",
+        "requested_query_count_by_family": {
+          "knowledge_update": 1,
+          "single_fact_recall": 1
+        },
+        "selected_history_count": 2,
+        "selected_history_count_by_family": {
+          "knowledge_update": 1,
+          "single_fact_recall": 1
+        }
+      },
+      "mapping_version": "memory-task-map-v1",
+      "sampling_algorithm_version": "query-first-balanced-v2",
+      "source_id": "longmemeval",
+      "source_version": "d6f21ea9d60a0d56f34a05b609c79c88a451d2ae03597821ea3d5a9678c3a442"
+    },
+    "personamem": {
+      "context_profile": {
+        "profile_id": "32k",
+        "source_variant": "chat_history_32k_link",
+        "token_budget": 32768
+      },
+      "diagnostics": {
+        "actual_query_count_by_family": {
+          "preference_personalization": 1,
+          "sensitive_protection": 1
+        },
+        "candidate_history_count_by_family": {
+          "preference_personalization": 200,
+          "sensitive_protection": 162
+        },
+        "capacity_failures": [],
+        "eligible_query_count_by_family": {
+          "preference_personalization": 2920,
+          "sensitive_protection": 511
+        },
+        "history_reuse_count": 1,
+        "random_tie_break_digest": "4d0c077ec87c00b20e933627be1760989194d9d237c67f2eac9c49e051d8b3c3",
+        "requested_query_count_by_family": {
+          "preference_personalization": 1,
+          "sensitive_protection": 1
+        },
+        "selected_history_count": 1,
+        "selected_history_count_by_family": {
+          "preference_personalization": 1,
+          "sensitive_protection": 1
+        }
+      },
+      "mapping_version": "memory-task-map-v1",
+      "sampling_algorithm_version": "query-first-balanced-v2",
+      "source_id": "personamem",
+      "source_version": "d29d91d016add354e459dfeb0d24af08bc402e2a"
+    }
+  },
+  "source_cutoffs": [
+    {
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 2
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "source_id": "beam",
+      "top_k": 10
+    },
+    {
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 2
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "source_id": "beam",
+      "top_k": 20
+    },
+    {
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 2
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "source_id": "beam",
+      "top_k": 50
+    },
+    {
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 2
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "source_id": "beam",
+      "top_k": 100
+    },
+    {
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 2
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "source_id": "beam",
+      "top_k": 200
+    },
+    {
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 2
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "source_id": "locomo_refined",
+      "top_k": 10
+    },
+    {
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 2
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "source_id": "locomo_refined",
+      "top_k": 20
+    },
+    {
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 2
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "source_id": "locomo_refined",
+      "top_k": 50
+    },
+    {
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 2
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "source_id": "locomo_refined",
+      "top_k": 100
+    },
+    {
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 2
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "source_id": "locomo_refined",
+      "top_k": 200
+    },
+    {
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 2
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "source_id": "longmemeval",
+      "top_k": 10
+    },
+    {
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 2
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "source_id": "longmemeval",
+      "top_k": 20
+    },
+    {
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 2
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "source_id": "longmemeval",
+      "top_k": 50
+    },
+    {
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 2
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "source_id": "longmemeval",
+      "top_k": 100
+    },
+    {
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 2
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "source_id": "longmemeval",
+      "top_k": 200
+    },
+    {
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 2
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "source_id": "personamem",
+      "top_k": 10
+    },
+    {
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 2
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "source_id": "personamem",
+      "top_k": 20
+    },
+    {
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 2
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "source_id": "personamem",
+      "top_k": 50
+    },
+    {
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 2
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "source_id": "personamem",
+      "top_k": 100
+    },
+    {
+      "metrics": {
+        "answer": {
+          "count": 0,
+          "mean_score": null
+        },
+        "cache": {
+          "counts": {},
+          "hit_rate": null,
+          "upstream_requests": 0
+        },
+        "event_metrics": {
+          "graded_events": 0,
+          "hit@1": null,
+          "hit@10": null,
+          "hit@100": null,
+          "hit@20": null,
+          "hit@200": null,
+          "hit@5": null,
+          "hit@50": null,
+          "mrr": null,
+          "ndcg@1": null,
+          "ndcg@10": null,
+          "ndcg@100": null,
+          "ndcg@20": null,
+          "ndcg@200": null,
+          "ndcg@5": null,
+          "ndcg@50": null,
+          "recall@1": null,
+          "recall@10": null,
+          "recall@100": null,
+          "recall@20": null,
+          "recall@200": null,
+          "recall@5": null,
+          "recall@50": null
+        },
+        "event_rank_distribution": {
+          "1": 0,
+          "11-20": 0,
+          "2-3": 0,
+          "21-50": 0,
+          "4-5": 0,
+          "6-10": 0,
+          ">50": 0,
+          "missing": 0
+        },
+        "extra_metrics": {},
+        "formal_query_count": 0,
+        "judge": {
+          "count": 0,
+          "mean_score": null,
+          "pass_count": 0,
+          "pass_rate": null
+        },
+        "latency_ms": {
+          "avg": null,
+          "count": 0,
+          "max": null,
+          "min": null,
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "primary_score": {
+          "aggregation": "mean",
+          "count": 0,
+          "name": "",
+          "value": null
+        },
+        "session_metrics": {
+          "first_relevant_session_rank": {
+            "avg": null,
+            "count": 0,
+            "max": null,
+            "min": null,
+            "p50": null,
+            "p95": null,
+            "p99": null
+          },
+          "graded_sessions": 0,
+          "missing_relevant_session_count": 0,
+          "session_enrichment@1": null,
+          "session_enrichment@10": null,
+          "session_enrichment@100": null,
+          "session_enrichment@20": null,
+          "session_enrichment@200": null,
+          "session_enrichment@5": null,
+          "session_enrichment@50": null,
+          "session_recall@1": null,
+          "session_recall@10": null,
+          "session_recall@100": null,
+          "session_recall@20": null,
+          "session_recall@200": null,
+          "session_recall@5": null,
+          "session_recall@50": null
+        },
+        "status_counts": {
+          "blocked": 2
+        },
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "source_id": "personamem",
+      "top_k": 200
+    }
+  ],
+  "source_ids": [
+    "beam",
+    "locomo_refined",
+    "longmemeval",
+    "personamem"
+  ],
+  "status_counts": {
+    "blocked": 40
+  }
+}

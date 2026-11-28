@@ -1,0 +1,10 @@
+{
+  "phase": "finished",
+  "primary": "2026-11-26-v41-mini8",
+  "recovery": "2026-11-26-v41-mini8-recovery",
+  "recovery_histories": [
+    "conv-42",
+    "e3fc4d6e"
+  ],
+  "updated_at_unix": 1795713480.2785
+}
