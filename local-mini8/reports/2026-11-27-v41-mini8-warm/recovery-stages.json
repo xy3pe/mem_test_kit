@@ -1,0 +1,59 @@
+[
+  {
+    "time": "2026-11-27T10:32:23+08:00",
+    "phase": "waiting_primary_terminal"
+  },
+  {
+    "time": "2026-11-27T10:40:19+08:00",
+    "phase": "waiting_primary_terminal"
+  },
+  {
+    "time": "2026-11-27T10:40:19+08:00",
+    "phase": "waiting_for_provider",
+    "histories": [
+      "0ddfec37",
+      "55",
+      "beam:100k:1",
+      "conv-42",
+      "e3fc4d6e"
+    ]
+  },
+  {
+    "time": "2026-11-27T10:40:32+08:00",
+    "phase": "provider_ready",
+    "attempt": 1,
+    "check": "inference",
+    "http_status": 200,
+    "probe_usage": {
+      "prompt_tokens": 7,
+      "completion_tokens": 2,
+      "total_tokens": 9
+    }
+  },
+  {
+    "time": "2026-11-27T10:40:32+08:00",
+    "phase": "recovering_transport_failed_histories",
+    "histories": [
+      "0ddfec37",
+      "55",
+      "beam:100k:1",
+      "conv-42",
+      "e3fc4d6e"
+    ]
+  },
+  {
+    "time": "2026-11-27T13:58:15+08:00",
+    "phase": "finished",
+    "histories": [
+      "0ddfec37",
+      "55",
+      "beam:100k:1",
+      "conv-42",
+      "e3fc4d6e"
+    ],
+    "attempts": [
+      "2026-11-27-v41-mini8-warm",
+      "2026-11-27-v41-mini8-warm-transport"
+    ]
+  }
+]

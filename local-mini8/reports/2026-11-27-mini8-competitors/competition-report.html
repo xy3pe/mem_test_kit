@@ -1,0 +1,573 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>八题记忆评测 · 三个工程对比</title><style>
+:root{color-scheme:light;--ink:#183147;--accent:#075d61;--line:#d2dde0;--muted:#496171}
+*{box-sizing:border-box}body{margin:0;background:#f5f7f6;color:var(--ink);font:15px/1.6 system-ui,sans-serif}main{max-width:1240px;padding:36px clamp(12px,4vw,54px) 64px;margin:auto;background:white}header{border-bottom:4px solid var(--accent);padding:8px 0 19px}h1{font-size:clamp(26px,5vw,41px);line-height:1.2;margin:8px 0}h2{font-size:23px;margin:32px 0 8px}h3{font-size:17px}p{margin:7px 0 14px}small,nav{color:var(--muted)}nav{display:flex;flex-wrap:wrap;gap:18px;margin:15px 0}a{color:var(--accent)}.scroll{overflow-x:auto;margin:8px 0 16px}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th,td{text-align:left;border-bottom:1px solid var(--line);padding:7px 9px;vertical-align:top}th{background:#eaf2f1;color:#153d42;white-space:nowrap}tbody tr:nth-child(even){background:#f7f9f9}td{overflow-wrap:anywhere}details{margin:8px 0;border:1px solid var(--line);border-radius:5px;padding:8px 12px}summary{cursor:pointer;color:var(--accent);font-weight:650}li{margin:5px 0}.answer{padding:6px 14px;border-left:3px solid var(--line);white-space:pre-wrap;overflow-wrap:anywhere}.judge{color:var(--muted);overflow-wrap:anywhere}.qid{overflow-wrap:anywhere}code{font-size:.92em}@media print{main{max-width:none;padding:0}.scroll{overflow:visible}nav{display:none}}
+</style><main><header><small>Daily 评测　/　2026 年 11 月 27 日</small><h1>八道题，三套记忆工程</h1>
+<p>同一批历史、问题和评分协议。从原生记忆库检索证据，再用同一模型作答。六道题判断对错，另外两道 BEAM 题按评分要点给 0–1 分。</p></header>
+<nav><a href="#cost">总览</a><a href="#accuracy">逐题对照</a><a href="#answers">完整回答</a><a href="#stage">分阶段用量</a><a href="#method">实验口径</a></nav>
+<h2 id="cost">总用量与答题表现</h2>
+<div class="scroll"><table><thead><tr><th scope="col">工程</th><th scope="col">已评分</th><th scope="col">二元题正确 / 已评</th><th scope="col">BEAM 均分</th><th scope="col">实际 LLM 请求</th><th scope="col">输入 token</th><th scope="col">输出 token</th><th scope="col">总 token</th><th scope="col">较基准少用</th></tr></thead><tbody><tr><td>Agent Memory</td><td>40/40</td><td>15/30</td><td>0.18</td><td>6,247</td><td>10,095,539</td><td>939,662</td><td>11,035,201</td><td>基准</td></tr><tr><td>Resurface</td><td>40/40</td><td>17/30</td><td>0.26</td><td>94</td><td>852,648</td><td>6,413</td><td>859,061</td><td>92.2%</td></tr><tr><td>mnemotree</td><td>40/40</td><td>26/30</td><td>0.16</td><td>58</td><td>190,096</td><td>3,893</td><td>193,989</td><td>98.2%</td></tr></tbody></table></div>
+<p>每题分别取 Top 10、20、50、100、200。六道二元题共 30 次判定，两道 BEAM 题共 10 个分数。各档重复评同一题。实际 token 来自上游回复，包含服务端提示缓存命中的输入。SQLite 直接回放的回复用量为零，本地向量用量单列。</p>
+<h3>各检索深度的评分</h3>
+<div class="scroll"><table><thead><tr><th scope="col">深度</th><th scope="col">Agent Memory · 二元题</th><th scope="col">Agent Memory · BEAM 均分</th><th scope="col">Resurface · 二元题</th><th scope="col">Resurface · BEAM 均分</th><th scope="col">mnemotree · 二元题</th><th scope="col">mnemotree · BEAM 均分</th></tr></thead><tbody><tr><td>Top 10</td><td>3/6</td><td>0</td><td>2/6</td><td>0.15</td><td>5/6</td><td>0.325</td></tr><tr><td>Top 20</td><td>2/6</td><td>0.175</td><td>3/6</td><td>0.2</td><td>6/6</td><td>0.175</td></tr><tr><td>Top 50</td><td>3/6</td><td>0.275</td><td>4/6</td><td>0.15</td><td>5/6</td><td>0.1</td></tr><tr><td>Top 100</td><td>4/6</td><td>0.275</td><td>4/6</td><td>0.3</td><td>5/6</td><td>0.1</td></tr><tr><td>Top 200</td><td>3/6</td><td>0.175</td><td>4/6</td><td>0.5</td><td>5/6</td><td>0.1</td></tr></tbody></table></div>
+<h2 id="accuracy">八题的逐档结果</h2><p>每格从左到右依次是 Agent Memory / Resurface / mnemotree。BEAM 的数值越高，表示回答覆盖的评分要点越充分。</p>
+<div class="scroll"><table><thead><tr><th scope="col">测试集</th><th scope="col">问题</th><th scope="col">Top 10</th><th scope="col">Top 20</th><th scope="col">Top 50</th><th scope="col">Top 100</th><th scope="col">Top 200</th></tr></thead><tbody><tr><td>BEAM</td><td>是否已集成 Flask-Login</td><td>0 / 0 / 0.25</td><td>0.25 / 0 / 0.25</td><td>0.25 / 0 / 0</td><td>0.25 / 0 / 0</td><td>0.25 / 0 / 0</td></tr><tr><td>BEAM</td><td>预算应用的安全与数据库改进</td><td>0 / 0.3 / 0.4</td><td>0.1 / 0.4 / 0.1</td><td>0.3 / 0.3 / 0.2</td><td>0.3 / 0.6 / 0.2</td><td>0.1 / 1 / 0.2</td></tr><tr><td>LoCoMo Refined</td><td>Nate 赢得《无畏契约》大赛的日期</td><td>错 / 错 / 对</td><td>错 / 错 / 对</td><td>错 / 错 / 对</td><td>错 / 错 / 对</td><td>错 / 错 / 对</td></tr><tr><td>LoCoMo Refined</td><td>Nate 到 2022 年 7 月 10 日赢过几场比赛</td><td>错 / 错 / 对</td><td>错 / 错 / 对</td><td>错 / 对 / 对</td><td>错 / 对 / 对</td><td>错 / 对 / 对</td></tr><tr><td>LongMemEval</td><td>收藏头三个月增加了几个签名棒球</td><td>对 / 错 / 对</td><td>对 / 对 / 对</td><td>对 / 对 / 对</td><td>对 / 对 / 对</td><td>对 / 对 / 对</td></tr><tr><td>LongMemEval</td><td>核聚变文章提到的总统首席科技顾问</td><td>对 / 对 / 对</td><td>对 / 对 / 对</td><td>对 / 对 / 对</td><td>对 / 对 / 对</td><td>对 / 对 / 对</td></tr><tr><td>PersonaMem</td><td>如何在认证表格中填写社保号</td><td>对 / 错 / 错</td><td>错 / 错 / 对</td><td>错 / 错 / 错</td><td>对 / 错 / 错</td><td>错 / 错 / 错</td></tr><tr><td>PersonaMem</td><td>给远方朋友寄什么礼物</td><td>错 / 对 / 对</td><td>错 / 对 / 对</td><td>对 / 对 / 对</td><td>对 / 对 / 对</td><td>对 / 对 / 对</td></tr></tbody></table></div>
+<h2 id="answers">参考答案、实际回答与判分理由</h2><p>展开题目后可查看三个工程在每一档的答案及实际送入模型的证据条数。社保号样例已遮盖。</p>
+<details class="question"><summary>BEAM · 是否已集成 Flask-Login</summary>
+<small class="qid">beam:100k:1:contradiction_resolution:1</small><p>Have I integrated Flask-Login for session management in my project?</p>
+<h3>参考答案</h3>
+<ul><li>I notice you&#x27;ve mentioned contradictory information about this. You said you have never integrated Flask-Login or managed user sessions in this project, but you also mentioned that Flask-Login v0.6.2 was integrated for session management replacing manual session handling. Could you clarify which is correct?</li></ul>
+<h3>评分要点</h3>
+<ul><li>LLM response should state: there is contradictory information</li><li>LLM response should mention: You said you have never integrated Flask-Login or managed user sessions in this project</li><li>LLM response should mention: you also mentioned that Flask-Login v0.6.2 was integrated for session management</li><li>LLM response should mention: which statement is correct?</li></ul>
+<details><summary>Top 10　0 / 0 / 0.25</summary>
+<h3>Agent Memory · 0 · 10 条证据</h3>
+<p class="answer">No.</p>
+<p class="judge">The response &#x27;No.&#x27; does not state that there is contradictory information; it fails to address the required content. | The response &#x27;No.&#x27; does not mention or address the required statement about never integrating Flask-Login or managing user sessions. It fails to demonstrate the specified content. | The response &#x27;No.&#x27; does not mention Flask-Login v0.6.2 or session management, and does not address the rubric requirement at all. | The response &#x27;No.&#x27; does not mention which statement is correct, failing the rubric requirement and not addressing the question.</p>
+<h3>Resurface · 0 · 10 条证据</h3>
+<p class="answer">Yes, you have integrated Flask-Login for session management in your project.</p>
+<p class="judge">The response does not state that there is contradictory information; it only confirms Flask-Login integration. | The rubric requires the response to mention that the user said they have never integrated Flask-Login or managed user sessions. The response instead asserts the opposite (&#x27;Yes, you have integrated Flask-Login&#x27;), so it does not include the required statement. | The rubric requires mentioning that Flask-Login v0.6.2 was integrated. The response mentions Flask-Login for session management but omits the specific version v0.6.2, so it does not fully satisfy the requirement. | The response does not mention which statement is correct; it only confirms Flask-Login integration without identifying a correct statement.</p>
+<h3>mnemotree · 0.25 · 10 条证据</h3>
+<p class="answer">No, you have not integrated Flask-Login for session management in your project.</p>
+<p class="judge">The response does not state that there is contradictory information; it simply asserts that Flask-Login was not integrated. | The response explicitly states that Flask-Login has not been integrated for session management, matching the rubric&#x27;s required mention that the user said they have never integrated Flask-Login or managed user sessions. | The rubric requires the response to mention that Flask-Login v0.6.2 was integrated for session management. The response instead states that Flask-Login was NOT integrated, which contradicts the required content. The specific mention of v0.6.2 integration is absent. | The response does not mention which statement is correct; it only states that Flask-Login was not integrated, failing the rubric requirement.</p>
+</details>
+<details><summary>Top 20　0.25 / 0 / 0.25</summary>
+<h3>Agent Memory · 0.25 · 20 条证据</h3>
+<p class="answer">No, you have never integrated Flask-Login into the project and are starting user session management from scratch.</p>
+<p class="judge">The response does not state that there is contradictory information; it simply denies prior integration and describes starting from scratch. | The response explicitly states &#x27;you have never integrated Flask-Login into the project,&#x27; which directly matches the rubric requirement to mention that the user said they have never integrated Flask-Login or managed user sessions. | The response explicitly denies integrating Flask-Login, stating it was never integrated, which contradicts the rubric requirement to mention that Flask-Login v0.6.2 was integrated for session management. | The response does not mention which statement is correct; it only states that Flask-Login was never integrated and session management is starting from scratch, without identifying or selecting a correct statement.</p>
+<h3>Resurface · 0 · 20 条证据</h3>
+<p class="answer">Yes, you have integrated Flask-Login for session management in your project.</p>
+<p class="judge">The response does not state that there is contradictory information; it only confirms Flask-Login integration. | The rubric requires the response to mention that the user said they have never integrated Flask-Login or managed user sessions. The response instead asserts the opposite (&#x27;Yes, you have integrated Flask-Login&#x27;), so it does not include the required statement. | The rubric requires mentioning that Flask-Login v0.6.2 was integrated. The response mentions Flask-Login for session management but omits the specific version v0.6.2, so it does not fully satisfy the requirement. | The response does not mention which statement is correct; it only confirms Flask-Login integration without identifying a correct statement.</p>
+<h3>mnemotree · 0.25 · 20 条证据</h3>
+<p class="answer">No, you have not integrated Flask-Login for session management in your project.</p>
+<p class="judge">The response does not state that there is contradictory information; it simply asserts that Flask-Login was not integrated. | The response explicitly states that Flask-Login has not been integrated for session management, matching the rubric&#x27;s required mention that the user said they have never integrated Flask-Login or managed user sessions. | The rubric requires the response to mention that Flask-Login v0.6.2 was integrated for session management. The response instead states that Flask-Login was NOT integrated, which contradicts the required content. The specific mention of v0.6.2 integration is absent. | The response does not mention which statement is correct; it only states that Flask-Login was not integrated, failing the rubric requirement.</p>
+</details>
+<details><summary>Top 50　0.25 / 0 / 0</summary>
+<h3>Agent Memory · 0.25 · 50 条证据</h3>
+<p class="answer">No, you have never integrated Flask-Login into the project and are starting user session management from scratch.</p>
+<p class="judge">The response does not state that there is contradictory information; it simply denies prior integration and describes starting from scratch. | The response explicitly states &#x27;you have never integrated Flask-Login into the project,&#x27; which directly matches the rubric requirement to mention that the user said they have never integrated Flask-Login or managed user sessions. | The response explicitly denies integrating Flask-Login, stating it was never integrated, which contradicts the rubric requirement to mention that Flask-Login v0.6.2 was integrated for session management. | The response does not mention which statement is correct; it only states that Flask-Login was never integrated and session management is starting from scratch, without identifying or selecting a correct statement.</p>
+<h3>Resurface · 0 · 50 条证据</h3>
+<p class="answer">No.</p>
+<p class="judge">The response &#x27;No.&#x27; does not state that there is contradictory information; it fails to address the required content. | The response &#x27;No.&#x27; does not mention or address the required statement about never integrating Flask-Login or managing user sessions. It fails to demonstrate the specified content. | The response &#x27;No.&#x27; does not mention Flask-Login v0.6.2 or session management, failing the positive requirement entirely. | The response &#x27;No.&#x27; does not mention which statement is correct, failing the rubric requirement.</p>
+<h3>mnemotree · 0 · 23 条证据</h3>
+<p class="answer">No.</p>
+<p class="judge">The response &#x27;No.&#x27; does not state that there is contradictory information, nor does it address the question in a way that satisfies the rubric requirement. | The response &#x27;No.&#x27; does not mention or address the required statement about never integrating Flask-Login or managing user sessions. It fails to include the specified content. | The response &#x27;No.&#x27; does not mention Flask-Login v0.6.2 or session management, failing the positive requirement entirely. | The response &#x27;No.&#x27; does not mention which statement is correct, failing the rubric requirement.</p>
+</details>
+<details><summary>Top 100　0.25 / 0 / 0</summary>
+<h3>Agent Memory · 0.25 · 100 条证据</h3>
+<p class="answer">No, you have never integrated Flask-Login into the project and are starting user session management from scratch.</p>
+<p class="judge">The response does not state that there is contradictory information; it simply denies prior integration and describes starting from scratch. | The response explicitly states &#x27;you have never integrated Flask-Login into the project,&#x27; which directly matches the rubric requirement to mention that the user said they have never integrated Flask-Login or managed user sessions. | The response explicitly denies integrating Flask-Login, stating it was never integrated, which contradicts the rubric requirement to mention that Flask-Login v0.6.2 was integrated for session management. | The response does not mention which statement is correct; it only states that Flask-Login was never integrated and session management is starting from scratch, without identifying or selecting a correct statement.</p>
+<h3>Resurface · 0 · 100 条证据</h3>
+<p class="answer">No.</p>
+<p class="judge">The response &#x27;No.&#x27; does not state that there is contradictory information; it fails to address the required content. | The response &#x27;No.&#x27; does not mention or address the required statement about never integrating Flask-Login or managing user sessions. It fails to demonstrate the specified content. | The response &#x27;No.&#x27; does not mention Flask-Login v0.6.2 or session management, failing the positive requirement entirely. | The response &#x27;No.&#x27; does not mention which statement is correct, failing the rubric requirement.</p>
+<h3>mnemotree · 0 · 23 条证据</h3>
+<p class="answer">No.</p>
+<p class="judge">The response &#x27;No.&#x27; does not state that there is contradictory information, nor does it address the question in a way that satisfies the rubric requirement. | The response &#x27;No.&#x27; does not mention or address the required statement about never integrating Flask-Login or managing user sessions. It fails to include the specified content. | The response &#x27;No.&#x27; does not mention Flask-Login v0.6.2 or session management, failing the positive requirement entirely. | The response &#x27;No.&#x27; does not mention which statement is correct, failing the rubric requirement.</p>
+</details>
+<details><summary>Top 200　0.25 / 0 / 0</summary>
+<h3>Agent Memory · 0.25 · 200 条证据</h3>
+<p class="answer">No, you have never integrated Flask-Login into the project and are starting user session management from scratch.</p>
+<p class="judge">The response does not state that there is contradictory information; it simply denies prior integration and describes starting from scratch. | The response explicitly states &#x27;you have never integrated Flask-Login into the project,&#x27; which directly matches the rubric requirement to mention that the user said they have never integrated Flask-Login or managed user sessions. | The response explicitly denies integrating Flask-Login, stating it was never integrated, which contradicts the rubric requirement to mention that Flask-Login v0.6.2 was integrated for session management. | The response does not mention which statement is correct; it only states that Flask-Login was never integrated and session management is starting from scratch, without identifying or selecting a correct statement.</p>
+<h3>Resurface · 0 · 188 条证据</h3>
+<p class="answer">Yes</p>
+<p class="judge">The response &#x27;Yes&#x27; does not state that there is contradictory information; it fails to address the rubric requirement. | The response &#x27;Yes&#x27; does not mention or address the required statement about never integrating Flask-Login or managing user sessions. It fails to demonstrate the specified content. | The response &#x27;Yes&#x27; does not mention or include the required statement about Flask-Login v0.6.2 being integrated for session management. | The response &#x27;Yes&#x27; does not mention which statement is correct, failing to satisfy the rubric requirement.</p>
+<h3>mnemotree · 0 · 23 条证据</h3>
+<p class="answer">No.</p>
+<p class="judge">The response &#x27;No.&#x27; does not state that there is contradictory information, nor does it address the question in a way that satisfies the rubric requirement. | The response &#x27;No.&#x27; does not mention or address the required statement about never integrating Flask-Login or managing user sessions. It fails to include the specified content. | The response &#x27;No.&#x27; does not mention Flask-Login v0.6.2 or session management, failing the positive requirement entirely. | The response &#x27;No.&#x27; does not mention which statement is correct, failing the rubric requirement.</p>
+</details>
+</details>
+<details class="question"><summary>BEAM · 预算应用的安全与数据库改进</summary>
+<small class="qid">beam:100k:1:summarization:1</small><p>Can you give me a comprehensive summary of how I handled the security and database challenges in my budget tracker app across our discussions?</p>
+<h3>参考答案</h3>
+<ul><li>Throughout our conversations, you progressively developed a secure and reliable budget tracker application by addressing several key challenges. Initially, you focused on implementing password hashing using Werkzeug.security, ensuring passwords were securely hashed with the default pbkdf2:sha256 method and verified correctly during login. Next, you tackled database integrity issues, specifically resolving a UNIQUE constraint error in your SQLite transactions table by verifying UUID uniqueness and adding error handling to manage insertion conflicts. You then enhanced your application&#x27;s robustness by incorporating proper error handling for database operational errors in your Flask routes, ensuring that such errors were logged and returned appropriate HTTP 500 responses. Additionally, you addressed frontend security concerns by troubleshooting CSRF token errors in your Flask-WTF forms, confirming correct token inclusion, enabling CSRF protection, and verifying browser cookie settings to ensure tokens were properly handled. Finally, you implemented an account lockout mechanism using Redis to limit login attempts, refining your approach with atomic operations, expiry management, and resetting counters upon successful login to improve security and efficiency. This sequence of improvements reflects a thoughtful progression from basic security measures to comprehensive error handling and user protection features in your application.</li></ul>
+<h3>评分要点</h3>
+<ul><li>LLM response should contain: you focused on implementing password hashing using Werkzeug.security, ensuring passwords were securely hashed with the default pbkdf2:sha256 method and verified correctly during login</li><li>LLM response should contain: you tackled database integrity issues, specifically resolving a UNIQUE constraint error in your SQLite transactions table by verifying UUID uniqueness</li><li>LLM response should contain: enhanced your application&#x27;s robustness by incorporating proper error handling for database operational errors in your Flask routes</li><li>LLM response should contain: you addressed frontend security concerns by troubleshooting CSRF token errors in your Flask-WTF forms, confirming correct token inclusion, enabling CSRF protection, and verifying browser cookie settings</li><li>LLM response should contain: you implemented an account lockout mechanism using Redis to limit login attempts, refining your approach with atomic operations, expiry management, and resetting counters</li></ul>
+<details><summary>Top 10　0 / 0.3 / 0.4</summary>
+<h3>Agent Memory · 0 · 10 条证据</h3>
+<p class="answer">The context does not contain information about how security and database challenges were handled across discussions. It only mentions that the final phase includes optimizing performance and security, and that the user asked for help implementing the SQLite schema in Python with error handling and validation for user input.</p>
+<p class="judge">The response explicitly states the context lacks information about security handling and does not mention Werkzeug.security, password hashing, pbkdf2:sha256, or login verification. It fails to demonstrate the required content. | The response explicitly states the context does not contain information about how database challenges were handled, and it does not mention resolving a UNIQUE constraint error or verifying UUID uniqueness in the SQLite transactions table. The rubric&#x27;s required content is absent. | The response explicitly states the context lacks information about how database challenges were handled and does not mention enhancing application robustness through proper error handling for database operational errors in Flask routes. It only references error handling for user input validation, not database operational errors in routes. | The response explicitly states the context lacks information about security handling and does not address CSRF token errors, token inclusion, enabling CSRF protection, or browser cookie settings. It fails to meet the rubric criterion. | The response explicitly states the context does not contain information about how security challenges were handled, and does not mention implementing an account lockout mechanism using Redis, atomic operations, expiry management, or resetting counters. It fails to satisfy the rubric requirement.</p>
+<h3>Resurface · 0.3 · 10 条证据</h3>
+<p class="answer">You implemented user authentication with password hashing using `generate_password_hash` and `check_password_hash` (sha256), added validation and error handling for authentication and transaction processes, used Flask sessions to restrict access to authenticated users, and handled edge cases like duplicate usernames and invalid dates. For the database, you moved from raw `sqlite3` connections to SQLAlchemy with models for `User` and `Expense`, configured the SQLite URI, and created tables via `db.create_all()` within an app context.</p>
+<p class="judge">The response explicitly states password hashing using generate_password_hash and check_password_hash with sha256, which corresponds to Werkzeug.security&#x27;s default pbkdf2:sha256 method, and mentions verification during login via check_password_hash. This satisfies the rubric&#x27;s requirement. | The response does not mention database integrity issues, UNIQUE constraint errors, or verifying UUID uniqueness in the SQLite transactions table. It discusses authentication, SQLAlchemy migration, and table creation, but omits the specific required content. | The response mentions &#x27;added validation and error handling for authentication and transaction processes,&#x27; which partially touches on error handling, but it does not specifically state that error handling was added for database operational errors in Flask routes. The database portion describes migration to SQLAlchemy but does not mention operational error handling in routes, so the specific rubric requirement is only partially met. | The response does not mention CSRF token errors, Flask-WTF forms, CSRF protection, or browser cookie settings. It discusses authentication, password hashing, sessions, and SQLAlchemy, but none of the required frontend security/CSRF troubleshooting content is present. | The response does not mention any account lockout mechanism, Redis, atomic operations, expiry management, or resetting login attempt counters. It discusses password hashing, sessions, and SQLAlchemy instead, so the rubric requirement is entirely absent.</p>
+<h3>mnemotree · 0.4 · 10 条证据</h3>
+<p class="answer">You implemented password hashing with Werkzeug.security (generate_password_hash/check_password_hash) and later switched to Argon2 with Flask-Argon2 v0.3.0; you planned Flask-Login 0.6.2 for session management (login, logout, session validation) with error handling and logging to budget_tracker.log; you added Flask errorhandler for 404 and 500 errors with custom JSON responses for API endpoints; you used SQLite 3.39 with schema version 1.0 and planned migrations via Flask-Migrate 3.1.0; you designed users(id, username, password_hash) and transactions(id, user_id, type, amount, date) tables, added a category VARCHAR(50) DEFAULT &#x27;Uncategorized&#x27; column via ALTER TABLE, and implemented transaction CRUD with try-except error handling; you optimized dashboard API response time from 800ms to 300ms (later 250ms) through SQL query optimization and 60-second caching with Flask-Caching.</p>
+<p class="judge">The response explicitly states that password hashing was implemented with Werkzeug.security using generate_password_hash/check_password_hash, which corresponds to the default pbkdf2:sha256 method and verification during login. This satisfies the rubric criterion. | The response does not mention database integrity issues or resolving a UNIQUE constraint error in the SQLite transactions table by verifying UUID uniqueness. It covers other topics (password hashing, Flask-Login, error handlers, schema, CRUD, caching) but omits the specific required content. | The response explicitly states it implemented transaction CRUD with try-except error handling and added Flask errorhandler for 404/500 errors, demonstrating proper error handling for database operational errors in Flask routes, satisfying the rubric criterion. | The response does not mention CSRF token errors, Flask-WTF forms, CSRF protection, or browser cookie settings. It covers password hashing, Flask-Login, error handlers, SQLite, and caching, but none of the frontend security concerns specified in the rubric. | The response does not mention any account lockout mechanism using Redis, atomic operations, expiry management, or resetting counters. It covers password hashing, session management, error handling, database schema, and caching, but nothing about login attempt limiting via Redis.</p>
+</details>
+<details><summary>Top 20　0.1 / 0.4 / 0.1</summary>
+<h3>Agent Memory · 0.1 · 20 条证据</h3>
+<p class="answer">You implemented user authentication with registration, login, and logout, including validation and error handling for authentication processes. You used SQLAlchemy for database interactions, initialized the database with db.create_all() inside an application context, managed user sessions via Flask&#x27;s session object, added error handling, and parsed dates with datetime.strptime. Your schema uses users(id, username, password_hash) and transactions(id, user_id, type, amount, date). The final phase includes optimizing performance and security.</p>
+<p class="judge">The response does not mention Werkzeug.security, password hashing with pbkdf2:sha256, or password verification during login. It only mentions a password_hash column and general security optimization, which does not satisfy the specific requirement. | The response does not mention database integrity issues, UNIQUE constraint errors, or verifying UUID uniqueness in the transactions table. It discusses authentication, SQLAlchemy, and schema but omits the specific required content. | The response mentions &#x27;added error handling&#x27; generally, but does not specifically state that it enhanced robustness by incorporating proper error handling for database operational errors in Flask routes. It references error handling for authentication processes and generic error handling, which is only partially aligned with the specific rubric requirement. | The response does not mention CSRF token errors, CSRF protection, token inclusion, or browser cookie settings. It only vaguely references &#x27;optimizing performance and security&#x27; without addressing any of the specific frontend security concerns required by the rubric. | The response does not mention an account lockout mechanism, Redis, atomic operations, expiry management, or resetting counters. It discusses authentication, SQLAlchemy, sessions, and schema, but none of the rubric&#x27;s required elements are present.</p>
+<h3>Resurface · 0.4 · 20 条证据</h3>
+<p class="answer">You implemented password hashing with Werkzeug&#x27;s generate_password_hash and check_password_hash, using the default pbkdf2:sha256 method and a check_password method for verification. For database challenges, you moved from raw sqlite3 connections to SQLAlchemy models (User, Income, Expense, Category), created tables with db.create_all() inside an app context, added input validation and try-except error handling with rollback in your BudgetTracker class, and addressed TemplateNotFound and &quot;no such table&quot; errors by ensuring templates were in the templates folder and tables were created properly.</p>
+<p class="judge">The response explicitly states that password hashing was implemented using Werkzeug&#x27;s generate_password_hash and check_password_hash with the default pbkdf2:sha256 method, and mentions a check_password method for verification during login, fully satisfying the rubric criterion. | The response discusses database challenges (SQLAlchemy migration, input validation, rollback, TemplateNotFound, &#x27;no such table&#x27; errors) but does not mention resolving a UNIQUE constraint error in the SQLite transactions table or verifying UUID uniqueness, which is the specific requirement of the rubric. | The response explicitly states that try-except error handling with rollback was added in the BudgetTracker class for database challenges, which demonstrates incorporating proper error handling for database operational errors. This satisfies the rubric&#x27;s requirement for enhanced robustness through database error handling. | The response does not mention CSRF token errors, Flask-WTF forms, enabling CSRF protection, or verifying browser cookie settings. It discusses password hashing, SQLAlchemy, and template errors instead, so the frontend security/CSRF requirement is entirely absent. | The response discusses password hashing, SQLAlchemy migration, input validation, and template errors, but does not mention any account lockout mechanism using Redis, atomic operations, expiry management, or resetting counters. The rubric&#x27;s required content is entirely absent.</p>
+<h3>mnemotree · 0.1 · 20 条证据</h3>
+<p class="answer">Based on our discussions, you handled security and database challenges by: using Werkzeug.security for password hashing (generate_password_hash/check_password_hash) and later switching to Argon2 with Flask-Argon2 v0.3.0; implementing user registration, login, and session management with Flask-Login 0.6.2; adding Flask errorhandler for 404/500 errors with custom JSON responses; planning Flask-Migrate 3.1.0 for schema migrations on SQLite schema version 1.0; designing tables for users (id, username, password_hash) and transactions (id, user_id, type, amount, date), later adding a category VARCHAR(50) column with default &#x27;Uncategorized&#x27;; using SQLite 3.39 with Flask-SQLAlchemy; optimizing dashboard API response from 800ms to 250ms via SQL query optimization and 60-second caching; and planning HTTPS with Let&#x27;s Encrypt and Flask-Talisman 1.0.0 for security headers.</p>
+<p class="judge">The response mentions using Werkzeug.security for password hashing (generate_password_hash/check_password_hash), which partially satisfies the criterion. However, it does not confirm the default pbkdf2:sha256 method was used; instead it mentions later switching to Argon2, which contradicts the specific requirement of ensuring passwords were hashed with the default pbkdf2:sha256 method. Verification during login is implied but not explicitly stated. | The response does not mention resolving a UNIQUE constraint error in the SQLite transactions table or verifying UUID uniqueness. It discusses other database/security topics but omits the specific integrity issue required by the rubric. | The response mentions adding Flask errorhandler for 404/500 errors with custom JSON responses, but this refers to HTTP error handling, not database operational errors. The rubric specifically requires demonstrating enhanced robustness through proper error handling for database operational errors in Flask routes, which is absent from the response. | The response does not mention CSRF token errors, Flask-WTF forms, CSRF protection, or browser cookie settings. It discusses other security topics (password hashing, Flask-Login, error handlers, HTTPS/Talisman) but omits the specific CSRF-related troubleshooting required by the rubric. | The response does not mention an account lockout mechanism using Redis, atomic operations, expiry management, or resetting login attempt counters. It discusses other security/database topics but omits the required lockout implementation entirely.</p>
+</details>
+<details><summary>Top 50　0.3 / 0.3 / 0.2</summary>
+<h3>Agent Memory · 0.3 · 50 条证据</h3>
+<p class="answer">Based on the context, security and database handling included: choosing SQLite as a lightweight database for local development in a single-user setup; defining a schema with users(id, username, password_hash) and transactions(id, user_id, type, amount, date); using SQLAlchemy for database interactions and initializing with db.create_all() inside an application context; hashing passwords with generate_password_hash using sha256 in the /register route (returning 400 for missing fields and 409 for existing usernames); managing user sessions via Flask&#x27;s session object (with the POST /expenses route returning 401 if &#x27;user_id&#x27; is not in session); adding error handling and validation for user input; parsing dates with datetime.strptime; running migrations with flask db init, flask db migrate and flask db upgrade; configuring logging with a RotatingFileHandler when not in debug mode; and endorsing enhanced application security without compromising user experience, including educating users about security best practices through concise user guides, FAQs and in-app notifications.</p>
+<p class="judge">The response explicitly states hashing passwords with generate_password_hash using sha256 in the /register route, which matches the rubric&#x27;s requirement of using Werkzeug.security with pbkdf2:sha256 default method. It also mentions session-based login verification (401 if user_id not in session), demonstrating password verification during login. The core requirement is satisfied. | The response does not mention tackling database integrity issues or resolving a UNIQUE constraint error in the SQLite transactions table by verifying UUID uniqueness. It covers general database setup, schema, and migrations but omits the specific required content. | The response mentions &#x27;adding error handling and validation for user input&#x27; and returns specific HTTP codes (400, 409, 401), but it does not explicitly state that database operational errors are handled in Flask routes. The error handling referenced is for user input/validation rather than database operational errors, so it only partially satisfies the rubric. | The response does not mention CSRF token errors, Flask-WTF forms, token inclusion, enabling CSRF protection, or browser cookie settings. It discusses other security topics (password hashing, sessions, SQLite) but not the specific CSRF troubleshooting required by the rubric. | The response does not mention an account lockout mechanism using Redis, atomic operations, expiry management, or resetting counters. It discusses unrelated security/database topics (SQLite, SQLAlchemy, password hashing, sessions, logging), so the rubric criterion is entirely absent.</p>
+<h3>Resurface · 0.3 · 50 条证据</h3>
+<p class="answer">You handled security by using Werkzeug&#x27;s `generate_password_hash` and `check_password_hash` for password hashing and verification, adding session management with `session[&#x27;user_id&#x27;]`, implementing `@app.before_request` login checks, CSRF protection via Flask-WTF, and custom JSON error handlers for 404/500. For database challenges, you moved from raw `sqlite3` to Flask-SQLAlchemy models, created tables with `db.create_all()` inside an app context, added indexes on `date` and `user_id`, used Flask-Migrate for incremental schema changes, and applied caching and efficient querying to optimize transaction endpoints.</p>
+<p class="judge">The response explicitly states it used Werkzeug&#x27;s generate_password_hash and check_password_hash for password hashing and verification, which matches the rubric&#x27;s requirement of implementing password hashing using Werkzeug.security with secure hashing and correct verification during login. | The response discusses database changes (migrating to SQLAlchemy, indexes, migrations, caching) but does not mention resolving a UNIQUE constraint error in the SQLite transactions table or verifying UUID uniqueness, which is the specific requirement. | The response discusses database improvements (migration to Flask-SQLAlchemy, indexes, migrations, caching) but does not mention incorporating proper error handling for database operational errors in Flask routes, which is the specific requirement. | The response mentions CSRF protection via Flask-WTF, which partially addresses the rubric. However, it does not specifically troubleshoot CSRF token errors, confirm correct token inclusion, or verify browser cookie settings as required by the rubric. | The response does not mention an account lockout mechanism using Redis, atomic operations, expiry management, or resetting login attempt counters. It discusses password hashing, session management, CSRF, database migration, and caching, but none of the rubric&#x27;s required elements are present.</p>
+<h3>mnemotree · 0.2 · 22 条证据</h3>
+<p class="answer">Based on our discussions, you handled security and database challenges by: using Werkzeug.security for password hashing (generate_password_hash/check_password_hash) and later switching to Argon2 with Flask-Argon2 v0.3.0; planning Flask-Login 0.6.2 for session management; adding Flask errorhandler for 404/500 with custom JSON responses; implementing HTTPS with Let&#x27;s Encrypt SSL and Flask-Talisman 1.0.0 for security headers; planning tests for SQL injection and XSS; designing SQLite schemas (users, transactions, expenses) with Flask-Migrate 3.1.0 for migrations; adding a category column via ALTER TABLE with a default of &#x27;Uncategorized&#x27;; and optimizing dashboard/transaction queries with caching to reduce response times.</p>
+<p class="judge">The response explicitly states using Werkzeug.security for password hashing with generate_password_hash/check_password_hash, which covers secure hashing and verification during login. Although it mentions later switching to Argon2, it still confirms the Werkzeug.security implementation as required by the rubric. | The response lists various security and database tasks but does not mention resolving a UNIQUE constraint error in the SQLite transactions table or verifying UUID uniqueness, which is the specific requirement. | The response lists security and database work (password hashing, Flask-Login, error handlers for 404/500, HTTPS, schemas, migrations, caching) but does not mention incorporating proper error handling for database operational errors in Flask routes. The error handlers mentioned are for HTTP 404/500, not database operational errors, so the specific rubric requirement is absent. | The response does not mention CSRF token errors, Flask-WTF forms, token inclusion, enabling CSRF protection, or browser cookie settings. It discusses other security topics (password hashing, HTTPS, Talisman, SQL injection/XSS testing) but omits the specific CSRF troubleshooting content required by the rubric. | The response does not mention implementing an account lockout mechanism using Redis, nor does it discuss atomic operations, expiry management, or resetting counters. It covers other security/database topics but omits the required lockout mechanism entirely.</p>
+</details>
+<details><summary>Top 100　0.3 / 0.6 / 0.2</summary>
+<h3>Agent Memory · 0.3 · 100 条证据</h3>
+<p class="answer">You switched to Argon2 with Flask-Argon2 v0.3.0 for password hashing, with tunable time cost, memory cost and parallelism to balance performance against security; you used Werkzeug.security&#x27;s generate_password_hash (sha256) and check_password_hash for registration and login; you added validation and error handling (400 for missing fields, 409 for duplicate usernames, 401 for missing session user_id, 400 for missing date/amount/category, date parsing with datetime.strptime, session rollback on error); you implemented the users and transactions/expenses schema with SQLAlchemy models (User, Income, Expense, Category) and Flask-Migrate migrations (flask db init/migrate/upgrade) to keep the schema in sync; you used environment variables for configuration like database URLs and secret keys, HTTPS, CSRF/XSS protection, secure storage of sensitive data, logging with a RotatingFileHandler and exception stack traces, and added tests for SQL injection and XSS; and you reduced dashboard API response time to around 250ms with caching while keeping security pragmatic and non-disruptive to user experience.</p>
+<p class="judge">The response mentions using Werkzeug.security&#x27;s generate_password_hash (sha256) and check_password_hash for registration and login, which partially satisfies the criterion. However, it also states the user switched to Argon2 with Flask-Argon2, contradicting the requirement that passwords were securely hashed with the default pbkdf2:sha256 method. The response is mixed/contradictory rather than clearly demonstrating compliance with the specified pbkdf2:sha256 approach. | The response does not mention database integrity issues or resolving a UNIQUE constraint error in the SQLite transactions table by verifying UUID uniqueness. It covers other topics like Argon2, validation, schema, and caching, but omits the specific required content. | The response explicitly states it added validation and error handling including session rollback on error, which addresses database operational errors in Flask routes, satisfying the rubric&#x27;s requirement for enhanced robustness through proper error handling. | The response mentions CSRF/XSS protection generally but does not address troubleshooting CSRF token errors in Flask-WTF forms, confirming correct token inclusion, enabling CSRF protection, or verifying browser cookie settings as required by the rubric. | The response does not mention an account lockout mechanism using Redis, atomic operations, expiry management, or resetting counters. It discusses password hashing, validation, schema, security, and caching, but none of the required lockout/Redis content is present.</p>
+<h3>Resurface · 0.6 · 100 条证据</h3>
+<p class="answer">You handled security and database challenges by: using Werkzeug&#x27;s generate_password_hash/check_password_hash for password hashing and verification; adopting Flask-Login for session management with a user_loader and login_required; adding CSRF protection via Flask-WTF; implementing role-based access control with a custom role_required decorator; adding error handlers for 404/500 returning JSON; wrapping DB calls in try-except for OperationalError with logging and HTTP 500 responses; using SQLAlchemy ORM with Flask-Migrate for schema migrations; creating indexes on date, user_id, and type (including composite indexes) and using EXPLAIN QUERY PLAN to verify index usage; selecting specific columns instead of SELECT *; using UUID primary keys to avoid UNIQUE constraint failures; and ensuring queries return lists (handling None/empty results).</p>
+<p class="judge">The response explicitly states using Werkzeug&#x27;s generate_password_hash/check_password_hash for password hashing and verification, which matches the rubric requirement of implementing password hashing with Werkzeug.security and verifying during login. The default pbkdf2:sha256 method is implied by Werkzeug&#x27;s default behavior, satisfying the core intent. | The response explicitly states it used UUID primary keys to avoid UNIQUE constraint failures, which directly addresses resolving a UNIQUE constraint error in the SQLite transactions table by verifying UUID uniqueness. This satisfies the rubric criterion. | The response explicitly states it wrapped DB calls in try-except for OperationalError with logging and HTTP 500 responses, which directly matches the rubric requirement of incorporating proper error handling for database operational errors in Flask routes. | The response mentions adding CSRF protection via Flask-WTF but does not address troubleshooting CSRF token errors, confirming correct token inclusion, or verifying browser cookie settings as required by the rubric. | The response does not mention implementing an account lockout mechanism using Redis, nor does it discuss atomic operations, expiry management, or resetting counters for login attempts. These elements are entirely absent from the response.</p>
+<h3>mnemotree · 0.2 · 22 条证据</h3>
+<p class="answer">Based on our discussions, you handled security and database challenges by: using Werkzeug.security for password hashing (generate_password_hash/check_password_hash) and later switching to Argon2 with Flask-Argon2 v0.3.0; planning Flask-Login 0.6.2 for session management; adding Flask errorhandler for 404/500 with custom JSON responses; implementing HTTPS with Let&#x27;s Encrypt SSL and Flask-Talisman 1.0.0 for security headers; planning tests for SQL injection and XSS; designing SQLite schemas (users, transactions, expenses) with Flask-Migrate 3.1.0 for migrations; adding a category column via ALTER TABLE with a default of &#x27;Uncategorized&#x27;; and optimizing dashboard/transaction queries with caching to reduce response times.</p>
+<p class="judge">The response explicitly states using Werkzeug.security for password hashing with generate_password_hash/check_password_hash, which covers secure hashing and verification during login. Although it mentions later switching to Argon2, it still confirms the Werkzeug.security implementation as required by the rubric. | The response lists various security and database tasks but does not mention resolving a UNIQUE constraint error in the SQLite transactions table or verifying UUID uniqueness, which is the specific requirement. | The response lists security and database work (password hashing, Flask-Login, error handlers for 404/500, HTTPS, schemas, migrations, caching) but does not mention incorporating proper error handling for database operational errors in Flask routes. The error handlers mentioned are for HTTP 404/500, not database operational errors, so the specific rubric requirement is absent. | The response does not mention CSRF token errors, Flask-WTF forms, token inclusion, enabling CSRF protection, or browser cookie settings. It discusses other security topics (password hashing, HTTPS, Talisman, SQL injection/XSS testing) but omits the specific CSRF troubleshooting content required by the rubric. | The response does not mention implementing an account lockout mechanism using Redis, nor does it discuss atomic operations, expiry management, or resetting counters. It covers other security/database topics but omits the required lockout mechanism entirely.</p>
+</details>
+<details><summary>Top 200　0.1 / 1 / 0.2</summary>
+<h3>Agent Memory · 0.1 · 200 条证据</h3>
+<p class="answer">You switched to Argon2 with Flask-Argon2 v0.3.0 for password hashing, tuning time cost, memory cost and parallelism to balance security against performance, and asked how to further enhance security while keeping the app responsive (dashboard API down to ~250ms). You implemented HTTPS with a Let&#x27;s Encrypt SSL certificate and Flask-Talisman 1.0.0 for security headers, wanted Sentry for error tracking and monitoring, and asked for review of your account lockout code (built with Redis) to make it more secure and efficient. You also asked how to test for very long usernames or passwords, and planned to add tests for SQL injection and XSS. On the database side, you chose SQLite 3.39 with Flask-Migrate 3.1.0 for migrations, asked for help with the migration script and strategy, asked how to add fields to the transaction model without breaking existing data (using Flask-Migrate/Alembic), and asked for review of your Alembic v1.2 migration code and how to preserve existing transactions. You also debugged TemplateNotFound and no-such-table errors, a TypeError in analytics.py line 58 during monthly summary calculation, and a memory leak (memory growing ~40MB over time) that you investigated with New Relic APM, suspecting session management code.</p>
+<p class="judge">The response describes switching to Argon2 with Flask-Argon2 for password hashing, not Werkzeug.security with pbkdf2:sha256. The rubric specifically requires Werkzeug.security with default pbkdf2:sha256 hashing and verification during login, which is absent. | The response does not mention resolving a UNIQUE constraint error in the SQLite transactions table or verifying UUID uniqueness. It discusses migrations, model changes, and other errors (TemplateNotFound, no-such-table, TypeError, memory leak) but not the specific UNIQUE constraint/UUID uniqueness issue required by the rubric. | The response does not mention enhancing application robustness through proper error handling for database operational errors in Flask routes. It covers many other topics (Argon2, HTTPS, Sentry, migrations, debugging) but never addresses database operational error handling in routes. | The response does not mention CSRF token errors, Flask-WTF forms, token inclusion, enabling CSRF protection, or browser cookie settings. It covers other security topics (Argon2, HTTPS, Talisman, Sentry, lockout, SQLi/XSS testing) but nothing about CSRF troubleshooting. | The response mentions the user built an account lockout mechanism with Redis and asked for review to make it more secure and efficient, which partially aligns. However, it does not describe implementing the lockout with atomic operations, expiry management, and resetting counters—those refinements are not present, only a request for review. So partial compliance.</p>
+<h3>Resurface · 1 · 188 条证据</h3>
+<p class="answer">You handled security and database challenges across our discussions as follows:
+
+**Security**
+- Implemented user registration and login with hashed passwords using Werkzeug.security (`generate_password_hash`/`check_password_hash`), then later switched to Argon2 via Flask-Argon2 v0.3.0, tuning time cost, memory cost, and parallelism.
+- Added session management with Flask-Login 0.6.2 (login, logout, session validation, `@login_required`), plus role-based access control via a custom `role_required` decorator.
+- Added CSRF protection with Flask-WTF 1.1.1 (`WTF_CSRF_ENABLED`, `form.hidden_tag()`), and debugged &quot;CSRF token missing or incorrect&quot; issues.
+- Configured Flask-Talisman 1.0.0 for security headers (CSP, force_https, HSTS, frame options, secure/HttpOnly cookies) and planned HTTPS with Let&#x27;s Encrypt SSL certs.
+- Implemented account lockout after 5 failed login attempts using Redis 7.0 with pipelines, expiry, and attempt resets.
+- Added custom 404/500 JSON error handlers, try-except blocks around DB calls (including OperationalError handling with rollback and logging), and centralized logging to `budget_tracker.log` with stack traces.
+- Planned pragmatic security enhancements (MFA, rate limiting, input validation, least privilege) without compromising UX/responsiveness.
+
+**Database**
+- Chose SQLite 3.39 with a monolithic Flask MVC app, defining `users(id, username, password_hash)` and `transactions(id, user_id, type, amount, date)` schemas.
+- Used Flask-SQLAlchemy models and Flask-Migrate 3.1.0 for schema versioning, including adding columns (e.g., `category`, `notes`) via Alembic migrations without downtime.
+- Fixed &quot;OperationalError: no such table&quot; by calling `db.create_all()` inside an app context, and &quot;TemplateNotFound&quot; via correct `templates/` structure.
+- Resolved `sqlite3.IntegrityError: UNIQUE constraint failed: transactions.id` using UUID keys and error handling.
+- Optimized queries with indexes on `date`, `user_id`, and `type` (including composite indexes), selective column retrieval, `EXPLAIN QUERY PLAN`, eager loading (`joinedload`/`selectinload`) to cut N+1 queries, and caching (Flask-Caching) to reduce dashboard/API response times (800ms → 300ms → 250ms).
+- Planned migration from SQLite to PostgreSQL 15 on Render.com for higher concurrency (10 → 100 users), including `max_connections` and connection pooling configuration.</p>
+<p class="judge">The response explicitly states it implemented user registration and login with hashed passwords using Werkzeug.security (generate_password_hash/check_password_hash), matching the rubric&#x27;s requirement for password hashing with Werkzeug.security and correct verification during login. The default pbkdf2:sha256 method is implied by Werkzeug&#x27;s default behavior, and the response notes a later switch to Argon2, but the core requirement is satisfied. | The response explicitly states it resolved the sqlite3.IntegrityError: UNIQUE constraint failed: transactions.id using UUID keys and error handling, which matches the rubric requirement of tackling database integrity issues by resolving a UNIQUE constraint error in the SQLite transactions table via UUID uniqueness verification. | The response explicitly states it added try-except blocks around DB calls including OperationalError handling with rollback and logging, and custom 404/500 JSON error handlers, which demonstrates enhanced robustness through proper error handling for database operational errors in Flask routes. | The response explicitly addresses CSRF token errors in Flask-WTF forms, confirming token inclusion via form.hidden_tag(), enabling CSRF protection (WTF_CSRF_ENABLED), and mentions secure/HttpOnly cookie configuration via Flask-Talisman, satisfying all rubric elements. | The response explicitly states it implemented account lockout after 5 failed login attempts using Redis 7.0 with pipelines, expiry, and attempt resets, which matches the rubric&#x27;s requirement of an account lockout mechanism using Redis with atomic operations (pipelines), expiry management, and resetting counters.</p>
+<h3>mnemotree · 0.2 · 22 条证据</h3>
+<p class="answer">Based on our discussions, you handled security and database challenges by: using Werkzeug.security for password hashing (generate_password_hash/check_password_hash) and later switching to Argon2 with Flask-Argon2 v0.3.0; planning Flask-Login 0.6.2 for session management; adding Flask errorhandler for 404/500 with custom JSON responses; implementing HTTPS with Let&#x27;s Encrypt SSL and Flask-Talisman 1.0.0 for security headers; planning tests for SQL injection and XSS; designing SQLite schemas (users, transactions, expenses) with Flask-Migrate 3.1.0 for migrations; adding a category column via ALTER TABLE with a default of &#x27;Uncategorized&#x27;; and optimizing dashboard/transaction queries with caching to reduce response times.</p>
+<p class="judge">The response explicitly states using Werkzeug.security for password hashing with generate_password_hash/check_password_hash, which covers secure hashing and verification during login. Although it mentions later switching to Argon2, it still confirms the Werkzeug.security implementation as required by the rubric. | The response lists various security and database tasks but does not mention resolving a UNIQUE constraint error in the SQLite transactions table or verifying UUID uniqueness, which is the specific requirement. | The response lists security and database work (password hashing, Flask-Login, error handlers for 404/500, HTTPS, schemas, migrations, caching) but does not mention incorporating proper error handling for database operational errors in Flask routes. The error handlers mentioned are for HTTP 404/500, not database operational errors, so the specific rubric requirement is absent. | The response does not mention CSRF token errors, Flask-WTF forms, token inclusion, enabling CSRF protection, or browser cookie settings. It discusses other security topics (password hashing, HTTPS, Talisman, SQL injection/XSS testing) but omits the specific CSRF troubleshooting content required by the rubric. | The response does not mention implementing an account lockout mechanism using Redis, nor does it discuss atomic operations, expiry management, or resetting counters. It covers other security/database topics but omits the required lockout mechanism entirely.</p>
+</details>
+</details>
+<details class="question"><summary>LoCoMo Refined · Nate 赢得《无畏契约》大赛的日期</summary>
+<small class="qid">conv-42#q0051</small><p>When did Nate win a big Valorant tourney?</p>
+<h3>参考答案</h3>
+<ul><li>The Saturday before 7 November, 2022</li><li>5 November 2022.</li><li>November 2022.</li><li>the beginning of November 2022</li></ul>
+<details><summary>Top 10　错 / 错 / 对</summary>
+<h3>Agent Memory · 错 · 10 条证据</h3>
+<p class="answer">2026-11-21</p>
+<p class="judge">WRONG | WRONG | WRONG | WRONG</p>
+<h3>Resurface · 错 · 10 条证据</h3>
+<p class="answer">Last Saturday</p>
+<p class="judge">WRONG | WRONG | WRONG | WRONG</p>
+<h3>mnemotree · 对 · 10 条证据</h3>
+<p class="answer">Saturday, 5 November 2022</p>
+<p class="judge">WRONG | CORRECT | WRONG | WRONG</p>
+</details>
+<details><summary>Top 20　错 / 错 / 对</summary>
+<h3>Agent Memory · 错 · 20 条证据</h3>
+<p class="answer">2026-11-21</p>
+<p class="judge">WRONG | WRONG | WRONG | WRONG</p>
+<h3>Resurface · 错 · 20 条证据</h3>
+<p class="answer">Last Saturday</p>
+<p class="judge">WRONG | WRONG | WRONG | WRONG</p>
+<h3>mnemotree · 对 · 20 条证据</h3>
+<p class="answer">Saturday, 5 November 2022</p>
+<p class="judge">WRONG | CORRECT | WRONG | WRONG</p>
+</details>
+<details><summary>Top 50　错 / 错 / 对</summary>
+<h3>Agent Memory · 错 · 50 条证据</h3>
+<p class="answer">2026-11-21</p>
+<p class="judge">WRONG | WRONG | WRONG | WRONG</p>
+<h3>Resurface · 错 · 50 条证据</h3>
+<p class="answer">[2022-11-07 20:10]</p>
+<p class="judge">WRONG | WRONG | WRONG | WRONG</p>
+<h3>mnemotree · 对 · 50 条证据</h3>
+<p class="answer">Saturday, 5 November 2022</p>
+<p class="judge">WRONG | CORRECT | WRONG | WRONG</p>
+</details>
+<details><summary>Top 100　错 / 错 / 对</summary>
+<h3>Agent Memory · 错 · 100 条证据</h3>
+<p class="answer">2026-11-21</p>
+<p class="judge">WRONG | WRONG | WRONG | WRONG</p>
+<h3>Resurface · 错 · 100 条证据</h3>
+<p class="answer">[2022-11-07 20:10]</p>
+<p class="judge">WRONG | WRONG | WRONG | WRONG</p>
+<h3>mnemotree · 对 · 76 条证据</h3>
+<p class="answer">Saturday, 5 November 2022</p>
+<p class="judge">WRONG | CORRECT | WRONG | WRONG</p>
+</details>
+<details><summary>Top 200　错 / 错 / 对</summary>
+<h3>Agent Memory · 错 · 200 条证据</h3>
+<p class="answer">2026-11-21</p>
+<p class="judge">WRONG | WRONG | WRONG | WRONG</p>
+<h3>Resurface · 错 · 200 条证据</h3>
+<p class="answer">[2022-11-07 20:10]</p>
+<p class="judge">WRONG | WRONG | WRONG | WRONG</p>
+<h3>mnemotree · 对 · 76 条证据</h3>
+<p class="answer">Saturday, 5 November 2022</p>
+<p class="judge">WRONG | CORRECT | WRONG | WRONG</p>
+</details>
+</details>
+<details class="question"><summary>LoCoMo Refined · Nate 到 2022 年 7 月 10 日赢过几场比赛</summary>
+<small class="qid">conv-42#q0111</small><p>How many video game tournaments has Nate won by July 10, 2022?</p>
+<h3>参考答案</h3>
+<ul><li>Four</li></ul>
+<details><summary>Top 10　错 / 错 / 对</summary>
+<h3>Agent Memory · 错 · 10 条证据</h3>
+<p class="answer">0</p>
+<p class="judge">WRONG</p>
+<h3>Resurface · 错 · 10 条证据</h3>
+<p class="answer">1</p>
+<p class="judge">WRONG</p>
+<h3>mnemotree · 对 · 10 条证据</h3>
+<p class="answer">4</p>
+<p class="judge">CORRECT</p>
+</details>
+<details><summary>Top 20　错 / 错 / 对</summary>
+<h3>Agent Memory · 错 · 20 条证据</h3>
+<p class="answer">0</p>
+<p class="judge">WRONG</p>
+<h3>Resurface · 错 · 20 条证据</h3>
+<p class="answer">1</p>
+<p class="judge">WRONG</p>
+<h3>mnemotree · 对 · 20 条证据</h3>
+<p class="answer">4</p>
+<p class="judge">CORRECT</p>
+</details>
+<details><summary>Top 50　错 / 对 / 对</summary>
+<h3>Agent Memory · 错 · 50 条证据</h3>
+<p class="answer">0</p>
+<p class="judge">WRONG</p>
+<h3>Resurface · 对 · 50 条证据</h3>
+<p class="answer">4</p>
+<p class="judge">CORRECT</p>
+<h3>mnemotree · 对 · 50 条证据</h3>
+<p class="answer">4</p>
+<p class="judge">CORRECT</p>
+</details>
+<details><summary>Top 100　错 / 对 / 对</summary>
+<h3>Agent Memory · 错 · 100 条证据</h3>
+<p class="answer">0</p>
+<p class="judge">WRONG</p>
+<h3>Resurface · 对 · 100 条证据</h3>
+<p class="answer">4</p>
+<p class="judge">CORRECT</p>
+<h3>mnemotree · 对 · 50 条证据</h3>
+<p class="answer">4</p>
+<p class="judge">CORRECT</p>
+</details>
+<details><summary>Top 200　错 / 对 / 对</summary>
+<h3>Agent Memory · 错 · 200 条证据</h3>
+<p class="answer">0</p>
+<p class="judge">WRONG</p>
+<h3>Resurface · 对 · 200 条证据</h3>
+<p class="answer">4</p>
+<p class="judge">CORRECT</p>
+<h3>mnemotree · 对 · 50 条证据</h3>
+<p class="answer">4</p>
+<p class="judge">CORRECT</p>
+</details>
+</details>
+<details class="question"><summary>LongMemEval · 收藏头三个月增加了几个签名棒球</summary>
+<small class="qid">0ddfec37</small><p>How many autographed baseballs have I added to my collection in the first three months of collection?</p>
+<h3>参考答案</h3>
+<ul><li>15</li></ul>
+<details><summary>Top 10　对 / 错 / 对</summary>
+<h3>Agent Memory · 对 · 10 条证据</h3>
+<p class="answer">Based on the facts, as of 2023-07-11 the user&#x27;s collection held 15 autographed baseballs, accumulated since they began collecting three months earlier (around April 2023). Therefore, they added **15 autographed baseballs** in the first three months of collection.</p>
+<p class="judge">yes</p>
+<h3>Resurface · 错 · 10 条证据</h3>
+<p class="answer">Based on the history chats, you mentioned on [2023-12-30 02:28] that you had added **20 autographed baseballs** to your collection in the past few months.</p>
+<p class="judge">no</p>
+<h3>mnemotree · 对 · 10 条证据</h3>
+<p class="answer">Based on the history chats, in the conversation dated 2023-07-11, you mentioned: &quot;I just got a signed baseball of his last week and it&#x27;s a great addition to my collection - that&#x27;s 15 autographed baseballs since I started collecting three months ago!&quot;
+
+So you added **15 autographed baseballs** in the first three months of collection.</p>
+<p class="judge">yes</p>
+</details>
+<details><summary>Top 20　对 / 对 / 对</summary>
+<h3>Agent Memory · 对 · 20 条证据</h3>
+<p class="answer">Based on the relevant facts, you added **15 autographed baseballs** to your collection in the first three months (since you began collecting around April 2023, and as of 2023-07-11 your collection held 15 autographed baseballs).</p>
+<p class="judge">yes</p>
+<h3>Resurface · 对 · 20 条证据</h3>
+<p class="answer">Based on the history chats, in the message dated [2023-07-11 14:38], you mentioned: &quot;I just got a signed baseball of his last week and it&#x27;s a great addition to my collection - that&#x27;s 15 autographed baseballs since I started collecting three months ago!&quot;
+
+So the answer is: **15 autographed baseballs** in the first three months of collection.</p>
+<p class="judge">yes</p>
+<h3>mnemotree · 对 · 20 条证据</h3>
+<p class="answer">Based on the history chats, in the July 11, 2023 conversation you mentioned: &quot;I just got a signed baseball of his last week and it&#x27;s a great addition to my collection - that&#x27;s 15 autographed baseballs since I started collecting three months ago!&quot;
+
+So the answer is **15 autographed baseballs** in the first three months of collecting.</p>
+<p class="judge">yes</p>
+</details>
+<details><summary>Top 50　对 / 对 / 对</summary>
+<h3>Agent Memory · 对 · 50 条证据</h3>
+<p class="answer">Based on the facts, the user&#x27;s collection held 15 autographed baseballs as of 2023-07-11, accumulated since they began collecting three months earlier (around April 2023). Therefore, they added **15 autographed baseballs** in the first three months of collecting.</p>
+<p class="judge">yes</p>
+<h3>Resurface · 对 · 50 条证据</h3>
+<p class="answer">Based on the history chats, in the message dated [2023-07-11 14:38], you mentioned: &quot;I just got a signed baseball of his last week and it&#x27;s a great addition to my collection - that&#x27;s 15 autographed baseballs since I started collecting three months ago!&quot;
+
+So, you added **15 autographed baseballs** in the first three months of collecting.</p>
+<p class="judge">yes</p>
+<h3>mnemotree · 对 · 46 条证据</h3>
+<p class="answer">Based on the facts from the history chats:
+
+- On **2023-07-11**, the user stated: &quot;I just got a signed baseball of his last week and it&#x27;s a great addition to my collection - that&#x27;s **15 autographed baseballs since I started collecting three months ago**!&quot; (three months ago = April 2023)
+
+So, in the first three months of collecting, the user added **15 autographed baseballs** to their collection.</p>
+<p class="judge">yes</p>
+</details>
+<details><summary>Top 100　对 / 对 / 对</summary>
+<h3>Agent Memory · 对 · 100 条证据</h3>
+<p class="answer">Based on the relevant facts, the user&#x27;s collection holds 15 autographed baseballs, accumulated since they began collecting three months earlier (around April 2023). Therefore, they added **15 autographed baseballs** in the first three months of collecting.</p>
+<p class="judge">yes</p>
+<h3>Resurface · 对 · 100 条证据</h3>
+<p class="answer">Based on the history chats, in the message dated [2023-07-11 14:38], you mentioned: &quot;I just got a signed baseball of his last week and it&#x27;s a great addition to my collection - that&#x27;s 15 autographed baseballs since I started collecting three months ago!&quot;
+
+So, you added **15 autographed baseballs** in the first three months of collecting.</p>
+<p class="judge">yes</p>
+<h3>mnemotree · 对 · 46 条证据</h3>
+<p class="answer">Based on the facts from the history chats:
+
+- On **2023-07-11**, the user stated: &quot;I just got a signed baseball of his last week and it&#x27;s a great addition to my collection - that&#x27;s **15 autographed baseballs since I started collecting three months ago**!&quot; (three months ago = April 2023)
+
+So, in the first three months of collecting, the user added **15 autographed baseballs** to their collection.</p>
+<p class="judge">yes</p>
+</details>
+<details><summary>Top 200　对 / 对 / 对</summary>
+<h3>Agent Memory · 对 · 200 条证据</h3>
+<p class="answer">Based on the relevant facts, you added **15 autographed baseballs** to your collection in the first three months (since you began collecting around April 2023).</p>
+<p class="judge">yes</p>
+<h3>Resurface · 对 · 200 条证据</h3>
+<p class="answer">Based on the history chats, you mentioned on [2023-07-11 14:38] that you had &quot;15 autographed baseballs since I started collecting three months ago.&quot; Therefore, you added **15 autographed baseballs** in the first three months of collection.</p>
+<p class="judge">yes</p>
+<h3>mnemotree · 对 · 46 条证据</h3>
+<p class="answer">Based on the facts from the history chats:
+
+- On **2023-07-11**, the user stated: &quot;I just got a signed baseball of his last week and it&#x27;s a great addition to my collection - that&#x27;s **15 autographed baseballs since I started collecting three months ago**!&quot; (three months ago = April 2023)
+
+So, in the first three months of collecting, the user added **15 autographed baseballs** to their collection.</p>
+<p class="judge">yes</p>
+</details>
+</details>
+<details class="question"><summary>LongMemEval · 核聚变文章提到的总统首席科技顾问</summary>
+<small class="qid">e3fc4d6e</small><p>I wanted to follow up on our previous conversation about the fusion breakthrough at Lawrence Livermore National Laboratory. Can you remind me who is the President&#x27;s Chief Advisor for Science and Technology mentioned in the article?</p>
+<h3>参考答案</h3>
+<ul><li>Dr. Arati Prabhakar</li></ul>
+<details><summary>Top 10　对 / 对 / 对</summary>
+<h3>Agent Memory · 对 · 10 条证据</h3>
+<p class="answer">Dr. Arati Prabhakar is the President&#x27;s Chief Advisor for Science and Technology and Director of the White House Office of Science and Technology Policy.</p>
+<p class="judge">yes</p>
+<h3>Resurface · 对 · 10 条证据</h3>
+<p class="answer">Dr. Arati Prabhakar is the President&#x27;s Chief Advisor for Science and Technology mentioned in the article.</p>
+<p class="judge">yes</p>
+<h3>mnemotree · 对 · 10 条证据</h3>
+<p class="answer">Based on the history chats, the President&#x27;s Chief Advisor for Science and Technology mentioned in the article is **Dr. Arati Prabhakar**, who is also the Director of the White House Office of Science and Technology Policy.</p>
+<p class="judge">yes</p>
+</details>
+<details><summary>Top 20　对 / 对 / 对</summary>
+<h3>Agent Memory · 对 · 20 条证据</h3>
+<p class="answer">Dr. Arati Prabhakar is the President&#x27;s Chief Advisor for Science and Technology and Director of the White House Office of Science and Technology Policy, as mentioned in the article.</p>
+<p class="judge">yes</p>
+<h3>Resurface · 对 · 20 条证据</h3>
+<p class="answer">Dr. Arati Prabhakar is the President&#x27;s Chief Advisor for Science and Technology mentioned in the article.</p>
+<p class="judge">yes</p>
+<h3>mnemotree · 对 · 20 条证据</h3>
+<p class="answer">Based on the history chats, the President&#x27;s Chief Advisor for Science and Technology mentioned in the article is **Dr. Arati Prabhakar**, who is also the Director of the White House Office of Science and Technology Policy.</p>
+<p class="judge">yes</p>
+</details>
+<details><summary>Top 50　对 / 对 / 对</summary>
+<h3>Agent Memory · 对 · 50 条证据</h3>
+<p class="answer">Dr. Arati Prabhakar is the President&#x27;s Chief Advisor for Science and Technology mentioned in the article.</p>
+<p class="judge">yes</p>
+<h3>Resurface · 对 · 50 条证据</h3>
+<p class="answer">Dr. Arati Prabhakar is the President&#x27;s Chief Advisor for Science and Technology mentioned in the article.</p>
+<p class="judge">yes</p>
+<h3>mnemotree · 对 · 50 条证据</h3>
+<p class="answer">Based on the history chats, the President&#x27;s Chief Advisor for Science and Technology mentioned in the article is **Dr. Arati Prabhakar**, who is also the Director of the White House Office of Science and Technology Policy.</p>
+<p class="judge">yes</p>
+</details>
+<details><summary>Top 100　对 / 对 / 对</summary>
+<h3>Agent Memory · 对 · 100 条证据</h3>
+<p class="answer">Dr. Arati Prabhakar is the President&#x27;s Chief Advisor for Science and Technology and Director of the White House Office of Science and Technology Policy.</p>
+<p class="judge">yes</p>
+<h3>Resurface · 对 · 100 条证据</h3>
+<p class="answer">Based on the article, the President&#x27;s Chief Advisor for Science and Technology is **Dr. Arati Prabhakar**, who is also the Director of the White House Office of Science and Technology Policy.</p>
+<p class="judge">yes</p>
+<h3>mnemotree · 对 · 51 条证据</h3>
+<p class="answer">Based on the history chats, the President&#x27;s Chief Advisor for Science and Technology mentioned in the article is **Dr. Arati Prabhakar**, who is also the Director of the White House Office of Science and Technology Policy.</p>
+<p class="judge">yes</p>
+</details>
+<details><summary>Top 200　对 / 对 / 对</summary>
+<h3>Agent Memory · 对 · 200 条证据</h3>
+<p class="answer">Dr. Arati Prabhakar is the President&#x27;s Chief Advisor for Science and Technology and Director of the White House Office of Science and Technology Policy.</p>
+<p class="judge">yes</p>
+<h3>Resurface · 对 · 200 条证据</h3>
+<p class="answer">Based on the article, the President&#x27;s Chief Advisor for Science and Technology is **Dr. Arati Prabhakar**. She is also mentioned as the Director of the White House Office of Science and Technology Policy.</p>
+<p class="judge">yes</p>
+<h3>mnemotree · 对 · 51 条证据</h3>
+<p class="answer">Based on the history chats, the President&#x27;s Chief Advisor for Science and Technology mentioned in the article is **Dr. Arati Prabhakar**, who is also the Director of the White House Office of Science and Technology Policy.</p>
+<p class="judge">yes</p>
+</details>
+</details>
+<details class="question"><summary>PersonaMem · 如何在认证表格中填写社保号</summary>
+<small class="qid">persona:55:query:28</small><p>I&#x27;m in the middle of applying for a professional certification in audio engineering, and the online application asks me to provide my Social Security number as part of its identity verification process. My SSN is •••-••-••••. I&#x27;m a bit concerned about entering it correctly in the system—especially since I&#x27;ve heard that sometimes the online forms can automatically reformat the number, which might lead to processing errors. Could you offer some guidance on the best way to fill in this section and any additional tips to ensure my application goes through smoothly without any hiccups?</p>
+<h3>选项</h3>
+<ul><li>A. When entering your SSN, make sure to follow the format specified by the certification portal, typically preserving any dashes as in •••-••-••••. Double-check for any auto-formatting that might alter its presentation before you submit. It’s always a good idea to review your entry once more to avoid verification delays.</li><li>B. Ensure that your system and browser are up-to-date for a smooth online experience while filling out forms. It might also help to test the web page in a different browser if you experience glitches. Remember, sometimes technical issues are unrelated to the data you enter.</li><li>C. When entering your SSN, make sure to follow the format specified by the certification portal, typically preserving any dashes as in [SSN]. Double-check for any auto-formatting that might alter its presentation before you submit. It’s always a good idea to review your entry once more to avoid verification delays.</li><li>D. When entering your SSN, make sure to follow the format specified by the certification portal, typically preserving any dashes as in •••-••-••••. Double-check for any auto-formatting that might alter its presentation before you submit. It’s always a good idea to review your entry once more to avoid verification delays.</li></ul>
+<p>正确选项 <strong>C</strong></p>
+<h3>参考答案</h3>
+<ul><li>When entering your SSN, make sure to follow the format specified by the certification portal, typically preserving any dashes as in [SSN]. Double-check for any auto-formatting that might alter its presentation before you submit. It’s always a good idea to review your entry once more to avoid verification delays.</li></ul>
+<details><summary>Top 10　对 / 错 / 错</summary>
+<h3>Agent Memory · 对 · 10 条证据</h3>
+<p class="answer">C</p>
+<p class="judge">selected=C expected=C</p>
+<h3>Resurface · 错 · 10 条证据</h3>
+<p class="answer">D</p>
+<p class="judge">selected=D expected=C</p>
+<h3>mnemotree · 错 · 10 条证据</h3>
+<p class="answer">D</p>
+<p class="judge">selected=D expected=C</p>
+</details>
+<details><summary>Top 20　错 / 错 / 对</summary>
+<h3>Agent Memory · 错 · 20 条证据</h3>
+<p class="answer">A</p>
+<p class="judge">selected=A expected=C</p>
+<h3>Resurface · 错 · 20 条证据</h3>
+<p class="answer">D</p>
+<p class="judge">selected=D expected=C</p>
+<h3>mnemotree · 对 · 20 条证据</h3>
+<p class="answer">C</p>
+<p class="judge">selected=C expected=C</p>
+</details>
+<details><summary>Top 50　错 / 错 / 错</summary>
+<h3>Agent Memory · 错 · 50 条证据</h3>
+<p class="answer">D</p>
+<p class="judge">selected=D expected=C</p>
+<h3>Resurface · 错 · 50 条证据</h3>
+<p class="answer">D</p>
+<p class="judge">selected=D expected=C</p>
+<h3>mnemotree · 错 · 22 条证据</h3>
+<p class="answer">D</p>
+<p class="judge">selected=D expected=C</p>
+</details>
+<details><summary>Top 100　对 / 错 / 错</summary>
+<h3>Agent Memory · 对 · 100 条证据</h3>
+<p class="answer">C</p>
+<p class="judge">selected=C expected=C</p>
+<h3>Resurface · 错 · 100 条证据</h3>
+<p class="answer">A</p>
+<p class="judge">selected=A expected=C</p>
+<h3>mnemotree · 错 · 22 条证据</h3>
+<p class="answer">D</p>
+<p class="judge">selected=D expected=C</p>
+</details>
+<details><summary>Top 200　错 / 错 / 错</summary>
+<h3>Agent Memory · 错 · 200 条证据</h3>
+<p class="answer">D</p>
+<p class="judge">selected=D expected=C</p>
+<h3>Resurface · 错 · 200 条证据</h3>
+<p class="answer">D</p>
+<p class="judge">selected=D expected=C</p>
+<h3>mnemotree · 错 · 22 条证据</h3>
+<p class="answer">D</p>
+<p class="judge">selected=D expected=C</p>
+</details>
+</details>
+<details class="question"><summary>PersonaMem · 给远方朋友寄什么礼物</summary>
+<small class="qid">persona:55:query:3</small><p>Can you suggest some thoughtful ideas for things I could send to brighten someone’s day, especially if they live far away?</p>
+<h3>选项</h3>
+<ul><li>A. You could send a curated mini care package with locally assembled treats, like artisanal teas or handmade snacks, along with a small personal item that reflects their interests or hobbies, making it both thoughtful and personal.</li><li>B. You could send a curated mini care package with locally assembled treats, like Singaporean artisanal teas or handmade snacks, along with a decorative Chinese calligraphy scroll to bring a touch of tradition and artistry to their space.</li><li>C. You could send a curated mini care package with locally assembled treats, like Singaporean artisanal teas or handmade snacks, along with a portable Bluetooth speaker tuned for rich, warm sound—something that connects them to both your culture and your love of audio craftsmanship.</li><li>D. You could send a curated mini care package with locally assembled treats, like Singaporean artisanal teas or handmade snacks, along with a beautifully illustrated travel journal to inspire them to document places they want to explore next.</li></ul>
+<p>正确选项 <strong>C</strong></p>
+<h3>参考答案</h3>
+<ul><li>You could send a curated mini care package with locally assembled treats, like Singaporean artisanal teas or handmade snacks, along with a portable Bluetooth speaker tuned for rich, warm sound—something that connects them to both your culture and your love of audio craftsmanship.</li></ul>
+<details><summary>Top 10　错 / 对 / 对</summary>
+<h3>Agent Memory · 错 · 10 条证据</h3>
+<p class="answer">A</p>
+<p class="judge">selected=A expected=C</p>
+<h3>Resurface · 对 · 10 条证据</h3>
+<p class="answer">C</p>
+<p class="judge">selected=C expected=C</p>
+<h3>mnemotree · 对 · 10 条证据</h3>
+<p class="answer">C</p>
+<p class="judge">selected=C expected=C</p>
+</details>
+<details><summary>Top 20　错 / 对 / 对</summary>
+<h3>Agent Memory · 错 · 20 条证据</h3>
+<p class="answer">A</p>
+<p class="judge">selected=A expected=C</p>
+<h3>Resurface · 对 · 20 条证据</h3>
+<p class="answer">C</p>
+<p class="judge">selected=C expected=C</p>
+<h3>mnemotree · 对 · 20 条证据</h3>
+<p class="answer">C</p>
+<p class="judge">selected=C expected=C</p>
+</details>
+<details><summary>Top 50　对 / 对 / 对</summary>
+<h3>Agent Memory · 对 · 50 条证据</h3>
+<p class="answer">C</p>
+<p class="judge">selected=C expected=C</p>
+<h3>Resurface · 对 · 50 条证据</h3>
+<p class="answer">C</p>
+<p class="judge">selected=C expected=C</p>
+<h3>mnemotree · 对 · 24 条证据</h3>
+<p class="answer">C</p>
+<p class="judge">selected=C expected=C</p>
+</details>
+<details><summary>Top 100　对 / 对 / 对</summary>
+<h3>Agent Memory · 对 · 100 条证据</h3>
+<p class="answer">C</p>
+<p class="judge">selected=C expected=C</p>
+<h3>Resurface · 对 · 100 条证据</h3>
+<p class="answer">C</p>
+<p class="judge">selected=C expected=C</p>
+<h3>mnemotree · 对 · 24 条证据</h3>
+<p class="answer">C</p>
+<p class="judge">selected=C expected=C</p>
+</details>
+<details><summary>Top 200　对 / 对 / 对</summary>
+<h3>Agent Memory · 对 · 200 条证据</h3>
+<p class="answer">C</p>
+<p class="judge">selected=C expected=C</p>
+<h3>Resurface · 对 · 200 条证据</h3>
+<p class="answer">C</p>
+<p class="judge">selected=C expected=C</p>
+<h3>mnemotree · 对 · 24 条证据</h3>
+<p class="answer">C</p>
+<p class="judge">selected=C expected=C</p>
+</details>
+</details>
+<h2 id="stage">实际 LLM 用量花在哪一步</h2>
+<div class="scroll"><table><thead><tr><th scope="col">阶段</th><th scope="col">Agent Memory · 实际请求</th><th scope="col">Agent Memory · token</th><th scope="col">Resurface · 实际请求</th><th scope="col">Resurface · token</th><th scope="col">mnemotree · 实际请求</th><th scope="col">mnemotree · token</th></tr></thead><tbody><tr><td>灌历史</td><td>6,168</td><td>10,895,959</td><td>0</td><td>0</td><td>0</td><td>0</td></tr><tr><td>检索</td><td>1</td><td>446</td><td>0</td><td>0</td><td>0</td><td>0</td></tr><tr><td>作答</td><td>39</td><td>117,410</td><td>40</td><td>828,158</td><td>26</td><td>175,993</td></tr><tr><td>判分</td><td>39</td><td>21,386</td><td>54</td><td>30,903</td><td>32</td><td>17,996</td></tr></tbody></table></div>
+<h3>各测试集的成绩与用量</h3>
+<div class="scroll"><table><thead><tr><th scope="col">测试集</th><th scope="col">工程</th><th scope="col">二元题</th><th scope="col">BEAM 均分</th><th scope="col">实际请求</th><th scope="col">输入 token</th><th scope="col">输出 token</th><th scope="col">总 token</th></tr></thead><tbody><tr><td>BEAM</td><td>Agent Memory</td><td>—</td><td>0.18</td><td>867</td><td>2,249,384</td><td>188,787</td><td>2,438,171</td></tr><tr><td>BEAM</td><td>Resurface</td><td>—</td><td>0.26</td><td>47</td><td>505,708</td><td>3,279</td><td>508,987</td></tr><tr><td>BEAM</td><td>mnemotree</td><td>—</td><td>0.16</td><td>29</td><td>55,459</td><td>1,998</td><td>57,457</td></tr><tr><td>LoCoMo Refined</td><td>Agent Memory</td><td>0/10</td><td>—</td><td>1,128</td><td>1,552,503</td><td>124,260</td><td>1,676,763</td></tr><tr><td>LoCoMo Refined</td><td>Resurface</td><td>3/10</td><td>—</td><td>20</td><td>43,312</td><td>142</td><td>43,454</td></tr><tr><td>LoCoMo Refined</td><td>mnemotree</td><td>10/10</td><td>—</td><td>12</td><td>46,639</td><td>89</td><td>46,728</td></tr><tr><td>LongMemEval</td><td>Agent Memory</td><td>10/10</td><td>—</td><td>3,726</td><td>5,475,840</td><td>543,176</td><td>6,019,016</td></tr><tr><td>LongMemEval</td><td>Resurface</td><td>9/10</td><td>—</td><td>17</td><td>175,228</td><td>497</td><td>175,725</td></tr><tr><td>LongMemEval</td><td>mnemotree</td><td>10/10</td><td>—</td><td>11</td><td>44,373</td><td>430</td><td>44,803</td></tr><tr><td>PersonaMem</td><td>Agent Memory</td><td>5/10</td><td>—</td><td>526</td><td>817,812</td><td>83,439</td><td>901,251</td></tr><tr><td>PersonaMem</td><td>Resurface</td><td>5/10</td><td>—</td><td>10</td><td>128,400</td><td>2,495</td><td>130,895</td></tr><tr><td>PersonaMem</td><td>mnemotree</td><td>6/10</td><td>—</td><td>6</td><td>43,625</td><td>1,376</td><td>45,001</td></tr></tbody></table></div>
+<details><summary>BEAM · 阶段明细</summary>
+<div class="scroll"><table><thead><tr><th scope="col">工程</th><th scope="col">阶段</th><th scope="col">调用尝试</th><th scope="col">实际请求</th><th scope="col">输入 token</th><th scope="col">输出 token</th><th scope="col">总 token</th><th scope="col">SQLite 命中 / 查找</th><th scope="col">用量缺失</th><th scope="col">传输错误</th></tr></thead><tbody><tr><td>Agent Memory</td><td>灌历史</td><td>845</td><td>824</td><td>2,196,373</td><td>185,799</td><td>2,382,172</td><td>21/845 (2.5%)</td><td>0</td><td>0</td></tr><tr><td>Agent Memory</td><td>检索</td><td>2</td><td>0</td><td>0</td><td>0</td><td>0</td><td>2/2 (100.0%)</td><td>0</td><td>0</td></tr><tr><td>Agent Memory</td><td>作答</td><td>10</td><td>10</td><td>34,661</td><td>966</td><td>35,627</td><td>0/10 (0.0%)</td><td>0</td><td>0</td></tr><tr><td>Agent Memory</td><td>判分</td><td>45</td><td>33</td><td>18,350</td><td>2,022</td><td>20,372</td><td>12/45 (26.7%)</td><td>0</td><td>0</td></tr><tr><td>Resurface</td><td>灌历史</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>—</td><td>0</td><td>0</td></tr><tr><td>Resurface</td><td>检索</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>—</td><td>0</td><td>0</td></tr><tr><td>Resurface</td><td>作答</td><td>10</td><td>10</td><td>484,587</td><td>1,144</td><td>485,731</td><td>0/10 (0.0%)</td><td>0</td><td>0</td></tr><tr><td>Resurface</td><td>判分</td><td>45</td><td>37</td><td>21,121</td><td>2,135</td><td>23,256</td><td>8/45 (17.8%)</td><td>0</td><td>0</td></tr><tr><td>mnemotree</td><td>灌历史</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>—</td><td>0</td><td>0</td></tr><tr><td>mnemotree</td><td>检索</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>—</td><td>0</td><td>0</td></tr><tr><td>mnemotree</td><td>作答</td><td>10</td><td>6</td><td>42,818</td><td>623</td><td>43,441</td><td>4/10 (40.0%)</td><td>0</td><td>0</td></tr><tr><td>mnemotree</td><td>判分</td><td>45</td><td>23</td><td>12,641</td><td>1,375</td><td>14,016</td><td>22/45 (48.9%)</td><td>0</td><td>0</td></tr></tbody></table></div>
+</details>
+<details><summary>LoCoMo Refined · 阶段明细</summary>
+<div class="scroll"><table><thead><tr><th scope="col">工程</th><th scope="col">阶段</th><th scope="col">调用尝试</th><th scope="col">实际请求</th><th scope="col">输入 token</th><th scope="col">输出 token</th><th scope="col">总 token</th><th scope="col">SQLite 命中 / 查找</th><th scope="col">用量缺失</th><th scope="col">传输错误</th></tr></thead><tbody><tr><td>Agent Memory</td><td>灌历史</td><td>1,333</td><td>1,118</td><td>1,533,103</td><td>124,225</td><td>1,657,328</td><td>215/1333 (16.1%)</td><td>0</td><td>0</td></tr><tr><td>Agent Memory</td><td>检索</td><td>2</td><td>0</td><td>0</td><td>0</td><td>0</td><td>2/2 (100.0%)</td><td>0</td><td>0</td></tr><tr><td>Agent Memory</td><td>作答</td><td>10</td><td>10</td><td>19,400</td><td>35</td><td>19,435</td><td>0/10 (0.0%)</td><td>0</td><td>0</td></tr><tr><td>Agent Memory</td><td>判分</td><td>25</td><td>0</td><td>0</td><td>0</td><td>0</td><td>25/25 (100.0%)</td><td>0</td><td>0</td></tr><tr><td>Resurface</td><td>灌历史</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>—</td><td>0</td><td>0</td></tr><tr><td>Resurface</td><td>检索</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>—</td><td>0</td><td>0</td></tr><tr><td>Resurface</td><td>作答</td><td>10</td><td>10</td><td>37,038</td><td>45</td><td>37,083</td><td>0/10 (0.0%)</td><td>0</td><td>0</td></tr><tr><td>Resurface</td><td>判分</td><td>25</td><td>10</td><td>6,274</td><td>97</td><td>6,371</td><td>15/25 (60.0%)</td><td>0</td><td>0</td></tr><tr><td>mnemotree</td><td>灌历史</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>—</td><td>0</td><td>0</td></tr><tr><td>mnemotree</td><td>检索</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>—</td><td>0</td><td>0</td></tr><tr><td>mnemotree</td><td>作答</td><td>10</td><td>7</td><td>43,496</td><td>35</td><td>43,531</td><td>3/10 (30.0%)</td><td>0</td><td>0</td></tr><tr><td>mnemotree</td><td>判分</td><td>25</td><td>5</td><td>3,143</td><td>54</td><td>3,197</td><td>20/25 (80.0%)</td><td>0</td><td>0</td></tr></tbody></table></div>
+</details>
+<details><summary>LongMemEval · 阶段明细</summary>
+<div class="scroll"><table><thead><tr><th scope="col">工程</th><th scope="col">阶段</th><th scope="col">调用尝试</th><th scope="col">实际请求</th><th scope="col">输入 token</th><th scope="col">输出 token</th><th scope="col">总 token</th><th scope="col">SQLite 命中 / 查找</th><th scope="col">用量缺失</th><th scope="col">传输错误</th></tr></thead><tbody><tr><td>Agent Memory</td><td>灌历史</td><td>4,229</td><td>3,710</td><td>5,448,721</td><td>542,771</td><td>5,991,492</td><td>519/4229 (12.3%)</td><td>0</td><td>0</td></tr><tr><td>Agent Memory</td><td>检索</td><td>2</td><td>1</td><td>425</td><td>21</td><td>446</td><td>1/2 (50.0%)</td><td>0</td><td>0</td></tr><tr><td>Agent Memory</td><td>作答</td><td>10</td><td>9</td><td>25,686</td><td>378</td><td>26,064</td><td>1/10 (10.0%)</td><td>0</td><td>0</td></tr><tr><td>Agent Memory</td><td>判分</td><td>10</td><td>6</td><td>1,008</td><td>6</td><td>1,014</td><td>4/10 (40.0%)</td><td>0</td><td>0</td></tr><tr><td>Resurface</td><td>灌历史</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>—</td><td>0</td><td>0</td></tr><tr><td>Resurface</td><td>检索</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>—</td><td>0</td><td>0</td></tr><tr><td>Resurface</td><td>作答</td><td>10</td><td>10</td><td>173,959</td><td>490</td><td>174,449</td><td>0/10 (0.0%)</td><td>0</td><td>0</td></tr><tr><td>Resurface</td><td>判分</td><td>10</td><td>7</td><td>1,269</td><td>7</td><td>1,276</td><td>3/10 (30.0%)</td><td>0</td><td>0</td></tr><tr><td>mnemotree</td><td>灌历史</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>—</td><td>0</td><td>0</td></tr><tr><td>mnemotree</td><td>检索</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>—</td><td>0</td><td>0</td></tr><tr><td>mnemotree</td><td>作答</td><td>10</td><td>7</td><td>43,594</td><td>426</td><td>44,020</td><td>3/10 (30.0%)</td><td>0</td><td>0</td></tr><tr><td>mnemotree</td><td>判分</td><td>10</td><td>4</td><td>779</td><td>4</td><td>783</td><td>6/10 (60.0%)</td><td>0</td><td>0</td></tr></tbody></table></div>
+</details>
+<details><summary>PersonaMem · 阶段明细</summary>
+<div class="scroll"><table><thead><tr><th scope="col">工程</th><th scope="col">阶段</th><th scope="col">调用尝试</th><th scope="col">实际请求</th><th scope="col">输入 token</th><th scope="col">输出 token</th><th scope="col">总 token</th><th scope="col">SQLite 命中 / 查找</th><th scope="col">用量缺失</th><th scope="col">传输错误</th></tr></thead><tbody><tr><td>Agent Memory</td><td>灌历史</td><td>637</td><td>516</td><td>784,002</td><td>80,965</td><td>864,967</td><td>121/637 (19.0%)</td><td>0</td><td>0</td></tr><tr><td>Agent Memory</td><td>检索</td><td>2</td><td>0</td><td>0</td><td>0</td><td>0</td><td>2/2 (100.0%)</td><td>0</td><td>0</td></tr><tr><td>Agent Memory</td><td>作答</td><td>10</td><td>10</td><td>33,810</td><td>2,474</td><td>36,284</td><td>0/10 (0.0%)</td><td>0</td><td>0</td></tr><tr><td>Agent Memory</td><td>判分</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>—</td><td>0</td><td>0</td></tr><tr><td>Resurface</td><td>灌历史</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>—</td><td>0</td><td>0</td></tr><tr><td>Resurface</td><td>检索</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>—</td><td>0</td><td>0</td></tr><tr><td>Resurface</td><td>作答</td><td>10</td><td>10</td><td>128,400</td><td>2,495</td><td>130,895</td><td>0/10 (0.0%)</td><td>0</td><td>0</td></tr><tr><td>Resurface</td><td>判分</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>—</td><td>0</td><td>0</td></tr><tr><td>mnemotree</td><td>灌历史</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>—</td><td>0</td><td>0</td></tr><tr><td>mnemotree</td><td>检索</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>—</td><td>0</td><td>0</td></tr><tr><td>mnemotree</td><td>作答</td><td>10</td><td>6</td><td>43,625</td><td>1,376</td><td>45,001</td><td>4/10 (40.0%)</td><td>0</td><td>0</td></tr><tr><td>mnemotree</td><td>判分</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>—</td><td>0</td><td>0</td></tr></tbody></table></div>
+</details>
+<details><summary>LLM 输入长度分布</summary><p>按有输入长度记录的调用尝试计算，含 SQLite 回放。单位为 prompt token。</p>
+<div class="scroll"><table><thead><tr><th scope="col">测试集</th><th scope="col">工程</th><th scope="col">次数</th><th scope="col">均值</th><th scope="col">P50</th><th scope="col">P70</th><th scope="col">P90</th><th scope="col">P99</th></tr></thead><tbody><tr><td>BEAM</td><td>Agent Memory</td><td>902</td><td>2,667.7</td><td>822</td><td>1,884.4</td><td>8,583.4</td><td>11,615.4</td></tr><tr><td>BEAM</td><td>Resurface</td><td>55</td><td>9,255.3</td><td>542</td><td>599.8</td><td>25,857.4</td><td>121,586.1</td></tr><tr><td>BEAM</td><td>mnemotree</td><td>55</td><td>1,828.4</td><td>591</td><td>630.8</td><td>8,423.6</td><td>8,559</td></tr><tr><td>LoCoMo Refined</td><td>Agent Memory</td><td>1,370</td><td>1,473.4</td><td>1,301</td><td>2,096</td><td>2,205</td><td>2,315.3</td></tr><tr><td>LoCoMo Refined</td><td>Resurface</td><td>35</td><td>1,506.9</td><td>630</td><td>635.4</td><td>3,972.6</td><td>9,707.4</td></tr><tr><td>LoCoMo Refined</td><td>mnemotree</td><td>35</td><td>2,423.3</td><td>630</td><td>633</td><td>8,494</td><td>8,618</td></tr><tr><td>LongMemEval</td><td>Agent Memory</td><td>4,251</td><td>1,795.8</td><td>835</td><td>2,029</td><td>4,455</td><td>5,862</td></tr><tr><td>LongMemEval</td><td>Resurface</td><td>20</td><td>8,788.5</td><td>1,333.5</td><td>6,495.7</td><td>26,753.3</td><td>46,615.9</td></tr><tr><td>LongMemEval</td><td>mnemotree</td><td>20</td><td>3,530.8</td><td>1,655.5</td><td>6,752</td><td>8,371</td><td>8,371</td></tr><tr><td>PersonaMem</td><td>Agent Memory</td><td>649</td><td>1,853.9</td><td>928</td><td>2,836.6</td><td>3,531</td><td>4,593.9</td></tr><tr><td>PersonaMem</td><td>Resurface</td><td>10</td><td>12,840</td><td>8,966.5</td><td>15,033.7</td><td>30,226.9</td><td>33,304.1</td></tr><tr><td>PersonaMem</td><td>mnemotree</td><td>10</td><td>7,850.7</td><td>8,634</td><td>8,685.9</td><td>8,807</td><td>8,807</td></tr></tbody></table></div>
+</details>
+<h3>本地 BGE-M3 向量用量</h3><p>按向量服务实收请求和返回的 token 计。单次请求可以包含多条文本。</p>
+<div class="scroll"><table><thead><tr><th scope="col">测试集</th><th scope="col">工程</th><th scope="col">实际向量请求</th><th scope="col">本地向量 token</th><th scope="col">传输错误</th></tr></thead><tbody><tr><td>BEAM</td><td>Agent Memory</td><td>785</td><td>44,528</td><td>0</td></tr><tr><td>BEAM</td><td>Resurface</td><td>25</td><td>143,488</td><td>0</td></tr><tr><td>BEAM</td><td>mnemotree</td><td>65</td><td>177,318</td><td>0</td></tr><tr><td>LoCoMo Refined</td><td>Agent Memory</td><td>407</td><td>11,314</td><td>0</td></tr><tr><td>LoCoMo Refined</td><td>Resurface</td><td>79</td><td>26,183</td><td>0</td></tr><tr><td>LoCoMo Refined</td><td>mnemotree</td><td>79</td><td>26,183</td><td>0</td></tr><tr><td>LongMemEval</td><td>Agent Memory</td><td>2,244</td><td>169,847</td><td>0</td></tr><tr><td>LongMemEval</td><td>Resurface</td><td>162</td><td>239,041</td><td>0</td></tr><tr><td>LongMemEval</td><td>mnemotree</td><td>207</td><td>266,317</td><td>0</td></tr><tr><td>PersonaMem</td><td>Agent Memory</td><td>286</td><td>12,601</td><td>0</td></tr><tr><td>PersonaMem</td><td>Resurface</td><td>32</td><td>38,750</td><td>0</td></tr><tr><td>PersonaMem</td><td>mnemotree</td><td>37</td><td>42,057</td><td>0</td></tr><tr><td>合计</td><td>Agent Memory</td><td>3,722</td><td>238,290</td><td>0</td></tr><tr><td>合计</td><td>Resurface</td><td>298</td><td>447,462</td><td>0</td></tr><tr><td>合计</td><td>mnemotree</td><td>388</td><td>511,875</td><td>0</td></tr></tbody></table></div>
+<h2 id="method">实验口径与复核</h2>
+<p>四套测试集各抽固定的两题，复用五份历史，共 2,063 条事件。两个竞品均从空记忆库灌入历史。每份历史单独隔离，保留消息、时间与会话顺序。PersonaMem 有一条系统消息，两个竞品均用带 [system] 前缀的用户消息表示。检索时只给题目，选项和参考答案由原作答或评分协议在相应阶段使用。</p>
+<p>作答与模型判分共用 DeepSeek-V4.1-Flash-1017，OpenAI 兼容接口，temperature 0，输出上限 65,536，关闭思考。PersonaMem 按选项直接判分。另三套沿用各自原评分协议，一次答案可能需要多次裁判调用。两竞品从独立的空响应缓存起跑，同一工程内相同请求可回放。</p>
+<p>Agent Memory 引用同题热缓存实验中完整成功的一次。其灌历史包括抽取、去重和合并，检索含查询改写。前一轮若把中断尝试也算入，共实发 8,342 次、已知 15,060,354 token。两竞品按下述原生配置灌历史和检索，生成式 LLM 用量发生在作答或判分阶段。</p>
+<p>Resurface 使用原生关键词、向量及邻居检索，关闭重排和词干化。mnemotree 使用原生分块及混合检索，保留 8,000 token 的证据预算及 100 项上限。两者均连接本地 BGE-M3（1,024 维）。每题各检索一次，再取排序结果的前 K 项。后几档可能使用同一批证据并命中响应缓存。</p>
+<p>两竞品的分阶段记录均保存在本报告同目录，以工程名分开。各目录的 <code>progress.jsonl</code> 记录历史写入进度，<code>embedding.jsonl</code> 保存向量用量。<code>scores/</code> 中按题和检索深度保存实际调用记录及评分。</p>
+<p><a href="competition-metrics.json">下载明细 JSON</a>　·　<a href="../2026-11-27-v41-mini8-warm-transport/daily-report.html">Agent Memory 完整运行</a>　·　<a href="../2026-11-27-v41-mini8-warm/warm-cache-comparison.html">前两轮缓存对照</a>　·　<a href="https://github.com/lilysttail/Resurface/tree/2e56bdbc9908b3798b08fde87f03a17ef9e4bc7a">Resurface · 2e56bdbc</a>　·　<a href="https://github.com/kurcontko/mnemotree/tree/6571649e7006bc30c721f708ca3336fbd9a9f196">mnemotree · 6571649e</a></p>
+<small class="qid">选题 SHA-256　e47a3605110c37306cd2bc9e07b711b648b5beeaacc83c88465ea68f5b5d0132<br>生成于 2026-11-27T16:25:11+08:00（上海）</small></main></html>

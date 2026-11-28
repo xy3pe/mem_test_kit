@@ -1,0 +1,3450 @@
+[
+  {
+    "time": "2026-11-27T10:42:02+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "queued": 13
+    },
+    "usage": {}
+  },
+  {
+    "time": "2026-11-27T10:43:02+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 0,
+      "vector_hits": 153,
+      "vector_lookups": 153,
+      "llm_upstream": 15,
+      "llm_hits": 19,
+      "llm_lookups": 34,
+      "tokens": 13726
+    }
+  },
+  {
+    "time": "2026-11-27T10:44:02+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 0,
+      "vector_hits": 322,
+      "vector_lookups": 322,
+      "llm_upstream": 50,
+      "llm_hits": 37,
+      "llm_lookups": 87,
+      "tokens": 52139
+    }
+  },
+  {
+    "time": "2026-11-27T10:45:02+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 0,
+      "vector_hits": 453,
+      "vector_lookups": 453,
+      "llm_upstream": 84,
+      "llm_hits": 52,
+      "llm_lookups": 136,
+      "tokens": 88567
+    }
+  },
+  {
+    "time": "2026-11-27T10:46:02+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 0,
+      "vector_hits": 607,
+      "vector_lookups": 607,
+      "llm_upstream": 111,
+      "llm_hits": 72,
+      "llm_lookups": 183,
+      "tokens": 122893
+    }
+  },
+  {
+    "time": "2026-11-27T10:47:02+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 0,
+      "vector_hits": 736,
+      "vector_lookups": 736,
+      "llm_upstream": 141,
+      "llm_hits": 87,
+      "llm_lookups": 228,
+      "tokens": 156563
+    }
+  },
+  {
+    "time": "2026-11-27T10:48:02+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 0,
+      "vector_hits": 908,
+      "vector_lookups": 908,
+      "llm_upstream": 170,
+      "llm_hits": 109,
+      "llm_lookups": 279,
+      "tokens": 202887
+    }
+  },
+  {
+    "time": "2026-11-27T10:49:02+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 2,
+      "vector_hits": 1018,
+      "vector_lookups": 1020,
+      "llm_upstream": 198,
+      "llm_hits": 123,
+      "llm_lookups": 321,
+      "tokens": 242862
+    }
+  },
+  {
+    "time": "2026-11-27T10:50:02+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 8,
+      "vector_hits": 1102,
+      "vector_lookups": 1110,
+      "llm_upstream": 229,
+      "llm_hits": 132,
+      "llm_lookups": 361,
+      "tokens": 297292
+    }
+  },
+  {
+    "time": "2026-11-27T10:51:02+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 11,
+      "vector_hits": 1194,
+      "vector_lookups": 1205,
+      "llm_upstream": 255,
+      "llm_hits": 143,
+      "llm_lookups": 398,
+      "tokens": 336425
+    }
+  },
+  {
+    "time": "2026-11-27T10:52:02+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 19,
+      "vector_hits": 1325,
+      "vector_lookups": 1344,
+      "llm_upstream": 286,
+      "llm_hits": 154,
+      "llm_lookups": 440,
+      "tokens": 391937
+    }
+  },
+  {
+    "time": "2026-11-27T10:53:02+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 26,
+      "vector_hits": 1434,
+      "vector_lookups": 1460,
+      "llm_upstream": 315,
+      "llm_hits": 171,
+      "llm_lookups": 486,
+      "tokens": 442698
+    }
+  },
+  {
+    "time": "2026-11-27T10:54:02+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 33,
+      "vector_hits": 1521,
+      "vector_lookups": 1554,
+      "llm_upstream": 342,
+      "llm_hits": 179,
+      "llm_lookups": 521,
+      "tokens": 480301
+    }
+  },
+  {
+    "time": "2026-11-27T10:55:02+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 46,
+      "vector_hits": 1655,
+      "vector_lookups": 1701,
+      "llm_upstream": 376,
+      "llm_hits": 190,
+      "llm_lookups": 566,
+      "tokens": 539972
+    }
+  },
+  {
+    "time": "2026-11-27T10:56:02+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 50,
+      "vector_hits": 1812,
+      "vector_lookups": 1862,
+      "llm_upstream": 408,
+      "llm_hits": 206,
+      "llm_lookups": 614,
+      "tokens": 590158
+    }
+  },
+  {
+    "time": "2026-11-27T10:57:02+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 51,
+      "vector_hits": 1973,
+      "vector_lookups": 2024,
+      "llm_upstream": 443,
+      "llm_hits": 220,
+      "llm_lookups": 663,
+      "tokens": 629042
+    }
+  },
+  {
+    "time": "2026-11-27T10:58:02+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 68,
+      "vector_hits": 2083,
+      "vector_lookups": 2151,
+      "llm_upstream": 471,
+      "llm_hits": 231,
+      "llm_lookups": 702,
+      "tokens": 687785
+    }
+  },
+  {
+    "time": "2026-11-27T10:59:03+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 73,
+      "vector_hits": 2208,
+      "vector_lookups": 2281,
+      "llm_upstream": 500,
+      "llm_hits": 241,
+      "llm_lookups": 741,
+      "tokens": 730387
+    }
+  },
+  {
+    "time": "2026-11-27T11:00:03+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 87,
+      "vector_hits": 2318,
+      "vector_lookups": 2405,
+      "llm_upstream": 535,
+      "llm_hits": 259,
+      "llm_lookups": 794,
+      "tokens": 782112
+    }
+  },
+  {
+    "time": "2026-11-27T11:01:03+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 90,
+      "vector_hits": 2453,
+      "vector_lookups": 2543,
+      "llm_upstream": 572,
+      "llm_hits": 272,
+      "llm_lookups": 844,
+      "tokens": 841047
+    }
+  },
+  {
+    "time": "2026-11-27T11:02:03+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 95,
+      "vector_hits": 2587,
+      "vector_lookups": 2682,
+      "llm_upstream": 604,
+      "llm_hits": 288,
+      "llm_lookups": 892,
+      "tokens": 884763
+    }
+  },
+  {
+    "time": "2026-11-27T11:03:03+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 101,
+      "vector_hits": 2676,
+      "vector_lookups": 2777,
+      "llm_upstream": 633,
+      "llm_hits": 297,
+      "llm_lookups": 930,
+      "tokens": 926265
+    }
+  },
+  {
+    "time": "2026-11-27T11:04:03+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 108,
+      "vector_hits": 2802,
+      "vector_lookups": 2910,
+      "llm_upstream": 663,
+      "llm_hits": 312,
+      "llm_lookups": 975,
+      "tokens": 977485
+    }
+  },
+  {
+    "time": "2026-11-27T11:05:03+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 116,
+      "vector_hits": 2910,
+      "vector_lookups": 3026,
+      "llm_upstream": 696,
+      "llm_hits": 323,
+      "llm_lookups": 1019,
+      "tokens": 1031626
+    }
+  },
+  {
+    "time": "2026-11-27T11:06:03+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 131,
+      "vector_hits": 3036,
+      "vector_lookups": 3167,
+      "llm_upstream": 724,
+      "llm_hits": 334,
+      "llm_lookups": 1058,
+      "tokens": 1074641
+    }
+  },
+  {
+    "time": "2026-11-27T11:07:03+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 138,
+      "vector_hits": 3132,
+      "vector_lookups": 3270,
+      "llm_upstream": 754,
+      "llm_hits": 340,
+      "llm_lookups": 1094,
+      "tokens": 1119290
+    }
+  },
+  {
+    "time": "2026-11-27T11:08:03+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 154,
+      "vector_hits": 3248,
+      "vector_lookups": 3402,
+      "llm_upstream": 785,
+      "llm_hits": 350,
+      "llm_lookups": 1135,
+      "tokens": 1171738
+    }
+  },
+  {
+    "time": "2026-11-27T11:09:03+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 159,
+      "vector_hits": 3372,
+      "vector_lookups": 3531,
+      "llm_upstream": 812,
+      "llm_hits": 362,
+      "llm_lookups": 1174,
+      "tokens": 1214409
+    }
+  },
+  {
+    "time": "2026-11-27T11:10:03+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 171,
+      "vector_hits": 3448,
+      "vector_lookups": 3619,
+      "llm_upstream": 839,
+      "llm_hits": 367,
+      "llm_lookups": 1206,
+      "tokens": 1274413
+    }
+  },
+  {
+    "time": "2026-11-27T11:11:03+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 173,
+      "vector_hits": 3532,
+      "vector_lookups": 3705,
+      "llm_upstream": 870,
+      "llm_hits": 372,
+      "llm_lookups": 1242,
+      "tokens": 1315577
+    }
+  },
+  {
+    "time": "2026-11-27T11:12:03+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 179,
+      "vector_hits": 3619,
+      "vector_lookups": 3798,
+      "llm_upstream": 899,
+      "llm_hits": 378,
+      "llm_lookups": 1277,
+      "tokens": 1367104
+    }
+  },
+  {
+    "time": "2026-11-27T11:13:03+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 183,
+      "vector_hits": 3694,
+      "vector_lookups": 3877,
+      "llm_upstream": 928,
+      "llm_hits": 382,
+      "llm_lookups": 1310,
+      "tokens": 1405142
+    }
+  },
+  {
+    "time": "2026-11-27T11:14:03+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 187,
+      "vector_hits": 3784,
+      "vector_lookups": 3971,
+      "llm_upstream": 959,
+      "llm_hits": 388,
+      "llm_lookups": 1347,
+      "tokens": 1456540
+    }
+  },
+  {
+    "time": "2026-11-27T11:15:03+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 191,
+      "vector_hits": 3871,
+      "vector_lookups": 4062,
+      "llm_upstream": 983,
+      "llm_hits": 393,
+      "llm_lookups": 1376,
+      "tokens": 1513028
+    }
+  },
+  {
+    "time": "2026-11-27T11:16:03+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 201,
+      "vector_hits": 3974,
+      "vector_lookups": 4175,
+      "llm_upstream": 1015,
+      "llm_hits": 399,
+      "llm_lookups": 1414,
+      "tokens": 1562041
+    }
+  },
+  {
+    "time": "2026-11-27T11:17:03+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 210,
+      "vector_hits": 4072,
+      "vector_lookups": 4282,
+      "llm_upstream": 1047,
+      "llm_hits": 408,
+      "llm_lookups": 1455,
+      "tokens": 1611943
+    }
+  },
+  {
+    "time": "2026-11-27T11:18:03+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 219,
+      "vector_hits": 4189,
+      "vector_lookups": 4408,
+      "llm_upstream": 1075,
+      "llm_hits": 420,
+      "llm_lookups": 1495,
+      "tokens": 1678113
+    }
+  },
+  {
+    "time": "2026-11-27T11:19:03+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 224,
+      "vector_hits": 4258,
+      "vector_lookups": 4482,
+      "llm_upstream": 1108,
+      "llm_hits": 424,
+      "llm_lookups": 1532,
+      "tokens": 1725415
+    }
+  },
+  {
+    "time": "2026-11-27T11:20:03+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 239,
+      "vector_hits": 4343,
+      "vector_lookups": 4582,
+      "llm_upstream": 1139,
+      "llm_hits": 432,
+      "llm_lookups": 1571,
+      "tokens": 1779954
+    }
+  },
+  {
+    "time": "2026-11-27T11:21:03+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 248,
+      "vector_hits": 4437,
+      "vector_lookups": 4685,
+      "llm_upstream": 1170,
+      "llm_hits": 443,
+      "llm_lookups": 1613,
+      "tokens": 1843292
+    }
+  },
+  {
+    "time": "2026-11-27T11:22:03+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 255,
+      "vector_hits": 4540,
+      "vector_lookups": 4795,
+      "llm_upstream": 1201,
+      "llm_hits": 448,
+      "llm_lookups": 1649,
+      "tokens": 1887492
+    }
+  },
+  {
+    "time": "2026-11-27T11:23:03+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 264,
+      "vector_hits": 4637,
+      "vector_lookups": 4901,
+      "llm_upstream": 1232,
+      "llm_hits": 456,
+      "llm_lookups": 1688,
+      "tokens": 1933112
+    }
+  },
+  {
+    "time": "2026-11-27T11:24:03+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 274,
+      "vector_hits": 4735,
+      "vector_lookups": 5009,
+      "llm_upstream": 1266,
+      "llm_hits": 460,
+      "llm_lookups": 1726,
+      "tokens": 1996231
+    }
+  },
+  {
+    "time": "2026-11-27T11:25:04+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 280,
+      "vector_hits": 4849,
+      "vector_lookups": 5129,
+      "llm_upstream": 1294,
+      "llm_hits": 466,
+      "llm_lookups": 1760,
+      "tokens": 2045944
+    }
+  },
+  {
+    "time": "2026-11-27T11:26:04+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 288,
+      "vector_hits": 5014,
+      "vector_lookups": 5302,
+      "llm_upstream": 1322,
+      "llm_hits": 477,
+      "llm_lookups": 1799,
+      "tokens": 2089798
+    }
+  },
+  {
+    "time": "2026-11-27T11:27:04+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 295,
+      "vector_hits": 5112,
+      "vector_lookups": 5407,
+      "llm_upstream": 1352,
+      "llm_hits": 483,
+      "llm_lookups": 1835,
+      "tokens": 2141046
+    }
+  },
+  {
+    "time": "2026-11-27T11:28:04+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 302,
+      "vector_hits": 5206,
+      "vector_lookups": 5508,
+      "llm_upstream": 1378,
+      "llm_hits": 488,
+      "llm_lookups": 1866,
+      "tokens": 2178172
+    }
+  },
+  {
+    "time": "2026-11-27T11:29:04+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 332,
+      "vector_hits": 5287,
+      "vector_lookups": 5619,
+      "llm_upstream": 1409,
+      "llm_hits": 491,
+      "llm_lookups": 1900,
+      "tokens": 2241402
+    }
+  },
+  {
+    "time": "2026-11-27T11:30:04+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 345,
+      "vector_hits": 5359,
+      "vector_lookups": 5704,
+      "llm_upstream": 1440,
+      "llm_hits": 494,
+      "llm_lookups": 1934,
+      "tokens": 2310324
+    }
+  },
+  {
+    "time": "2026-11-27T11:31:04+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 355,
+      "vector_hits": 5427,
+      "vector_lookups": 5783,
+      "llm_upstream": 1475,
+      "llm_hits": 495,
+      "llm_lookups": 1970,
+      "tokens": 2375971
+    }
+  },
+  {
+    "time": "2026-11-27T11:32:04+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 370,
+      "vector_hits": 5484,
+      "vector_lookups": 5855,
+      "llm_upstream": 1503,
+      "llm_hits": 497,
+      "llm_lookups": 2000,
+      "tokens": 2431972
+    }
+  },
+  {
+    "time": "2026-11-27T11:33:04+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 387,
+      "vector_hits": 5539,
+      "vector_lookups": 5927,
+      "llm_upstream": 1535,
+      "llm_hits": 497,
+      "llm_lookups": 2032,
+      "tokens": 2502446
+    }
+  },
+  {
+    "time": "2026-11-27T11:34:04+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 393,
+      "vector_hits": 5613,
+      "vector_lookups": 6007,
+      "llm_upstream": 1564,
+      "llm_hits": 500,
+      "llm_lookups": 2064,
+      "tokens": 2546924
+    }
+  },
+  {
+    "time": "2026-11-27T11:35:04+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 408,
+      "vector_hits": 5693,
+      "vector_lookups": 6102,
+      "llm_upstream": 1598,
+      "llm_hits": 504,
+      "llm_lookups": 2102,
+      "tokens": 2617798
+    }
+  },
+  {
+    "time": "2026-11-27T11:36:04+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 420,
+      "vector_hits": 5783,
+      "vector_lookups": 6204,
+      "llm_upstream": 1630,
+      "llm_hits": 507,
+      "llm_lookups": 2137,
+      "tokens": 2669971
+    }
+  },
+  {
+    "time": "2026-11-27T11:37:04+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 439,
+      "vector_hits": 5903,
+      "vector_lookups": 6343,
+      "llm_upstream": 1659,
+      "llm_hits": 512,
+      "llm_lookups": 2171,
+      "tokens": 2728949
+    }
+  },
+  {
+    "time": "2026-11-27T11:38:04+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 448,
+      "vector_hits": 5999,
+      "vector_lookups": 6448,
+      "llm_upstream": 1690,
+      "llm_hits": 517,
+      "llm_lookups": 2207,
+      "tokens": 2785161
+    }
+  },
+  {
+    "time": "2026-11-27T11:39:04+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 465,
+      "vector_hits": 6086,
+      "vector_lookups": 6552,
+      "llm_upstream": 1719,
+      "llm_hits": 521,
+      "llm_lookups": 2240,
+      "tokens": 2833925
+    }
+  },
+  {
+    "time": "2026-11-27T11:40:04+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 476,
+      "vector_hits": 6166,
+      "vector_lookups": 6643,
+      "llm_upstream": 1751,
+      "llm_hits": 523,
+      "llm_lookups": 2274,
+      "tokens": 2891097
+    }
+  },
+  {
+    "time": "2026-11-27T11:41:04+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 496,
+      "vector_hits": 6234,
+      "vector_lookups": 6731,
+      "llm_upstream": 1784,
+      "llm_hits": 523,
+      "llm_lookups": 2307,
+      "tokens": 2965210
+    }
+  },
+  {
+    "time": "2026-11-27T11:42:04+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 516,
+      "vector_hits": 6304,
+      "vector_lookups": 6821,
+      "llm_upstream": 1814,
+      "llm_hits": 525,
+      "llm_lookups": 2339,
+      "tokens": 3020111
+    }
+  },
+  {
+    "time": "2026-11-27T11:43:04+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 554,
+      "vector_hits": 6362,
+      "vector_lookups": 6917,
+      "llm_upstream": 1845,
+      "llm_hits": 527,
+      "llm_lookups": 2372,
+      "tokens": 3087112
+    }
+  },
+  {
+    "time": "2026-11-27T11:44:05+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 563,
+      "vector_hits": 6435,
+      "vector_lookups": 6999,
+      "llm_upstream": 1877,
+      "llm_hits": 528,
+      "llm_lookups": 2405,
+      "tokens": 3133843
+    }
+  },
+  {
+    "time": "2026-11-27T11:45:05+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 578,
+      "vector_hits": 6503,
+      "vector_lookups": 7082,
+      "llm_upstream": 1908,
+      "llm_hits": 531,
+      "llm_lookups": 2439,
+      "tokens": 3182449
+    }
+  },
+  {
+    "time": "2026-11-27T11:46:05+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 597,
+      "vector_hits": 6556,
+      "vector_lookups": 7154,
+      "llm_upstream": 1936,
+      "llm_hits": 531,
+      "llm_lookups": 2467,
+      "tokens": 3237853
+    }
+  },
+  {
+    "time": "2026-11-27T11:47:05+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 619,
+      "vector_hits": 6622,
+      "vector_lookups": 7242,
+      "llm_upstream": 1969,
+      "llm_hits": 533,
+      "llm_lookups": 2502,
+      "tokens": 3298296
+    }
+  },
+  {
+    "time": "2026-11-27T11:48:05+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 705,
+      "vector_hits": 6698,
+      "vector_lookups": 7404,
+      "llm_upstream": 1999,
+      "llm_hits": 534,
+      "llm_lookups": 2533,
+      "tokens": 3371080
+    }
+  },
+  {
+    "time": "2026-11-27T11:49:05+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 730,
+      "vector_hits": 6773,
+      "vector_lookups": 7504,
+      "llm_upstream": 2027,
+      "llm_hits": 537,
+      "llm_lookups": 2564,
+      "tokens": 3414488
+    }
+  },
+  {
+    "time": "2026-11-27T11:50:05+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 753,
+      "vector_hits": 6859,
+      "vector_lookups": 7613,
+      "llm_upstream": 2058,
+      "llm_hits": 541,
+      "llm_lookups": 2599,
+      "tokens": 3464950
+    }
+  },
+  {
+    "time": "2026-11-27T11:51:05+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 757,
+      "vector_hits": 6921,
+      "vector_lookups": 7679,
+      "llm_upstream": 2091,
+      "llm_hits": 541,
+      "llm_lookups": 2632,
+      "tokens": 3508755
+    }
+  },
+  {
+    "time": "2026-11-27T11:52:05+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 780,
+      "vector_hits": 6988,
+      "vector_lookups": 7769,
+      "llm_upstream": 2126,
+      "llm_hits": 543,
+      "llm_lookups": 2669,
+      "tokens": 3563603
+    }
+  },
+  {
+    "time": "2026-11-27T11:53:05+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 798,
+      "vector_hits": 7091,
+      "vector_lookups": 7890,
+      "llm_upstream": 2161,
+      "llm_hits": 545,
+      "llm_lookups": 2706,
+      "tokens": 3620415
+    }
+  },
+  {
+    "time": "2026-11-27T11:54:05+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 814,
+      "vector_hits": 7171,
+      "vector_lookups": 7986,
+      "llm_upstream": 2197,
+      "llm_hits": 547,
+      "llm_lookups": 2744,
+      "tokens": 3671041
+    }
+  },
+  {
+    "time": "2026-11-27T11:55:05+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 842,
+      "vector_hits": 7272,
+      "vector_lookups": 8115,
+      "llm_upstream": 2231,
+      "llm_hits": 549,
+      "llm_lookups": 2780,
+      "tokens": 3734367
+    }
+  },
+  {
+    "time": "2026-11-27T11:56:05+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 849,
+      "vector_hits": 7339,
+      "vector_lookups": 8189,
+      "llm_upstream": 2268,
+      "llm_hits": 549,
+      "llm_lookups": 2817,
+      "tokens": 3778502
+    }
+  },
+  {
+    "time": "2026-11-27T11:57:05+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 883,
+      "vector_hits": 7441,
+      "vector_lookups": 8325,
+      "llm_upstream": 2303,
+      "llm_hits": 551,
+      "llm_lookups": 2854,
+      "tokens": 3834273
+    }
+  },
+  {
+    "time": "2026-11-27T11:58:05+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 897,
+      "vector_hits": 7513,
+      "vector_lookups": 8411,
+      "llm_upstream": 2337,
+      "llm_hits": 551,
+      "llm_lookups": 2888,
+      "tokens": 3885975
+    }
+  },
+  {
+    "time": "2026-11-27T11:59:05+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 933,
+      "vector_hits": 7578,
+      "vector_lookups": 8512,
+      "llm_upstream": 2370,
+      "llm_hits": 552,
+      "llm_lookups": 2922,
+      "tokens": 3960875
+    }
+  },
+  {
+    "time": "2026-11-27T12:00:05+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 953,
+      "vector_hits": 7644,
+      "vector_lookups": 8598,
+      "llm_upstream": 2402,
+      "llm_hits": 553,
+      "llm_lookups": 2955,
+      "tokens": 4020709
+    }
+  },
+  {
+    "time": "2026-11-27T12:01:06+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 989,
+      "vector_hits": 7694,
+      "vector_lookups": 8684,
+      "llm_upstream": 2431,
+      "llm_hits": 553,
+      "llm_lookups": 2984,
+      "tokens": 4099376
+    }
+  },
+  {
+    "time": "2026-11-27T12:02:06+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 1014,
+      "vector_hits": 7760,
+      "vector_lookups": 8775,
+      "llm_upstream": 2467,
+      "llm_hits": 553,
+      "llm_lookups": 3020,
+      "tokens": 4183925
+    }
+  },
+  {
+    "time": "2026-11-27T12:03:06+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 1048,
+      "vector_hits": 7837,
+      "vector_lookups": 8886,
+      "llm_upstream": 2498,
+      "llm_hits": 553,
+      "llm_lookups": 3051,
+      "tokens": 4259066
+    }
+  },
+  {
+    "time": "2026-11-27T12:04:06+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 1082,
+      "vector_hits": 7903,
+      "vector_lookups": 8986,
+      "llm_upstream": 2532,
+      "llm_hits": 553,
+      "llm_lookups": 3085,
+      "tokens": 4343047
+    }
+  },
+  {
+    "time": "2026-11-27T12:05:06+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 1117,
+      "vector_hits": 7968,
+      "vector_lookups": 9086,
+      "llm_upstream": 2561,
+      "llm_hits": 555,
+      "llm_lookups": 3116,
+      "tokens": 4414305
+    }
+  },
+  {
+    "time": "2026-11-27T12:06:06+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 1130,
+      "vector_hits": 8072,
+      "vector_lookups": 9203,
+      "llm_upstream": 2596,
+      "llm_hits": 557,
+      "llm_lookups": 3153,
+      "tokens": 4466896
+    }
+  },
+  {
+    "time": "2026-11-27T12:07:06+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 1153,
+      "vector_hits": 8171,
+      "vector_lookups": 9325,
+      "llm_upstream": 2632,
+      "llm_hits": 557,
+      "llm_lookups": 3189,
+      "tokens": 4538525
+    }
+  },
+  {
+    "time": "2026-11-27T12:08:06+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "queued": 8
+    },
+    "usage": {
+      "vector_upstream": 1182,
+      "vector_hits": 8247,
+      "vector_lookups": 9430,
+      "llm_upstream": 2668,
+      "llm_hits": 557,
+      "llm_lookups": 3225,
+      "tokens": 4608750
+    }
+  },
+  {
+    "time": "2026-11-27T12:09:06+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "succeeded": 1,
+      "queued": 7
+    },
+    "usage": {
+      "vector_upstream": 1207,
+      "vector_hits": 8341,
+      "vector_lookups": 9549,
+      "llm_upstream": 2705,
+      "llm_hits": 560,
+      "llm_lookups": 3265,
+      "tokens": 4691598
+    }
+  },
+  {
+    "time": "2026-11-27T12:10:06+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 4,
+      "succeeded": 3,
+      "queued": 6
+    },
+    "usage": {
+      "vector_upstream": 1226,
+      "vector_hits": 8391,
+      "vector_lookups": 9618,
+      "llm_upstream": 2744,
+      "llm_hits": 561,
+      "llm_lookups": 3305,
+      "tokens": 4786368
+    }
+  },
+  {
+    "time": "2026-11-27T12:11:06+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 4,
+      "succeeded": 3,
+      "queued": 6
+    },
+    "usage": {
+      "vector_upstream": 1246,
+      "vector_hits": 8448,
+      "vector_lookups": 9695,
+      "llm_upstream": 2776,
+      "llm_hits": 562,
+      "llm_lookups": 3338,
+      "tokens": 4856365
+    }
+  },
+  {
+    "time": "2026-11-27T12:12:06+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 4,
+      "succeeded": 3,
+      "queued": 6
+    },
+    "usage": {
+      "vector_upstream": 1274,
+      "vector_hits": 8510,
+      "vector_lookups": 9785,
+      "llm_upstream": 2802,
+      "llm_hits": 563,
+      "llm_lookups": 3365,
+      "tokens": 4924055
+    }
+  },
+  {
+    "time": "2026-11-27T12:13:06+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 4,
+      "succeeded": 3,
+      "queued": 6
+    },
+    "usage": {
+      "vector_upstream": 1300,
+      "vector_hits": 8598,
+      "vector_lookups": 9899,
+      "llm_upstream": 2839,
+      "llm_hits": 565,
+      "llm_lookups": 3404,
+      "tokens": 5003471
+    }
+  },
+  {
+    "time": "2026-11-27T12:14:06+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 4,
+      "succeeded": 3,
+      "queued": 6
+    },
+    "usage": {
+      "vector_upstream": 1316,
+      "vector_hits": 8663,
+      "vector_lookups": 9980,
+      "llm_upstream": 2876,
+      "llm_hits": 565,
+      "llm_lookups": 3441,
+      "tokens": 5067095
+    }
+  },
+  {
+    "time": "2026-11-27T12:15:06+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 4,
+      "succeeded": 3,
+      "queued": 6
+    },
+    "usage": {
+      "vector_upstream": 1343,
+      "vector_hits": 8751,
+      "vector_lookups": 10095,
+      "llm_upstream": 2911,
+      "llm_hits": 568,
+      "llm_lookups": 3479,
+      "tokens": 5131096
+    }
+  },
+  {
+    "time": "2026-11-27T12:16:07+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 4,
+      "succeeded": 3,
+      "queued": 6
+    },
+    "usage": {
+      "vector_upstream": 1373,
+      "vector_hits": 8854,
+      "vector_lookups": 10228,
+      "llm_upstream": 2950,
+      "llm_hits": 571,
+      "llm_lookups": 3521,
+      "tokens": 5199833
+    }
+  },
+  {
+    "time": "2026-11-27T12:17:07+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 4,
+      "succeeded": 3,
+      "queued": 6
+    },
+    "usage": {
+      "vector_upstream": 1392,
+      "vector_hits": 8944,
+      "vector_lookups": 10337,
+      "llm_upstream": 2987,
+      "llm_hits": 574,
+      "llm_lookups": 3561,
+      "tokens": 5274454
+    }
+  },
+  {
+    "time": "2026-11-27T12:18:07+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 4,
+      "succeeded": 3,
+      "queued": 6
+    },
+    "usage": {
+      "vector_upstream": 1417,
+      "vector_hits": 9018,
+      "vector_lookups": 10436,
+      "llm_upstream": 3026,
+      "llm_hits": 575,
+      "llm_lookups": 3601,
+      "tokens": 5353445
+    }
+  },
+  {
+    "time": "2026-11-27T12:19:07+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 4,
+      "succeeded": 3,
+      "queued": 6
+    },
+    "usage": {
+      "vector_upstream": 1439,
+      "vector_hits": 9097,
+      "vector_lookups": 10537,
+      "llm_upstream": 3069,
+      "llm_hits": 577,
+      "llm_lookups": 3646,
+      "tokens": 5430869
+    }
+  },
+  {
+    "time": "2026-11-27T12:20:07+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 4,
+      "succeeded": 3,
+      "queued": 6
+    },
+    "usage": {
+      "vector_upstream": 1464,
+      "vector_hits": 9153,
+      "vector_lookups": 10618,
+      "llm_upstream": 3102,
+      "llm_hits": 579,
+      "llm_lookups": 3681,
+      "tokens": 5497335
+    }
+  },
+  {
+    "time": "2026-11-27T12:21:07+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 4,
+      "succeeded": 3,
+      "queued": 6
+    },
+    "usage": {
+      "vector_upstream": 1487,
+      "vector_hits": 9228,
+      "vector_lookups": 10716,
+      "llm_upstream": 3140,
+      "llm_hits": 583,
+      "llm_lookups": 3723,
+      "tokens": 5573482
+    }
+  },
+  {
+    "time": "2026-11-27T12:22:07+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 4,
+      "succeeded": 3,
+      "queued": 6
+    },
+    "usage": {
+      "vector_upstream": 1515,
+      "vector_hits": 9293,
+      "vector_lookups": 10809,
+      "llm_upstream": 3173,
+      "llm_hits": 588,
+      "llm_lookups": 3761,
+      "tokens": 5637251
+    }
+  },
+  {
+    "time": "2026-11-27T12:23:07+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 4,
+      "succeeded": 3,
+      "queued": 6
+    },
+    "usage": {
+      "vector_upstream": 1534,
+      "vector_hits": 9380,
+      "vector_lookups": 10915,
+      "llm_upstream": 3206,
+      "llm_hits": 589,
+      "llm_lookups": 3795,
+      "tokens": 5692600
+    }
+  },
+  {
+    "time": "2026-11-27T12:24:07+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 4,
+      "succeeded": 3,
+      "queued": 6
+    },
+    "usage": {
+      "vector_upstream": 1560,
+      "vector_hits": 9456,
+      "vector_lookups": 11017,
+      "llm_upstream": 3241,
+      "llm_hits": 591,
+      "llm_lookups": 3832,
+      "tokens": 5756558
+    }
+  },
+  {
+    "time": "2026-11-27T12:25:07+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 4,
+      "succeeded": 3,
+      "queued": 6
+    },
+    "usage": {
+      "vector_upstream": 1576,
+      "vector_hits": 9524,
+      "vector_lookups": 11101,
+      "llm_upstream": 3276,
+      "llm_hits": 593,
+      "llm_lookups": 3869,
+      "tokens": 5809511
+    }
+  },
+  {
+    "time": "2026-11-27T12:26:07+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 4,
+      "succeeded": 3,
+      "queued": 6
+    },
+    "usage": {
+      "vector_upstream": 1593,
+      "vector_hits": 9606,
+      "vector_lookups": 11200,
+      "llm_upstream": 3316,
+      "llm_hits": 595,
+      "llm_lookups": 3911,
+      "tokens": 5885621
+    }
+  },
+  {
+    "time": "2026-11-27T12:27:07+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 4,
+      "succeeded": 3,
+      "queued": 6
+    },
+    "usage": {
+      "vector_upstream": 1623,
+      "vector_hits": 9678,
+      "vector_lookups": 11302,
+      "llm_upstream": 3358,
+      "llm_hits": 595,
+      "llm_lookups": 3953,
+      "tokens": 5961465
+    }
+  },
+  {
+    "time": "2026-11-27T12:28:07+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 4,
+      "succeeded": 3,
+      "queued": 6
+    },
+    "usage": {
+      "vector_upstream": 1640,
+      "vector_hits": 9791,
+      "vector_lookups": 11432,
+      "llm_upstream": 3400,
+      "llm_hits": 599,
+      "llm_lookups": 3999,
+      "tokens": 6046527
+    }
+  },
+  {
+    "time": "2026-11-27T12:29:07+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 4,
+      "succeeded": 3,
+      "queued": 6
+    },
+    "usage": {
+      "vector_upstream": 1674,
+      "vector_hits": 9867,
+      "vector_lookups": 11542,
+      "llm_upstream": 3443,
+      "llm_hits": 600,
+      "llm_lookups": 4043,
+      "tokens": 6125769
+    }
+  },
+  {
+    "time": "2026-11-27T12:30:07+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 4,
+      "succeeded": 3,
+      "queued": 6
+    },
+    "usage": {
+      "vector_upstream": 1701,
+      "vector_hits": 9991,
+      "vector_lookups": 11693,
+      "llm_upstream": 3484,
+      "llm_hits": 603,
+      "llm_lookups": 4087,
+      "tokens": 6198956
+    }
+  },
+  {
+    "time": "2026-11-27T12:31:07+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 4,
+      "succeeded": 3,
+      "queued": 6
+    },
+    "usage": {
+      "vector_upstream": 1724,
+      "vector_hits": 10098,
+      "vector_lookups": 11823,
+      "llm_upstream": 3530,
+      "llm_hits": 606,
+      "llm_lookups": 4136,
+      "tokens": 6276629
+    }
+  },
+  {
+    "time": "2026-11-27T12:32:08+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 4,
+      "succeeded": 3,
+      "queued": 6
+    },
+    "usage": {
+      "vector_upstream": 1760,
+      "vector_hits": 10224,
+      "vector_lookups": 11985,
+      "llm_upstream": 3574,
+      "llm_hits": 612,
+      "llm_lookups": 4186,
+      "tokens": 6362271
+    }
+  },
+  {
+    "time": "2026-11-27T12:33:08+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 4,
+      "succeeded": 3,
+      "queued": 6
+    },
+    "usage": {
+      "vector_upstream": 1797,
+      "vector_hits": 10318,
+      "vector_lookups": 12116,
+      "llm_upstream": 3618,
+      "llm_hits": 617,
+      "llm_lookups": 4235,
+      "tokens": 6451007
+    }
+  },
+  {
+    "time": "2026-11-27T12:34:08+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 4,
+      "succeeded": 3,
+      "queued": 6
+    },
+    "usage": {
+      "vector_upstream": 1811,
+      "vector_hits": 10431,
+      "vector_lookups": 12243,
+      "llm_upstream": 3663,
+      "llm_hits": 620,
+      "llm_lookups": 4283,
+      "tokens": 6516748
+    }
+  },
+  {
+    "time": "2026-11-27T12:35:08+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 4,
+      "succeeded": 3,
+      "queued": 6
+    },
+    "usage": {
+      "vector_upstream": 1842,
+      "vector_hits": 10533,
+      "vector_lookups": 12376,
+      "llm_upstream": 3707,
+      "llm_hits": 622,
+      "llm_lookups": 4329,
+      "tokens": 6605470
+    }
+  },
+  {
+    "time": "2026-11-27T12:36:08+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 4,
+      "succeeded": 3,
+      "queued": 6
+    },
+    "usage": {
+      "vector_upstream": 1864,
+      "vector_hits": 10643,
+      "vector_lookups": 12508,
+      "llm_upstream": 3751,
+      "llm_hits": 624,
+      "llm_lookups": 4375,
+      "tokens": 6689412
+    }
+  },
+  {
+    "time": "2026-11-27T12:37:08+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 4,
+      "succeeded": 3,
+      "queued": 6
+    },
+    "usage": {
+      "vector_upstream": 1901,
+      "vector_hits": 10727,
+      "vector_lookups": 12629,
+      "llm_upstream": 3797,
+      "llm_hits": 624,
+      "llm_lookups": 4421,
+      "tokens": 6764957
+    }
+  },
+  {
+    "time": "2026-11-27T12:38:08+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 4,
+      "succeeded": 3,
+      "queued": 6
+    },
+    "usage": {
+      "vector_upstream": 1934,
+      "vector_hits": 10810,
+      "vector_lookups": 12745,
+      "llm_upstream": 3840,
+      "llm_hits": 626,
+      "llm_lookups": 4466,
+      "tokens": 6852142
+    }
+  },
+  {
+    "time": "2026-11-27T12:39:08+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 4,
+      "succeeded": 3,
+      "queued": 6
+    },
+    "usage": {
+      "vector_upstream": 1959,
+      "vector_hits": 10899,
+      "vector_lookups": 12859,
+      "llm_upstream": 3884,
+      "llm_hits": 628,
+      "llm_lookups": 4512,
+      "tokens": 6938374
+    }
+  },
+  {
+    "time": "2026-11-27T12:40:08+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 4,
+      "succeeded": 3,
+      "queued": 6
+    },
+    "usage": {
+      "vector_upstream": 1988,
+      "vector_hits": 10986,
+      "vector_lookups": 12975,
+      "llm_upstream": 3927,
+      "llm_hits": 630,
+      "llm_lookups": 4557,
+      "tokens": 7017673
+    }
+  },
+  {
+    "time": "2026-11-27T12:41:08+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 4,
+      "succeeded": 3,
+      "queued": 6
+    },
+    "usage": {
+      "vector_upstream": 2034,
+      "vector_hits": 11074,
+      "vector_lookups": 13109,
+      "llm_upstream": 3968,
+      "llm_hits": 631,
+      "llm_lookups": 4599,
+      "tokens": 7114084
+    }
+  },
+  {
+    "time": "2026-11-27T12:42:08+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 5,
+      "succeeded": 4,
+      "queued": 4
+    },
+    "usage": {
+      "vector_upstream": 2063,
+      "vector_hits": 11172,
+      "vector_lookups": 13236,
+      "llm_upstream": 4014,
+      "llm_hits": 636,
+      "llm_lookups": 4650,
+      "tokens": 7188490
+    }
+  },
+  {
+    "time": "2026-11-27T12:43:08+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 4,
+      "succeeded": 5,
+      "queued": 4
+    },
+    "usage": {
+      "vector_upstream": 2072,
+      "vector_hits": 11222,
+      "vector_lookups": 13295,
+      "llm_upstream": 4058,
+      "llm_hits": 648,
+      "llm_lookups": 4706,
+      "tokens": 7252269
+    }
+  },
+  {
+    "time": "2026-11-27T12:44:08+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 4,
+      "succeeded": 5,
+      "queued": 4
+    },
+    "usage": {
+      "vector_upstream": 2098,
+      "vector_hits": 11285,
+      "vector_lookups": 13384,
+      "llm_upstream": 4103,
+      "llm_hits": 652,
+      "llm_lookups": 4755,
+      "tokens": 7333072
+    }
+  },
+  {
+    "time": "2026-11-27T12:45:09+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 3,
+      "succeeded": 6,
+      "queued": 4
+    },
+    "usage": {
+      "vector_upstream": 2121,
+      "vector_hits": 11358,
+      "vector_lookups": 13480,
+      "llm_upstream": 4145,
+      "llm_hits": 653,
+      "llm_lookups": 4798,
+      "tokens": 7404827
+    }
+  },
+  {
+    "time": "2026-11-27T12:46:09+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 3,
+      "succeeded": 6,
+      "queued": 4
+    },
+    "usage": {
+      "vector_upstream": 2152,
+      "vector_hits": 11464,
+      "vector_lookups": 13617,
+      "llm_upstream": 4186,
+      "llm_hits": 657,
+      "llm_lookups": 4843,
+      "tokens": 7475040
+    }
+  },
+  {
+    "time": "2026-11-27T12:47:09+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 3,
+      "succeeded": 6,
+      "queued": 4
+    },
+    "usage": {
+      "vector_upstream": 2168,
+      "vector_hits": 11602,
+      "vector_lookups": 13771,
+      "llm_upstream": 4228,
+      "llm_hits": 663,
+      "llm_lookups": 4891,
+      "tokens": 7536369
+    }
+  },
+  {
+    "time": "2026-11-27T12:48:09+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 3,
+      "succeeded": 6,
+      "queued": 4
+    },
+    "usage": {
+      "vector_upstream": 2190,
+      "vector_hits": 11731,
+      "vector_lookups": 13922,
+      "llm_upstream": 4270,
+      "llm_hits": 673,
+      "llm_lookups": 4943,
+      "tokens": 7598764
+    }
+  },
+  {
+    "time": "2026-11-27T12:49:09+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 3,
+      "succeeded": 6,
+      "queued": 4
+    },
+    "usage": {
+      "vector_upstream": 2211,
+      "vector_hits": 11817,
+      "vector_lookups": 14029,
+      "llm_upstream": 4310,
+      "llm_hits": 679,
+      "llm_lookups": 4989,
+      "tokens": 7663490
+    }
+  },
+  {
+    "time": "2026-11-27T12:50:09+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 3,
+      "succeeded": 6,
+      "queued": 4
+    },
+    "usage": {
+      "vector_upstream": 2238,
+      "vector_hits": 11928,
+      "vector_lookups": 14167,
+      "llm_upstream": 4353,
+      "llm_hits": 685,
+      "llm_lookups": 5038,
+      "tokens": 7726892
+    }
+  },
+  {
+    "time": "2026-11-27T12:51:09+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 3,
+      "succeeded": 6,
+      "queued": 4
+    },
+    "usage": {
+      "vector_upstream": 2259,
+      "vector_hits": 12024,
+      "vector_lookups": 14284,
+      "llm_upstream": 4395,
+      "llm_hits": 691,
+      "llm_lookups": 5086,
+      "tokens": 7794623
+    }
+  },
+  {
+    "time": "2026-11-27T12:52:09+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 3,
+      "succeeded": 6,
+      "queued": 4
+    },
+    "usage": {
+      "vector_upstream": 2288,
+      "vector_hits": 12096,
+      "vector_lookups": 14385,
+      "llm_upstream": 4433,
+      "llm_hits": 693,
+      "llm_lookups": 5126,
+      "tokens": 7868972
+    }
+  },
+  {
+    "time": "2026-11-27T12:53:09+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 3,
+      "succeeded": 6,
+      "queued": 4
+    },
+    "usage": {
+      "vector_upstream": 2319,
+      "vector_hits": 12192,
+      "vector_lookups": 14512,
+      "llm_upstream": 4474,
+      "llm_hits": 694,
+      "llm_lookups": 5168,
+      "tokens": 7943682
+    }
+  },
+  {
+    "time": "2026-11-27T12:54:09+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 3,
+      "succeeded": 6,
+      "queued": 4
+    },
+    "usage": {
+      "vector_upstream": 2336,
+      "vector_hits": 12281,
+      "vector_lookups": 14618,
+      "llm_upstream": 4516,
+      "llm_hits": 695,
+      "llm_lookups": 5211,
+      "tokens": 8007506
+    }
+  },
+  {
+    "time": "2026-11-27T12:55:09+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 3,
+      "succeeded": 6,
+      "queued": 4
+    },
+    "usage": {
+      "vector_upstream": 2362,
+      "vector_hits": 12358,
+      "vector_lookups": 14721,
+      "llm_upstream": 4556,
+      "llm_hits": 697,
+      "llm_lookups": 5253,
+      "tokens": 8067794
+    }
+  },
+  {
+    "time": "2026-11-27T12:56:09+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 3,
+      "succeeded": 6,
+      "queued": 4
+    },
+    "usage": {
+      "vector_upstream": 2396,
+      "vector_hits": 12440,
+      "vector_lookups": 14837,
+      "llm_upstream": 4596,
+      "llm_hits": 700,
+      "llm_lookups": 5296,
+      "tokens": 8131466
+    }
+  },
+  {
+    "time": "2026-11-27T12:57:09+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 3,
+      "succeeded": 8,
+      "queued": 2
+    },
+    "usage": {
+      "vector_upstream": 2412,
+      "vector_hits": 12509,
+      "vector_lookups": 14922,
+      "llm_upstream": 4636,
+      "llm_hits": 727,
+      "llm_lookups": 5363,
+      "tokens": 8192395
+    }
+  },
+  {
+    "time": "2026-11-27T12:58:10+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 2,
+      "succeeded": 9,
+      "queued": 2
+    },
+    "usage": {
+      "vector_upstream": 2445,
+      "vector_hits": 12618,
+      "vector_lookups": 15064,
+      "llm_upstream": 4666,
+      "llm_hits": 738,
+      "llm_lookups": 5404,
+      "tokens": 8249613
+    }
+  },
+  {
+    "time": "2026-11-27T12:59:10+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 2,
+      "succeeded": 9,
+      "queued": 2
+    },
+    "usage": {
+      "vector_upstream": 2448,
+      "vector_hits": 12690,
+      "vector_lookups": 15139,
+      "llm_upstream": 4689,
+      "llm_hits": 744,
+      "llm_lookups": 5433,
+      "tokens": 8280444
+    }
+  },
+  {
+    "time": "2026-11-27T13:00:10+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 2,
+      "succeeded": 9,
+      "queued": 2
+    },
+    "usage": {
+      "vector_upstream": 2468,
+      "vector_hits": 12791,
+      "vector_lookups": 15260,
+      "llm_upstream": 4717,
+      "llm_hits": 752,
+      "llm_lookups": 5469,
+      "tokens": 8328693
+    }
+  },
+  {
+    "time": "2026-11-27T13:01:10+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 2,
+      "succeeded": 9,
+      "queued": 2
+    },
+    "usage": {
+      "vector_upstream": 2488,
+      "vector_hits": 12873,
+      "vector_lookups": 15362,
+      "llm_upstream": 4747,
+      "llm_hits": 758,
+      "llm_lookups": 5505,
+      "tokens": 8378158
+    }
+  },
+  {
+    "time": "2026-11-27T13:02:10+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 2,
+      "succeeded": 9,
+      "queued": 2
+    },
+    "usage": {
+      "vector_upstream": 2509,
+      "vector_hits": 12981,
+      "vector_lookups": 15491,
+      "llm_upstream": 4775,
+      "llm_hits": 766,
+      "llm_lookups": 5541,
+      "tokens": 8420734
+    }
+  },
+  {
+    "time": "2026-11-27T13:03:10+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 2,
+      "succeeded": 9,
+      "queued": 2
+    },
+    "usage": {
+      "vector_upstream": 2534,
+      "vector_hits": 13063,
+      "vector_lookups": 15598,
+      "llm_upstream": 4804,
+      "llm_hits": 770,
+      "llm_lookups": 5574,
+      "tokens": 8471644
+    }
+  },
+  {
+    "time": "2026-11-27T13:04:10+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 2,
+      "succeeded": 9,
+      "queued": 2
+    },
+    "usage": {
+      "vector_upstream": 2559,
+      "vector_hits": 13141,
+      "vector_lookups": 15701,
+      "llm_upstream": 4835,
+      "llm_hits": 775,
+      "llm_lookups": 5610,
+      "tokens": 8528349
+    }
+  },
+  {
+    "time": "2026-11-27T13:05:10+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 2,
+      "succeeded": 9,
+      "queued": 2
+    },
+    "usage": {
+      "vector_upstream": 2573,
+      "vector_hits": 13209,
+      "vector_lookups": 15783,
+      "llm_upstream": 4862,
+      "llm_hits": 780,
+      "llm_lookups": 5642,
+      "tokens": 8569899
+    }
+  },
+  {
+    "time": "2026-11-27T13:06:10+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 2,
+      "succeeded": 9,
+      "queued": 2
+    },
+    "usage": {
+      "vector_upstream": 2594,
+      "vector_hits": 13282,
+      "vector_lookups": 15877,
+      "llm_upstream": 4891,
+      "llm_hits": 786,
+      "llm_lookups": 5677,
+      "tokens": 8621989
+    }
+  },
+  {
+    "time": "2026-11-27T13:07:10+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 2,
+      "succeeded": 9,
+      "queued": 2
+    },
+    "usage": {
+      "vector_upstream": 2612,
+      "vector_hits": 13338,
+      "vector_lookups": 15951,
+      "llm_upstream": 4923,
+      "llm_hits": 789,
+      "llm_lookups": 5712,
+      "tokens": 8679781
+    }
+  },
+  {
+    "time": "2026-11-27T13:08:10+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 2,
+      "succeeded": 9,
+      "queued": 2
+    },
+    "usage": {
+      "vector_upstream": 2631,
+      "vector_hits": 13402,
+      "vector_lookups": 16034,
+      "llm_upstream": 4953,
+      "llm_hits": 789,
+      "llm_lookups": 5742,
+      "tokens": 8731982
+    }
+  },
+  {
+    "time": "2026-11-27T13:09:10+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 2,
+      "succeeded": 9,
+      "queued": 2
+    },
+    "usage": {
+      "vector_upstream": 2663,
+      "vector_hits": 13460,
+      "vector_lookups": 16124,
+      "llm_upstream": 4979,
+      "llm_hits": 791,
+      "llm_lookups": 5770,
+      "tokens": 8784678
+    }
+  },
+  {
+    "time": "2026-11-27T13:10:11+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 2,
+      "succeeded": 9,
+      "queued": 2
+    },
+    "usage": {
+      "vector_upstream": 2683,
+      "vector_hits": 13539,
+      "vector_lookups": 16223,
+      "llm_upstream": 5010,
+      "llm_hits": 794,
+      "llm_lookups": 5804,
+      "tokens": 8829651
+    }
+  },
+  {
+    "time": "2026-11-27T13:11:11+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 2,
+      "succeeded": 9,
+      "queued": 2
+    },
+    "usage": {
+      "vector_upstream": 2699,
+      "vector_hits": 13631,
+      "vector_lookups": 16331,
+      "llm_upstream": 5040,
+      "llm_hits": 801,
+      "llm_lookups": 5841,
+      "tokens": 8878688
+    }
+  },
+  {
+    "time": "2026-11-27T13:12:11+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 2,
+      "succeeded": 9,
+      "queued": 2
+    },
+    "usage": {
+      "vector_upstream": 2712,
+      "vector_hits": 13716,
+      "vector_lookups": 16429,
+      "llm_upstream": 5070,
+      "llm_hits": 809,
+      "llm_lookups": 5879,
+      "tokens": 8926077
+    }
+  },
+  {
+    "time": "2026-11-27T13:13:11+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 2,
+      "succeeded": 9,
+      "queued": 2
+    },
+    "usage": {
+      "vector_upstream": 2738,
+      "vector_hits": 13809,
+      "vector_lookups": 16548,
+      "llm_upstream": 5101,
+      "llm_hits": 815,
+      "llm_lookups": 5916,
+      "tokens": 8971439
+    }
+  },
+  {
+    "time": "2026-11-27T13:14:11+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 2,
+      "succeeded": 9,
+      "queued": 2
+    },
+    "usage": {
+      "vector_upstream": 2751,
+      "vector_hits": 13915,
+      "vector_lookups": 16667,
+      "llm_upstream": 5132,
+      "llm_hits": 823,
+      "llm_lookups": 5955,
+      "tokens": 9012844
+    }
+  },
+  {
+    "time": "2026-11-27T13:15:11+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 2,
+      "succeeded": 9,
+      "queued": 2
+    },
+    "usage": {
+      "vector_upstream": 2775,
+      "vector_hits": 14001,
+      "vector_lookups": 16777,
+      "llm_upstream": 5160,
+      "llm_hits": 830,
+      "llm_lookups": 5990,
+      "tokens": 9062561
+    }
+  },
+  {
+    "time": "2026-11-27T13:16:11+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 2,
+      "succeeded": 9,
+      "queued": 2
+    },
+    "usage": {
+      "vector_upstream": 2791,
+      "vector_hits": 14078,
+      "vector_lookups": 16870,
+      "llm_upstream": 5191,
+      "llm_hits": 836,
+      "llm_lookups": 6027,
+      "tokens": 9105281
+    }
+  },
+  {
+    "time": "2026-11-27T13:17:11+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 2,
+      "succeeded": 9,
+      "queued": 2
+    },
+    "usage": {
+      "vector_upstream": 2802,
+      "vector_hits": 14168,
+      "vector_lookups": 16971,
+      "llm_upstream": 5225,
+      "llm_hits": 842,
+      "llm_lookups": 6067,
+      "tokens": 9158250
+    }
+  },
+  {
+    "time": "2026-11-27T13:18:11+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 2,
+      "succeeded": 9,
+      "queued": 2
+    },
+    "usage": {
+      "vector_upstream": 2819,
+      "vector_hits": 14250,
+      "vector_lookups": 17070,
+      "llm_upstream": 5257,
+      "llm_hits": 848,
+      "llm_lookups": 6105,
+      "tokens": 9210236
+    }
+  },
+  {
+    "time": "2026-11-27T13:19:11+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 2,
+      "succeeded": 9,
+      "queued": 2
+    },
+    "usage": {
+      "vector_upstream": 2846,
+      "vector_hits": 14360,
+      "vector_lookups": 17207,
+      "llm_upstream": 5282,
+      "llm_hits": 854,
+      "llm_lookups": 6136,
+      "tokens": 9251207
+    }
+  },
+  {
+    "time": "2026-11-27T13:20:11+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 2,
+      "succeeded": 9,
+      "queued": 2
+    },
+    "usage": {
+      "vector_upstream": 2869,
+      "vector_hits": 14437,
+      "vector_lookups": 17307,
+      "llm_upstream": 5316,
+      "llm_hits": 859,
+      "llm_lookups": 6175,
+      "tokens": 9312224
+    }
+  },
+  {
+    "time": "2026-11-27T13:21:12+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 2,
+      "succeeded": 9,
+      "queued": 2
+    },
+    "usage": {
+      "vector_upstream": 2883,
+      "vector_hits": 14514,
+      "vector_lookups": 17398,
+      "llm_upstream": 5349,
+      "llm_hits": 862,
+      "llm_lookups": 6211,
+      "tokens": 9367194
+    }
+  },
+  {
+    "time": "2026-11-27T13:22:12+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 2,
+      "succeeded": 9,
+      "queued": 2
+    },
+    "usage": {
+      "vector_upstream": 2902,
+      "vector_hits": 14590,
+      "vector_lookups": 17493,
+      "llm_upstream": 5384,
+      "llm_hits": 866,
+      "llm_lookups": 6250,
+      "tokens": 9428889
+    }
+  },
+  {
+    "time": "2026-11-27T13:23:12+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 2,
+      "succeeded": 9,
+      "queued": 2
+    },
+    "usage": {
+      "vector_upstream": 2929,
+      "vector_hits": 14659,
+      "vector_lookups": 17589,
+      "llm_upstream": 5417,
+      "llm_hits": 868,
+      "llm_lookups": 6285,
+      "tokens": 9491038
+    }
+  },
+  {
+    "time": "2026-11-27T13:24:12+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 2,
+      "succeeded": 9,
+      "queued": 2
+    },
+    "usage": {
+      "vector_upstream": 2946,
+      "vector_hits": 14752,
+      "vector_lookups": 17699,
+      "llm_upstream": 5448,
+      "llm_hits": 871,
+      "llm_lookups": 6319,
+      "tokens": 9549956
+    }
+  },
+  {
+    "time": "2026-11-27T13:25:12+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 2,
+      "succeeded": 9,
+      "queued": 2
+    },
+    "usage": {
+      "vector_upstream": 2967,
+      "vector_hits": 14817,
+      "vector_lookups": 17785,
+      "llm_upstream": 5483,
+      "llm_hits": 872,
+      "llm_lookups": 6355,
+      "tokens": 9609806
+    }
+  },
+  {
+    "time": "2026-11-27T13:26:12+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 2,
+      "succeeded": 9,
+      "queued": 2
+    },
+    "usage": {
+      "vector_upstream": 2991,
+      "vector_hits": 14880,
+      "vector_lookups": 17872,
+      "llm_upstream": 5515,
+      "llm_hits": 876,
+      "llm_lookups": 6391,
+      "tokens": 9669999
+    }
+  },
+  {
+    "time": "2026-11-27T13:27:12+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 2,
+      "succeeded": 9,
+      "queued": 2
+    },
+    "usage": {
+      "vector_upstream": 3024,
+      "vector_hits": 14944,
+      "vector_lookups": 17969,
+      "llm_upstream": 5553,
+      "llm_hits": 876,
+      "llm_lookups": 6429,
+      "tokens": 9743186
+    }
+  },
+  {
+    "time": "2026-11-27T13:28:12+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 2,
+      "succeeded": 9,
+      "queued": 2
+    },
+    "usage": {
+      "vector_upstream": 3043,
+      "vector_hits": 15014,
+      "vector_lookups": 18058,
+      "llm_upstream": 5586,
+      "llm_hits": 880,
+      "llm_lookups": 6466,
+      "tokens": 9807122
+    }
+  },
+  {
+    "time": "2026-11-27T13:29:12+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 2,
+      "succeeded": 9,
+      "queued": 2
+    },
+    "usage": {
+      "vector_upstream": 3066,
+      "vector_hits": 15094,
+      "vector_lookups": 18161,
+      "llm_upstream": 5622,
+      "llm_hits": 887,
+      "llm_lookups": 6509,
+      "tokens": 9872712
+    }
+  },
+  {
+    "time": "2026-11-27T13:30:12+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 2,
+      "succeeded": 9,
+      "queued": 2
+    },
+    "usage": {
+      "vector_upstream": 3104,
+      "vector_hits": 15149,
+      "vector_lookups": 18254,
+      "llm_upstream": 5661,
+      "llm_hits": 888,
+      "llm_lookups": 6549,
+      "tokens": 9951457
+    }
+  },
+  {
+    "time": "2026-11-27T13:31:12+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 2,
+      "succeeded": 9,
+      "queued": 2
+    },
+    "usage": {
+      "vector_upstream": 3127,
+      "vector_hits": 15240,
+      "vector_lookups": 18368,
+      "llm_upstream": 5697,
+      "llm_hits": 896,
+      "llm_lookups": 6593,
+      "tokens": 10003187
+    }
+  },
+  {
+    "time": "2026-11-27T13:32:12+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 2,
+      "succeeded": 9,
+      "queued": 2
+    },
+    "usage": {
+      "vector_upstream": 3150,
+      "vector_hits": 15311,
+      "vector_lookups": 18462,
+      "llm_upstream": 5733,
+      "llm_hits": 900,
+      "llm_lookups": 6633,
+      "tokens": 10064475
+    }
+  },
+  {
+    "time": "2026-11-27T13:33:13+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 2,
+      "succeeded": 9,
+      "queued": 2
+    },
+    "usage": {
+      "vector_upstream": 3174,
+      "vector_hits": 15397,
+      "vector_lookups": 18572,
+      "llm_upstream": 5770,
+      "llm_hits": 908,
+      "llm_lookups": 6678,
+      "tokens": 10127278
+    }
+  },
+  {
+    "time": "2026-11-27T13:34:13+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 2,
+      "succeeded": 9,
+      "queued": 2
+    },
+    "usage": {
+      "vector_upstream": 3201,
+      "vector_hits": 15458,
+      "vector_lookups": 18660,
+      "llm_upstream": 5803,
+      "llm_hits": 914,
+      "llm_lookups": 6717,
+      "tokens": 10186164
+    }
+  },
+  {
+    "time": "2026-11-27T13:35:13+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 2,
+      "succeeded": 9,
+      "queued": 2
+    },
+    "usage": {
+      "vector_upstream": 3212,
+      "vector_hits": 15548,
+      "vector_lookups": 18761,
+      "llm_upstream": 5841,
+      "llm_hits": 919,
+      "llm_lookups": 6760,
+      "tokens": 10234037
+    }
+  },
+  {
+    "time": "2026-11-27T13:36:13+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 1,
+      "succeeded": 11,
+      "queued": 1
+    },
+    "usage": {
+      "vector_upstream": 3232,
+      "vector_hits": 15584,
+      "vector_lookups": 18817,
+      "llm_upstream": 5869,
+      "llm_hits": 925,
+      "llm_lookups": 6794,
+      "tokens": 10282194
+    }
+  },
+  {
+    "time": "2026-11-27T13:37:13+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 1,
+      "succeeded": 11,
+      "queued": 1
+    },
+    "usage": {
+      "vector_upstream": 3259,
+      "vector_hits": 15630,
+      "vector_lookups": 18890,
+      "llm_upstream": 5884,
+      "llm_hits": 925,
+      "llm_lookups": 6809,
+      "tokens": 10307674
+    }
+  },
+  {
+    "time": "2026-11-27T13:38:13+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 1,
+      "succeeded": 11,
+      "queued": 1
+    },
+    "usage": {
+      "vector_upstream": 3282,
+      "vector_hits": 15661,
+      "vector_lookups": 18944,
+      "llm_upstream": 5902,
+      "llm_hits": 925,
+      "llm_lookups": 6827,
+      "tokens": 10346658
+    }
+  },
+  {
+    "time": "2026-11-27T13:39:13+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 1,
+      "succeeded": 11,
+      "queued": 1
+    },
+    "usage": {
+      "vector_upstream": 3305,
+      "vector_hits": 15689,
+      "vector_lookups": 18995,
+      "llm_upstream": 5920,
+      "llm_hits": 925,
+      "llm_lookups": 6845,
+      "tokens": 10383192
+    }
+  },
+  {
+    "time": "2026-11-27T13:40:13+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 1,
+      "succeeded": 11,
+      "queued": 1
+    },
+    "usage": {
+      "vector_upstream": 3324,
+      "vector_hits": 15725,
+      "vector_lookups": 19050,
+      "llm_upstream": 5937,
+      "llm_hits": 925,
+      "llm_lookups": 6862,
+      "tokens": 10412462
+    }
+  },
+  {
+    "time": "2026-11-27T13:41:13+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 1,
+      "succeeded": 11,
+      "queued": 1
+    },
+    "usage": {
+      "vector_upstream": 3343,
+      "vector_hits": 15744,
+      "vector_lookups": 19088,
+      "llm_upstream": 5952,
+      "llm_hits": 925,
+      "llm_lookups": 6877,
+      "tokens": 10451479
+    }
+  },
+  {
+    "time": "2026-11-27T13:42:13+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 1,
+      "succeeded": 11,
+      "queued": 1
+    },
+    "usage": {
+      "vector_upstream": 3376,
+      "vector_hits": 15774,
+      "vector_lookups": 19151,
+      "llm_upstream": 5965,
+      "llm_hits": 925,
+      "llm_lookups": 6890,
+      "tokens": 10483578
+    }
+  },
+  {
+    "time": "2026-11-27T13:43:14+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 1,
+      "succeeded": 11,
+      "queued": 1
+    },
+    "usage": {
+      "vector_upstream": 3389,
+      "vector_hits": 15811,
+      "vector_lookups": 19201,
+      "llm_upstream": 5977,
+      "llm_hits": 925,
+      "llm_lookups": 6902,
+      "tokens": 10509844
+    }
+  },
+  {
+    "time": "2026-11-27T13:44:14+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 1,
+      "succeeded": 11,
+      "queued": 1
+    },
+    "usage": {
+      "vector_upstream": 3411,
+      "vector_hits": 15840,
+      "vector_lookups": 19252,
+      "llm_upstream": 5994,
+      "llm_hits": 925,
+      "llm_lookups": 6919,
+      "tokens": 10555406
+    }
+  },
+  {
+    "time": "2026-11-27T13:45:14+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 1,
+      "succeeded": 11,
+      "queued": 1
+    },
+    "usage": {
+      "vector_upstream": 3433,
+      "vector_hits": 15869,
+      "vector_lookups": 19303,
+      "llm_upstream": 6011,
+      "llm_hits": 925,
+      "llm_lookups": 6936,
+      "tokens": 10595120
+    }
+  },
+  {
+    "time": "2026-11-27T13:46:14+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 1,
+      "succeeded": 11,
+      "queued": 1
+    },
+    "usage": {
+      "vector_upstream": 3461,
+      "vector_hits": 15900,
+      "vector_lookups": 19362,
+      "llm_upstream": 6026,
+      "llm_hits": 925,
+      "llm_lookups": 6951,
+      "tokens": 10632931
+    }
+  },
+  {
+    "time": "2026-11-27T13:47:14+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 1,
+      "succeeded": 11,
+      "queued": 1
+    },
+    "usage": {
+      "vector_upstream": 3487,
+      "vector_hits": 15935,
+      "vector_lookups": 19423,
+      "llm_upstream": 6042,
+      "llm_hits": 925,
+      "llm_lookups": 6967,
+      "tokens": 10662874
+    }
+  },
+  {
+    "time": "2026-11-27T13:48:14+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 1,
+      "succeeded": 11,
+      "queued": 1
+    },
+    "usage": {
+      "vector_upstream": 3514,
+      "vector_hits": 15959,
+      "vector_lookups": 19474,
+      "llm_upstream": 6061,
+      "llm_hits": 925,
+      "llm_lookups": 6986,
+      "tokens": 10701667
+    }
+  },
+  {
+    "time": "2026-11-27T13:49:14+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 1,
+      "succeeded": 11,
+      "queued": 1
+    },
+    "usage": {
+      "vector_upstream": 3535,
+      "vector_hits": 15987,
+      "vector_lookups": 19523,
+      "llm_upstream": 6082,
+      "llm_hits": 925,
+      "llm_lookups": 7007,
+      "tokens": 10741845
+    }
+  },
+  {
+    "time": "2026-11-27T13:50:14+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 1,
+      "succeeded": 11,
+      "queued": 1
+    },
+    "usage": {
+      "vector_upstream": 3560,
+      "vector_hits": 16005,
+      "vector_lookups": 19566,
+      "llm_upstream": 6100,
+      "llm_hits": 925,
+      "llm_lookups": 7025,
+      "tokens": 10773364
+    }
+  },
+  {
+    "time": "2026-11-27T13:51:14+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 1,
+      "succeeded": 11,
+      "queued": 1
+    },
+    "usage": {
+      "vector_upstream": 3583,
+      "vector_hits": 16038,
+      "vector_lookups": 19622,
+      "llm_upstream": 6118,
+      "llm_hits": 925,
+      "llm_lookups": 7043,
+      "tokens": 10804796
+    }
+  },
+  {
+    "time": "2026-11-27T13:52:14+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 1,
+      "succeeded": 11,
+      "queued": 1
+    },
+    "usage": {
+      "vector_upstream": 3607,
+      "vector_hits": 16062,
+      "vector_lookups": 19670,
+      "llm_upstream": 6137,
+      "llm_hits": 925,
+      "llm_lookups": 7062,
+      "tokens": 10840181
+    }
+  },
+  {
+    "time": "2026-11-27T13:53:15+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 1,
+      "succeeded": 11,
+      "queued": 1
+    },
+    "usage": {
+      "vector_upstream": 3628,
+      "vector_hits": 16091,
+      "vector_lookups": 19720,
+      "llm_upstream": 6157,
+      "llm_hits": 925,
+      "llm_lookups": 7082,
+      "tokens": 10877331
+    }
+  },
+  {
+    "time": "2026-11-27T13:54:15+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 1,
+      "succeeded": 11,
+      "queued": 1
+    },
+    "usage": {
+      "vector_upstream": 3651,
+      "vector_hits": 16118,
+      "vector_lookups": 19770,
+      "llm_upstream": 6174,
+      "llm_hits": 925,
+      "llm_lookups": 7099,
+      "tokens": 10910435
+    }
+  },
+  {
+    "time": "2026-11-27T13:55:15+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 1,
+      "succeeded": 11,
+      "queued": 1
+    },
+    "usage": {
+      "vector_upstream": 3676,
+      "vector_hits": 16142,
+      "vector_lookups": 19819,
+      "llm_upstream": 6192,
+      "llm_hits": 925,
+      "llm_lookups": 7117,
+      "tokens": 10948024
+    }
+  },
+  {
+    "time": "2026-11-27T13:56:15+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 1,
+      "succeeded": 11,
+      "queued": 1
+    },
+    "usage": {
+      "vector_upstream": 3697,
+      "vector_hits": 16168,
+      "vector_lookups": 19866,
+      "llm_upstream": 6215,
+      "llm_hits": 925,
+      "llm_lookups": 7140,
+      "tokens": 10986723
+    }
+  },
+  {
+    "time": "2026-11-27T13:57:15+08:00",
+    "terminal": false,
+    "jobs_by_status": {
+      "running": 1,
+      "succeeded": 11,
+      "queued": 1
+    },
+    "usage": {
+      "vector_upstream": 3717,
+      "vector_hits": 16194,
+      "vector_lookups": 19912,
+      "llm_upstream": 6232,
+      "llm_hits": 925,
+      "llm_lookups": 7157,
+      "tokens": 11015048
+    }
+  },
+  {
+    "time": "2026-11-27T13:58:15+08:00",
+    "terminal": true,
+    "jobs_by_status": {
+      "succeeded": 13
+    },
+    "usage": {
+      "vector_upstream": 3722,
+      "vector_hits": 16201,
+      "vector_lookups": 19924,
+      "llm_upstream": 6247,
+      "llm_hits": 925,
+      "llm_lookups": 7172,
+      "tokens": 11035201
+    }
+  }
+]

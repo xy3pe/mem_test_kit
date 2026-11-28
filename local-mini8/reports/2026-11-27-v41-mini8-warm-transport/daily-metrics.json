@@ -1,0 +1,1780 @@
+{
+  "generated_at": "2026-11-27T13:58:01+08:00",
+  "run": {
+    "deployment_id": "737ba786aa569d4b4541deefe862224ced1aceb5ff8fc9cc6ad02851953b98b1",
+    "method_fingerprint": "f0a12e6158e90b7b2ea0e2d158dab7e33a17e973440eecb6e0c17a90bc90281c",
+    "run_id": "local-mini8-4c9702a472f74a55bc4418fdeffe8453"
+  },
+  "attempts": [
+    "2026-11-27-v41-mini8-warm-transport"
+  ],
+  "attempt_metadata": [
+    {
+      "directory": ".",
+      "identity": {
+        "deployment_id": "737ba786aa569d4b4541deefe862224ced1aceb5ff8fc9cc6ad02851953b98b1",
+        "method_fingerprint": "f0a12e6158e90b7b2ea0e2d158dab7e33a17e973440eecb6e0c17a90bc90281c",
+        "run_id": "local-mini8-4c9702a472f74a55bc4418fdeffe8453"
+      },
+      "config": {
+        "cache_dir": "/Volumes/data1/agent-memory-daily-bench/cache",
+        "embedding_digest": "7907646426070047a77226ac3e684fbbe8410524f7b4a74d02837e43f2146bab",
+        "endpoint": "http://113.46.219.251/v1",
+        "max_tokens": 65536,
+        "model": "DeepSeek-V4.1-Flash-1017",
+        "thinking": "disabled"
+      }
+    }
+  ],
+  "status_counts": {
+    "succeeded": 40
+  },
+  "cross_run_replay": {},
+  "score_by_cutoff": [
+    [
+      "beam",
+      10,
+      "beam_rubric_mean",
+      2,
+      2,
+      0.0
+    ],
+    [
+      "beam",
+      20,
+      "beam_rubric_mean",
+      2,
+      2,
+      0.175
+    ],
+    [
+      "beam",
+      50,
+      "beam_rubric_mean",
+      2,
+      2,
+      0.275
+    ],
+    [
+      "beam",
+      100,
+      "beam_rubric_mean",
+      2,
+      2,
+      0.275
+    ],
+    [
+      "beam",
+      200,
+      "beam_rubric_mean",
+      2,
+      2,
+      0.175
+    ],
+    [
+      "locomo_refined",
+      10,
+      "locomo_refined_judge_pass_rate",
+      2,
+      2,
+      0.0
+    ],
+    [
+      "locomo_refined",
+      20,
+      "locomo_refined_judge_pass_rate",
+      2,
+      2,
+      0.0
+    ],
+    [
+      "locomo_refined",
+      50,
+      "locomo_refined_judge_pass_rate",
+      2,
+      2,
+      0.0
+    ],
+    [
+      "locomo_refined",
+      100,
+      "locomo_refined_judge_pass_rate",
+      2,
+      2,
+      0.0
+    ],
+    [
+      "locomo_refined",
+      200,
+      "locomo_refined_judge_pass_rate",
+      2,
+      2,
+      0.0
+    ],
+    [
+      "longmemeval",
+      10,
+      "longmemeval_accuracy",
+      2,
+      2,
+      1.0
+    ],
+    [
+      "longmemeval",
+      20,
+      "longmemeval_accuracy",
+      2,
+      2,
+      1.0
+    ],
+    [
+      "longmemeval",
+      50,
+      "longmemeval_accuracy",
+      2,
+      2,
+      1.0
+    ],
+    [
+      "longmemeval",
+      100,
+      "longmemeval_accuracy",
+      2,
+      2,
+      1.0
+    ],
+    [
+      "longmemeval",
+      200,
+      "longmemeval_accuracy",
+      2,
+      2,
+      1.0
+    ],
+    [
+      "personamem",
+      10,
+      "personamem_mcq_accuracy",
+      2,
+      2,
+      0.5
+    ],
+    [
+      "personamem",
+      20,
+      "personamem_mcq_accuracy",
+      2,
+      2,
+      0.0
+    ],
+    [
+      "personamem",
+      50,
+      "personamem_mcq_accuracy",
+      2,
+      2,
+      0.5
+    ],
+    [
+      "personamem",
+      100,
+      "personamem_mcq_accuracy",
+      2,
+      2,
+      1.0
+    ],
+    [
+      "personamem",
+      200,
+      "personamem_mcq_accuracy",
+      2,
+      2,
+      0.5
+    ]
+  ],
+  "cache_by_phase": {
+    "beam": {
+      "history_build": {
+        "llm": {
+          "hits": 21,
+          "lookups": 845,
+          "hit_rate_percent": 2.485207100591716
+        },
+        "vector": {
+          "hits": 1922,
+          "lookups": 2708,
+          "hit_rate_percent": 70.97488921713442
+        }
+      },
+      "query_eval": {
+        "llm": {
+          "hits": 14,
+          "lookups": 57,
+          "hit_rate_percent": 24.56140350877193
+        },
+        "vector": {
+          "hits": 2,
+          "lookups": 2,
+          "hit_rate_percent": 100.0
+        }
+      }
+    },
+    "locomo_refined": {
+      "history_build": {
+        "llm": {
+          "hits": 215,
+          "lookups": 1333,
+          "hit_rate_percent": 16.129032258064516
+        },
+        "vector": {
+          "hits": 1967,
+          "lookups": 2374,
+          "hit_rate_percent": 82.85593934288121
+        }
+      },
+      "query_eval": {
+        "llm": {
+          "hits": 27,
+          "lookups": 37,
+          "hit_rate_percent": 72.97297297297297
+        },
+        "vector": {
+          "hits": 2,
+          "lookups": 2,
+          "hit_rate_percent": 100.0
+        }
+      }
+    },
+    "longmemeval": {
+      "history_build": {
+        "llm": {
+          "hits": 519,
+          "lookups": 4229,
+          "hit_rate_percent": 12.272404823835423
+        },
+        "vector": {
+          "hits": 10434,
+          "lookups": 12677,
+          "hit_rate_percent": 82.30653940206673
+        }
+      },
+      "query_eval": {
+        "llm": {
+          "hits": 6,
+          "lookups": 22,
+          "hit_rate_percent": 27.272727272727273
+        },
+        "vector": {
+          "hits": 1,
+          "lookups": 2,
+          "hit_rate_percent": 50.0
+        }
+      }
+    },
+    "personamem": {
+      "history_build": {
+        "llm": {
+          "hits": 121,
+          "lookups": 637,
+          "hit_rate_percent": 18.995290423861853
+        },
+        "vector": {
+          "hits": 1871,
+          "lookups": 2157,
+          "hit_rate_percent": 86.74084376448772
+        }
+      },
+      "query_eval": {
+        "llm": {
+          "hits": 2,
+          "lookups": 12,
+          "hit_rate_percent": 16.666666666666668
+        },
+        "vector": {
+          "hits": 2,
+          "lookups": 2,
+          "hit_rate_percent": 100.0
+        }
+      }
+    }
+  },
+  "wire_audit": {
+    "successful_calls": 7171,
+    "max_tokens_65536": 7171,
+    "calls_with_reasoning_usage": 7171,
+    "reported_reasoning_tokens": 0
+  },
+  "datasets": {
+    "beam": {
+      "requests": 902,
+      "upstream": 867,
+      "prompt_tokens": 2249384,
+      "completion_tokens": 188787,
+      "total_tokens": 2438171,
+      "hits": 35,
+      "lookups": 902,
+      "unknown_usage": 0,
+      "score_status": {
+        "succeeded": 10
+      },
+      "vector_hits": 1924,
+      "vector_lookups": 2710
+    },
+    "locomo_refined": {
+      "requests": 1370,
+      "upstream": 1128,
+      "prompt_tokens": 1552503,
+      "completion_tokens": 124260,
+      "total_tokens": 1676763,
+      "hits": 242,
+      "lookups": 1370,
+      "unknown_usage": 0,
+      "score_status": {
+        "succeeded": 10
+      },
+      "vector_hits": 1969,
+      "vector_lookups": 2376
+    },
+    "longmemeval": {
+      "requests": 4251,
+      "upstream": 3726,
+      "prompt_tokens": 5475840,
+      "completion_tokens": 543176,
+      "total_tokens": 6019016,
+      "hits": 525,
+      "lookups": 4251,
+      "unknown_usage": 0,
+      "score_status": {
+        "succeeded": 10
+      },
+      "vector_hits": 10435,
+      "vector_lookups": 12679
+    },
+    "personamem": {
+      "requests": 649,
+      "upstream": 526,
+      "prompt_tokens": 817812,
+      "completion_tokens": 83439,
+      "total_tokens": 901251,
+      "hits": 123,
+      "lookups": 649,
+      "unknown_usage": 0,
+      "score_status": {
+        "succeeded": 10
+      },
+      "vector_hits": 1873,
+      "vector_lookups": 2159
+    }
+  },
+  "stages": {
+    "beam": {
+      "extract": {
+        "requests": 188,
+        "requests_with_lookup": 188,
+        "fully_cached_requests": 21,
+        "partially_cached_requests": 0,
+        "upstream": 167,
+        "hits": 21,
+        "lookups": 188,
+        "upstream_items": 0,
+        "errors": 0,
+        "rate_limited": 0,
+        "reasoning_violations": 0,
+        "unknown_usage": 0,
+        "prompt_tokens": 1453995,
+        "completion_tokens": 109153,
+        "total_tokens": 1563148,
+        "business_errors": 0,
+        "hit_rate_percent": 11.170212765957446,
+        "fully_cached_request_percent": 11.170212765957446
+      },
+      "dedup.single": {
+        "requests": 487,
+        "requests_with_lookup": 487,
+        "fully_cached_requests": 0,
+        "partially_cached_requests": 0,
+        "upstream": 487,
+        "hits": 0,
+        "lookups": 487,
+        "upstream_items": 0,
+        "unknown_usage": 0,
+        "prompt_tokens": 379110,
+        "completion_tokens": 24401,
+        "total_tokens": 403511,
+        "errors": 0,
+        "rate_limited": 0,
+        "reasoning_violations": 0,
+        "business_errors": 0,
+        "hit_rate_percent": 0.0,
+        "fully_cached_request_percent": 0.0
+      },
+      "dedup.batch": {
+        "requests": 170,
+        "requests_with_lookup": 170,
+        "fully_cached_requests": 0,
+        "partially_cached_requests": 0,
+        "upstream": 170,
+        "hits": 0,
+        "lookups": 170,
+        "upstream_items": 0,
+        "unknown_usage": 0,
+        "prompt_tokens": 363268,
+        "completion_tokens": 52245,
+        "total_tokens": 415513,
+        "errors": 0,
+        "rate_limited": 0,
+        "reasoning_violations": 0,
+        "business_errors": 0,
+        "hit_rate_percent": 0.0,
+        "fully_cached_request_percent": 0.0
+      },
+      "merge": {
+        "requests": 0,
+        "upstream": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0,
+        "unknown_usage": 0,
+        "hits": 0,
+        "lookups": 0,
+        "requests_with_lookup": 0,
+        "fully_cached_requests": 0,
+        "partially_cached_requests": 0,
+        "errors": 0,
+        "business_errors": 0,
+        "upstream_items": 0,
+        "rate_limited": 0,
+        "reasoning_violations": 0,
+        "hit_rate_percent": null,
+        "fully_cached_request_percent": null
+      },
+      "query_rewrite": {
+        "requests": 2,
+        "requests_with_lookup": 2,
+        "fully_cached_requests": 2,
+        "partially_cached_requests": 0,
+        "upstream": 0,
+        "hits": 2,
+        "lookups": 2,
+        "upstream_items": 0,
+        "errors": 0,
+        "rate_limited": 0,
+        "reasoning_violations": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0,
+        "unknown_usage": 0,
+        "business_errors": 0,
+        "hit_rate_percent": 100.0,
+        "fully_cached_request_percent": 100.0
+      },
+      "answer": {
+        "requests": 10,
+        "requests_with_lookup": 10,
+        "fully_cached_requests": 0,
+        "partially_cached_requests": 0,
+        "upstream": 10,
+        "hits": 0,
+        "lookups": 10,
+        "upstream_items": 0,
+        "unknown_usage": 0,
+        "prompt_tokens": 34661,
+        "completion_tokens": 966,
+        "total_tokens": 35627,
+        "errors": 0,
+        "rate_limited": 0,
+        "reasoning_violations": 0,
+        "business_errors": 0,
+        "hit_rate_percent": 0.0,
+        "fully_cached_request_percent": 0.0
+      },
+      "judge": {
+        "requests": 45,
+        "requests_with_lookup": 45,
+        "fully_cached_requests": 12,
+        "partially_cached_requests": 0,
+        "upstream": 33,
+        "hits": 12,
+        "lookups": 45,
+        "upstream_items": 0,
+        "unknown_usage": 0,
+        "prompt_tokens": 18350,
+        "completion_tokens": 2022,
+        "total_tokens": 20372,
+        "errors": 0,
+        "rate_limited": 0,
+        "reasoning_violations": 0,
+        "business_errors": 0,
+        "hit_rate_percent": 26.666666666666668,
+        "fully_cached_request_percent": 26.666666666666668
+      },
+      "embedding": {
+        "requests": 2709,
+        "requests_with_lookup": 2709,
+        "fully_cached_requests": 1924,
+        "partially_cached_requests": 0,
+        "upstream": 785,
+        "hits": 1924,
+        "lookups": 2710,
+        "upstream_items": 786,
+        "errors": 0,
+        "rate_limited": 0,
+        "reasoning_violations": 0,
+        "unknown_usage": 0,
+        "prompt_tokens": 44528,
+        "completion_tokens": 0,
+        "total_tokens": 44528,
+        "business_errors": 0,
+        "hit_rate_percent": 70.99630996309963,
+        "fully_cached_request_percent": 71.02251753414544
+      }
+    },
+    "locomo_refined": {
+      "extract": {
+        "requests": 629,
+        "requests_with_lookup": 629,
+        "fully_cached_requests": 215,
+        "partially_cached_requests": 0,
+        "upstream": 414,
+        "hits": 215,
+        "lookups": 629,
+        "upstream_items": 0,
+        "errors": 0,
+        "rate_limited": 0,
+        "reasoning_violations": 0,
+        "unknown_usage": 0,
+        "prompt_tokens": 891390,
+        "completion_tokens": 56029,
+        "total_tokens": 947419,
+        "business_errors": 0,
+        "hit_rate_percent": 34.181240063593,
+        "fully_cached_request_percent": 34.181240063593
+      },
+      "dedup.single": {
+        "requests": 169,
+        "requests_with_lookup": 169,
+        "fully_cached_requests": 0,
+        "partially_cached_requests": 0,
+        "upstream": 169,
+        "hits": 0,
+        "lookups": 169,
+        "upstream_items": 0,
+        "unknown_usage": 0,
+        "prompt_tokens": 129581,
+        "completion_tokens": 8055,
+        "total_tokens": 137636,
+        "errors": 0,
+        "rate_limited": 0,
+        "reasoning_violations": 0,
+        "business_errors": 0,
+        "hit_rate_percent": 0.0,
+        "fully_cached_request_percent": 0.0
+      },
+      "dedup.batch": {
+        "requests": 535,
+        "requests_with_lookup": 535,
+        "fully_cached_requests": 0,
+        "partially_cached_requests": 0,
+        "upstream": 535,
+        "hits": 0,
+        "lookups": 535,
+        "upstream_items": 0,
+        "unknown_usage": 0,
+        "prompt_tokens": 512132,
+        "completion_tokens": 60141,
+        "total_tokens": 572273,
+        "errors": 0,
+        "rate_limited": 0,
+        "reasoning_violations": 0,
+        "business_errors": 0,
+        "hit_rate_percent": 0.0,
+        "fully_cached_request_percent": 0.0
+      },
+      "merge": {
+        "requests": 0,
+        "upstream": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0,
+        "unknown_usage": 0,
+        "hits": 0,
+        "lookups": 0,
+        "requests_with_lookup": 0,
+        "fully_cached_requests": 0,
+        "partially_cached_requests": 0,
+        "errors": 0,
+        "business_errors": 0,
+        "upstream_items": 0,
+        "rate_limited": 0,
+        "reasoning_violations": 0,
+        "hit_rate_percent": null,
+        "fully_cached_request_percent": null
+      },
+      "query_rewrite": {
+        "requests": 2,
+        "requests_with_lookup": 2,
+        "fully_cached_requests": 2,
+        "partially_cached_requests": 0,
+        "upstream": 0,
+        "hits": 2,
+        "lookups": 2,
+        "upstream_items": 0,
+        "errors": 0,
+        "rate_limited": 0,
+        "reasoning_violations": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0,
+        "unknown_usage": 0,
+        "business_errors": 0,
+        "hit_rate_percent": 100.0,
+        "fully_cached_request_percent": 100.0
+      },
+      "answer": {
+        "requests": 10,
+        "requests_with_lookup": 10,
+        "fully_cached_requests": 0,
+        "partially_cached_requests": 0,
+        "upstream": 10,
+        "hits": 0,
+        "lookups": 10,
+        "upstream_items": 0,
+        "unknown_usage": 0,
+        "prompt_tokens": 19400,
+        "completion_tokens": 35,
+        "total_tokens": 19435,
+        "errors": 0,
+        "rate_limited": 0,
+        "reasoning_violations": 0,
+        "business_errors": 0,
+        "hit_rate_percent": 0.0,
+        "fully_cached_request_percent": 0.0
+      },
+      "judge": {
+        "requests": 25,
+        "requests_with_lookup": 25,
+        "fully_cached_requests": 25,
+        "partially_cached_requests": 0,
+        "upstream": 0,
+        "hits": 25,
+        "lookups": 25,
+        "upstream_items": 0,
+        "errors": 0,
+        "rate_limited": 0,
+        "reasoning_violations": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0,
+        "unknown_usage": 0,
+        "business_errors": 0,
+        "hit_rate_percent": 100.0,
+        "fully_cached_request_percent": 100.0
+      },
+      "embedding": {
+        "requests": 2376,
+        "requests_with_lookup": 2376,
+        "fully_cached_requests": 1969,
+        "partially_cached_requests": 0,
+        "upstream": 407,
+        "hits": 1969,
+        "lookups": 2376,
+        "upstream_items": 407,
+        "errors": 0,
+        "rate_limited": 0,
+        "reasoning_violations": 0,
+        "unknown_usage": 0,
+        "prompt_tokens": 11314,
+        "completion_tokens": 0,
+        "total_tokens": 11314,
+        "business_errors": 0,
+        "hit_rate_percent": 82.87037037037037,
+        "fully_cached_request_percent": 82.87037037037037
+      }
+    },
+    "longmemeval": {
+      "extract": {
+        "requests": 1002,
+        "requests_with_lookup": 1002,
+        "fully_cached_requests": 519,
+        "partially_cached_requests": 0,
+        "upstream": 483,
+        "hits": 519,
+        "lookups": 1002,
+        "upstream_items": 0,
+        "errors": 0,
+        "rate_limited": 0,
+        "reasoning_violations": 0,
+        "unknown_usage": 0,
+        "prompt_tokens": 1920022,
+        "completion_tokens": 214554,
+        "total_tokens": 2134576,
+        "business_errors": 0,
+        "hit_rate_percent": 51.796407185628745,
+        "fully_cached_request_percent": 51.796407185628745
+      },
+      "dedup.single": {
+        "requests": 2411,
+        "requests_with_lookup": 2411,
+        "fully_cached_requests": 0,
+        "partially_cached_requests": 0,
+        "upstream": 2411,
+        "hits": 0,
+        "lookups": 2411,
+        "upstream_items": 0,
+        "unknown_usage": 0,
+        "prompt_tokens": 1940839,
+        "completion_tokens": 118303,
+        "total_tokens": 2059142,
+        "errors": 0,
+        "rate_limited": 0,
+        "reasoning_violations": 0,
+        "business_errors": 0,
+        "hit_rate_percent": 0.0,
+        "fully_cached_request_percent": 0.0
+      },
+      "dedup.batch": {
+        "business_errors": 1,
+        "requests": 816,
+        "requests_with_lookup": 816,
+        "fully_cached_requests": 0,
+        "partially_cached_requests": 0,
+        "upstream": 816,
+        "hits": 0,
+        "lookups": 816,
+        "upstream_items": 0,
+        "unknown_usage": 0,
+        "prompt_tokens": 1587860,
+        "completion_tokens": 209914,
+        "total_tokens": 1797774,
+        "errors": 0,
+        "rate_limited": 0,
+        "reasoning_violations": 0,
+        "hit_rate_percent": 0.0,
+        "fully_cached_request_percent": 0.0
+      },
+      "merge": {
+        "requests": 0,
+        "upstream": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0,
+        "unknown_usage": 0,
+        "hits": 0,
+        "lookups": 0,
+        "requests_with_lookup": 0,
+        "fully_cached_requests": 0,
+        "partially_cached_requests": 0,
+        "errors": 0,
+        "business_errors": 0,
+        "upstream_items": 0,
+        "rate_limited": 0,
+        "reasoning_violations": 0,
+        "hit_rate_percent": null,
+        "fully_cached_request_percent": null
+      },
+      "query_rewrite": {
+        "requests": 2,
+        "requests_with_lookup": 2,
+        "fully_cached_requests": 1,
+        "partially_cached_requests": 0,
+        "upstream": 1,
+        "hits": 1,
+        "lookups": 2,
+        "upstream_items": 0,
+        "unknown_usage": 0,
+        "prompt_tokens": 425,
+        "completion_tokens": 21,
+        "total_tokens": 446,
+        "errors": 0,
+        "rate_limited": 0,
+        "reasoning_violations": 0,
+        "business_errors": 0,
+        "hit_rate_percent": 50.0,
+        "fully_cached_request_percent": 50.0
+      },
+      "answer": {
+        "requests": 10,
+        "requests_with_lookup": 10,
+        "fully_cached_requests": 1,
+        "partially_cached_requests": 0,
+        "upstream": 9,
+        "hits": 1,
+        "lookups": 10,
+        "upstream_items": 0,
+        "unknown_usage": 0,
+        "prompt_tokens": 25686,
+        "completion_tokens": 378,
+        "total_tokens": 26064,
+        "errors": 0,
+        "rate_limited": 0,
+        "reasoning_violations": 0,
+        "business_errors": 0,
+        "hit_rate_percent": 10.0,
+        "fully_cached_request_percent": 10.0
+      },
+      "judge": {
+        "requests": 10,
+        "requests_with_lookup": 10,
+        "fully_cached_requests": 4,
+        "partially_cached_requests": 0,
+        "upstream": 6,
+        "hits": 4,
+        "lookups": 10,
+        "upstream_items": 0,
+        "unknown_usage": 0,
+        "prompt_tokens": 1008,
+        "completion_tokens": 6,
+        "total_tokens": 1014,
+        "errors": 0,
+        "rate_limited": 0,
+        "reasoning_violations": 0,
+        "business_errors": 0,
+        "hit_rate_percent": 40.0,
+        "fully_cached_request_percent": 40.0
+      },
+      "embedding": {
+        "requests": 12673,
+        "requests_with_lookup": 12673,
+        "fully_cached_requests": 10429,
+        "partially_cached_requests": 0,
+        "upstream": 2244,
+        "hits": 10435,
+        "lookups": 12679,
+        "upstream_items": 2244,
+        "errors": 0,
+        "rate_limited": 0,
+        "reasoning_violations": 0,
+        "unknown_usage": 0,
+        "prompt_tokens": 169847,
+        "completion_tokens": 0,
+        "total_tokens": 169847,
+        "business_errors": 0,
+        "hit_rate_percent": 82.30144333149302,
+        "fully_cached_request_percent": 82.29306399431863
+      }
+    },
+    "personamem": {
+      "extract": {
+        "requests": 244,
+        "requests_with_lookup": 244,
+        "fully_cached_requests": 121,
+        "partially_cached_requests": 0,
+        "upstream": 123,
+        "hits": 121,
+        "lookups": 244,
+        "upstream_items": 0,
+        "errors": 0,
+        "rate_limited": 0,
+        "reasoning_violations": 0,
+        "unknown_usage": 0,
+        "prompt_tokens": 405476,
+        "completion_tokens": 43106,
+        "total_tokens": 448582,
+        "business_errors": 0,
+        "hit_rate_percent": 49.59016393442623,
+        "fully_cached_request_percent": 49.59016393442623
+      },
+      "dedup.single": {
+        "requests": 225,
+        "requests_with_lookup": 225,
+        "fully_cached_requests": 0,
+        "partially_cached_requests": 0,
+        "upstream": 225,
+        "hits": 0,
+        "lookups": 225,
+        "upstream_items": 0,
+        "unknown_usage": 0,
+        "prompt_tokens": 175858,
+        "completion_tokens": 11369,
+        "total_tokens": 187227,
+        "errors": 0,
+        "rate_limited": 0,
+        "reasoning_violations": 0,
+        "business_errors": 0,
+        "hit_rate_percent": 0.0,
+        "fully_cached_request_percent": 0.0
+      },
+      "dedup.batch": {
+        "requests": 168,
+        "requests_with_lookup": 168,
+        "fully_cached_requests": 0,
+        "partially_cached_requests": 0,
+        "upstream": 168,
+        "hits": 0,
+        "lookups": 168,
+        "upstream_items": 0,
+        "unknown_usage": 0,
+        "prompt_tokens": 202668,
+        "completion_tokens": 26490,
+        "total_tokens": 229158,
+        "errors": 0,
+        "rate_limited": 0,
+        "reasoning_violations": 0,
+        "business_errors": 0,
+        "hit_rate_percent": 0.0,
+        "fully_cached_request_percent": 0.0
+      },
+      "merge": {
+        "requests": 0,
+        "upstream": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0,
+        "unknown_usage": 0,
+        "hits": 0,
+        "lookups": 0,
+        "requests_with_lookup": 0,
+        "fully_cached_requests": 0,
+        "partially_cached_requests": 0,
+        "errors": 0,
+        "business_errors": 0,
+        "upstream_items": 0,
+        "rate_limited": 0,
+        "reasoning_violations": 0,
+        "hit_rate_percent": null,
+        "fully_cached_request_percent": null
+      },
+      "query_rewrite": {
+        "requests": 2,
+        "requests_with_lookup": 2,
+        "fully_cached_requests": 2,
+        "partially_cached_requests": 0,
+        "upstream": 0,
+        "hits": 2,
+        "lookups": 2,
+        "upstream_items": 0,
+        "errors": 0,
+        "rate_limited": 0,
+        "reasoning_violations": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0,
+        "unknown_usage": 0,
+        "business_errors": 0,
+        "hit_rate_percent": 100.0,
+        "fully_cached_request_percent": 100.0
+      },
+      "answer": {
+        "requests": 10,
+        "requests_with_lookup": 10,
+        "fully_cached_requests": 0,
+        "partially_cached_requests": 0,
+        "upstream": 10,
+        "hits": 0,
+        "lookups": 10,
+        "upstream_items": 0,
+        "unknown_usage": 0,
+        "prompt_tokens": 33810,
+        "completion_tokens": 2474,
+        "total_tokens": 36284,
+        "errors": 0,
+        "rate_limited": 0,
+        "reasoning_violations": 0,
+        "business_errors": 0,
+        "hit_rate_percent": 0.0,
+        "fully_cached_request_percent": 0.0
+      },
+      "judge": {
+        "requests": 0,
+        "upstream": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0,
+        "unknown_usage": 0,
+        "hits": 0,
+        "lookups": 0,
+        "requests_with_lookup": 0,
+        "fully_cached_requests": 0,
+        "partially_cached_requests": 0,
+        "errors": 0,
+        "business_errors": 0,
+        "upstream_items": 0,
+        "rate_limited": 0,
+        "reasoning_violations": 0,
+        "hit_rate_percent": null,
+        "fully_cached_request_percent": null
+      },
+      "embedding": {
+        "requests": 2159,
+        "requests_with_lookup": 2159,
+        "fully_cached_requests": 1873,
+        "partially_cached_requests": 0,
+        "upstream": 286,
+        "hits": 1873,
+        "lookups": 2159,
+        "upstream_items": 286,
+        "errors": 0,
+        "rate_limited": 0,
+        "reasoning_violations": 0,
+        "unknown_usage": 0,
+        "prompt_tokens": 12601,
+        "completion_tokens": 0,
+        "total_tokens": 12601,
+        "business_errors": 0,
+        "hit_rate_percent": 86.75312644742937,
+        "fully_cached_request_percent": 86.75312644742937
+      }
+    }
+  },
+  "input_distributions": {
+    "beam": {
+      "LLM 请求输入（prompt tokens）": {
+        "n": 902,
+        "mean": 2667.7472283813745,
+        "p50": 822.0,
+        "p70": 1884.4,
+        "p90": 8583.4,
+        "p99": 11615.390000000001
+      },
+      "历史事件正文（字符）": {
+        "n": 188,
+        "mean": 2781.994680851064,
+        "p50": 2266.0,
+        "p70": 3910.2000000000003,
+        "p90": 5300.4,
+        "p99": 10905.159999999993
+      },
+      "完整历史正文总长（字符）": {
+        "n": 1,
+        "mean": 523015.0,
+        "p50": 523015.0,
+        "p70": 523015.0,
+        "p90": 523015.0,
+        "p99": 523015.0
+      },
+      "问题正文（字符）": {
+        "n": 2,
+        "mean": 104.5,
+        "p50": 104.5,
+        "p70": 119.5,
+        "p90": 134.5,
+        "p99": 141.25
+      }
+    },
+    "locomo_refined": {
+      "LLM 请求输入（prompt tokens）": {
+        "n": 1370,
+        "mean": 1473.4182481751825,
+        "p50": 1301.0,
+        "p70": 2096.0,
+        "p90": 2205.0,
+        "p99": 2315.31
+      },
+      "历史事件正文（字符）": {
+        "n": 629,
+        "mean": 140.94912559618442,
+        "p50": 118.0,
+        "p70": 164.60000000000002,
+        "p90": 268.20000000000005,
+        "p99": 373.8800000000001
+      },
+      "完整历史正文总长（字符）": {
+        "n": 1,
+        "mean": 88657.0,
+        "p50": 88657.0,
+        "p70": 88657.0,
+        "p90": 88657.0,
+        "p99": 88657.0
+      },
+      "问题正文（字符）": {
+        "n": 2,
+        "mean": 51.5,
+        "p50": 51.5,
+        "p70": 55.7,
+        "p90": 59.900000000000006,
+        "p99": 61.79
+      }
+    },
+    "longmemeval": {
+      "LLM 请求输入（prompt tokens）": {
+        "n": 4251,
+        "mean": 1795.768760291696,
+        "p50": 835.0,
+        "p70": 2029.0,
+        "p90": 4455.0,
+        "p99": 5862.0
+      },
+      "历史事件正文（字符）": {
+        "n": 1002,
+        "mean": 983.3822355289421,
+        "p50": 438.5,
+        "p70": 1390.9000000000008,
+        "p90": 2504.3999999999996,
+        "p99": 3369.5800000000004
+      },
+      "完整历史正文总长（字符）": {
+        "n": 2,
+        "mean": 492674.5,
+        "p50": 492674.5,
+        "p70": 497111.9,
+        "p90": 501549.3,
+        "p99": 503546.13
+      },
+      "问题正文（字符）": {
+        "n": 2,
+        "mean": 166.0,
+        "p50": 166.0,
+        "p70": 192.0,
+        "p90": 218.0,
+        "p99": 229.7
+      }
+    },
+    "personamem": {
+      "LLM 请求输入（prompt tokens）": {
+        "n": 649,
+        "mean": 1853.944530046225,
+        "p50": 928.0,
+        "p70": 2836.6,
+        "p90": 3531.0,
+        "p99": 4593.879999999999
+      },
+      "历史事件正文（字符）": {
+        "n": 244,
+        "mean": 651.094262295082,
+        "p50": 335.0,
+        "p70": 673.5,
+        "p90": 1973.3999999999992,
+        "p99": 2864.1799999999994
+      },
+      "完整历史正文总长（字符）": {
+        "n": 1,
+        "mean": 158867.0,
+        "p50": 158867.0,
+        "p70": 158867.0,
+        "p90": 158867.0,
+        "p99": 158867.0
+      },
+      "问题正文（字符）": {
+        "n": 2,
+        "mean": 354.5,
+        "p50": 354.5,
+        "p70": 447.5,
+        "p90": 540.5,
+        "p99": 582.35
+      }
+    }
+  },
+  "jobs": [
+    {
+      "source": "longmemeval",
+      "kind": "history_build",
+      "history": "0ddfec37",
+      "query": "",
+      "status": "succeeded",
+      "events": {
+        "started": 483,
+        "written": 483
+      },
+      "last_event": "0ddfec37/ultrachat_505326#5",
+      "directory": "canonical-worker/history_build/68d80ffbbd53b89f11c87414b692b662a202e34ef3d3a8ebb9680f93fa1b5cdb",
+      "run": "2026-11-27-v41-mini8-warm-transport",
+      "started_at": "2026-11-27T02:42:03.307175+00:00",
+      "ended_at": "2026-11-27T05:57:31.662550+00:00",
+      "wall_seconds": 11728.355375,
+      "saved_cutoffs": {}
+    },
+    {
+      "source": "personamem",
+      "kind": "history_build",
+      "history": "55",
+      "query": "",
+      "status": "succeeded",
+      "events": {
+        "started": 244,
+        "written": 244
+      },
+      "last_event": "persona:55:message:243",
+      "directory": "canonical-worker/history_build/e9c41d461b7a53a0bad70b0e684910310809d84b52425536cabb0f4b2b5ef7d8",
+      "run": "2026-11-27-v41-mini8-warm-transport",
+      "started_at": "2026-11-27T02:42:03.307329+00:00",
+      "ended_at": "2026-11-27T04:08:37.687754+00:00",
+      "wall_seconds": 5194.380425,
+      "saved_cutoffs": {}
+    },
+    {
+      "source": "beam",
+      "kind": "history_build",
+      "history": "beam:100k:1",
+      "query": "",
+      "status": "succeeded",
+      "events": {
+        "started": 188,
+        "written": 188
+      },
+      "last_event": "beam:100k:1:s2:m187",
+      "directory": "canonical-worker/history_build/f59a7334fe4650382eccaa6a2ae76cc52738e1ca3b0b964f0165549ae6347f2c",
+      "run": "2026-11-27-v41-mini8-warm-transport",
+      "started_at": "2026-11-27T02:42:03.307124+00:00",
+      "ended_at": "2026-11-27T04:41:34.867802+00:00",
+      "wall_seconds": 7171.560678,
+      "saved_cutoffs": {}
+    },
+    {
+      "source": "locomo_refined",
+      "kind": "history_build",
+      "history": "conv-42",
+      "query": "",
+      "status": "succeeded",
+      "events": {
+        "started": 629,
+        "written": 629
+      },
+      "last_event": "D29:15",
+      "directory": "canonical-worker/history_build/72940be3c78d698a3fc8c5517abb9140ac6c76cab609f2f8e0e6d90e432b0f36",
+      "run": "2026-11-27-v41-mini8-warm-transport",
+      "started_at": "2026-11-27T02:42:03.307233+00:00",
+      "ended_at": "2026-11-27T04:56:33.176168+00:00",
+      "wall_seconds": 8069.868935,
+      "saved_cutoffs": {}
+    },
+    {
+      "source": "longmemeval",
+      "kind": "history_build",
+      "history": "e3fc4d6e",
+      "query": "",
+      "status": "succeeded",
+      "events": {
+        "started": 519,
+        "written": 519
+      },
+      "last_event": "e3fc4d6e/ultrachat_61952#9",
+      "directory": "canonical-worker/history_build/0c9f02872f26b11aafa5a82252c99441865b5586fb2e6d9772a710e1a8230f38",
+      "run": "2026-11-27-v41-mini8-warm-transport",
+      "started_at": "2026-11-27T02:42:03.307274+00:00",
+      "ended_at": "2026-11-27T05:35:24.274624+00:00",
+      "wall_seconds": 10400.96735,
+      "saved_cutoffs": {}
+    },
+    {
+      "source": "longmemeval",
+      "kind": "query_eval",
+      "history": "0ddfec37",
+      "query": "0ddfec37",
+      "status": "succeeded",
+      "events": {},
+      "last_event": null,
+      "directory": "canonical-worker/query_eval/94813a77d5b32291d49de0c52e09e710c173adbf635d606058c9f6368bdd8a84",
+      "run": "2026-11-27-v41-mini8-warm-transport",
+      "started_at": "2026-11-27T05:57:31.663707+00:00",
+      "ended_at": "2026-11-27T05:57:59.197195+00:00",
+      "wall_seconds": 27.533488,
+      "saved_cutoffs": {
+        "20": "succeeded",
+        "10": "succeeded",
+        "50": "succeeded",
+        "200": "succeeded",
+        "100": "succeeded"
+      }
+    },
+    {
+      "source": "personamem",
+      "kind": "query_eval",
+      "history": "55",
+      "query": "persona:55:query:28",
+      "status": "succeeded",
+      "events": {},
+      "last_event": null,
+      "directory": "canonical-worker/query_eval/9ab5f09312ffbd1c323fc039c57a8b7eec317d967eac83e1f918970746c25f10",
+      "run": "2026-11-27-v41-mini8-warm-transport",
+      "started_at": "2026-11-27T04:08:37.722423+00:00",
+      "ended_at": "2026-11-27T04:09:17.816292+00:00",
+      "wall_seconds": 40.093869,
+      "saved_cutoffs": {
+        "20": "succeeded",
+        "10": "succeeded",
+        "50": "succeeded",
+        "200": "succeeded",
+        "100": "succeeded"
+      }
+    },
+    {
+      "source": "personamem",
+      "kind": "query_eval",
+      "history": "55",
+      "query": "persona:55:query:3",
+      "status": "succeeded",
+      "events": {},
+      "last_event": null,
+      "directory": "canonical-worker/query_eval/5d18c19cdd9886a82ddf430810f369d9239c4ece31598e1ad0ba4fd2b444a502",
+      "run": "2026-11-27-v41-mini8-warm-transport",
+      "started_at": "2026-11-27T04:09:17.817651+00:00",
+      "ended_at": "2026-11-27T04:10:01.459603+00:00",
+      "wall_seconds": 43.641952,
+      "saved_cutoffs": {
+        "20": "succeeded",
+        "10": "succeeded",
+        "50": "succeeded",
+        "200": "succeeded",
+        "100": "succeeded"
+      }
+    },
+    {
+      "source": "beam",
+      "kind": "query_eval",
+      "history": "beam:100k:1",
+      "query": "beam:100k:1:contradiction_resolution:1",
+      "status": "succeeded",
+      "events": {},
+      "last_event": null,
+      "directory": "canonical-worker/query_eval/fc5f4bf2246dc54bad8763f00231f8cda2d5d4ebc29dd51332cef3ae8d188524",
+      "run": "2026-11-27-v41-mini8-warm-transport",
+      "started_at": "2026-11-27T04:41:34.870028+00:00",
+      "ended_at": "2026-11-27T04:42:49.320253+00:00",
+      "wall_seconds": 74.450225,
+      "saved_cutoffs": {
+        "20": "succeeded",
+        "10": "succeeded",
+        "50": "succeeded",
+        "200": "succeeded",
+        "100": "succeeded"
+      }
+    },
+    {
+      "source": "beam",
+      "kind": "query_eval",
+      "history": "beam:100k:1",
+      "query": "beam:100k:1:summarization:1",
+      "status": "succeeded",
+      "events": {},
+      "last_event": null,
+      "directory": "canonical-worker/query_eval/df6314ad6674e7ff270953ebc5ec2ceb482a97ce6ec581cba0cce047b9323413",
+      "run": "2026-11-27-v41-mini8-warm-transport",
+      "started_at": "2026-11-27T04:41:35.416781+00:00",
+      "ended_at": "2026-11-27T04:44:10.317993+00:00",
+      "wall_seconds": 154.901212,
+      "saved_cutoffs": {
+        "20": "succeeded",
+        "10": "succeeded",
+        "50": "succeeded",
+        "200": "succeeded",
+        "100": "succeeded"
+      }
+    },
+    {
+      "source": "locomo_refined",
+      "kind": "query_eval",
+      "history": "conv-42",
+      "query": "conv-42#q0051",
+      "status": "succeeded",
+      "events": {},
+      "last_event": null,
+      "directory": "canonical-worker/query_eval/2b2717f9c6c42007abba86c8b454301f8f82facf8c47763445f43a491079a241",
+      "run": "2026-11-27-v41-mini8-warm-transport",
+      "started_at": "2026-11-27T04:56:33.177415+00:00",
+      "ended_at": "2026-11-27T04:57:13.165071+00:00",
+      "wall_seconds": 39.987656,
+      "saved_cutoffs": {
+        "20": "succeeded",
+        "10": "succeeded",
+        "50": "succeeded",
+        "200": "succeeded",
+        "100": "succeeded"
+      }
+    },
+    {
+      "source": "locomo_refined",
+      "kind": "query_eval",
+      "history": "conv-42",
+      "query": "conv-42#q0111",
+      "status": "succeeded",
+      "events": {},
+      "last_event": null,
+      "directory": "canonical-worker/query_eval/f577491f5eab6c787ebe745760e802760c7b3e5c6a19c319d530f923fa045a50",
+      "run": "2026-11-27-v41-mini8-warm-transport",
+      "started_at": "2026-11-27T04:56:33.384414+00:00",
+      "ended_at": "2026-11-27T04:56:52.985380+00:00",
+      "wall_seconds": 19.600966,
+      "saved_cutoffs": {
+        "20": "succeeded",
+        "10": "succeeded",
+        "50": "succeeded",
+        "200": "succeeded",
+        "100": "succeeded"
+      }
+    },
+    {
+      "source": "longmemeval",
+      "kind": "query_eval",
+      "history": "e3fc4d6e",
+      "query": "e3fc4d6e",
+      "status": "succeeded",
+      "events": {},
+      "last_event": null,
+      "directory": "canonical-worker/query_eval/470ddb20d02af2ab6192e4926d0cd3ab3dd81b64e05aba261e604b62c7258847",
+      "run": "2026-11-27-v41-mini8-warm-transport",
+      "started_at": "2026-11-27T05:35:24.275780+00:00",
+      "ended_at": "2026-11-27T05:35:37.115018+00:00",
+      "wall_seconds": 12.839238,
+      "saved_cutoffs": {
+        "20": "succeeded",
+        "10": "succeeded",
+        "50": "succeeded",
+        "200": "succeeded",
+        "100": "succeeded"
+      }
+    }
+  ],
+  "errors": [],
+  "scores": [
+    [
+      "beam",
+      "beam:100k:1:contradiction_resolution:1",
+      10,
+      "succeeded",
+      "beam_rubric_mean",
+      0.0,
+      "2026-11-27-v41-mini8-warm-transport"
+    ],
+    [
+      "beam",
+      "beam:100k:1:contradiction_resolution:1",
+      20,
+      "succeeded",
+      "beam_rubric_mean",
+      0.25,
+      "2026-11-27-v41-mini8-warm-transport"
+    ],
+    [
+      "beam",
+      "beam:100k:1:contradiction_resolution:1",
+      50,
+      "succeeded",
+      "beam_rubric_mean",
+      0.25,
+      "2026-11-27-v41-mini8-warm-transport"
+    ],
+    [
+      "beam",
+      "beam:100k:1:contradiction_resolution:1",
+      100,
+      "succeeded",
+      "beam_rubric_mean",
+      0.25,
+      "2026-11-27-v41-mini8-warm-transport"
+    ],
+    [
+      "beam",
+      "beam:100k:1:contradiction_resolution:1",
+      200,
+      "succeeded",
+      "beam_rubric_mean",
+      0.25,
+      "2026-11-27-v41-mini8-warm-transport"
+    ],
+    [
+      "beam",
+      "beam:100k:1:summarization:1",
+      10,
+      "succeeded",
+      "beam_rubric_mean",
+      0.0,
+      "2026-11-27-v41-mini8-warm-transport"
+    ],
+    [
+      "beam",
+      "beam:100k:1:summarization:1",
+      20,
+      "succeeded",
+      "beam_rubric_mean",
+      0.1,
+      "2026-11-27-v41-mini8-warm-transport"
+    ],
+    [
+      "beam",
+      "beam:100k:1:summarization:1",
+      50,
+      "succeeded",
+      "beam_rubric_mean",
+      0.3,
+      "2026-11-27-v41-mini8-warm-transport"
+    ],
+    [
+      "beam",
+      "beam:100k:1:summarization:1",
+      100,
+      "succeeded",
+      "beam_rubric_mean",
+      0.3,
+      "2026-11-27-v41-mini8-warm-transport"
+    ],
+    [
+      "beam",
+      "beam:100k:1:summarization:1",
+      200,
+      "succeeded",
+      "beam_rubric_mean",
+      0.1,
+      "2026-11-27-v41-mini8-warm-transport"
+    ],
+    [
+      "locomo_refined",
+      "conv-42#q0051",
+      10,
+      "succeeded",
+      "locomo_refined_judge_pass_rate",
+      0.0,
+      "2026-11-27-v41-mini8-warm-transport"
+    ],
+    [
+      "locomo_refined",
+      "conv-42#q0051",
+      20,
+      "succeeded",
+      "locomo_refined_judge_pass_rate",
+      0.0,
+      "2026-11-27-v41-mini8-warm-transport"
+    ],
+    [
+      "locomo_refined",
+      "conv-42#q0051",
+      50,
+      "succeeded",
+      "locomo_refined_judge_pass_rate",
+      0.0,
+      "2026-11-27-v41-mini8-warm-transport"
+    ],
+    [
+      "locomo_refined",
+      "conv-42#q0051",
+      100,
+      "succeeded",
+      "locomo_refined_judge_pass_rate",
+      0.0,
+      "2026-11-27-v41-mini8-warm-transport"
+    ],
+    [
+      "locomo_refined",
+      "conv-42#q0051",
+      200,
+      "succeeded",
+      "locomo_refined_judge_pass_rate",
+      0.0,
+      "2026-11-27-v41-mini8-warm-transport"
+    ],
+    [
+      "locomo_refined",
+      "conv-42#q0111",
+      10,
+      "succeeded",
+      "locomo_refined_judge_pass_rate",
+      0.0,
+      "2026-11-27-v41-mini8-warm-transport"
+    ],
+    [
+      "locomo_refined",
+      "conv-42#q0111",
+      20,
+      "succeeded",
+      "locomo_refined_judge_pass_rate",
+      0.0,
+      "2026-11-27-v41-mini8-warm-transport"
+    ],
+    [
+      "locomo_refined",
+      "conv-42#q0111",
+      50,
+      "succeeded",
+      "locomo_refined_judge_pass_rate",
+      0.0,
+      "2026-11-27-v41-mini8-warm-transport"
+    ],
+    [
+      "locomo_refined",
+      "conv-42#q0111",
+      100,
+      "succeeded",
+      "locomo_refined_judge_pass_rate",
+      0.0,
+      "2026-11-27-v41-mini8-warm-transport"
+    ],
+    [
+      "locomo_refined",
+      "conv-42#q0111",
+      200,
+      "succeeded",
+      "locomo_refined_judge_pass_rate",
+      0.0,
+      "2026-11-27-v41-mini8-warm-transport"
+    ],
+    [
+      "longmemeval",
+      "0ddfec37",
+      10,
+      "succeeded",
+      "longmemeval_accuracy",
+      1.0,
+      "2026-11-27-v41-mini8-warm-transport"
+    ],
+    [
+      "longmemeval",
+      "0ddfec37",
+      20,
+      "succeeded",
+      "longmemeval_accuracy",
+      1.0,
+      "2026-11-27-v41-mini8-warm-transport"
+    ],
+    [
+      "longmemeval",
+      "0ddfec37",
+      50,
+      "succeeded",
+      "longmemeval_accuracy",
+      1.0,
+      "2026-11-27-v41-mini8-warm-transport"
+    ],
+    [
+      "longmemeval",
+      "0ddfec37",
+      100,
+      "succeeded",
+      "longmemeval_accuracy",
+      1.0,
+      "2026-11-27-v41-mini8-warm-transport"
+    ],
+    [
+      "longmemeval",
+      "0ddfec37",
+      200,
+      "succeeded",
+      "longmemeval_accuracy",
+      1.0,
+      "2026-11-27-v41-mini8-warm-transport"
+    ],
+    [
+      "longmemeval",
+      "e3fc4d6e",
+      10,
+      "succeeded",
+      "longmemeval_accuracy",
+      1.0,
+      "2026-11-27-v41-mini8-warm-transport"
+    ],
+    [
+      "longmemeval",
+      "e3fc4d6e",
+      20,
+      "succeeded",
+      "longmemeval_accuracy",
+      1.0,
+      "2026-11-27-v41-mini8-warm-transport"
+    ],
+    [
+      "longmemeval",
+      "e3fc4d6e",
+      50,
+      "succeeded",
+      "longmemeval_accuracy",
+      1.0,
+      "2026-11-27-v41-mini8-warm-transport"
+    ],
+    [
+      "longmemeval",
+      "e3fc4d6e",
+      100,
+      "succeeded",
+      "longmemeval_accuracy",
+      1.0,
+      "2026-11-27-v41-mini8-warm-transport"
+    ],
+    [
+      "longmemeval",
+      "e3fc4d6e",
+      200,
+      "succeeded",
+      "longmemeval_accuracy",
+      1.0,
+      "2026-11-27-v41-mini8-warm-transport"
+    ],
+    [
+      "personamem",
+      "persona:55:query:28",
+      10,
+      "succeeded",
+      "personamem_mcq_accuracy",
+      1.0,
+      "2026-11-27-v41-mini8-warm-transport"
+    ],
+    [
+      "personamem",
+      "persona:55:query:28",
+      20,
+      "succeeded",
+      "personamem_mcq_accuracy",
+      0.0,
+      "2026-11-27-v41-mini8-warm-transport"
+    ],
+    [
+      "personamem",
+      "persona:55:query:28",
+      50,
+      "succeeded",
+      "personamem_mcq_accuracy",
+      0.0,
+      "2026-11-27-v41-mini8-warm-transport"
+    ],
+    [
+      "personamem",
+      "persona:55:query:28",
+      100,
+      "succeeded",
+      "personamem_mcq_accuracy",
+      1.0,
+      "2026-11-27-v41-mini8-warm-transport"
+    ],
+    [
+      "personamem",
+      "persona:55:query:28",
+      200,
+      "succeeded",
+      "personamem_mcq_accuracy",
+      0.0,
+      "2026-11-27-v41-mini8-warm-transport"
+    ],
+    [
+      "personamem",
+      "persona:55:query:3",
+      10,
+      "succeeded",
+      "personamem_mcq_accuracy",
+      0.0,
+      "2026-11-27-v41-mini8-warm-transport"
+    ],
+    [
+      "personamem",
+      "persona:55:query:3",
+      20,
+      "succeeded",
+      "personamem_mcq_accuracy",
+      0.0,
+      "2026-11-27-v41-mini8-warm-transport"
+    ],
+    [
+      "personamem",
+      "persona:55:query:3",
+      50,
+      "succeeded",
+      "personamem_mcq_accuracy",
+      1.0,
+      "2026-11-27-v41-mini8-warm-transport"
+    ],
+    [
+      "personamem",
+      "persona:55:query:3",
+      100,
+      "succeeded",
+      "personamem_mcq_accuracy",
+      1.0,
+      "2026-11-27-v41-mini8-warm-transport"
+    ],
+    [
+      "personamem",
+      "persona:55:query:3",
+      200,
+      "succeeded",
+      "personamem_mcq_accuracy",
+      1.0,
+      "2026-11-27-v41-mini8-warm-transport"
+    ]
+  ]
+}
