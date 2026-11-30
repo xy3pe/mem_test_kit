@@ -203,6 +203,12 @@ source run
 不重建记忆、不重新检索，也不覆盖源 run。旧 schema 源需要先通过
 `prepare_qa_replay_source` 生成隔离的 schema v2 replay source。
 
+Schema Temporal 全量 run 使用 `run_qa_cutoff_replay --ranked-snapshot`，
+并传入冻结的 `--sampling-config`、`--selection-manifest`、`--locomo-questions`
+和 `--locomo-conversations`。指定 `--cutoffs 10,20,50,100,200` 重跑五档，
+只使用原 Search 快照。缺快照的题记录在 replay manifest；报告按数据集和 K 分开，
+准确率分母为实际成功评分题。源 run 保持只读。
+
 ## 8. 扩展新数据集
 
 新增数据集至少需要：

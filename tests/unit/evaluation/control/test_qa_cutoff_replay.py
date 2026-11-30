@@ -4,11 +4,13 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 
+from template.evaluation.control.canonical_launcher import history_build_path
 from template.evaluation.control.qa_cutoff_replay import (
     QACutoffReplayError,
     ReplayCase,
     _ranked_event_sessions,
     load_qa_cutoff_cases,
+    load_ranked_replay_source,
     run_qa_cutoff_replay,
 )
 from template.evaluation.contracts.benchmark import (
@@ -233,6 +235,42 @@ class QACutoffReplayLoaderTests(unittest.TestCase):
         )
         self.assertEqual(events, ("event-2", "event-1"))
         self.assertEqual(sessions, (("s2",), ("s1",)))
+
+    def test_ranked_snapshot_keeps_temporal_text_and_excludes_missing_query(self):
+        artifacts = self.source / "artifacts"
+        paths = {qid: f"canonical/queries/{qid}.json" for qid in ("q1", "q2")}
+        _write_json(artifacts / "canonical/selection.json", {
+            "run_id": "source", "query_paths": paths,
+        })
+        for relative_path in paths.values():
+            path = artifacts / relative_path
+            row = json.loads(path.read_text())
+            row["source_id"] = "longmemeval"
+            _write_json(path, row)
+        _write_json(artifacts / history_build_path("h1"), {"persisted_units": []})
+        workers = self.source / "canonical-worker/query_eval"
+        (workers / "job-1/query_execution.json").unlink()
+        _write_json(workers / "job-0/query_execution.json", {
+            "schema_version": 3,
+            "query_id": "q1",
+            "history_id": "h1",
+            "ranked_unit_ids": ["u2", "u1"],
+            "ranked_items": [
+                {"unit_id": "u2", "content": "temporal view"},
+                {"unit_id": "u1", "content": "ordinary memory"},
+            ],
+            "events_by_item": [["event-2"], []],
+            "context_session_ids": [["session-2"], []],
+            "cutoffs": {"200": {"evaluation": {"feature_arm": "TS", "metrics": {
+                "memory_retrieval_e2e_wall_ms": 2, "storage_recall_wall_ms": 1,
+            }}}},
+        })
+        source = load_ranked_replay_source(self.source, {})
+        self.assertEqual(source.missing, {"longmemeval": ("q2",)})
+        (case,) = source.cases
+        self.assertEqual(case.contents[:200], ("temporal view", "ordinary memory"))
+        self.assertEqual(case.events_by_item, (("event-2",), ()))
+        self.assertEqual(case.feature_arm, "TS")
 
     def test_replay_result_records_raw_judge_outputs(self) -> None:
         query = QueryCase(
