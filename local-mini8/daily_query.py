@@ -1,28 +1,70 @@
-"""Pinned canonical query protocol with durable, independent cutoff outcomes."""
+"""Pinned canonical query protocol with durable, configurable cutoff outcomes and telemetry."""
+
+from __future__ import annotations
+
 import os
 from dataclasses import replace
 from pathlib import Path
+
 from evaluation.contracts.specs import canonical_sha256
 from evaluation.scripts.canonical_job_worker import (
-    CANONICAL_CUTOFFS, Context, DEFAULT_TASK_PROTOCOL_RESOLVER, DisclosureLevel, EvalHarness,
-    ModelCallContext, QueryEvaluation, TaskProtocolRunner, _build_adapters, _load_memory_config,
-    _parse_datetime, _provenance_index, _read_json, _runtime_scope, _validate_job, _write_json,
-    history_build_path, history_from_mapping, model_call_boundary, query_from_mapping,
-    query_result_path, ranked_provenance_units, snapshot_value, temporal_extensions,
+    CANONICAL_CUTOFFS,
+    DEFAULT_TASK_PROTOCOL_RESOLVER,
+    Context,
+    DisclosureLevel,
+    EvalHarness,
+    ModelCallContext,
+    QueryEvaluation,
+    TaskProtocolRunner,
+    _build_adapters,
+    _load_memory_config,
+    _parse_datetime,
+    _provenance_index,
+    _read_json,
+    _runtime_scope,
+    _validate_job,
+    _write_json,
+    history_build_path,
+    history_from_mapping,
+    model_call_boundary,
+    query_from_mapping,
+    query_result_path,
+    ranked_provenance_units,
+    snapshot_value,
+    temporal_extensions,
 )
+from response_transport import telemetry_scope
+
+
+def configured_cutoffs() -> tuple[int, ...]:
+    raw = os.getenv("MINI8_CUTOFFS", "").strip()
+    if not raw:
+        return tuple(CANONICAL_CUTOFFS)
+    values = tuple(
+        sorted({int(item.strip()) for item in raw.split(",") if item.strip()})
+    )
+    if not values or any(v <= 0 for v in values):
+        raise ValueError(f"Invalid MINI8_CUTOFFS: {raw!r}")
+    return values
 
 
 def query_job(args) -> int:
+    cutoffs = configured_cutoffs()
     history_payload = _read_json(args.history_artifact)
     query_payload = _read_json(args.query_artifact)
     build_payload = _read_json(
-        Path(args.artifact_root) / history_build_path(str(history_payload["history"]["history_id"]))
+        Path(args.artifact_root)
+        / history_build_path(str(history_payload["history"]["history_id"]))
     )
     history = history_from_mapping(history_payload["history"])
     scope = _runtime_scope(history_payload)
     query = query_from_mapping(query_payload["query"])
+    source_id = str(query_payload["source_id"])
     job = _validate_job(args.job_file, "query_eval")
-    if job.get("history_id") != history.history_id or job.get("query_id") != query.query_id:
+    if (
+        job.get("history_id") != history.history_id
+        or job.get("query_id") != query.query_id
+    ):
         raise ValueError("query job does not match query artifact")
     key_sessions = {
         str(key): [str(value) for value in values]
@@ -30,20 +72,32 @@ def query_job(args) -> int:
     }
     config, memory_payload = _load_memory_config(args.memory_config)
     harness = EvalHarness(config=config, artifact_dir=args.output_dir)
-    schema_enabled = memory_payload.get("globals", {}).get("schema_temporal_enabled") is True
+    schema_enabled = (
+        memory_payload.get("globals", {}).get("schema_temporal_enabled") is True
+    )
     extensions = temporal_extensions(query.question, enabled=schema_enabled)
     call_context = ModelCallContext.from_environment(
-        query_id=query.query_id, metadata={"history_id": history.history_id}
+        query_id=query.query_id,
+        metadata={"history_id": history.history_id, "source_id": source_id},
     )
-    with model_call_boundary(call_context):
-        outcome = harness.sut.search(
-            query.question, Context(scope=scope, extensions=extensions),
-            # Dataset question time is an event anchor, not SUT transaction time.
-            filters=None, as_of=None if extensions else _parse_datetime(query.question_time),
-            top_k=CANONICAL_CUTOFFS[-1],
-            disclosure=DisclosureLevel.L2 if schema_enabled else DisclosureLevel.L0,
-            query_id=query.query_id, sample_id=scope.user,
-        )
+    with telemetry_scope(
+        phase="retrieval",
+        source_id=source_id,
+        history_id=history.history_id,
+        query_id=query.query_id,
+    ):
+        with model_call_boundary(call_context):
+            outcome = harness.sut.search(
+                query.question,
+                Context(scope=scope, extensions=extensions),
+                # Dataset question time is an event anchor, not SUT transaction time.
+                filters=None,
+                as_of=None if extensions else _parse_datetime(query.question_time),
+                top_k=cutoffs[-1],
+                disclosure=DisclosureLevel.L2 if schema_enabled else DisclosureLevel.L0,
+                query_id=query.query_id,
+                sample_id=scope.user,
+            )
     items = outcome.result.items
     inverse = _provenance_index(build_payload)
     events_by_item = [
@@ -51,7 +105,11 @@ def query_job(args) -> int:
         for ids in ranked_provenance_units(outcome.result)
     ]
     sessions_by_item = [
-        tuple(sorted({session for event in events for session in key_sessions.get(event, ())}))
+        tuple(
+            sorted(
+                {session for event in events for session in key_sessions.get(event, ())}
+            )
+        )
         for events in events_by_item
     ]
 
@@ -59,14 +117,14 @@ def query_job(args) -> int:
         query,
         metadata={
             **query.metadata,
-            "source_id": query_payload["source_id"],
+            "source_id": source_id,
             "query_id": query.query_id,
             "question_type": query.raw_family,
         },
     )
     protocol, binding = DEFAULT_TASK_PROTOCOL_RESOLVER.resolve(
         protocol_query,
-        source_id=str(query_payload["source_id"]),
+        source_id=source_id,
     )
     answer_adapter, judge_adapter = _build_adapters(
         memory_payload,
@@ -79,37 +137,71 @@ def query_job(args) -> int:
         judge_adapter=judge_adapter,
     )
     rows = {}
-    for top_k in CANONICAL_CUTOFFS:
+    for top_k in cutoffs:
         checkpoint = Path(args.output_dir) / f"cutoff-{top_k}.json"
-        fingerprint = canonical_sha256({
-            "run": args.run_id, "method": args.method_fingerprint, "query": query_payload,
-            "cutoff": top_k, "ranked": snapshot_value(items[:top_k]),
-            "events": events_by_item[:top_k], "sessions": sessions_by_item[:top_k],
-        })
+        fingerprint = canonical_sha256(
+            {
+                "run": args.run_id,
+                "method": args.method_fingerprint,
+                "query": query_payload,
+                "cutoff": top_k,
+                "ranked": snapshot_value(items[:top_k]),
+                "events": events_by_item[:top_k],
+                "sessions": sessions_by_item[:top_k],
+            }
+        )
         if checkpoint.exists():
             saved = _read_json(checkpoint)
-            if saved.get("fingerprint") == fingerprint and saved["row"]["evaluation"]["status"] == "succeeded":
+            if (
+                saved.get("fingerprint") == fingerprint
+                and saved["row"]["evaluation"]["status"] == "succeeded"
+            ):
                 rows[str(top_k)] = saved["row"]
                 continue
-        identity = dict(query_id=query.query_id, source_id=str(query_payload["source_id"]),
-                        history_id=history.history_id, canonical_family=query.canonical_family,
-                        raw_family=query.raw_family, context_profile_id=str(query_payload["context_profile_id"]),
-                        feature_arm=os.getenv("CANONICAL_FEATURE_ARM","baseline"), top_k=top_k)
+        identity = dict(
+            query_id=query.query_id,
+            source_id=source_id,
+            history_id=history.history_id,
+            canonical_family=query.canonical_family,
+            raw_family=query.raw_family,
+            context_profile_id=str(query_payload["context_profile_id"]),
+            feature_arm=os.getenv("CANONICAL_FEATURE_ARM", "baseline"),
+            top_k=top_k,
+        )
         try:
-            execution = runner.execute(
-                protocol_query, [item.content for item in items[:top_k]],
-                context_session_ids=sessions_by_item[:top_k])
+            with telemetry_scope(
+                phase="query_eval",
+                source_id=source_id,
+                history_id=history.history_id,
+                query_id=query.query_id,
+                top_k=top_k,
+            ):
+                execution = runner.execute(
+                    protocol_query,
+                    [item.content for item in items[:top_k]],
+                    context_session_ids=sessions_by_item[:top_k],
+                )
         except Exception as exc:
-            failed = QueryEvaluation(**identity, protocol_id=protocol.protocol_id, status="failed",
-                                     relevant_event_ids=query.evidence_event_ids, gold_session_ids=query.answer_session_ids)
-            row = {"evaluation": snapshot_value(failed), "error_class": type(exc).__name__,
-                   "error": str(exc)[:500]}
+            failed = QueryEvaluation(
+                **identity,
+                protocol_id=protocol.protocol_id,
+                status="failed",
+                relevant_event_ids=query.evidence_event_ids,
+                gold_session_ids=query.answer_session_ids,
+            )
+            row = {
+                "evaluation": snapshot_value(failed),
+                "error_class": type(exc).__name__,
+                "error": str(exc)[:500],
+            }
             rows[str(top_k)] = row
             _write_json(checkpoint, {"fingerprint": fingerprint, "row": row})
             continue
-        ranked_events = tuple(dict.fromkeys(
-            event for row in events_by_item[:top_k] for event in row
-        ))
+        ranked_events = tuple(
+            dict.fromkeys(
+                event for item_events in events_by_item[:top_k] for event in item_events
+            )
+        )
         evaluation = QueryEvaluation(
             **identity,
             protocol_id=execution.protocol_id,
@@ -141,8 +233,7 @@ def query_job(args) -> int:
                 **{
                     f"judge_{key}": float(value)
                     for key, value in execution.judge.metadata.items()
-                    if isinstance(value, (int, float))
-                    and not isinstance(value, bool)
+                    if isinstance(value, (int, float)) and not isinstance(value, bool)
                 },
             },
         )

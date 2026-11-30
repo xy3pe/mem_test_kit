@@ -1,178 +1,518 @@
-"""Exercise the two native AML services against frozen canonical fixtures."""
+"""Run a competitor memory system against frozen canonical fixtures with cached embeddings and timing."""
+
+from __future__ import annotations
+
 import argparse
 import hashlib
 import itertools
 import json
 import os
+import subprocess
+import sys
+import time
+import uuid
+import zipfile
 from contextlib import ExitStack
 from dataclasses import replace
 from datetime import datetime, timezone
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-import sys
-import threading
-import time
-from unittest.mock import patch
-import zipfile
+from zoneinfo import ZoneInfo
 
 import httpx
-from fastapi.testclient import TestClient
 
-BASE = Path("/Volumes/data1/agent-memory-daily-bench")
-FROZEN = BASE/"reports/2026-11-27-v41-mini8-warm"
-ROOT = BASE/"reports/2026-11-27-mini8-competitors"
-MODEL = "bge-m3:567m"
-DIGEST = "7907646426070047a77226ac3e684fbbe8410524f7b4a74d02837e43f2146bab"
-LOCAL = "http://127.0.0.1:11434"
-ENV = BASE/"env"
-VERSIONS = {"Resurface":"2e56bdbc9908b3798b08fde87f03a17ef9e4bc7a", "mnemotree":"6571649e7006bc30c721f708ca3336fbd9a9f196"}
+MINI8_DIR = Path(__file__).resolve().parents[1]
+if str(MINI8_DIR) not in sys.path:
+    sys.path.insert(0, str(MINI8_DIR))
 
+from response_transport import CachedEmbeddingProxy, init_vectors
+from suite_config import TargetConfig, load_suite_config
 
-def read(p):
-    return json.loads(p.read_bytes())
+SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
+DEFAULT_SUITE = MINI8_DIR / "daily_suite.yml"
 
 
-def save(p, obj):
-    p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=2))
-    tmp.replace(p)
+def read(path: Path):
+    return json.loads(path.read_bytes())
 
 
-def log(p, row):
-    with p.open("a") as f:
-        f.write(json.dumps({"time":datetime.now(timezone.utc).isoformat(), **row}, ensure_ascii=False)+"\n")
+def save(path: Path, obj: object) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(
+        json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    tmp.replace(path)
 
 
-def slug(value):
-    return hashlib.sha256(value.encode()).hexdigest()[:24]
+def log_jsonl(path: Path, row: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(
+            json.dumps(
+                {"time": datetime.now(timezone.utc).isoformat(), **row},
+                ensure_ascii=False,
+            )
+            + "\n"
+        )
 
 
-def message(event):
+def slug(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()[:24]
+
+
+def message(event: dict) -> dict:
     role, content = event["role"], event["content"]
-    if role not in ("user","assistant"):
-        content,role=f'[{role}] {content}',"user"
-    msg={"role":role, "content":content}
-    stamp=event.get("timestamp")
+    if role not in ("user", "assistant"):
+        content, role = f"[{role}] {content}", "user"
+    msg: dict = {"role": role, "content": content}
+    stamp = event.get("timestamp")
     if stamp:
         try:
-            dt=datetime.fromisoformat(stamp.replace("Z","+00:00"))
+            dt = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
         except ValueError:
-            dt=datetime.strptime(stamp,"%B-%d-%Y")
-        msg["timestamp"]=int((dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).timestamp()*1000)
+            dt = datetime.strptime(stamp, "%B-%d-%Y")
+        msg["timestamp"] = int(
+            (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).timestamp() * 1000
+        )
     return msg
 
 
-def tokenizer(dir_):
-    data = zipfile.ZipFile(ENV/"mnemotree/benchmarks/ci/fixtures/open-model-v1.zip").read("tokenizer.tiktoken")
-    assert hashlib.sha256(data).hexdigest()=="446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d"
-    dir_.mkdir(exist_ok=True)
-    url="https://openaipublic.blob.core.windows.net/encodings/o200k_base.tiktoken"
-    (dir_/hashlib.sha1(url.encode()).hexdigest()).write_bytes(data)
-    os.environ["TIKTOKEN_CACHE_DIR"]=str(dir_)
+def git_rev_if_present(repo_dir: Path) -> str:
+    if not (repo_dir / ".git").exists():
+        return ""
+    try:
+        return subprocess.check_output(
+            ["git", "-C", str(repo_dir), "rev-parse", "HEAD"], text=True
+        ).strip()
+    except subprocess.SubprocessError:
+        return ""
 
 
-def main(system):
-    work=ROOT/system
-    work.mkdir(parents=True,exist_ok=True)
+def setup_mnemotree_tokenizer(env_dir: Path, cache_dir: Path) -> None:
+    fixture = env_dir / "mnemotree/benchmarks/ci/fixtures/open-model-v1.zip"
+    if not fixture.is_file():
+        return
+    data = zipfile.ZipFile(fixture).read("tokenizer.tiktoken")
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    url = "https://openaipublic.blob.core.windows.net/encodings/o200k_base.tiktoken"
+    (cache_dir / hashlib.sha1(url.encode()).hexdigest()).write_bytes(data)
+    os.environ["TIKTOKEN_CACHE_DIR"] = str(cache_dir)
+
+
+def resolve_embedding_digest(embed_base_url: str, model_name: str) -> str:
+    digest = os.getenv("MINI8_EMBED_DIGEST", "").strip()
+    if digest:
+        return digest
+    root_url = embed_base_url.rstrip("/").removesuffix("/v1")
+    with httpx.Client(timeout=15, trust_env=False) as client:
+        models = client.get(root_url + "/api/tags").raise_for_status().json()["models"]
+        matched = next((m for m in models if m["name"] == model_name), None)
+        if matched is None:
+            raise RuntimeError(
+                f"Embedding model {model_name!r} not found at {root_url}/api/tags"
+            )
+        return str(matched["digest"])
+
+
+def _resolve_target(args: argparse.Namespace) -> TargetConfig:
+    suite = load_suite_config(args.suite_config)
+    selected = suite.select_targets(
+        target_ids=(args.target,) if args.target else (),
+        subjects=(args.system,) if args.system else (),
+        config_groups=(args.config_group,) if args.config_group else (),
+        include_disabled=True,
+    )
+    competitors = [t for t in selected if t.subject_type == "competitor"]
+    if len(competitors) != 1:
+        raise SystemExit(
+            f"Expected exactly 1 competitor target, matched {[t.id for t in competitors]}"
+        )
+    return competitors[0]
+
+
+def run_competitor_memory(
+    target: TargetConfig,
+    *,
+    out_dir: Path,
+    frozen_dir: Path,
+    env_dir: Path,
+    kit_dir: Path,
+    run_date: str,
+    cache_dir: Path,
+) -> None:
+    from unittest.mock import patch
+
+    from fastapi.testclient import TestClient
+
+    out_dir = out_dir.resolve()
+    frozen_dir = frozen_dir.resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
     os.umask(0o077)
-    current={}
+    started_at = datetime.now(SHANGHAI_TZ).isoformat(timespec="seconds")
+    started_mono = time.perf_counter()
+
+    os.environ["MINI8_CACHE_DIR"] = str(cache_dir.resolve())
+    embed_digest = resolve_embedding_digest(
+        target.embedding.endpoint, target.embedding.model
+    )
+    os.environ["MINI8_EMBED_DIGEST"] = embed_digest
+    os.environ["MINI8_EMBED_DIMENSIONS"] = str(target.embedding.dimensions)
+    os.environ["MINI8_EMBED_CACHE_MODE"] = target.cache.embedding_cache_mode
+    init_vectors()
+
+    adapter_name = str(target.system_params.get("adapter") or target.subject_name)
+    adapter_repo = env_dir / adapter_name
+    subject_commit = git_rev_if_present(adapter_repo)
+    kit_commit = git_rev_if_present(kit_dir)
+
+    manifest_path = frozen_dir / "mini8-selection-manifest.json"
+    manifest = read(manifest_path) if manifest_path.is_file() else {}
+    run_id = f"daily-{target.subject_id}-{target.config_group}-{uuid.uuid4().hex[:12]}"
+    existing_spec = out_dir / "run-spec.json"
+    if existing_spec.is_file():
+        run_id = read(existing_spec).get("run_id") or run_id
+
+    run_spec = target.to_run_spec(
+        run_date=run_date,
+        run_id=run_id,
+        kit_commit=kit_commit,
+        subject_commit=subject_commit,
+        selection_digest=str(manifest.get("selection_digest", "")),
+        selection_key=str(manifest.get("selection_key", "")),
+        cache_dir=str(cache_dir.resolve()),
+        embedding_digest=embed_digest,
+    )
+    run_spec["frozen_dir"] = str(frozen_dir)
+    save(out_dir / "run-spec.json", run_spec)
+    save(
+        out_dir / "identity.json",
+        {
+            "system": target.subject_name,
+            "subject_id": target.subject_id,
+            "config_group": target.config_group,
+            "commit": subject_commit,
+            "embedding": target.embedding.model,
+            "digest": embed_digest,
+            "selection": str(manifest.get("selection_digest", "")),
+            "cutoffs": list(target.cutoffs),
+        },
+    )
+
+    current_scope: dict = {}
     with ExitStack() as stack:
-        http=stack.enter_context(httpx.Client(timeout=120, trust_env=False))
-        models=http.get(LOCAL+"/api/tags").raise_for_status().json()["models"]
-        assert any(m["name"]==MODEL and m["digest"]==DIGEST for m in models)
-        class Meter(BaseHTTPRequestHandler):
-            def log_message(self,*args):
-                pass
-            def do_POST(self):
-                payload=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                assert self.path=="/v1/embeddings" and payload["model"]==MODEL
-                row={**current,"texts":len(payload["input"]),"usage":{}}
-                try:
-                    res=http.post(LOCAL+self.path,json=payload)
-                    code,body=res.status_code,res.content
-                    row["usage"]=res.json().get("usage") or {}
-                except Exception as exc:
-                    code,body=502,json.dumps({"error":type(exc).__name__}).encode()
-                log(work/"embedding.jsonl",{**row,"status":code})
-                self.send_response(code)
-                self.send_header("Content-Type","application/json")
-                self.send_header("Content-Length",str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-        meter=ThreadingHTTPServer(("127.0.0.1",0),Meter)
-        threading.Thread(target=meter.serve_forever,daemon=True).start()
-        stack.callback(meter.server_close);stack.callback(meter.shutdown)
-        url=f"http://127.0.0.1:{meter.server_port}/v1"
-        service_key="local-mini8"
-        if system=="Resurface":
-            sys.path.insert(0,str(ENV/system))
+        proxy = stack.enter_context(
+            CachedEmbeddingProxy(
+                upstream_base_url=target.embedding.endpoint,
+                expected_model=target.embedding.model,
+                event_log_path=out_dir / "cache-events.jsonl",
+                scope_provider=lambda: dict(current_scope),
+                cache_mode_value=target.cache.embedding_cache_mode,
+                dimensions=target.embedding.dimensions,
+                timeout_seconds=target.embedding.attempt_timeout_seconds,
+            )
+        )
+        service_key = "local-mini8"
+        batch_size = int(target.system_params.get("batch_size", 32))
+        max_k = max(target.cutoffs)
+
+        if adapter_name.lower() == "resurface":
+            if str(adapter_repo) not in sys.path:
+                sys.path.insert(0, str(adapter_repo))
             from app import main as resurface
             from core.embedder import HttpEmbedder
-            settings=replace(resurface.load(), db_path=str(work/"memory.sqlite"),api_key=service_key,
-                             recall_paths=("keyword","dense"),rerank_enabled=False,stem_english=False,
-                             neighbour_candidates=True,embed_max_concurrency=64)
-            embedder=HttpEmbedder(MODEL,1024,base_url=url,batch=10,timeout_s=100,max_tokens=settings.dashscope_max_tokens)
-            stack.enter_context(patch.object(resurface,"_build_embedder",return_value=embedder))
-            app=resurface.make_app(settings)
-            prefix=""
-        else:
-            tokenizer(work/"tokenizer")
+
+            recall_paths = tuple(
+                target.system_params.get("recall_paths") or ("keyword", "dense")
+            )
+            settings = replace(
+                resurface.load(),
+                db_path=str(out_dir / "memory.sqlite"),
+                api_key=service_key,
+                recall_paths=recall_paths,
+                rerank_enabled=bool(target.system_params.get("rerank_enabled", False)),
+                stem_english=bool(target.system_params.get("stem_english", False)),
+                neighbour_candidates=bool(
+                    target.system_params.get("neighbour_candidates", True)
+                ),
+                embed_max_concurrency=int(
+                    target.system_params.get("embed_max_concurrency", 64)
+                ),
+            )
+            embedder = HttpEmbedder(
+                target.embedding.model,
+                target.embedding.dimensions,
+                base_url=proxy.base_url,
+                batch=10,
+                timeout_s=int(target.embedding.attempt_timeout_seconds),
+                max_tokens=settings.dashscope_max_tokens,
+            )
+            stack.enter_context(
+                patch.object(resurface, "_build_embedder", return_value=embedder)
+            )
+            app = resurface.make_app(settings)
+            prefix = ""
+        elif adapter_name.lower() == "mnemotree":
+            setup_mnemotree_tokenizer(env_dir, out_dir / "tokenizer")
             from mnemotree.engine import EvidenceEngine
             from mnemotree.providers.embeddings import OpenAIEmbedder
-            from mnemotree.service.app import create_app
             from mnemotree.retrieval.packing import TiktokenCounter
-            # Stable provider identity across restarts; only the loopback metering port changes.
-            embedding=OpenAIEmbedder(model=MODEL,dimensions=1024,revision=DIGEST,base_url=LOCAL+"/v1",
-                                     api_key="ollama",batch_size=10,timeout=100,max_attempts=3)
-            embedding.base_url=url
-            engine=stack.enter_context(EvidenceEngine(work/"memory.sqlite",embedder=embedding,
-                                       chunk_size=1200,chunk_overlap=200,token_counter=TiktokenCounter("o200k_base")))
-            app=create_app(engine,api_key=service_key,request_log=work/"service.jsonl")
-            prefix="/v1/memories"
-        cli=stack.enter_context(TestClient(app,headers={"Authorization":"Bearer "+service_key}))
-        questions=[read(p) for p in sorted((FROZEN/"artifacts/canonical/queries").glob("*.json"))]
-        manifest=read(FROZEN/"mini8-selection-manifest.json")
-        save(work/"identity.json",dict(system=system,commit=VERSIONS[system],embedding=MODEL,digest=DIGEST,
-                                       selection=manifest["selection_digest"],cutoffs=[10,20,50,100,200]))
-        for file in sorted((FROZEN/"artifacts/canonical/histories").glob("*.json")):
-            doc=read(file);h=doc["history"];src=doc["source_id"];hid=h["history_id"];uid=src+"-"+slug(hid)
-            events=h["events"];state=work/("history-"+slug(hid)+".json")
+            from mnemotree.service.app import create_app
+
+            embedding = OpenAIEmbedder(
+                model=target.embedding.model,
+                dimensions=target.embedding.dimensions,
+                revision=embed_digest,
+                base_url=target.embedding.endpoint.rstrip("/"),
+                api_key=os.getenv("EMBED_API_KEY", "ollama"),
+                batch_size=10,
+                timeout=int(target.embedding.attempt_timeout_seconds),
+                max_attempts=target.embedding.max_attempts,
+            )
+            embedding.base_url = proxy.base_url
+            engine = stack.enter_context(
+                EvidenceEngine(
+                    out_dir / "memory.sqlite",
+                    embedder=embedding,
+                    chunk_size=int(target.system_params.get("chunk_size", 1200)),
+                    chunk_overlap=int(target.system_params.get("chunk_overlap", 200)),
+                    token_counter=TiktokenCounter(
+                        str(target.system_params.get("tokenizer", "o200k_base"))
+                    ),
+                )
+            )
+            app = create_app(
+                engine, api_key=service_key, request_log=out_dir / "service.jsonl"
+            )
+            prefix = "/v1/memories"
+        else:
+            raise ValueError(f"Unsupported competitor adapter: {adapter_name!r}")
+
+        cli = stack.enter_context(
+            TestClient(app, headers={"Authorization": "Bearer " + service_key})
+        )
+        questions = [
+            read(p)
+            for p in sorted((frozen_dir / "artifacts/canonical/queries").glob("*.json"))
+        ]
+        for file_path in sorted(
+            (frozen_dir / "artifacts/canonical/histories").glob("*.json")
+        ):
+            doc = read(file_path)
+            h = doc["history"]
+            src = doc["source_id"]
+            hid = h["history_id"]
+            uid = src + "-" + slug(hid)
+            events = h["events"]
+            state = out_dir / f"history-{slug(hid)}.json"
             try:
-                if not state.exists() or read(state)["status"]!="complete":
-                    current.update(source=src,history=hid,stage="ingest",query=None)
-                    tick=time.monotonic()
-                    total=0
-                    for sid,group in itertools.groupby(events,key=lambda x:x["session_id"]):
-                        block=list(group)
-                        for pos in range(0,len(block),32):
-                            batch=block[pos:pos+32]
-                            request={"user_id":uid,"session_id":sid,"request_id":uid+"-"+str(total),
-                                     "messages":[message(evt) for evt in batch]}
-                            cli.post(prefix+"/add",json=request).raise_for_status()
-                            total+=len(batch)
-                            log(work/"progress.jsonl",{**current,"written":total,"expected":len(events)})
-                    save(state,dict(source=src,history=hid,status="complete",events=total,seconds=time.monotonic()-tick))
+                if not state.exists() or read(state).get("status") != "complete":
+                    current_scope.clear()
+                    current_scope.update(
+                        source_id=src,
+                        history_id=hid,
+                        phase="history_build",
+                        query_id=None,
+                    )
+                    tick = time.perf_counter()
+                    total = 0
+                    for sid, group in itertools.groupby(
+                        events, key=lambda x: x["session_id"]
+                    ):
+                        block = list(group)
+                        for pos in range(0, len(block), batch_size):
+                            batch = block[pos : pos + batch_size]
+                            request = {
+                                "user_id": uid,
+                                "session_id": sid,
+                                "request_id": f"{uid}-{total}",
+                                "messages": [message(evt) for evt in batch],
+                            }
+                            cli.post(prefix + "/add", json=request).raise_for_status()
+                            total += len(batch)
+                            log_jsonl(
+                                out_dir / "progress.jsonl",
+                                {
+                                    "source_id": src,
+                                    "history_id": hid,
+                                    "phase": "history_build",
+                                    "written": total,
+                                    "expected": len(events),
+                                },
+                            )
+                    elapsed_s = time.perf_counter() - tick
+                    save(
+                        state,
+                        {
+                            "source": src,
+                            "history": hid,
+                            "status": "complete",
+                            "events": total,
+                            "seconds": round(elapsed_s, 4),
+                            "wall_ms": round(elapsed_s * 1000.0, 3),
+                        },
+                    )
                 for raw in questions:
-                    q=raw["query"];qid=q["query_id"]
-                    if raw["source_id"]!=src or q["history_id"]!=hid: continue
-                    target=work/("evidence-"+slug(qid)+".json")
-                    if target.exists() and read(target)["status"]=="complete":continue
-                    current.update(stage="recall",source=src,history=hid,query=qid)
+                    q = raw["query"]
+                    qid = q["query_id"]
+                    if raw["source_id"] != src or q["history_id"] != hid:
+                        continue
+                    target_file = out_dir / f"evidence-{slug(qid)}.json"
+                    if (
+                        target_file.exists()
+                        and read(target_file).get("status") == "complete"
+                    ):
+                        continue
+                    current_scope.clear()
+                    current_scope.update(
+                        phase="retrieval", source_id=src, history_id=hid, query_id=qid
+                    )
+                    recall_tick = time.perf_counter()
                     try:
-                        hits=cli.post(prefix+"/search",json={"user_id":uid,"query":q["question"],"top_k":200}).raise_for_status().json()["data"]
-                        if not hits or any(not hit.get("content") for hit in hits):raise ValueError("Empty evidence")
-                        save(target,dict(source=src,history=hid,query=qid,status="complete",hits=hits))
-                        print(system,src,qid,"evidence",len(hits),flush=True)
+                        hits = (
+                            cli.post(
+                                prefix + "/search",
+                                json={
+                                    "user_id": uid,
+                                    "query": q["question"],
+                                    "top_k": max_k,
+                                },
+                            )
+                            .raise_for_status()
+                            .json()["data"]
+                        )
+                        recall_s = time.perf_counter() - recall_tick
+                        if not hits or any(not hit.get("content") for hit in hits):
+                            raise ValueError("Empty evidence")
+                        save(
+                            target_file,
+                            {
+                                "source": src,
+                                "history": hid,
+                                "query": qid,
+                                "status": "complete",
+                                "hits": hits,
+                                "seconds": round(recall_s, 4),
+                                "wall_ms": round(recall_s * 1000.0, 3),
+                            },
+                        )
+                        print(
+                            target.subject_name,
+                            src,
+                            qid,
+                            "evidence",
+                            len(hits),
+                            flush=True,
+                        )
                     except Exception as exc:
-                        save(target,dict(source=src,history=hid,query=qid,status="failed",error=str(exc)[:400]))
+                        recall_s = time.perf_counter() - recall_tick
+                        save(
+                            target_file,
+                            {
+                                "source": src,
+                                "history": hid,
+                                "query": qid,
+                                "status": "failed",
+                                "error": str(exc)[:400],
+                                "seconds": round(recall_s, 4),
+                                "wall_ms": round(recall_s * 1000.0, 3),
+                            },
+                        )
             except Exception as exc:
-                save(state,dict(source=src,history=hid,status="failed",error=str(exc)[:400]))
-                print(system,src,hid,type(exc).__name__,str(exc)[:150],flush=True)
-        print(system,"retrieval finished",flush=True)
+                save(
+                    state,
+                    {
+                        "source": src,
+                        "history": hid,
+                        "status": "failed",
+                        "error": str(exc)[:400],
+                    },
+                )
+                print(
+                    target.subject_name,
+                    src,
+                    hid,
+                    type(exc).__name__,
+                    str(exc)[:150],
+                    flush=True,
+                )
+
+    save(
+        out_dir / "timing.json",
+        {
+            "started_at": started_at,
+            "retrieval_finished_at": datetime.now(SHANGHAI_TZ).isoformat(
+                timespec="seconds"
+            ),
+            "retrieval_phase_seconds": round(time.perf_counter() - started_mono, 4),
+        },
+    )
+    print(target.subject_name, "retrieval finished", flush=True)
 
 
-if __name__=="__main__":
-    parser=argparse.ArgumentParser()
-    parser.add_argument("system",choices=VERSIONS)
-    main(parser.parse_args().system)
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--suite-config", type=Path, default=DEFAULT_SUITE)
+    parser.add_argument("--target", default=None, help="Target id in daily_suite.yml")
+    parser.add_argument(
+        "--system",
+        default=None,
+        help="Competitor subject name/id (e.g. Resurface, mnemotree)",
+    )
+    parser.add_argument("--config-group", default=None)
+    parser.add_argument(
+        "--frozen-dir",
+        type=Path,
+        required=True,
+        help="Directory with frozen artifacts/canonical",
+    )
+    parser.add_argument(
+        "--out",
+        type=Path,
+        required=True,
+        help="Output directory for this competitor run",
+    )
+    parser.add_argument(
+        "--env-dir",
+        type=Path,
+        default=None,
+        help="Directory containing competitor repos",
+    )
+    parser.add_argument(
+        "--cache-dir", type=Path, default=None, help="Shared SQLite cache directory"
+    )
+    parser.add_argument("--run-date", default=None, help="YYYY-MM-DD")
+    args = parser.parse_args(argv)
+
+    target = _resolve_target(args)
+    bench_root = Path(
+        os.getenv("DAILY_BENCH_ROOT", "/Volumes/data1/agent-memory-daily-bench")
+    )
+    env_dir = (
+        args.env_dir or Path(os.getenv("MINI8_WORK", str(bench_root / "env")))
+    ).resolve()
+    kit_dir = Path(os.getenv("MINI8_KIT", str(MINI8_DIR.parent))).resolve()
+    cache_dir = (
+        args.cache_dir or Path(os.getenv("MINI8_CACHE_DIR", str(bench_root / "cache")))
+    ).resolve()
+    run_date = args.run_date or datetime.now(SHANGHAI_TZ).strftime("%Y-%m-%d")
+
+    template_dir = kit_dir / "template"
+    sut_dir = Path(os.getenv("MINI8_SUT", str(env_dir / "sut"))).resolve()
+    for p in (str(MINI8_DIR), str(template_dir), str(sut_dir)):
+        if p not in sys.path:
+            sys.path.insert(0, p)
+
+    run_competitor_memory(
+        target,
+        out_dir=args.out,
+        frozen_dir=args.frozen_dir,
+        env_dir=env_dir,
+        kit_dir=kit_dir,
+        run_date=run_date,
+        cache_dir=cache_dir,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
