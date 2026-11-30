@@ -56,6 +56,64 @@ def write_immutable(path: Path, value: object) -> None:
         tmp.unlink(missing_ok=True)
 
 
+def commit_run_spec(path: Path, run_spec: dict) -> None:
+    """Persist run-spec.json while allowing run mode to backfill empty prepare-time digest/cache_dir."""
+    if not path.exists():
+        write_immutable(path, run_spec)
+        return
+    try:
+        existing = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"Unreadable run-spec at {path}: {exc}") from exc
+    if existing == run_spec:
+        return
+    if not isinstance(existing, dict):
+        raise SystemExit(
+            f"Frozen settings differ at {path}. Use a new output directory."
+        )
+
+    merged = json.loads(json.dumps(run_spec))
+    expected_existing = json.loads(json.dumps(existing))
+    for section, key in (("embedding", "digest"), ("cache_policy", "cache_dir")):
+        old_cg = expected_existing.get("config_group")
+        new_cg = merged.get("config_group")
+        if not isinstance(old_cg, dict) or not isinstance(new_cg, dict):
+            continue
+        old_sec = old_cg.get(section)
+        new_sec = new_cg.get(section)
+        if not isinstance(old_sec, dict) or not isinstance(new_sec, dict):
+            continue
+        old_val = str(old_sec.get(key) or "")
+        new_val = str(new_sec.get(key) or "")
+        if old_val and new_val and old_val != new_val:
+            raise SystemExit(
+                f"Frozen settings differ at {path} ({section}.{key}: {old_val!r} != {new_val!r}). "
+                "Use a new output directory."
+            )
+        resolved = old_val or new_val
+        old_sec[key] = resolved
+        new_sec[key] = resolved
+
+    if expected_existing != merged:
+        raise SystemExit(
+            f"Frozen settings differ at {path}. Use a new output directory."
+        )
+
+    data = (
+        json.dumps(merged, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
+    ).encode("utf-8")
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as handle:
+        tmp = Path(handle.name)
+        handle.write(data)
+        handle.flush()
+        os.fsync(handle.fileno())
+    try:
+        os.replace(tmp, path)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def git_revision(root: Path, expected: str = "") -> str:
     if not (root / ".git").exists():
         return expected or "unknown"
@@ -155,18 +213,81 @@ def freeze_selection(
     return manifest
 
 
+def ensure_storage_ready() -> None:
+    if os.getenv("MINI8_SKIP_BACKEND_UP", "false").strip().lower() == "true":
+        check_storage()
+        return
+    mode = os.getenv("MINI8_BACKEND_MODE", "auto").strip().lower() or "auto"
+    if mode not in {"auto", "colima", "external"}:
+        raise ValueError(
+            f"Invalid MINI8_BACKEND_MODE={mode!r}; expected auto, colima, or external"
+        )
+    if mode == "external":
+        check_storage()
+        return
+    if mode == "colima":
+        subprocess.run(["bash", str(HERE / "backend-up.sh")], check=True)
+        check_storage()
+        return
+    # mode == "auto": reuse already-running backends on any OS (Linux/macOS);
+    # fall back to local Colima container only on macOS.
+    try:
+        check_storage()
+        return
+    except (KeyError, ValueError, ImportError, ModuleNotFoundError):
+        raise
+    except Exception as exc:
+        if sys.platform == "darwin":
+            subprocess.run(["bash", str(HERE / "backend-up.sh")], check=True)
+            check_storage()
+            return
+        raise RuntimeError(
+            "Redis/Elasticsearch/Milvus are unreachable on non-macOS host "
+            f"({type(exc).__name__}: {exc}). "
+            "Start external storage services first (e.g. ./infra.sh) and set MINI8_BACKEND_MODE=external."
+        ) from exc
+
+
+def _storage_defaults() -> tuple[int, list[str], tuple[str, ...]]:
+    redis_port_raw = os.getenv("REDIS_PORT", "").strip() or "16483"
+    es_raw = (
+        os.getenv("ES_HOSTS", "").strip()
+        or os.getenv("ES_URL", "").strip()
+        or "http://127.0.0.1:19200"
+    )
+    es_hosts = [item.strip() for item in es_raw.split(",") if item.strip()]
+    if not es_hosts:
+        raise ValueError(f"Invalid ES_HOSTS: {es_raw!r}")
+    milvus_low = os.getenv("MILVUS_LOW", "").strip() or "http://127.0.0.1:19539"
+    milvus_high = os.getenv("MILVUS_HIGH", "").strip() or milvus_low
+
+    for key, value in (
+        ("REDIS_PORT", redis_port_raw),
+        ("ES_URL", es_hosts[0]),
+        ("ES_HOSTS", ",".join(es_hosts)),
+        ("MILVUS_LOW", milvus_low),
+        ("MILVUS_HIGH", milvus_high),
+    ):
+        if not os.environ.get(key, "").strip():
+            os.environ[key] = value
+    return (
+        int(redis_port_raw),
+        es_hosts,
+        tuple(dict.fromkeys((milvus_low, milvus_high))),
+    )
+
+
 def check_storage() -> None:
     from elasticsearch import Elasticsearch
     from pymilvus import MilvusClient
     from redis import Redis
 
-    with Redis(
-        host="127.0.0.1", port=int(os.environ["REDIS_PORT"]), socket_timeout=5
-    ) as redis:
+    redis_port, es_hosts, milvus_uris = _storage_defaults()
+    with Redis(host="127.0.0.1", port=redis_port, socket_timeout=5) as redis:
         redis.ping()
-    with Elasticsearch(os.environ["ES_HOSTS"], request_timeout=5) as es:
+    with Elasticsearch(es_hosts, request_timeout=5) as es:
         es.info()
-    for uri in {os.environ["MILVUS_LOW"], os.environ["MILVUS_HIGH"]}:
+    for uri in milvus_uris:
         client = MilvusClient(uri=uri, timeout=10)
         try:
             client.get_server_version()
@@ -176,11 +297,18 @@ def check_storage() -> None:
 
 def ensure_embedding(out: Path, *, expected_dimensions: int = 1024) -> None:
     import httpx
+    from response_transport import is_loopback_url, should_trust_env
 
     endpoint = os.environ["EMBED_BASE_URL"].rstrip("/")
-    with httpx.Client(timeout=10, trust_env=False) as client:
+    embed_key = os.getenv("EMBED_API_KEY", "").strip()
+    headers = {"Authorization": f"Bearer {embed_key}"} if embed_key else {}
+    with httpx.Client(
+        timeout=10, trust_env=should_trust_env(endpoint), headers=headers
+    ) as client:
         try:
-            client.get(endpoint + "/models").raise_for_status()
+            models_resp = client.get(endpoint + "/models")
+            if models_resp.status_code not in {404, 405} or is_loopback_url(endpoint):
+                models_resp.raise_for_status()
         except httpx.ConnectError:
             launcher_path = Path(
                 os.getenv(
@@ -188,7 +316,7 @@ def ensure_embedding(out: Path, *, expected_dimensions: int = 1024) -> None:
                     "/Volumes/data1/agent-memory/bin/start-embedding",
                 )
             )
-            if launcher_path.is_file():
+            if is_loopback_url(endpoint) and launcher_path.is_file():
                 with (out / "embedding-service.log").open("ab") as log:
                     subprocess.Popen(
                         [str(launcher_path)],
@@ -223,24 +351,79 @@ def ensure_embedding(out: Path, *, expected_dimensions: int = 1024) -> None:
 
 def configure_cache() -> str:
     import httpx
-    from response_transport import init_vectors, llm_store
+    from response_transport import (
+        init_vectors,
+        is_loopback_url,
+        llm_store,
+        should_trust_env,
+    )
 
-    endpoint = os.environ["EMBED_BASE_URL"].removesuffix("/v1")
+    embed_base = os.environ["EMBED_BASE_URL"].rstrip("/")
+    endpoint = embed_base.removesuffix("/v1")
+    model_name = os.environ["EMBED_MODEL_NAME"]
     digest = os.getenv("MINI8_EMBED_DIGEST", "").strip()
     if not digest:
-        with httpx.Client(timeout=12, trust_env=False) as client:
-            tags = client.get(endpoint + "/api/tags")
-            tags.raise_for_status()
-            model = next(
-                row
-                for row in tags.json()["models"]
-                if row["name"] == os.environ["EMBED_MODEL_NAME"]
-            )
-            digest = str(model["digest"])
+        embed_key = os.getenv("EMBED_API_KEY", "").strip()
+        headers = {"Authorization": f"Bearer {embed_key}"} if embed_key else {}
+        try:
+            with httpx.Client(
+                timeout=12, trust_env=should_trust_env(endpoint), headers=headers
+            ) as client:
+                tags = client.get(endpoint + "/api/tags")
+                if tags.status_code == 200:
+                    payload = tags.json()
+                    models = (
+                        payload.get("models") if isinstance(payload, dict) else None
+                    )
+                    if isinstance(models, list):
+                        matched = next(
+                            (
+                                row
+                                for row in models
+                                if isinstance(row, dict)
+                                and row.get("name") == model_name
+                            ),
+                            None,
+                        )
+                        if matched is None:
+                            if is_loopback_url(endpoint):
+                                raise RuntimeError(
+                                    f"Embedding model {model_name!r} not found at {endpoint}/api/tags"
+                                )
+                        elif matched.get("digest"):
+                            digest = str(matched["digest"])
+                        elif is_loopback_url(endpoint):
+                            raise RuntimeError(
+                                f"Embedding model {model_name!r} missing digest at {endpoint}/api/tags"
+                            )
+                elif is_loopback_url(endpoint):
+                    tags.raise_for_status()
+        except (httpx.HTTPError, ValueError):
+            if is_loopback_url(endpoint):
+                raise
+        if not digest:
+            digest = f"remote:{embed_base}|{model_name}"
     os.environ["MINI8_EMBED_DIGEST"] = digest
     init_vectors()
     llm_store()
     return digest
+
+
+def _parse_bool_param(value: object, *, default: bool = False) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if value in (0, 1):
+            return bool(value)
+        raise ValueError(f"Invalid boolean parameter value: {value!r}")
+    text = str(value).strip().lower()
+    if text in {"1", "true", "yes", "on"}:
+        return True
+    if text in {"0", "false", "no", "off", ""}:
+        return False
+    raise ValueError(f"Invalid boolean parameter value: {value!r}")
 
 
 def _apply_target_memory_config(
@@ -249,10 +432,13 @@ def _apply_target_memory_config(
 ) -> dict:
     config = json.loads(json.dumps(base_config))
     globals_cfg = config.setdefault("memory_api", {}).setdefault("globals", {})
+    globals_cfg["add_infer"] = _parse_bool_param(
+        target.system_params.get("infer"), default=True
+    )
     globals_cfg["llm_token_limit_enabled"] = True
     globals_cfg["llm_max_tokens"] = target.llm.max_tokens
-    globals_cfg["schema_temporal_enabled"] = bool(
-        target.system_params.get("schema_temporal_enabled", False)
+    globals_cfg["schema_temporal_enabled"] = _parse_bool_param(
+        target.system_params.get("schema_temporal_enabled"), default=False
     )
     for group in ("construction_llm", "qa_llm"):
         globals_cfg[group + "_max_attempts"] = target.llm.max_attempts
@@ -272,6 +458,20 @@ def _apply_target_memory_config(
             "target": "keyword",
             "params": {},
         }
+    rewrite_enabled = _parse_bool_param(
+        target.system_params.get("query_rewrite_enabled"), default=False
+    )
+    query_parser = config["memory_api"].get("query_parser")
+    if isinstance(query_parser, dict):
+        for parser_cfg in query_parser.values():
+            if not isinstance(parser_cfg, dict):
+                continue
+            params = parser_cfg.get("params")
+            if params is None:
+                params = {}
+                parser_cfg["params"] = params
+            if isinstance(params, dict):
+                params["rewrite_enabled"] = rewrite_enabled
     return config
 
 
@@ -306,12 +506,13 @@ def _apply_target_env(target: TargetConfig) -> None:
     os.environ["MINI8_LLM_CACHE_MODE"] = target.cache.llm_cache_mode
     os.environ["MINI8_EMBED_CACHE_MODE"] = target.cache.embedding_cache_mode
 
-    infer_val = bool(target.system_params.get("infer", True))
+    infer_val = _parse_bool_param(target.system_params.get("infer"), default=True)
     os.environ["MINI8_INFER_ENABLED"] = "true" if infer_val else "false"
     os.environ["MINI8_CLASSIFIER"] = str(target.system_params.get("classifier", "llm"))
-    os.environ["QUERY_REWRITE_ENABLED"] = (
-        "true" if target.system_params.get("query_rewrite_enabled", False) else "false"
+    rewrite_val = _parse_bool_param(
+        target.system_params.get("query_rewrite_enabled"), default=False
     )
+    os.environ["QUERY_REWRITE_ENABLED"] = "true" if rewrite_val else "false"
     os.environ["CANONICAL_FEATURE_ARM"] = str(
         target.system_params.get("feature_arm", target.config_group)
     )
@@ -319,6 +520,7 @@ def _apply_target_env(target: TargetConfig) -> None:
     if provider_key:
         os.environ["API_KEY"] = provider_key
         os.environ["JUDGE_API_KEY"] = os.getenv("JUDGE_API_KEY") or provider_key
+    _storage_defaults()
 
 
 def run_with_report(
@@ -341,15 +543,17 @@ def run_with_report(
     expected_cutoffs = expected * len(target.cutoffs)
 
     def record() -> None:
+        thinking_label = "开启" if target.llm.thinking_enabled else "关闭"
+        cutoffs_label = ", ".join(f"Top {c}" for c in target.cutoffs)
         lines = [
-            f"# {target.subject_name} 每日评测运行记录 ({target.config_group})",
+            f"# 每日评测运行记录 — {target.subject_name}（{target.config_group}）",
             "",
             f"开始时间  {state['started_at']}",
             f"运行状态  {state['state']}",
-            f"模型  {target.llm.model} (max_tokens={target.llm.max_tokens}, thinking={target.llm.thinking_enabled})",
-            f"检索深度  {list(target.cutoffs)} (主档 Top {target.primary_cutoff})",
+            f"LLM 模型  {target.llm.model}（最大输出 Token：{target.llm.max_tokens}，深度思考：{thinking_label}）",
+            f"检索深度  {cutoffs_label}（主评 Top {target.primary_cutoff}）",
             "",
-            "| 来源 | 已选题数 | 历史数 |",
+            "| 数据集 | 已选题数 | 历史数 |",
             "|---|---:|---:|",
             *[
                 f"| {name} | {entry['query_count']} | {entry['history_count']} |"
@@ -376,9 +580,7 @@ def run_with_report(
         exit_code = 1
         try:
             record()
-            if os.getenv("MINI8_SKIP_BACKEND_UP", "false").lower() != "true":
-                subprocess.run(["bash", str(HERE / "backend-up.sh")], check=True)
-            check_storage()
+            ensure_storage_ready()
             state["steps"].append("Redis、Elasticsearch、Milvus 健康检查通过。")
             ensure_embedding(out, expected_dimensions=target.embedding.dimensions)
             state["steps"].append(f"Embedding ({target.embedding.model}) 探测通过。")
@@ -401,7 +603,7 @@ def run_with_report(
             run_spec["config_group"]["cache_policy"]["cache_dir"] = os.environ[
                 "MINI8_CACHE_DIR"
             ]
-            write_immutable(out / "run-spec.json", run_spec)
+            commit_run_spec(out / "run-spec.json", run_spec)
 
             state["state"] = "running"
             record()
@@ -419,13 +621,13 @@ def run_with_report(
                 ):
                     state.update(
                         state="completed",
-                        note="完整固定格式报告见 [daily_eval_report.md](daily_eval_report.md) / [daily_eval_report.html](daily_eval_report.html)。",
+                        note="完整评测报告见 [daily_eval_report.html](daily_eval_report.html) / [daily_eval_report.md](daily_eval_report.md)。",
                     )
                     exit_code = 0
                 else:
                     state.update(
                         state="completed_with_errors",
-                        note="调度已结束，存在失败或未完成题项，详见固定格式报告 daily_eval_report.md。",
+                        note="评测已结束，存在失败或未完成题项，详见 [daily_eval_report.md](daily_eval_report.md)。",
                     )
                     exit_code = 1
             elif not (out / "runtime/canonical-launcher.json").is_file():
@@ -434,6 +636,14 @@ def run_with_report(
                 )
         except KeyboardInterrupt:
             state.update(state="interrupted", note="评测进程已中断；保留本次运行产物。")
+            raise
+        except SystemExit as exc:
+            if exc.code not in (None, 0):
+                preflight = state["state"] == "preflight"
+                state.update(
+                    state="blocked" if preflight else "failed",
+                    note=str(exc.code) + ("（止于运行前检查）" if preflight else ""),
+                )
             raise
         except Exception as exc:
             preflight = state["state"] == "preflight"
@@ -662,7 +872,7 @@ def main(argv=None) -> int:
         if value is not None:
             cmd.extend([flag, str(value)])
     if args.mode == "prepare":
-        write_immutable(out / "run-spec.json", run_spec_base)
+        commit_run_spec(out / "run-spec.json", run_spec_base)
         cmd.append("--prepare-only")
         subprocess.run(cmd, cwd=out, check=True)
         return 0

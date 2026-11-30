@@ -3,19 +3,26 @@ sampling:
   sources:
     locomo_refined:
       context_profile_id: full
-      options: {evaluation_profile: locomo-refined-v1.0.0}
+      options:
+        evaluation_profile: locomo-refined-v1.0.0
+        qa_prompt_profile: daily-native-v1
       family_query_quotas: {single_fact_recall: 1, temporal_reasoning: 1}
     longmemeval:
       context_profile_id: longmemeval_s
-      options: {evaluation_profile: longmemeval-cleaned-2025-09}
+      options:
+        evaluation_profile: longmemeval-cleaned-2025-09
+        qa_prompt_profile: daily-native-v1
       family_query_quotas: {single_fact_recall: 1, knowledge_update: 1}
     personamem:
       context_profile_id: 32k
       options:
         evaluation_profile: personamem-v2-official-mcq
+        qa_prompt_profile: daily-native-v1
         profile_policy: official_system_profile
       family_query_quotas: {preference_personalization: 1, sensitive_protection: 1}
     beam:
       context_profile_id: 100k
-      options: {evaluation_profile: beam-b2da22e-official-rubric}
+      options:
+        evaluation_profile: beam-b2da22e-official-rubric
+        qa_prompt_profile: daily-native-v1
       family_query_quotas: {contradiction_resolution: 1, summarization: 1}

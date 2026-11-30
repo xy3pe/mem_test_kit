@@ -33,6 +33,10 @@ from evaluation.scripts.canonical_job_worker import (
     snapshot_value,
     temporal_extensions,
 )
+from failure_diagnosis import (
+    extract_history_build_index,
+    normalize_agent_memory_contexts,
+)
 from response_transport import telemetry_scope
 
 
@@ -246,11 +250,23 @@ def query_job(args) -> int:
             "evaluation": snapshot_value(evaluation),
         }
         _write_json(checkpoint, {"fingerprint": fingerprint, "row": rows[str(top_k)]})
+    ranked_snapshot = snapshot_value(items)
+    build_index = extract_history_build_index(build_payload)
+    retrieved_contexts = list(
+        normalize_agent_memory_contexts(
+            ranked_snapshot,
+            events_by_item=events_by_item,
+            sessions_by_item=sessions_by_item,
+            units_by_id=build_index["units_by_id"],
+            top_k=cutoffs[-1],
+        )
+    )
     _write_json(
         Path(args.artifact_root) / query_result_path(query.query_id),
         {
             "schema_version": 3,
             "cutoffs": rows,
+            "retrieved_contexts": retrieved_contexts,
         },
     )
     _write_json(
@@ -261,7 +277,7 @@ def query_job(args) -> int:
             "history_id": history.history_id,
             "extensions": extensions,
             "ranked_unit_ids": [item.unit_id for item in items],
-            "ranked_items": snapshot_value(items),
+            "ranked_items": ranked_snapshot,
             "events_by_item": events_by_item,
             "context_session_ids": sessions_by_item,
             "cutoffs": rows,

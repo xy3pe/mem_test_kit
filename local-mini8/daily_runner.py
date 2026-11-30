@@ -4,26 +4,58 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import hashlib
 import json
 import os
+import re
+import socket
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Sequence
 from zoneinfo import ZoneInfo
+
+import yaml
 
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 from daily_report import REPORT_FILENAMES, generate_report_for_run
+from daily_summary import generate_daily_summary
 from suite_config import DailySuiteConfig, TargetConfig, load_suite_config
 
 SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 DEFAULT_SUITE = HERE / "daily_suite.yml"
+_DATE_DIR_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_RUN_TAG_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]*$")
+
+
+def _is_strict_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_strict_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _md_escape(value: Any) -> str:
+    return str(value).replace("|", "\\|").replace("\n", " ")
+
+
+def _validate_run_tag(run_tag: str) -> str:
+    cleaned = run_tag.strip()
+    if cleaned and not _RUN_TAG_RE.match(cleaned):
+        raise ValueError(
+            f"Invalid run_tag {run_tag!r}; expected [a-zA-Z0-9][a-zA-Z0-9._-]*"
+        )
+    return cleaned
 
 
 def _atomic_write(path: Path, text: str) -> None:
@@ -56,8 +88,31 @@ def _default_reports_root() -> Path:
 
 
 def _target_out_dir(date_dir: Path, target: TargetConfig, run_tag: str = "") -> Path:
-    suffix = f"__{run_tag}" if run_tag else ""
+    tag = _validate_run_tag(run_tag)
+    suffix = f"__{tag}" if tag else ""
     return date_dir / f"{target.run_dir_name}{suffix}"
+
+
+def _allocate_append_only_out_dir(
+    date_dir: Path,
+    target: TargetConfig,
+    *,
+    run_tag: str = "",
+    retry_failed: bool = False,
+) -> Path:
+    """Return an immutable output dir: reuse only when retrying; otherwise auto-suffix on collision."""
+    base = _target_out_dir(date_dir, target, run_tag=run_tag)
+    if retry_failed:
+        return base
+    if not base.exists() or (base.is_dir() and not any(base.iterdir())):
+        return base
+    stamp = datetime.now(SHANGHAI_TZ).strftime("%H%M%S")
+    candidate = date_dir / f"{base.name}__{stamp}"
+    seq = 2
+    while candidate.exists() and (not candidate.is_dir() or any(candidate.iterdir())):
+        candidate = date_dir / f"{base.name}__{stamp}_{seq}"
+        seq += 1
+    return candidate
 
 
 def build_execution_plan(
@@ -81,6 +136,9 @@ def build_execution_plan(
     entries = []
     for target in targets:
         out_dir = _target_out_dir(date_dir, target, run_tag=run_tag)
+        exists_non_empty = out_dir.exists() and (
+            not out_dir.is_dir() or any(out_dir.iterdir())
+        )
         entries.append(
             {
                 "target_id": target.id,
@@ -97,6 +155,8 @@ def build_execution_plan(
                 "llm_cache_mode": target.cache.llm_cache_mode,
                 "embedding_cache_mode": target.cache.embedding_cache_mode,
                 "output_dir": str(out_dir),
+                "output_dir_exists": exists_non_empty,
+                "will_auto_suffix": exists_non_empty,
                 "report_files": [str(out_dir / name) for name in REPORT_FILENAMES],
             }
         )
@@ -119,6 +179,8 @@ def _summarize_report_for_index(
     elapsed_seconds: float | None = None,
     error: str | None = None,
 ) -> dict[str, Any]:
+    out_dir = out_dir.resolve()
+    date_dir = date_dir.resolve()
     json_path = out_dir / REPORT_FILENAMES[0]
     entry: dict[str, Any] = {
         "target_id": target_id,
@@ -140,30 +202,110 @@ def _summarize_report_for_index(
         else None,
     }
     if json_path.is_file():
-        report = json.loads(json_path.read_text(encoding="utf-8"))
-        acc = report["3_question_results_and_accuracy"]["overall_accuracy"]
-        tot = report["4_question_token_usage_by_stage"]["totals_by_stage"]
-        cache = report["6_cache_hit_rate_stats"]
-        entry.update(
-            {
-                "subject_id": report["1_test_subject"]["subject_id"],
-                "subject_name": report["1_test_subject"]["subject_name"],
-                "subject_type": report["1_test_subject"]["subject_type"],
-                "config_group": report["2_config_group"]["config_group"],
-                "primary_cutoff": report["2_config_group"]["primary_cutoff"],
-                "succeeded_questions": acc["succeeded_questions"],
-                "planned_questions": acc["planned_questions"],
-                "overall_mean_score_percent": acc["overall_mean_score_percent"],
-                "binary_accuracy_percent": acc["binary_accuracy_percent"],
-                "llm_total_tokens": tot["all_llm"]["total_tokens"],
-                "embedding_total_tokens": tot["all_embedding"]["total_tokens"],
-                "llm_cache_hit_rate_percent": cache["llm_cache"]["hit_rate_percent"],
-                "embedding_cache_hit_rate_percent": cache["embedding_cache"][
-                    "item_hit_rate_percent"
-                ],
-            }
-        )
+        try:
+            report = json.loads(json_path.read_text(encoding="utf-8"))
+            acc = report["3_question_results_and_accuracy"]["overall_accuracy"]
+            tot = report["4_question_token_usage_by_stage"]["totals_by_stage"]
+            cache = report["6_cache_hit_rate_stats"]
+            entry.update(
+                {
+                    "subject_id": report["1_test_subject"]["subject_id"],
+                    "subject_name": report["1_test_subject"]["subject_name"],
+                    "subject_type": report["1_test_subject"]["subject_type"],
+                    "config_group": report["2_config_group"]["config_group"],
+                    "primary_cutoff": report["2_config_group"]["primary_cutoff"],
+                    "succeeded_questions": acc["succeeded_questions"],
+                    "planned_questions": acc["planned_questions"],
+                    "overall_mean_score_percent": acc["overall_mean_score_percent"],
+                    "binary_accuracy_percent": acc["binary_accuracy_percent"],
+                    "llm_total_tokens": tot["all_llm"]["total_tokens"],
+                    "embedding_total_tokens": tot["all_embedding"]["total_tokens"],
+                    "llm_cache_hit_rate_percent": cache["llm_cache"][
+                        "hit_rate_percent"
+                    ],
+                    "embedding_cache_hit_rate_percent": cache["embedding_cache"][
+                        "item_hit_rate_percent"
+                    ],
+                }
+            )
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            pass
     return entry
+
+
+def _merge_date_index_entries(
+    date_dir: Path,
+    current_entries: Sequence[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Merge current invocation entries with existing date-dir index & report directories."""
+    date_dir = date_dir.resolve()
+    merged: dict[str, dict[str, Any]] = {}
+    existing_index = date_dir / "daily-suite-index.json"
+    if existing_index.is_file():
+        try:
+            doc = json.loads(existing_index.read_text(encoding="utf-8"))
+        except (ValueError, OSError, TypeError):
+            doc = None
+        if isinstance(doc, dict):
+            for prev in doc.get("reports") or ():
+                if not isinstance(prev, dict):
+                    continue
+                try:
+                    out_rel = str(prev.get("output_dir") or "").strip()
+                    if not out_rel:
+                        continue
+                    out_path = (date_dir / out_rel).resolve()
+                    if not out_path.is_dir():
+                        continue
+                    refreshed = _summarize_report_for_index(
+                        out_path,
+                        date_dir=date_dir,
+                        target_id=str(prev.get("target_id") or out_rel),
+                        status=str(prev.get("status") or "unknown"),
+                        exit_code=int(prev.get("exit_code", 0) or 0),
+                        elapsed_seconds=prev.get("elapsed_seconds"),
+                        error=prev.get("error"),
+                    )
+                    merged[out_rel] = refreshed
+                except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                    continue
+
+    if date_dir.is_dir():
+        for child in sorted(date_dir.iterdir()):
+            if (
+                not child.is_dir()
+                or child.name.startswith(".")
+                or child.name.startswith("_")
+            ):
+                continue
+            out_rel = os.path.relpath(child, date_dir)
+            if out_rel in merged or not (child / REPORT_FILENAMES[0]).is_file():
+                continue
+            try:
+                rep = json.loads(
+                    (child / REPORT_FILENAMES[0]).read_text(encoding="utf-8")
+                )
+                acc = rep["3_question_results_and_accuracy"]["overall_accuracy"]
+                ok = (
+                    acc["succeeded_questions"] == acc["planned_questions"]
+                    and acc["planned_questions"] > 0
+                )
+                merged[out_rel] = _summarize_report_for_index(
+                    child,
+                    date_dir=date_dir,
+                    target_id=out_rel,
+                    status="succeeded" if ok else "completed_with_errors",
+                    exit_code=0 if ok else 1,
+                )
+            except (ValueError, KeyError, OSError, TypeError):
+                continue
+
+    for entry in current_entries:
+        out_rel = str(entry.get("output_dir") or entry.get("target_id") or "")
+        if out_rel:
+            merged[out_rel] = dict(entry)
+
+    return [merged[key] for key in sorted(merged)]
 
 
 def write_daily_index(
@@ -191,20 +333,40 @@ def write_daily_index(
             return f"{v:,}{suffix}"
         return f"{v}{suffix}"
 
-    lines = [
-        f"# 每日评测汇总索引 — {run_date}",
-        "",
-        f"> 生成时间：{payload['generated_at']} | 共 {payload['target_count']} 个测试对象配置组（成功 {payload['succeeded_targets']} / 失败 {payload['failed_targets']}）",
-        "",
-        "| 测试对象 | 配置组 | 状态 | 完成题数 | 总正确率 | LLM Token | Embedding Token | LLM 缓存命中率 | Embedding 缓存命中率 | 独立报告 |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    status_labels = {
+        "succeeded": "成功",
+        "failed": "失败",
+        "completed_with_errors": "部分异常",
+    }
+    summary_links = [
+        link
+        for fname, label in (
+            ("daily-summary.html", "汇总对比报告 (HTML)"),
+            ("daily-summary.md", "汇总对比报告 (Markdown)"),
+            ("daily-summary.json", "汇总数据 (JSON)"),
+        )
+        for link in ([f"[{label}]({fname})"] if (date_dir / fname).is_file() else [])
     ]
+    lines = [
+        f"# 每日评测报告目录 — {run_date}",
+        "",
+        f"> 评测日期：{run_date} | 生成时间：{payload['generated_at']} | 共 {payload['target_count']} 个配置组（成功 {payload['succeeded_targets']} / 异常 {payload['failed_targets']}）",
+        "",
+    ]
+    if summary_links:
+        lines.extend(["**当日汇总报告**：" + " · ".join(summary_links), ""])
+    lines.extend(
+        [
+            "| 测试对象 | 配置组 | 状态 | 完成题数 | 总正确率 | LLM Token | Embedding Token | LLM 缓存命中率 | Embedding 缓存命中率 | 详细报告 |",
+            "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        ]
+    )
     for e in entries:
         links = []
-        if e.get("report_md"):
-            links.append(f"[MD]({e['report_md']})")
         if e.get("report_html"):
             links.append(f"[HTML]({e['report_html']})")
+        if e.get("report_md"):
+            links.append(f"[MD]({e['report_md']})")
         if e.get("report_json"):
             links.append(f"[JSON]({e['report_json']})")
         done = (
@@ -212,13 +374,15 @@ def write_daily_index(
             if "planned_questions" in e
             else "—"
         )
+        raw_status = str(e["status"])
         lines.append(
             "| "
             + " | ".join(
-                [
+                _md_escape(cell)
+                for cell in (
                     str(e.get("subject_name") or e["target_id"]),
                     str(e.get("config_group") or "—"),
-                    str(e["status"]),
+                    status_labels.get(raw_status, raw_status),
                     done,
                     _fmt(e.get("overall_mean_score_percent"), "%"),
                     _fmt(e.get("llm_total_tokens")),
@@ -226,7 +390,7 @@ def write_daily_index(
                     _fmt(e.get("llm_cache_hit_rate_percent"), "%"),
                     _fmt(e.get("embedding_cache_hit_rate_percent"), "%"),
                     " · ".join(links) if links else "—",
-                ]
+                )
             )
             + " |"
         )
@@ -236,6 +400,398 @@ def write_daily_index(
         "json_path": str(json_path.resolve()),
         "markdown_path": str(md_path.resolve()),
     }
+
+
+def _notify_webhook(
+    url: str, *, payload: dict[str, Any], timeout_seconds: float = 10.0
+) -> dict[str, Any]:
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        return {
+            "sent": False,
+            "error": f"ValueError: unsupported webhook URL scheme {parsed.scheme!r}",
+        }
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=body,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        opener = (
+            urllib.request.build_opener()
+            if _should_trust_env(url)
+            else urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        )
+        with opener.open(req, timeout=timeout_seconds) as resp:
+            return {"sent": True, "status_code": int(resp.status)}
+    except Exception as exc:
+        return {"sent": False, "error": f"{type(exc).__name__}: {exc}"}
+
+
+def build_daily_trend(reports_root: Path) -> dict[str, Any]:
+    """Aggregate all preserved daily subject reports across dates into a trend table."""
+    root = Path(reports_root).resolve()
+    rows: list[dict[str, Any]] = []
+    if root.is_dir():
+        for date_dir in sorted(root.iterdir()):
+            if not date_dir.is_dir() or not _DATE_DIR_RE.match(date_dir.name):
+                continue
+            for run_dir in sorted(date_dir.iterdir()):
+                if (
+                    not run_dir.is_dir()
+                    or run_dir.name.startswith(".")
+                    or run_dir.name.startswith("_")
+                ):
+                    continue
+                json_path = run_dir / REPORT_FILENAMES[0]
+                if not json_path.is_file():
+                    continue
+                try:
+                    report = json.loads(json_path.read_text(encoding="utf-8"))
+                    if not isinstance(report, dict):
+                        continue
+                    s1 = report["1_test_subject"]
+                    s2 = report["2_config_group"]
+                    acc = report["3_question_results_and_accuracy"]["overall_accuracy"]
+                    tot = report["4_question_token_usage_by_stage"]["totals_by_stage"]
+                    cache = report["6_cache_hit_rate_stats"]
+                    if not all(
+                        isinstance(section, dict)
+                        for section in (s1, s2, acc, tot, cache)
+                    ):
+                        continue
+                    selection = s1.get("selection")
+                    raw_sel_key = (
+                        selection.get("selection_key")
+                        if isinstance(selection, dict)
+                        else None
+                    )
+                    selection_key = (
+                        str(raw_sel_key).strip()
+                        if raw_sel_key not in (None, "")
+                        else ""
+                    )
+                    planned = acc.get("planned_questions")
+                    succeeded = acc.get("succeeded_questions")
+                    is_complete = (
+                        _is_strict_int(planned)
+                        and _is_strict_int(succeeded)
+                        and planned > 0
+                        and succeeded == planned
+                    )
+                    sort_ts = str(
+                        s1.get("started_at")
+                        or report.get("generated_at")
+                        or datetime.fromtimestamp(
+                            json_path.stat().st_mtime, tz=SHANGHAI_TZ
+                        ).isoformat(timespec="seconds")
+                    )
+                    all_llm = (
+                        tot.get("all_llm")
+                        if isinstance(tot.get("all_llm"), dict)
+                        else {}
+                    )
+                    all_embed = (
+                        tot.get("all_embedding")
+                        if isinstance(tot.get("all_embedding"), dict)
+                        else {}
+                    )
+                    llm_cache = (
+                        cache.get("llm_cache")
+                        if isinstance(cache.get("llm_cache"), dict)
+                        else {}
+                    )
+                    embed_cache = (
+                        cache.get("embedding_cache")
+                        if isinstance(cache.get("embedding_cache"), dict)
+                        else {}
+                    )
+                    md_path = run_dir / REPORT_FILENAMES[1]
+                    html_path = run_dir / REPORT_FILENAMES[2]
+                    rows.append(
+                        {
+                            "run_date": str(s1.get("run_date") or date_dir.name),
+                            "date_dir": date_dir.name,
+                            "run_dir": os.path.relpath(run_dir, root),
+                            "subject_id": str(s1.get("subject_id", "")),
+                            "subject_name": str(s1.get("subject_name", "")),
+                            "subject_type": str(s1.get("subject_type", "")),
+                            "config_group": str(s2.get("config_group", "")),
+                            "commit": str(s1.get("commit", ""))[:12],
+                            "selection_key": selection_key,
+                            "generated_at": str(report.get("generated_at") or ""),
+                            "started_at": str(s1.get("started_at") or ""),
+                            "_sort_ts": sort_ts,
+                            "is_complete": is_complete,
+                            "planned_questions": planned,
+                            "succeeded_questions": succeeded,
+                            "overall_mean_score_percent": acc.get(
+                                "overall_mean_score_percent"
+                            ),
+                            "binary_accuracy_percent": acc.get(
+                                "binary_accuracy_percent"
+                            ),
+                            "llm_total_tokens": all_llm.get("total_tokens"),
+                            "embedding_total_tokens": all_embed.get("total_tokens"),
+                            "total_wall_seconds": s1.get("total_wall_seconds"),
+                            "llm_cache_hit_rate_percent": llm_cache.get(
+                                "hit_rate_percent"
+                            ),
+                            "embedding_cache_hit_rate_percent": embed_cache.get(
+                                "item_hit_rate_percent"
+                            ),
+                            "report_json": os.path.relpath(json_path, root),
+                            "report_md": os.path.relpath(md_path, root)
+                            if md_path.is_file()
+                            else None,
+                            "report_html": os.path.relpath(html_path, root)
+                            if html_path.is_file()
+                            else None,
+                        }
+                    )
+                except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                    continue
+
+    rows.sort(
+        key=lambda item: (
+            item["run_date"],
+            item["_sort_ts"],
+            item["subject_id"],
+            item["config_group"],
+            item["selection_key"],
+            item["run_dir"],
+        )
+    )
+    # Separate primary daily trend rows (latest complete run per date/subject/config/selection)
+    # from superseded same-day reruns and incomplete/failed attempts.
+    latest_complete_idx_by_day_group: dict[tuple[str, str, str, str], int] = {}
+    for idx, row in enumerate(rows):
+        row.pop("_sort_ts", None)
+        if row["is_complete"]:
+            day_key = (
+                row["run_date"],
+                row["subject_id"],
+                row["config_group"],
+                row["selection_key"],
+            )
+            latest_complete_idx_by_day_group[day_key] = idx
+
+    primary_indices = set(latest_complete_idx_by_day_group.values())
+    primary_rows: list[dict[str, Any]] = []
+    archived_rows: list[dict[str, Any]] = []
+    prev_score_by_group: dict[tuple[str, str, str], float] = {}
+    for idx, row in enumerate(rows):
+        group = (row["subject_id"], row["config_group"], row["selection_key"])
+        score = row.get("overall_mean_score_percent")
+        if idx in primary_indices:
+            prev = prev_score_by_group.get(group)
+            if isinstance(score, (int, float)) and not isinstance(score, bool):
+                row["delta_mean_score_percent"] = (
+                    round(float(score) - float(prev), 2)
+                    if isinstance(prev, (int, float))
+                    else None
+                )
+                prev_score_by_group[group] = float(score)
+            else:
+                row["delta_mean_score_percent"] = None
+            row["is_primary_daily_run"] = True
+            primary_rows.append(row)
+        else:
+            row["delta_mean_score_percent"] = None
+            row["is_primary_daily_run"] = False
+            row["archive_reason"] = (
+                "已被同日更新运行替代" if row["is_complete"] else "未完成/失败"
+            )
+            archived_rows.append(row)
+
+    return {
+        "schema_version": 1,
+        "generated_at": datetime.now(SHANGHAI_TZ).isoformat(timespec="seconds"),
+        "reports_root": str(root),
+        "date_count": len({r["run_date"] for r in rows}),
+        "report_count": len(rows),
+        "primary_report_count": len(primary_rows),
+        "archived_report_count": len(archived_rows),
+        "rows": rows,
+        "primary_rows": primary_rows,
+        "archived_rows": archived_rows,
+    }
+
+
+def write_daily_trend(reports_root: Path) -> dict[str, str]:
+    root = Path(reports_root).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    trend = build_daily_trend(root)
+    json_path = root / "daily-trend.json"
+    md_path = root / "daily-trend.md"
+    _atomic_write(json_path, json.dumps(trend, ensure_ascii=False, indent=2) + "\n")
+
+    def _fmt(v: Any, suffix: str = "", *, signed: bool = False) -> str:
+        if v is None or v == "":
+            return "—"
+        if isinstance(v, float):
+            prefix = "+" if signed and v > 0 else ""
+            return f"{prefix}{v:.2f}{suffix}"
+        if isinstance(v, int):
+            return f"{v:,}{suffix}"
+        return f"{v}{suffix}"
+
+    def _trend_row_cells(
+        row: Mapping[str, Any], *, include_reason: bool = False
+    ) -> list[str]:
+        links = []
+        if row.get("report_html"):
+            links.append(f"[HTML]({row['report_html']})")
+        if row.get("report_md"):
+            links.append(f"[MD]({row['report_md']})")
+        if row.get("report_json"):
+            links.append(f"[JSON]({row['report_json']})")
+        done = (
+            f"{row.get('succeeded_questions', 0)}/{row.get('planned_questions', 0)}"
+            if row.get("planned_questions") is not None
+            else "—"
+        )
+        cells = [
+            row["run_date"],
+            row["subject_name"] or row["subject_id"],
+            row["config_group"],
+            f"`{row['selection_key']}`" if row.get("selection_key") else "—",
+            f"`{row['commit']}`" if row["commit"] else "—",
+            done,
+            _fmt(row.get("overall_mean_score_percent"), "%"),
+        ]
+        if include_reason:
+            cells.append(str(row.get("archive_reason") or "—"))
+        else:
+            cells.append(_fmt(row.get("delta_mean_score_percent"), "%", signed=True))
+        cells.extend(
+            [
+                _fmt(row.get("llm_total_tokens")),
+                _fmt(row.get("total_wall_seconds")),
+                _fmt(row.get("llm_cache_hit_rate_percent"), "%"),
+                _fmt(row.get("embedding_cache_hit_rate_percent"), "%"),
+                " · ".join(links) if links else "—",
+            ]
+        )
+        return cells
+
+    primary_rows = trend.get("primary_rows") or []
+    archived_rows = trend.get("archived_rows") or []
+    lines = [
+        "# 每日评测历史趋势报告",
+        "",
+        f"> 更新时间：{trend['generated_at']} | 累计留存 {trend['date_count']} 天 / {trend['report_count']} 份评测报告"
+        f"（主表展示每日最新完整运行共 {len(primary_rows)} 条；另归档同日历史与未完成记录 {len(archived_rows)} 条）",
+        "",
+    ]
+    if primary_rows:
+        lines.extend(
+            [
+                "| 评测日期 | 测试对象 | 配置组 | 样本集 | 代码版本 | 完成题数 | 总正确率 | 较上次变化 | LLM Token | 总耗时（秒） | LLM 缓存 | Embedding 缓存 | 详细报告 |",
+                "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+            ]
+        )
+        for row in reversed(primary_rows):
+            lines.append(
+                "| " + " | ".join(_md_escape(c) for c in _trend_row_cells(row)) + " |"
+            )
+    else:
+        lines.append("尚无完整的评测运行记录。")
+
+    if archived_rows:
+        lines.extend(
+            [
+                "",
+                "<details>",
+                f"<summary>历史重跑与未完成/失败记录归档（共 {len(archived_rows)} 条，点击展开）</summary>",
+                "",
+                "| 评测日期 | 测试对象 | 配置组 | 样本集 | 代码版本 | 完成题数 | 总正确率 | 归档原因 | LLM Token | 总耗时（秒） | LLM 缓存 | Embedding 缓存 | 详细报告 |",
+                "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+            ]
+        )
+        for row in reversed(archived_rows):
+            lines.append(
+                "| "
+                + " | ".join(
+                    _md_escape(c) for c in _trend_row_cells(row, include_reason=True)
+                )
+                + " |"
+            )
+        lines.extend(["", "</details>"])
+    lines.append("")
+    _atomic_write(md_path, "\n".join(lines))
+    return {
+        "json_path": str(json_path.resolve()),
+        "markdown_path": str(md_path.resolve()),
+    }
+
+
+def _file_sha256(path: Path) -> str:
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+def _validate_frozen_dir(
+    frozen_dir: Path,
+    *,
+    expected_config_sha: str,
+    expected_granularity: str,
+) -> None:
+    """Fail-closed validation that a reused frozen directory matches the sampling contract."""
+    manifest_path = frozen_dir / "mini8-selection-manifest.json"
+    if not manifest_path.is_file():
+        raise RuntimeError(
+            f"Incomplete frozen selection at {frozen_dir}: missing mini8-selection-manifest.json"
+        )
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(
+            f"Unreadable frozen selection manifest at {manifest_path}: {exc}"
+        ) from exc
+    if not isinstance(manifest, dict):
+        raise RuntimeError(
+            f"Invalid frozen selection manifest at {manifest_path}: expected JSON object"
+        )
+    actual_sha = str(manifest.get("config_sha256", ""))
+    if actual_sha != expected_config_sha:
+        raise RuntimeError(
+            f"Frozen selection sampling mismatch at {frozen_dir}: "
+            f"expected config_sha256={expected_config_sha[:12]}, found {actual_sha[:12] or 'missing'}"
+        )
+    actual_gran = str(manifest.get("longmemeval_granularity", ""))
+    if actual_gran and actual_gran != expected_granularity:
+        raise RuntimeError(
+            f"Frozen selection granularity mismatch at {frozen_dir}: "
+            f"expected {expected_granularity!r}, found {actual_gran!r}"
+        )
+    sources = manifest.get("sources")
+    if not isinstance(sources, dict) or not sources:
+        raise RuntimeError(
+            f"Invalid frozen selection manifest at {manifest_path}: missing sources"
+        )
+    expected_queries = sum(int(entry["query_count"]) for entry in sources.values())
+    expected_histories = sum(int(entry["history_count"]) for entry in sources.values())
+    queries_dir = frozen_dir / "artifacts/canonical/queries"
+    histories_dir = frozen_dir / "artifacts/canonical/histories"
+    if not queries_dir.is_dir() or not histories_dir.is_dir():
+        raise RuntimeError(
+            f"Incomplete frozen selection at {frozen_dir}: missing canonical artifacts directories"
+        )
+    actual_queries = len(list(queries_dir.glob("*.json")))
+    actual_histories = len(list(histories_dir.glob("*.json")))
+    if expected_queries <= 0 or actual_queries != expected_queries:
+        raise RuntimeError(
+            f"Incomplete frozen selection at {frozen_dir}: "
+            f"expected {expected_queries} query artifacts, found {actual_queries}"
+        )
+    if expected_histories <= 0 or actual_histories != expected_histories:
+        raise RuntimeError(
+            f"Incomplete frozen selection at {frozen_dir}: "
+            f"expected {expected_histories} history artifacts, found {actual_histories}"
+        )
 
 
 def _default_subprocess_exec(cmd: Sequence[str], cwd: Path, env: dict[str, str]) -> int:
@@ -269,73 +825,131 @@ def run_daily_suite(
     if not targets:
         raise SystemExit("No targets matched selection.")
 
+    reports_root = reports_root.resolve()
+    reports_root.mkdir(parents=True, exist_ok=True)
     date_dir = (reports_root / run_date).resolve()
-    date_dir.mkdir(parents=True, exist_ok=True)
-    lock_path = date_dir / ".daily-suite.lock"
+    # Global cross-day lock prevents yesterday's unfinished run from overlapping today's trigger.
+    # Acquire lock before creating date_dir so rejected overlapping invocations leave no empty dirs.
+    lock_path = reports_root / ".daily-suite.lock"
 
     with lock_path.open("a") as lock_handle:
         try:
             fcntl.flock(lock_handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise SystemExit(
-                f"Daily suite is already running for {run_date} ({lock_path})"
-            )
+            raise SystemExit(f"Another daily suite run is already active ({lock_path})")
 
+        date_dir.mkdir(parents=True, exist_ok=True)
         env = os.environ.copy()
         py = sys.executable
-        frozen_dir = frozen_dir_override.resolve() if frozen_dir_override else None
+        frozen_override = frozen_dir_override.resolve() if frozen_dir_override else None
+        # Keyed by (sampling_config_sha256, longmemeval_granularity) so 8-question smoke
+        # and 390-question daily selections can never cross-contaminate on the same day.
+        prepared_frozen_by_contract: dict[tuple[str, str], Path] = {}
         entries: list[dict[str, Any]] = []
         any_failed = False
 
-        # Ensure competitors have a frozen canonical selection directory if no agent_memory run precedes them.
-        has_competitor = any(t.subject_type == "competitor" for t in targets)
-        first_agent = next(
-            (t for t in targets if t.subject_type == "agent_memory"), None
-        )
-        if has_competitor and frozen_dir is None:
-            if first_agent is not None:
-                frozen_dir = _target_out_dir(date_dir, first_agent, run_tag=run_tag)
-            else:
-                # Prepare frozen canonical selection into date_dir/_frozen_selection
-                frozen_dir = date_dir / "_frozen_selection"
-                prep_target = next(
-                    (t for t in suite.targets if t.subject_type == "agent_memory"), None
+        def _contract_key(t: TargetConfig) -> tuple[str, str]:
+            return (_file_sha256(t.sampling_config), t.longmemeval_granularity)
+
+        def _ensure_competitor_frozen_dir(target: TargetConfig) -> Path:
+            cfg_sha, gran = _contract_key(target)
+            if frozen_override is not None:
+                _validate_frozen_dir(
+                    frozen_override,
+                    expected_config_sha=cfg_sha,
+                    expected_granularity=gran,
                 )
-                if prep_target is None:
-                    raise RuntimeError(
-                        "Cannot auto-prepare frozen canonical fixtures without an agent_memory target or --frozen-dir"
-                    )
-                if not (frozen_dir / "artifacts/canonical/queries").is_dir():
-                    rc = executor(
-                        [
-                            py,
-                            "-B",
-                            str(HERE / "run.py"),
-                            "prepare",
-                            str(frozen_dir),
-                            "--suite-config",
-                            str(suite.config_path),
-                            "--target",
-                            prep_target.id,
-                            "--run-date",
-                            run_date,
-                        ],
-                        HERE,
-                        env,
-                    )
-                    if rc != 0:
-                        raise RuntimeError(
-                            f"Failed to prepare shared frozen selection (exit {rc})"
-                        )
+                return frozen_override
+
+            existing_prepared = prepared_frozen_by_contract.get((cfg_sha, gran))
+            if existing_prepared is not None:
+                _validate_frozen_dir(
+                    existing_prepared,
+                    expected_config_sha=cfg_sha,
+                    expected_granularity=gran,
+                )
+                return existing_prepared
+
+            validated_tag = _validate_run_tag(run_tag)
+            tag_suffix = f"_{validated_tag}" if validated_tag else ""
+            shared = date_dir / f"_frozen_selection_{cfg_sha[:8]}_{gran}{tag_suffix}"
+            has_existing_state = (
+                (shared / "mini8-selection-manifest.json").is_file()
+                or (shared / "artifacts/canonical/queries").is_dir()
+                or (shared / "artifacts/canonical/histories").is_dir()
+            )
+            if has_existing_state:
+                _validate_frozen_dir(
+                    shared,
+                    expected_config_sha=cfg_sha,
+                    expected_granularity=gran,
+                )
+                prepared_frozen_by_contract[(cfg_sha, gran)] = shared
+                return shared
+
+            prep_target = next(
+                (
+                    t
+                    for t in suite.targets
+                    if t.subject_type == "agent_memory"
+                    and t.sampling_config == target.sampling_config
+                    and t.longmemeval_granularity == target.longmemeval_granularity
+                ),
+                None,
+            ) or next(
+                (t for t in suite.targets if t.subject_type == "agent_memory"), None
+            )
+            if prep_target is None:
+                raise RuntimeError(
+                    "Cannot auto-prepare frozen canonical fixtures without an agent_memory target or --frozen-dir"
+                )
+            prep_env = {**env, "MINI8_SAMPLING_CONFIG": str(target.sampling_config)}
+            prep_rc = executor(
+                [
+                    py,
+                    "-B",
+                    str(HERE / "run.py"),
+                    "prepare",
+                    str(shared),
+                    "--suite-config",
+                    str(suite.config_path),
+                    "--target",
+                    prep_target.id,
+                    "--run-date",
+                    run_date,
+                ],
+                HERE,
+                prep_env,
+            )
+            if prep_rc != 0:
+                raise RuntimeError(
+                    f"Failed to prepare shared frozen selection (exit {prep_rc})"
+                )
+            _validate_frozen_dir(
+                shared,
+                expected_config_sha=cfg_sha,
+                expected_granularity=gran,
+            )
+            prepared_frozen_by_contract[(cfg_sha, gran)] = shared
+            return shared
 
         for target in targets:
-            out_dir = _target_out_dir(date_dir, target, run_tag=run_tag)
-            out_dir.mkdir(parents=True, exist_ok=True)
+            out_dir = _allocate_append_only_out_dir(
+                date_dir, target, run_tag=run_tag, retry_failed=retry_failed
+            )
             started = time.perf_counter()
             rc = 1
             err_msg: str | None = None
             try:
                 if target.subject_type == "agent_memory":
+                    if retry_failed:
+                        raise RuntimeError(
+                            "--retry-failed is supported for competitor targets only; "
+                            "for agent_memory failed jobs, use template/evaluation/scripts/canonical_retry.py "
+                            "(to clean failed memory stores & archive audit evidence before requeuing) "
+                            "or rerun without --retry-failed into a new append-only directory"
+                        )
+                    out_dir.mkdir(parents=True, exist_ok=True)
                     prep_cmd = [
                         py,
                         "-B",
@@ -351,6 +965,9 @@ def run_daily_suite(
                     ]
                     rc = executor(prep_cmd, HERE, env)
                     if rc == 0:
+                        ckey = _contract_key(target)
+                        if ckey not in prepared_frozen_by_contract:
+                            prepared_frozen_by_contract[ckey] = out_dir
                         run_cmd = [
                             py,
                             "-B",
@@ -365,13 +982,9 @@ def run_daily_suite(
                             run_date,
                         ]
                         rc = executor(run_cmd, HERE, env)
-                    if (
-                        frozen_dir is None
-                        and (out_dir / "artifacts/canonical/queries").is_dir()
-                    ):
-                        frozen_dir = out_dir
                 else:
-                    assert frozen_dir is not None
+                    out_dir.mkdir(parents=True, exist_ok=True)
+                    active_frozen_dir = _ensure_competitor_frozen_dir(target)
                     mem_cmd = [
                         py,
                         "-B",
@@ -381,7 +994,7 @@ def run_daily_suite(
                         "--target",
                         target.id,
                         "--frozen-dir",
-                        str(frozen_dir),
+                        str(active_frozen_dir),
                         "--out",
                         str(out_dir),
                         "--run-date",
@@ -398,7 +1011,7 @@ def run_daily_suite(
                             "--target",
                             target.id,
                             "--frozen-dir",
-                            str(frozen_dir),
+                            str(active_frozen_dir),
                             "--out",
                             str(out_dir),
                         ]
@@ -424,21 +1037,209 @@ def run_daily_suite(
                     error=err_msg,
                 )
             )
-            write_daily_index(date_dir, run_date=run_date, entries=entries)
+            merged_entries = _merge_date_index_entries(date_dir, entries)
+            write_daily_index(date_dir, run_date=run_date, entries=merged_entries)
             if rc != 0 and fail_fast:
                 break
 
-        index_paths = write_daily_index(date_dir, run_date=run_date, entries=entries)
-        return (1 if any_failed else 0), {
+        _summary_doc, summary_paths = generate_daily_summary(
+            date_dir, run_date=run_date
+        )
+        merged_entries = _merge_date_index_entries(date_dir, entries)
+        index_paths = write_daily_index(
+            date_dir, run_date=run_date, entries=merged_entries
+        )
+        trend_paths = write_daily_trend(reports_root)
+        result_summary: dict[str, Any] = {
             "run_date": run_date,
             "date_dir": str(date_dir),
             "index": index_paths,
+            "summary": summary_paths,
+            "trend": trend_paths,
             "entries": entries,
         }
+        webhook_url = os.getenv("DAILY_NOTIFY_WEBHOOK_URL", "").strip()
+        if webhook_url:
+            result_summary["notification"] = _notify_webhook(
+                webhook_url,
+                payload={
+                    "event": "daily_evaluation_completed",
+                    "run_date": run_date,
+                    "status": "failed" if any_failed else "succeeded",
+                    "target_count": len(entries),
+                    "succeeded_targets": sum(
+                        1 for e in entries if e["status"] == "succeeded"
+                    ),
+                    "failed_targets": sum(
+                        1 for e in entries if e["status"] != "succeeded"
+                    ),
+                    "index_md": index_paths["markdown_path"],
+                    "summary_md": summary_paths["markdown_path"],
+                    "summary_html": summary_paths["html_path"],
+                    "trend_md": trend_paths["markdown_path"],
+                    "entries": [
+                        {
+                            "target_id": e["target_id"],
+                            "status": e["status"],
+                            "overall_mean_score_percent": e.get(
+                                "overall_mean_score_percent"
+                            ),
+                            "llm_total_tokens": e.get("llm_total_tokens"),
+                            "llm_cache_hit_rate_percent": e.get(
+                                "llm_cache_hit_rate_percent"
+                            ),
+                            "embedding_cache_hit_rate_percent": e.get(
+                                "embedding_cache_hit_rate_percent"
+                            ),
+                        }
+                        for e in entries
+                    ],
+                },
+            )
+        return (1 if any_failed else 0), result_summary
+
+
+def _is_loopback_url(url: str) -> bool:
+    parsed = urllib.parse.urlparse(url if "://" in url else f"http://{url}")
+    host = (parsed.hostname or "").strip().lower()
+    return host in {"127.0.0.1", "localhost", "::1"}
+
+
+def _should_trust_env(url: str) -> bool:
+    mode = os.getenv("MINI8_HTTP_TRUST_ENV", "auto").strip().lower() or "auto"
+    if mode in {"1", "true", "yes", "on"}:
+        return True
+    if mode in {"0", "false", "no", "off"}:
+        return False
+    return not _is_loopback_url(url)
+
+
+def _tcp_reachable(host: str, port: int, timeout: float = 2.0) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def _parse_endpoint_host_port(url: str, *, default_port: int) -> tuple[str, int, str]:
+    """Parse (host, port, addr) respecting explicit http(80)/https(443) default ports."""
+    raw = url.strip()
+    if not raw:
+        raise ValueError("empty endpoint URL")
+    has_scheme = "://" in raw
+    parsed = urllib.parse.urlparse(raw if has_scheme else f"//{raw}")
+    host = parsed.hostname
+    if not host:
+        raise ValueError(f"missing host in endpoint URL: {raw!r}")
+    port = parsed.port
+    if port is None:
+        if has_scheme:
+            if parsed.scheme == "https":
+                port = 443
+            elif parsed.scheme == "http":
+                port = 80
+            else:
+                port = default_port
+        else:
+            port = default_port
+    return host, int(port), f"{host}:{port}"
+
+
+def _endpoint_tcp_reachable(url: str, *, default_port: int) -> tuple[bool, str, str]:
+    try:
+        host, port, addr = _parse_endpoint_host_port(url, default_port=default_port)
+    except ValueError as exc:
+        return False, url.strip() or "invalid", f"invalid endpoint URL ({exc})"
+    ok = _tcp_reachable(host, port)
+    return ok, addr, url
+
+
+def _probe_embedding_endpoint(url: str) -> tuple[bool, str, str]:
+    """Check embedding service reachability (TCP for loopback; proxy-aware HTTP for remote APIs)."""
+    try:
+        host, port, addr = _parse_endpoint_host_port(url, default_port=11434)
+    except ValueError as exc:
+        return False, url.strip() or "invalid", f"invalid endpoint URL ({exc})"
+    if _is_loopback_url(url):
+        ok = _tcp_reachable(host, port)
+        return ok, addr, url
+
+    probe_url = url.rstrip("/") + "/models"
+    embed_key = os.getenv("EMBED_API_KEY", "").strip()
+    headers = {"Authorization": f"Bearer {embed_key}"} if embed_key else {}
+    trust_env = _should_trust_env(url)
+    try:
+        import httpx
+
+        with httpx.Client(
+            timeout=5.0, trust_env=trust_env, follow_redirects=False
+        ) as client:
+            resp = client.get(probe_url, headers=headers)
+            code = int(resp.status_code)
+    except ImportError:
+        req = urllib.request.Request(probe_url, headers=headers, method="GET")
+        opener = (
+            urllib.request.build_opener()
+            if trust_env
+            else urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        )
+        try:
+            with opener.open(req, timeout=5.0) as resp:
+                code = int(resp.status)
+        except urllib.error.HTTPError as exc:
+            code = int(exc.code)
+        except Exception as exc:
+            return False, addr, f"{url} ({type(exc).__name__}: {exc})"
+    except Exception as exc:
+        return False, addr, f"{url} ({type(exc).__name__}: {exc})"
+
+    if code in {401, 403}:
+        return False, addr, f"{url} (HTTP {code}: check EMBED_API_KEY)"
+    if code < 500:
+        return True, addr, f"{url} (HTTP {code})"
+    return False, addr, f"{url} (HTTP {code})"
+
+
+def _required_dataset_files(
+    sampling_path: Path,
+) -> tuple[list[tuple[str, Path]], str | None]:
+    """Return (required relative dataset file paths, parse_error) for a sampling YAML."""
+    mapping: dict[str, list[Path]] = {
+        "longmemeval": [Path("longmemeval_s_cleaned.json")],
+        "locomo_refined": [
+            Path("locomo/data/public/questions.jsonl"),
+            Path("locomo/data/public/conversations.jsonl"),
+        ],
+        "personamem": [Path("personamem/benchmark/text/benchmark.csv")],
+        "beam": [Path("beam/data/100K-00000-of-00001.parquet")],
+    }
+    if not sampling_path.is_file():
+        return [], None
+    try:
+        doc = yaml.safe_load(sampling_path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        return [], f"failed to parse sampling YAML: {type(exc).__name__}: {exc}"
+    if not isinstance(doc, dict):
+        return [], "sampling YAML root must be a mapping"
+    sampling_section = doc.get("sampling")
+    if not isinstance(sampling_section, dict):
+        return [], "sampling YAML missing 'sampling' mapping"
+    sources = sampling_section.get("sources")
+    if not isinstance(sources, dict) or not sources:
+        return [], "sampling YAML missing non-empty 'sampling.sources' mapping"
+    needed: list[tuple[str, Path]] = []
+    for src in sorted(sources):
+        for rel in mapping.get(str(src), ()):
+            needed.append((str(src), rel))
+    return needed, None
 
 
 def run_preflight(
-    suite: DailySuiteConfig, targets: Sequence[TargetConfig]
+    suite: DailySuiteConfig,
+    targets: Sequence[TargetConfig],
+    *,
+    check_services: bool = False,
 ) -> dict[str, Any]:
     checks: list[dict[str, Any]] = []
 
@@ -467,12 +1268,29 @@ def run_preflight(
         cache_raw or "MINI8_CACHE_DIR unset",
     )
 
+    required_files: dict[tuple[str, Path], None] = {}
     for target in targets:
         _add(
             f"sampling:{target.id}",
             target.sampling_config.is_file(),
             str(target.sampling_config),
         )
+        if target.sampling_config.is_file():
+            items, parse_err = _required_dataset_files(target.sampling_config)
+            if parse_err is not None:
+                _add(
+                    f"sampling_valid:{target.id}",
+                    False,
+                    f"{target.sampling_config}: {parse_err}",
+                )
+            else:
+                for item in items:
+                    required_files[item] = None
+
+    if data_dir and data_dir.is_dir():
+        for src, rel in required_files:
+            full = data_dir / rel
+            _add(f"dataset_file:{src}:{rel.name}", full.is_file(), str(full))
 
     if any(t.subject_type == "agent_memory" for t in targets):
         sut_raw = os.getenv("MINI8_SUT", "").strip()
@@ -482,6 +1300,60 @@ def run_preflight(
             bool(sut_dir and sut_dir.is_dir()),
             str(sut_dir) if sut_dir else "MINI8_SUT unset",
         )
+
+    bench_root = Path(
+        os.getenv("DAILY_BENCH_ROOT", "/Volumes/data1/agent-memory-daily-bench")
+    )
+    work_raw = os.getenv("MINI8_WORK", "").strip()
+    work_dir = Path(work_raw) if work_raw else (bench_root / "env")
+    for target in targets:
+        if target.subject_type != "competitor":
+            continue
+        adapter_name = str(target.system_params.get("adapter") or target.subject_name)
+        repo_dir = work_dir / adapter_name
+        _add(
+            f"competitor_repo:{target.id}",
+            repo_dir.is_dir(),
+            str(repo_dir),
+        )
+
+    if check_services:
+        embed_endpoints = sorted({t.embedding.endpoint for t in targets})
+        for ep in embed_endpoints:
+            ok, addr, detail = _probe_embedding_endpoint(ep)
+            _add(f"service:embedding:{addr}", ok, detail)
+        if any(t.subject_type == "agent_memory" for t in targets):
+            redis_port_raw = os.getenv("REDIS_PORT", "").strip() or "16483"
+            try:
+                redis_port = int(redis_port_raw)
+                if not (1 <= redis_port <= 65535):
+                    raise ValueError("port out of range")
+                _add(
+                    f"service:redis:127.0.0.1:{redis_port}",
+                    _tcp_reachable("127.0.0.1", redis_port),
+                    f"127.0.0.1:{redis_port}",
+                )
+            except ValueError:
+                _add("service:redis", False, f"invalid REDIS_PORT={redis_port_raw!r}")
+            es_raw = (
+                os.getenv("ES_HOSTS", "").strip()
+                or os.getenv("ES_URL", "").strip()
+                or "http://127.0.0.1:19200"
+            )
+            es_hosts = [item.strip() for item in es_raw.split(",") if item.strip()]
+            if not es_hosts:
+                _add("service:elasticsearch", False, f"invalid ES_HOSTS={es_raw!r}")
+            for es_url in es_hosts:
+                ok, addr, detail = _endpoint_tcp_reachable(es_url, default_port=9200)
+                _add(f"service:elasticsearch:{addr}", ok, detail)
+            milvus_low = os.getenv("MILVUS_LOW", "").strip() or "http://127.0.0.1:19539"
+            milvus_high = os.getenv("MILVUS_HIGH", "").strip() or milvus_low
+            milvus_endpoints = list(dict.fromkeys((milvus_low, milvus_high)))
+            for milvus_url in milvus_endpoints:
+                ok, addr, detail = _endpoint_tcp_reachable(
+                    milvus_url, default_port=19530
+                )
+                _add(f"service:milvus:{addr}", ok, detail)
 
     ok = all(item["ok"] for item in checks)
     return {"ok": ok, "checks": checks}
@@ -522,13 +1394,30 @@ def rebuild_reports_in_date_dir(
                 exit_code=0 if ok else 1,
             )
         )
+    _summary_doc, summary_paths = generate_daily_summary(
+        date_dir, run_date=date_dir.name
+    )
     index_paths = write_daily_index(date_dir, run_date=date_dir.name, entries=entries)
-    return {"date_dir": str(date_dir), "rebuilt": len(entries), "index": index_paths}
+    trend_paths = (
+        write_daily_trend(date_dir.parent)
+        if _DATE_DIR_RE.match(date_dir.name)
+        else None
+    )
+    return {
+        "date_dir": str(date_dir),
+        "rebuilt": len(entries),
+        "index": index_paths,
+        "summary": summary_paths,
+        "trend": trend_paths,
+    }
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    default_suite = Path(
+        os.getenv("MINI8_SUITE_CONFIG", "").strip() or str(DEFAULT_SUITE)
+    )
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--suite-config", type=Path, default=DEFAULT_SUITE)
+    parser.add_argument("--suite-config", type=Path, default=default_suite)
     sub = parser.add_subparsers(dest="command", required=True)
 
     def _add_filter_args(p: argparse.ArgumentParser) -> None:
@@ -569,13 +1458,22 @@ def main(argv: Sequence[str] | None = None) -> int:
         "preflight", help="Check environment, datasets, and target configs"
     )
     _add_filter_args(p_pre)
+    p_pre.add_argument(
+        "--check-services",
+        action="store_true",
+        help="Also probe local Redis/Elasticsearch/Milvus/Embedding TCP ports",
+    )
 
     p_run = sub.add_parser(
         "run", help="Execute daily evaluation targets and generate fixed reports"
     )
     _add_filter_args(p_run)
     p_run.add_argument("--fail-fast", action="store_true")
-    p_run.add_argument("--retry-failed", action="store_true")
+    p_run.add_argument(
+        "--retry-failed",
+        action="store_true",
+        help="Competitor targets only: reuse target dir to retry failed/unscored questions (pass --run-tag <HHMMSS> to target a timestamped append-only dir; agent_memory requires canonical_retry.py or a fresh rerun)",
+    )
     p_run.add_argument("--frozen-dir", type=Path, default=None)
 
     p_rep = sub.add_parser(
@@ -593,7 +1491,76 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_rep.add_argument("--frozen-dir", type=Path, default=None)
     p_rep.add_argument("--include", action="append", type=Path, default=[])
 
+    p_trend = sub.add_parser(
+        "trend",
+        help="Aggregate all preserved historical daily reports into daily-trend.{json,md}",
+    )
+    p_trend.add_argument("--reports-root", type=Path, default=None)
+
+    p_sum = sub.add_parser(
+        "summary",
+        help="Build daily multi-subject comparison report (daily-summary.{json,md,html})",
+    )
+    p_sum.add_argument(
+        "--date-dir",
+        type=Path,
+        default=None,
+        help="Date directory containing subject daily_eval_report.json folders",
+    )
+    p_sum.add_argument(
+        "--date",
+        default=_today_shanghai(),
+        help="Run date YYYY-MM-DD under reports root (used when --date-dir is omitted)",
+    )
+    p_sum.add_argument("--reports-root", type=Path, default=None)
+    p_sum.add_argument(
+        "--include-all-runs",
+        action="store_true",
+        help="Include all same-day historical/incomplete runs in main tables instead of folding them",
+    )
+
     args = parser.parse_args(argv)
+
+    if args.command == "summary":
+        if args.date_dir:
+            target_date_dir = args.date_dir.resolve()
+            resolved_date = target_date_dir.name
+        else:
+            reports_root = (args.reports_root or _default_reports_root()).resolve()
+            target_date_dir = (reports_root / args.date).resolve()
+            resolved_date = args.date
+        if not target_date_dir.is_dir():
+            print(
+                f"Error: date directory does not exist: {target_date_dir}",
+                file=sys.stderr,
+            )
+            return 2
+        summary_doc, paths = generate_daily_summary(
+            target_date_dir,
+            run_date=resolved_date,
+            include_all_runs=args.include_all_runs,
+        )
+        print(
+            json.dumps(
+                {
+                    "run_date": summary_doc["run_date"],
+                    "total_subject_runs": summary_doc["total_subject_runs"],
+                    "active_subject_runs": summary_doc["active_subject_runs"],
+                    "archived_subject_runs": summary_doc["archived_subject_runs"],
+                    "selection_group_count": summary_doc["selection_group_count"],
+                    "paths": paths,
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return 0
+
+    if args.command == "trend":
+        reports_root = (args.reports_root or _default_reports_root()).resolve()
+        paths = write_daily_trend(reports_root)
+        print(json.dumps(paths, ensure_ascii=False, indent=2))
+        return 0
 
     if args.command == "report":
         if args.run_dir:
@@ -645,7 +1612,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             config_groups=tuple(args.config_group),
             include_disabled=args.include_disabled,
         )
-        result = run_preflight(suite, targets)
+        result = run_preflight(suite, targets, check_services=args.check_services)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0 if result["ok"] else 1
 

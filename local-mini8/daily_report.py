@@ -29,6 +29,16 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 from zoneinfo import ZoneInfo
 
+from failure_diagnosis import (
+    diagnose_question,
+    extract_gold_events,
+    extract_history_build_index,
+    failure_tone,
+    normalize_agent_memory_contexts,
+    normalize_competitor_contexts,
+    summarize_failure_diagnoses,
+)
+
 DAILY_REPORT_SCHEMA_VERSION = 1
 DAILY_REPORT_KIND = "daily_subject_evaluation_report"
 SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
@@ -344,9 +354,13 @@ class QuestionInfo:
     canonical_family: str = ""
     raw_family: str = ""
     question: str = ""
+    question_time: str = ""
     reference_answers: tuple[str, ...] = ()
     rubric_items: tuple[str, ...] = ()
     options: tuple[str, ...] = ()
+    evidence_event_ids: tuple[str, ...] = ()
+    answer_session_ids: tuple[str, ...] = ()
+    gold_events: tuple[Mapping[str, Any], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -366,6 +380,7 @@ class CutoffOutcome:
     retrieval_seconds: float | None = None
     answer_seconds: float | None = None
     judge_seconds: float | None = None
+    retrieved_contexts: tuple[Mapping[str, Any], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -395,6 +410,7 @@ class SubjectRunData:
     questions: tuple[QuestionInfo, ...]
     outcomes: tuple[CutoffOutcome, ...]
     events: tuple[TelemetryEvent, ...]
+    history_build_indexes: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
 
 
 def _format_result_label(outcome: CutoffOutcome) -> str:
@@ -553,6 +569,7 @@ def build_daily_report(
     question_result_rows = []
     idx = 0
     for q in questions_ordered:
+        hist_build_index = data.history_build_indexes.get(q.history_id)
         for k in cutoffs:
             idx += 1
             o = outcomes_by_key.get((q.query_id, k)) or CutoffOutcome(
@@ -562,6 +579,27 @@ def build_daily_report(
                 top_k=k,
                 status="missing",
                 error="missing outcome artifact",
+            )
+            redacted_q = _redact_public_text(q.question)
+            redacted_refs = [_redact_public_text(a) for a in q.reference_answers]
+            redacted_rubrics = [_redact_public_text(r) for r in q.rubric_items]
+            redacted_ans = _redact_public_text(o.model_answer)
+            redacted_judge = _redact_public_text(o.judge_rationale)
+            redacted_err = _redact_public_text(o.error) if o.error else None
+            evidence_check, diagnosis, compact_contexts = diagnose_question(
+                status=o.status,
+                passed=o.passed,
+                score=o.score,
+                error=redacted_err,
+                top_k=k,
+                canonical_family=q.canonical_family,
+                raw_family=q.raw_family,
+                question=redacted_q,
+                reference_answers=redacted_refs,
+                model_answer=redacted_ans,
+                gold_events=q.gold_events,
+                retrieved_contexts=o.retrieved_contexts,
+                history_build_index=hist_build_index,
             )
             question_result_rows.append(
                 {
@@ -580,16 +618,21 @@ def build_daily_report(
                     "passed": o.passed,
                     "result_label": _format_result_label(o),
                     "actual_k": o.actual_k,
-                    "question": _redact_public_text(q.question),
-                    "reference_answers": [
-                        _redact_public_text(a) for a in q.reference_answers
-                    ],
-                    "rubric_items": [_redact_public_text(r) for r in q.rubric_items],
-                    "model_answer": _redact_public_text(o.model_answer),
-                    "judge_rationale": _redact_public_text(o.judge_rationale),
-                    "error": _redact_public_text(o.error) if o.error else None,
+                    "question": redacted_q,
+                    "question_time": q.question_time,
+                    "reference_answers": redacted_refs,
+                    "rubric_items": redacted_rubrics,
+                    "model_answer": redacted_ans,
+                    "judge_rationale": redacted_judge,
+                    "error": redacted_err,
+                    "diagnosis": diagnosis,
+                    "evidence_check": evidence_check,
+                    "retrieved_contexts": compact_contexts,
                 }
             )
+    failure_diagnosis_summary = summarize_failure_diagnoses(
+        question_result_rows, primary_cutoff=primary_cutoff
+    )
 
     # Section 4 & 6: Token consumption & Cache hit rates
     stage_totals: dict[str, dict[str, int]] = {
@@ -939,13 +982,13 @@ def build_daily_report(
         "3_question_results_and_accuracy": {
             "primary_cutoff": primary_cutoff,
             "overall_accuracy": overall_accuracy,
+            "failure_diagnosis_summary": failure_diagnosis_summary,
             "questions": question_result_rows,
         },
         "4_question_token_usage_by_stage": {
             "accounting_note": (
-                "history_build 为所属历史建库实际消耗；同一历史被 N 道题共享时，同时给出原始值(raw)"
-                "与均摊值(allocated = raw / (N × 档位数))，所有行 allocated 之和等于本次运行真实总消耗。"
-                "缓存命中请求的上游消耗记为 0，逻辑消耗另记于 logical_*。"
+                "记忆构建阶段统计所属对话历史的建库实际消耗；同一历史被多道题目共享时，同时列出原始值与按题均摊值，"
+                "所有题目均摊值之和与本次运行真实总消耗严格一致。缓存命中的请求实际消耗记为 0，含缓存命中的等效消耗另行统计。"
             ),
             "totals_by_stage": {
                 **stage_totals,
@@ -957,8 +1000,8 @@ def build_daily_report(
         },
         "5_question_duration_by_stage": {
             "accounting_note": (
-                "history_build 为所属历史建库耗时；多题共享历史时同时给出原始耗时(raw)与按题均摊耗时(allocated)。"
-                "单题查询总耗时 query_total = retrieval + answer + judge。"
+                "记忆构建阶段统计所属对话历史的建库耗时；多题共享历史时同时列出原始耗时与按题均摊耗时。"
+                "单题查询总耗时 = 记忆检索 + 答案生成 + 自动判分。"
             ),
             "summary": {
                 "run_wall_seconds": _round_opt(data.total_wall_seconds, 3),
@@ -1022,6 +1065,410 @@ def _fmt_pct(value: float | None) -> str:
     return f"{value:.2f}%"
 
 
+def _fmt_toggle(value: Any) -> str:
+    if value is None or value == "":
+        return "—"
+    if isinstance(value, bool):
+        return "开启" if value else "关闭"
+    text = str(value).strip().lower()
+    if text in {"1", "true", "yes", "on"}:
+        return "开启"
+    if text in {"0", "false", "no", "off"}:
+        return "关闭"
+    return "开启" if bool(value) else "关闭"
+
+
+def _fmt_cache_mode(mode: Any) -> str:
+    text = str(mode or "").strip()
+    if not text:
+        return "—"
+    return {
+        "read_write": "读写缓存",
+        "read-write": "读写缓存",
+        "read_only": "只读缓存",
+        "read-only": "只读缓存",
+        "bypass": "关闭（直连）",
+        "off": "关闭",
+        "disabled": "关闭",
+    }.get(text, text)
+
+
+_SYSTEM_PARAM_KEY_LABELS = {
+    "infer": "记忆推理",
+    "classifier": "分类器",
+    "query_rewrite_enabled": "查询改写",
+    "schema_temporal_enabled": "时序结构化",
+    "feature_arm": "实验分组",
+    "adapter": "适配器",
+    "recall_paths": "召回路径",
+    "rerank_enabled": "重排",
+    "stem_english": "英文词干化",
+    "neighbour_candidates": "邻居扩展",
+    "chunk_size": "分块大小",
+    "chunk_overlap": "分块重叠",
+    "batch_size": "批大小",
+    "embed_max_concurrency": "向量并发数",
+    "tokenizer": "分词器",
+}
+
+_SYSTEM_PARAM_VAL_LABELS = {
+    "keyword": "关键词",
+    "llm": "大模型",
+    "dense": "向量",
+}
+
+_TASK_FAMILY_LABELS = {
+    "single_fact_recall": "单事实召回",
+    "multi_fact_synthesis": "多事实综合",
+    "inferential_reasoning": "推理判断",
+    "temporal_reasoning": "时序推理",
+    "knowledge_update": "知识更新",
+    "preference_personalization": "偏好与个性化",
+    "ownership_attribution": "归属辨别",
+    "abstention": "拒答（信息不足）",
+    "contradiction_resolution": "矛盾消解",
+    "forget_compliance": "遗忘指令遵循",
+    "sensitive_protection": "敏感信息保护",
+    "instruction_compliance": "指令遵循",
+    "summarization": "摘要总结",
+}
+
+_METRIC_NAME_LABELS = {
+    "longmemeval_accuracy": "LongMemEval 准确率",
+    "locomo_accuracy": "LoCoMo 准确率",
+    "locomo_f1": "LoCoMo F1",
+    "beam_rubric_mean": "BEAM 要点均分",
+    "beam_rubric_score": "BEAM 要点得分",
+    "personamem_mcq_accuracy": "PersonaMem 选择题准确率",
+    "personamem_open_ended_narrow_score": "PersonaMem 开放题得分",
+    "accuracy": "准确率",
+    "llm_judge_accuracy": "大模型判分准确率",
+}
+
+
+def _fmt_task_family(family: Any) -> str:
+    text = str(family or "").strip()
+    if not text:
+        return "—"
+    return _TASK_FAMILY_LABELS.get(text, text)
+
+
+def _fmt_metric_name(metric: Any) -> str:
+    text = str(metric or "").strip()
+    if not text:
+        return "—"
+    return _METRIC_NAME_LABELS.get(text, text)
+
+
+def _fmt_system_params(params: Mapping[str, Any] | None) -> str:
+    if not params:
+        return "默认配置"
+    parts: list[str] = []
+    for key in sorted(params):
+        label = _SYSTEM_PARAM_KEY_LABELS.get(key, key)
+        val = params[key]
+        if isinstance(val, bool):
+            val_text = "开启" if val else "关闭"
+        elif isinstance(val, (list, tuple)):
+            val_text = (
+                " / ".join(_SYSTEM_PARAM_VAL_LABELS.get(str(x), str(x)) for x in val)
+                if val
+                else "无"
+            )
+        elif val is None or val == "":
+            val_text = "—"
+        else:
+            val_text = _SYSTEM_PARAM_VAL_LABELS.get(str(val), str(val))
+        parts.append(f"{label}：{val_text}")
+    return "；".join(parts)
+
+
+def _fmt_question_status(status: Any) -> str:
+    text = str(status or "").strip()
+    if not text:
+        return "—"
+    return {
+        "succeeded": "完成",
+        "failed": "失败",
+        "blocked": "阻塞",
+        "missing": "缺失",
+    }.get(text, text)
+
+
+def _fmt_llm_stage(stage: str) -> str:
+    return {
+        "extract": "记忆抽取",
+        "dedup.single": "单条去重",
+        "dedup.batch": "批量去重",
+        "merge": "记忆合并",
+        "query_rewrite": "查询改写",
+        "retrieval": "记忆检索",
+        "answer": "答案生成",
+        "judge": "自动判分",
+        "classify": "意图分类",
+        "classifier": "意图分类",
+    }.get(stage, stage)
+
+
+def _fmt_evidence_hit(ev: Mapping[str, Any] | None) -> str:
+    if not isinstance(ev, Mapping) or not ev.get("gold_total"):
+        return "—"
+    hits = ev.get("retrieved_hits")
+    total = ev.get("gold_total")
+    rank = ev.get("first_gold_rank")
+    if hits is None:
+        return "—"
+    if rank is not None:
+        return f"{hits}/{total} (#{rank})"
+    return f"{hits}/{total}"
+
+
+_FINAL_ANSWER_LABEL_RE = re.compile(
+    r"(?:^|\n)\s*(?:#{1,4}\s*)?(?:\*\*)?(?:final\s+answer|answer|最终答案|答案)(?:\*\*)?\s*[:：][ \t]*",
+    re.IGNORECASE,
+)
+
+
+def _extract_final_answer(model_answer: str) -> tuple[str, bool]:
+    """Return (final_answer_text, has_cot_process) from a raw model answer."""
+    text = (model_answer or "").strip()
+    if not text:
+        return "", False
+    matches = list(_FINAL_ANSWER_LABEL_RE.finditer(text))
+    for match in reversed(matches):
+        tail = text[match.end() :].strip()
+        if tail:
+            has_cot = match.start() > 20 or len(text) > len(tail) + 40
+            return tail, has_cot
+    return text, False
+
+
+_HEX_HASH_RE = re.compile(r"^(?:sha256:)?[0-9a-fA-F]{24,}$")
+_INLINE_BOLD_RE = re.compile(r"\*\*([^\n*][^\n]*?)\*\*")
+
+
+def _fmt_embed_digest(digest: Any) -> str:
+    text = str(digest or "").strip()
+    if not text:
+        return "—"
+    if _HEX_HASH_RE.match(text):
+        return text[:16]
+    if len(text) > 48:
+        return text[:48] + "…"
+    return text
+
+
+def _render_inline_bold_html(text: str) -> str:
+    """Escape untrusted text first, then safely render **bold** spans."""
+    escaped = escape(str(text or ""))
+    return _INLINE_BOLD_RE.sub(r"<strong>\1</strong>", escaped)
+
+
+def _texts_identical_ignoring_ws(a: str, b: str) -> bool:
+    na = re.sub(r"\s+", "", str(a or ""))
+    nb = re.sub(r"\s+", "", str(b or ""))
+    return bool(na) and na == nb
+
+
+def _question_time_label(source_id: str) -> str:
+    return "会话起始时间" if source_id == "locomo_refined" else "提问时间"
+
+
+def _md_code_fence(text: str, lang: str = "text") -> list[str]:
+    runs = re.findall(r"`+", text or "")
+    fence = "`" * max(3, max((len(r) for r in runs), default=0) + 1)
+    return [f"{fence}{lang}", text, fence]
+
+
+def _md_inline(value: Any) -> str:
+    return escape(re.sub(r"[\r\n]+", " ", str(value or "")).strip(), quote=False)
+
+
+def _select_md_contexts(
+    ctxs: Sequence[Mapping[str, Any]], *, top_limit: int = 12
+) -> list[Mapping[str, Any]]:
+    selected: list[Mapping[str, Any]] = []
+    for idx, ctx in enumerate(ctxs):
+        if idx < top_limit or ctx.get("is_gold"):
+            selected.append(ctx)
+    return selected
+
+
+def _failed_questions_ordered(
+    questions: Sequence[Mapping[str, Any]],
+) -> list[Mapping[str, Any]]:
+    failed = [
+        q
+        for q in questions
+        if isinstance(q.get("diagnosis"), Mapping)
+        and q["diagnosis"].get("code") not in {"", "passed"}
+    ]
+    failed.sort(
+        key=lambda q: (
+            0 if q.get("is_primary_cutoff", True) else 1,
+            int(q.get("index") or 0),
+        )
+    )
+    return failed
+
+
+def _render_failed_question_details_md(
+    questions: Sequence[Mapping[str, Any]],
+    *,
+    max_items: int = 80,
+) -> tuple[list[str], set[int]]:
+    failed = _failed_questions_ordered(questions)
+    if not failed:
+        return [], set()
+    cutoffs_present = sorted(
+        {int(q["top_k"]) for q in failed if q.get("top_k") is not None}
+    )
+    cutoff_note = (
+        f"，含多档位 Top {'/'.join(str(k) for k in cutoffs_present)}，主评档位优先"
+        if len(cutoffs_present) > 1
+        else ""
+    )
+    out: list[str] = [
+        "",
+        f"### 错题根因详情（共 {len(failed)} 题{cutoff_note}）",
+        "",
+    ]
+    anchored_indices: set[int] = set()
+    for q in failed[:max_items]:
+        q_idx = int(q["index"])
+        anchored_indices.add(q_idx)
+        diag = q.get("diagnosis") or {}
+        ev = q.get("evidence_check") or {}
+        q_preview = re.sub(r"[\r\n]+", " ", str(q.get("question") or "")).strip()
+        if len(q_preview) > 72:
+            q_preview = q_preview[:71] + "…"
+        out.append(f'<a id="q-{q_idx}"></a>')
+        out.append("<details>")
+        out.append(
+            f"<summary><strong>#{q_idx} · {escape(str(q['dataset_name']))}"
+            f" · <code>{escape(str(q['query_id']))}</code></strong>"
+            f" · {escape(_fmt_task_family(q.get('canonical_family') or q.get('raw_family')))}"
+            f" · Top {escape(str(q['top_k']))}"
+            f" · 得分 {escape(_fmt_num(q.get('score'), digits=4))}"
+            f" · <strong>{escape(str(diag.get('label', '—')))}</strong>"
+            f" — {escape(q_preview or '—')}</summary>"
+        )
+        out.append("")
+        out.append(
+            f"- **诊断结论**：**{_md_inline(diag.get('label', '—'))}** — {_md_inline(diag.get('reason', '—'))}"
+        )
+        q_time = (
+            f"（{_question_time_label(str(q.get('source_id') or ''))}：`{_md_inline(q['question_time'])}`）"
+            if q.get("question_time")
+            else ""
+        )
+        out.append(f"- **题干**{q_time}：{_md_inline(q.get('question')) or '—'}")
+        refs = q.get("reference_answers") or []
+        if refs:
+            out.append(f"- **标准答案**：{' / '.join(_md_inline(r) for r in refs)}")
+        rubrics = q.get("rubric_items") or []
+        if rubrics:
+            out.append("- **评分要点**：" + "；".join(_md_inline(r) for r in rubrics))
+        final_ans, has_cot = _extract_final_answer(str(q.get("model_answer") or ""))
+        if final_ans:
+            out.append(f"- **模型最终答案**：{_md_inline(final_ans)}")
+        if q.get("error"):
+            out.append(f"- **运行报错**：`{_md_inline(q['error'])}`")
+        if q.get("judge_rationale"):
+            out.append(f"- **判分理由**：{_md_inline(q['judge_rationale'])}")
+        if q.get("model_answer") and has_cot:
+            out.extend(["", "**完整作答过程**：", ""])
+            out.extend(_md_code_fence(str(q["model_answer"]), "text"))
+
+        gold_items = ev.get("gold_items") or []
+        if gold_items:
+            out.extend(["", "**标准证据核查**：", ""])
+            out.extend(
+                _md_table(
+                    [
+                        "证据标识",
+                        "原始时间",
+                        "入库状态",
+                        "Top K 命中",
+                        "原文 / 抽取片段",
+                    ],
+                    [
+                        [
+                            g.get("event_id") or g.get("session_id") or "—",
+                            g.get("timestamp") or "—",
+                            "已入库"
+                            if g.get("persisted_in_store") is True
+                            else (
+                                "未落库"
+                                if g.get("persisted_in_store") is False
+                                else "—"
+                            ),
+                            f"第 {g['retrieved_rank']} 位"
+                            + (
+                                "（文本缺日期）"
+                                if g.get("timestamp")
+                                and g.get("retrieved_content_has_date") is False
+                                else ""
+                            )
+                            if g.get("retrieved_in_top_k")
+                            else "未命中",
+                            (g.get("text") or "—")
+                            + (
+                                " ｜ 落库记忆："
+                                + "；".join(
+                                    "与原始对话一致"
+                                    if _texts_identical_ignoring_ws(
+                                        str(g.get("text") or ""),
+                                        str(s.get("content") or ""),
+                                    )
+                                    else str(s.get("content") or "")
+                                    for s in g.get("persisted_snippets") or []
+                                    if s.get("content")
+                                )
+                                if any(
+                                    s.get("content")
+                                    for s in g.get("persisted_snippets") or []
+                                )
+                                else ""
+                            ),
+                        ]
+                        for g in gold_items
+                    ],
+                )
+            )
+        ctxs = q.get("retrieved_contexts") or []
+        if ctxs:
+            shown_ctxs = _select_md_contexts(ctxs, top_limit=12)
+            out.extend(
+                [
+                    "",
+                    f"**实际召回片段（展示 {len(shown_ctxs)} 条 / 共保留 {len(ctxs)} 条，含全部金标命中）**：",
+                    "",
+                ]
+            )
+            out.extend(
+                _md_table(
+                    ["排名", "金标", "分数", "元数据时间", "送入作答模型的文本"],
+                    [
+                        [
+                            c.get("rank", "—"),
+                            "★ 命中" if c.get("is_gold") else "—",
+                            _fmt_num(c.get("score"), digits=4),
+                            c.get("timestamp") or "—",
+                            c.get("content") or "—",
+                        ]
+                        for c in shown_ctxs
+                    ],
+                )
+            )
+        out.extend(["", "[↑ 返回明细表](#每道题结果明细)", "", "</details>", ""])
+    if len(failed) > max_items:
+        out.append(
+            f"> 其余 {len(failed) - max_items} 道错题详见 `daily_eval_report.json`。"
+        )
+    return out, anchored_indices
+
+
 def _md_escape(value: Any) -> str:
     return str(value).replace("|", "\\|").replace("\n", " ")
 
@@ -1051,41 +1498,41 @@ def render_daily_report_markdown(report: Mapping[str, Any]) -> str:
     cache_cfg = s2.get("cache_policy") or {}
 
     lines: list[str] = [
-        f"# 每日记忆评测报告 — {s1['subject_name']} ({s2['config_group']})",
+        f"# 每日评测报告 — {s1['subject_name']}（{s2['config_group']}）",
         "",
-        f"> 生成时间：{report['generated_at']} | 报告版本：v{report['schema_version']} | 内容摘要：`{report['report_content_sha256'][:16]}`",
+        f"> 评测日期：{s1['run_date']} | 生成时间：{report['generated_at']} | 任务编号：`{s1['run_id']}` | 校验摘要：`{report['report_content_sha256'][:12]}`",
         "",
         "## 1. 测试对象",
         "",
     ]
     lines.extend(
         _md_table(
-            ["字段", "值"],
+            ["字段", "内容"],
             [
                 ["测试对象名称", s1["subject_name"]],
-                ["对象标识 (subject_id)", f"`{s1['subject_id']}`"],
+                ["对象标识", f"`{s1['subject_id']}`"],
                 [
                     "对象类型",
                     "Agent Memory（自研）"
                     if s1["subject_type"] == "agent_memory"
-                    else "竞品（Competitor）",
+                    else "竞品",
                 ],
                 ["代码仓库", s1["repository"] or "—"],
-                ["被测提交 (commit)", f"`{s1['commit']}`" if s1["commit"] else "—"],
+                ["被测代码版本", f"`{s1['commit']}`" if s1["commit"] else "—"],
                 [
-                    "评测工具提交 (kit_commit)",
+                    "评测工具版本",
                     f"`{s1['kit_commit']}`" if s1["kit_commit"] else "—",
                 ],
-                ["运行 ID (run_id)", f"`{s1['run_id']}`"],
-                ["测试日期", s1["run_date"]],
+                ["任务编号", f"`{s1['run_id']}`"],
+                ["评测日期", s1["run_date"]],
                 [
                     "开始 / 结束时间",
                     f"{s1['started_at'] or '—'} / {s1['finished_at'] or '—'}",
                 ],
-                ["整轮墙钟耗时（秒）", _fmt_num(s1["total_wall_seconds"], digits=2)],
+                ["整轮总耗时（秒）", _fmt_num(s1["total_wall_seconds"], digits=2)],
                 [
                     "评测样本集",
-                    f"selection=`{sel['selection_key'] or '—'}`，{sel['dataset_count']} 个数据集（{', '.join(sel['datasets'])}），"
+                    f"样本集 `{sel['selection_key'] or '—'}`，共 {sel['dataset_count']} 个数据集（{', '.join(sel['datasets'])}），"
                     f"{sel['history_count']} 份历史（{_fmt_num(sel['event_count'])} 条事件），{sel['question_count']} 道题",
                 ],
             ],
@@ -1093,42 +1540,39 @@ def render_daily_report_markdown(report: Mapping[str, Any]) -> str:
     )
 
     lines.extend(["", "## 2. 配置组", ""])
-    sys_params_str = json.dumps(
-        s2.get("system_params") or {}, ensure_ascii=False, sort_keys=True
-    )
     lines.extend(
         _md_table(
-            ["配置项", "值"],
+            ["配置项", "配置值"],
             [
                 ["配置组名称", f"`{s2['config_group']}`"],
                 ["配置说明", s2["description"] or "—"],
                 [
-                    "检索深度档位 (cutoffs)",
+                    "检索深度档位",
                     ", ".join(f"Top {k}" for k in s2["cutoffs"])
-                    + f"（主档 Top {s2['primary_cutoff']}）",
+                    + f"（主评 Top {s2['primary_cutoff']}）",
                 ],
-                ["并发度 (workers)", _fmt_num(s2.get("workers"))],
+                ["并发数", _fmt_num(s2.get("workers"))],
                 [
-                    "LLM 模型 / 端点",
+                    "LLM 模型 / 服务地址",
                     f"`{llm_cfg.get('model', '—')}` @ `{llm_cfg.get('endpoint', '—')}`",
                 ],
                 [
-                    "LLM 参数",
-                    f"max_tokens={_fmt_num(llm_cfg.get('max_tokens'))}, "
-                    f"thinking={_fmt_num(llm_cfg.get('thinking_enabled'))}, "
-                    f"temperature={_fmt_num(llm_cfg.get('temperature'))}",
+                    "LLM 推理参数",
+                    f"最大输出 Token：{_fmt_num(llm_cfg.get('max_tokens'))} · "
+                    f"深度思考：{_fmt_toggle(llm_cfg.get('thinking_enabled'))} · "
+                    f"温度：{_fmt_num(llm_cfg.get('temperature'))}",
                 ],
                 [
                     "Embedding 模型 / 维度",
-                    f"`{emb_cfg.get('model', '—')}` ({_fmt_num(emb_cfg.get('dimensions'))} 维, digest=`{str(emb_cfg.get('digest', ''))[:16] or '—'}`)",
+                    f"`{emb_cfg.get('model', '—')}`（{_fmt_num(emb_cfg.get('dimensions'))} 维，模型版本：`{_fmt_embed_digest(emb_cfg.get('digest'))}`）",
                 ],
-                ["系统参数 (system_params)", f"`{sys_params_str}`"],
+                ["系统参数", _fmt_system_params(s2.get("system_params"))],
                 [
                     "缓存策略",
-                    f"LLM={cache_cfg.get('llm_cache_mode', '—')}, Embedding={cache_cfg.get('embedding_cache_mode', '—')}",
+                    f"LLM：{_fmt_cache_mode(cache_cfg.get('llm_cache_mode'))} · Embedding：{_fmt_cache_mode(cache_cfg.get('embedding_cache_mode'))}",
                 ],
                 [
-                    "方法指纹 (method_fingerprint)",
+                    "方法指纹",
                     f"`{s2['method_fingerprint'] or '—'}`",
                 ],
             ],
@@ -1136,7 +1580,7 @@ def render_daily_report_markdown(report: Mapping[str, Any]) -> str:
     )
 
     lines.extend(
-        ["", f"## 3. 每道题的结果与总正确率（主档 Top {s3['primary_cutoff']}）", ""]
+        ["", f"## 3. 每道题的结果与总正确率（主评 Top {s3['primary_cutoff']}）", ""]
     )
     lines.extend(
         _md_table(
@@ -1155,11 +1599,11 @@ def render_daily_report_markdown(report: Mapping[str, Any]) -> str:
                     f"{_fmt_pct(acc['overall_mean_score_planned_percent'])} ({_fmt_num(acc['overall_mean_score_planned'], digits=4)})",
                 ],
                 [
-                    "二元题正确率（对 / 总二元题）",
+                    "对错题正确率（答对 / 对错题总数）",
                     f"{acc['binary_correct']} / {acc['binary_total']} ({_fmt_pct(acc['binary_accuracy_percent'])})",
                 ],
                 [
-                    "连续分题均分（如 BEAM）",
+                    "按点打分题均分（如 BEAM）",
                     f"{_fmt_num(acc['continuous_mean_score'], digits=4)} ({acc['continuous_count']} 题)",
                 ],
             ],
@@ -1171,10 +1615,10 @@ def render_daily_report_markdown(report: Mapping[str, Any]) -> str:
             _md_table(
                 [
                     "检索深度",
-                    "成功 / 计划",
+                    "完成 / 计划",
                     "综合均分（总正确率）",
-                    "二元题正确率",
-                    "连续分题均分",
+                    "对错题正确率",
+                    "按点打分均分",
                 ],
                 [
                     [
@@ -1188,14 +1632,14 @@ def render_daily_report_markdown(report: Mapping[str, Any]) -> str:
                 ],
             )
         )
-    lines.extend(["", "### 按数据集原生指标汇总", ""])
+    lines.extend(["", "### 按数据集评分汇总", ""])
     lines.extend(
         _md_table(
-            ["数据集", "原生指标", "有效 / 计划", "二元通过", "均值"],
+            ["数据集", "评分指标", "完成 / 计划", "对错题通过", "均分"],
             [
                 [
                     row["dataset_name"],
-                    row["metric_name"] or "—",
+                    _fmt_metric_name(row["metric_name"]),
                     f"{row['succeeded_questions']}/{row['planned_questions']}",
                     f"{row['binary_correct']}/{row['binary_total']}"
                     if row["binary_total"]
@@ -1205,6 +1649,44 @@ def render_daily_report_markdown(report: Mapping[str, Any]) -> str:
                 for row in acc["by_dataset"]
             ],
         )
+    )
+    diag_sum = s3.get("failure_diagnosis_summary") or {}
+    if diag_sum.get("failed_or_imperfect_count") or diag_sum.get(
+        "gold_annotated_count"
+    ):
+        lines.extend(["", "### 错题根因分布", ""])
+        recall_note = (
+            f"金标证据 Top {s3['primary_cutoff']} 召回率：**{_fmt_pct(diag_sum.get('evidence_recall_at_k_percent'))}**"
+            f"（完全命中 {diag_sum.get('gold_full_hit_count', 0)}/{diag_sum.get('gold_annotated_count', 0)} 题）"
+            if diag_sum.get("gold_annotated_count")
+            else "当前样本集无金标证据标注"
+        )
+        lines.append(
+            f"> 主评 Top {s3['primary_cutoff']} 共 {diag_sum.get('failed_or_imperfect_count', 0)} 道未满分/错题 · {recall_note}"
+        )
+        lines.append("")
+        if diag_sum.get("by_category"):
+            lines.extend(
+                _md_table(
+                    ["错因类别", "题数", "占错题比例", "涉及题目 ID"],
+                    [
+                        [
+                            cat["label"],
+                            cat["count"],
+                            _fmt_pct(cat["share_percent"]),
+                            ", ".join(f"`{qid}`" for qid in cat["query_ids"][:12])
+                            + (
+                                f" 等共 {len(cat['query_ids'])} 题"
+                                if len(cat["query_ids"]) > 12
+                                else ""
+                            ),
+                        ]
+                        for cat in diag_sum["by_category"]
+                    ],
+                )
+            )
+    detail_md_lines, anchored_q_indices = _render_failed_question_details_md(
+        s3["questions"]
     )
     lines.extend(["", "### 每道题结果明细", ""])
     lines.extend(
@@ -1216,10 +1698,12 @@ def render_daily_report_markdown(report: Mapping[str, Any]) -> str:
                 "题型",
                 "Top K",
                 "状态",
-                "指标",
+                "评分指标",
                 "得分",
                 "结果",
-                "实际召回",
+                "召回条数",
+                "证据命中",
+                "错因定位",
                 "错误",
             ],
             [
@@ -1227,19 +1711,26 @@ def render_daily_report_markdown(report: Mapping[str, Any]) -> str:
                     row["index"],
                     row["dataset_name"],
                     f"`{row['query_id']}`",
-                    row["canonical_family"] or row["raw_family"] or "—",
+                    _fmt_task_family(row["canonical_family"] or row["raw_family"]),
                     row["top_k"],
-                    row["status"],
-                    row["metric_name"] or "—",
+                    _fmt_question_status(row["status"]),
+                    _fmt_metric_name(row["metric_name"]),
                     _fmt_num(row["score"], digits=4),
                     row["result_label"],
                     _fmt_num(row["actual_k"]),
+                    _fmt_evidence_hit(row.get("evidence_check")),
+                    (
+                        f"[{(row.get('diagnosis') or {}).get('label', '—')}](#q-{row['index']})"
+                        if int(row["index"]) in anchored_q_indices
+                        else (row.get("diagnosis") or {}).get("label", "—")
+                    ),
                     row["error"] or "—",
                 ]
                 for row in s3["questions"]
             ],
         )
     )
+    lines.extend(detail_md_lines)
 
     lines.extend(
         [
@@ -1256,11 +1747,11 @@ def render_daily_report_markdown(report: Mapping[str, Any]) -> str:
         _md_table(
             [
                 "阶段",
-                "上游请求数",
+                "实际调用次数",
                 "输入 Token",
                 "输出 Token",
-                "LLM 总 Token（上游）",
-                "LLM 逻辑 Token（含缓存）",
+                "LLM 实际消耗 Token",
+                "LLM 含缓存等效 Token",
                 "Embedding Token",
             ],
             [
@@ -1274,10 +1765,10 @@ def render_daily_report_markdown(report: Mapping[str, Any]) -> str:
                     _fmt_num(tot[key]["embedding_tokens"]),
                 ]
                 for key, label in (
-                    ("history_build", "history_build（灌历史）"),
-                    ("retrieval", "retrieval（检索）"),
-                    ("answer", "answer（作答）"),
-                    ("judge", "judge（判分）"),
+                    ("history_build", "记忆构建"),
+                    ("retrieval", "记忆检索"),
+                    ("answer", "答案生成"),
+                    ("judge", "自动判分"),
                 )
             ]
             + [
@@ -1300,15 +1791,15 @@ def render_daily_report_markdown(report: Mapping[str, Any]) -> str:
                 "数据集",
                 "题目 ID",
                 "Top K",
-                "共享历史题数",
-                "灌历史(原始)",
-                "灌历史(均摊)",
-                "检索(LLM)",
-                "作答(in/out/总)",
-                "判分(in/out/总)",
-                "单题查询 LLM",
-                "单题均摊 LLM 总计",
-                "均摊 Embedding",
+                "同历史题数",
+                "记忆构建（原始）",
+                "记忆构建（均摊）",
+                "记忆检索（LLM）",
+                "答案生成（输入/输出/总）",
+                "自动判分（输入/输出/总）",
+                "单题查询 Token",
+                "单题均摊总 Token",
+                "均摊 Embedding Token",
             ],
             [
                 [
@@ -1342,7 +1833,7 @@ def render_daily_report_markdown(report: Mapping[str, Any]) -> str:
                 "样本数",
                 "累计（秒）",
                 "均值（秒）",
-                "P50（秒）",
+                "中位数（秒）",
                 "P90（秒）",
                 "最大（秒）",
             ],
@@ -1357,11 +1848,11 @@ def render_daily_report_markdown(report: Mapping[str, Any]) -> str:
                     _fmt_num(dur_sum[key]["max"], digits=2),
                 ]
                 for key, label in (
-                    ("history_build", "history_build（按历史）"),
-                    ("retrieval", "retrieval（检索）"),
-                    ("answer", "answer（作答）"),
-                    ("judge", "judge（判分）"),
-                    ("query_total", "query_total（单题查询总计）"),
+                    ("history_build", "记忆构建（按历史）"),
+                    ("retrieval", "记忆检索"),
+                    ("answer", "答案生成"),
+                    ("judge", "自动判分"),
+                    ("query_total", "单题评测总计"),
                 )
             ],
         )
@@ -1373,12 +1864,12 @@ def render_daily_report_markdown(report: Mapping[str, Any]) -> str:
                 "数据集",
                 "题目 ID",
                 "Top K",
-                "共享历史题数",
-                "灌历史(原始)",
-                "灌历史(均摊)",
-                "检索",
-                "作答",
-                "判分",
+                "同历史题数",
+                "记忆构建（原始）",
+                "记忆构建（均摊）",
+                "记忆检索",
+                "答案生成",
+                "自动判分",
                 "单题查询总耗时",
                 "均摊总耗时",
             ],
@@ -1410,12 +1901,12 @@ def render_daily_report_markdown(report: Mapping[str, Any]) -> str:
         _md_table(
             [
                 "缓存类型",
-                "查库数",
+                "缓存查询数",
                 "命中数",
                 "未命中数",
-                "绕过数",
+                "跳过缓存",
                 "命中率",
-                "上游实发请求",
+                "实际调用次数",
                 "节省量",
             ],
             [
@@ -1427,7 +1918,7 @@ def render_daily_report_markdown(report: Mapping[str, Any]) -> str:
                     _fmt_num(lc["bypass"]),
                     _fmt_pct(lc["hit_rate_percent"]),
                     _fmt_num(lc["upstream_requests"]),
-                    f"省 {_fmt_num(lc['saved_requests'])} 次请求 / {_fmt_num(lc['saved_tokens'])} token",
+                    f"节省 {_fmt_num(lc['saved_requests'])} 次请求 / {_fmt_num(lc['saved_tokens'])} Token",
                 ],
                 [
                     "Embedding 向量缓存（按文本条数）",
@@ -1437,7 +1928,7 @@ def render_daily_report_markdown(report: Mapping[str, Any]) -> str:
                     _fmt_num(ec["item_bypass"]),
                     _fmt_pct(ec["item_hit_rate_percent"]),
                     f"{_fmt_num(ec['upstream_requests'])} 批 / {_fmt_num(ec['upstream_items'])} 条",
-                    f"省 {_fmt_num(ec['saved_items'])} 条文本向量化",
+                    f"节省 {_fmt_num(ec['saved_items'])} 条文本向量化",
                 ],
                 [
                     "Embedding 向量缓存（按整批命中）",
@@ -1458,17 +1949,17 @@ def render_daily_report_markdown(report: Mapping[str, Any]) -> str:
         _md_table(
             [
                 "阶段",
-                "查库数",
+                "缓存查询数",
                 "命中数",
                 "未命中",
-                "绕过",
+                "跳过缓存",
                 "命中率",
-                "上游实发",
+                "实际调用次数",
                 "节省 Token",
             ],
             [
                 [
-                    stage,
+                    _fmt_llm_stage(stage),
                     _fmt_num(b["lookups"]),
                     _fmt_num(b["hits"]),
                     _fmt_num(b["misses"]),
@@ -1489,20 +1980,23 @@ def render_daily_report_markdown(report: Mapping[str, Any]) -> str:
         _md_table(
             [
                 "执行阶段",
-                "LLM 命中 / 查库",
+                "LLM 命中 / 查询",
                 "LLM 命中率",
-                "Embedding 命中 / 查库（条）",
+                "Embedding 命中 / 查询（条）",
                 "Embedding 命中率",
             ],
             [
                 [
-                    phase,
+                    phase_label,
                     f"{_fmt_num(lc['by_phase'][phase]['hits'])} / {_fmt_num(lc['by_phase'][phase]['lookups'])}",
                     _fmt_pct(lc["by_phase"][phase]["hit_rate_percent"]),
                     f"{_fmt_num(ec['by_phase'][phase]['item_hits'])} / {_fmt_num(ec['by_phase'][phase]['item_lookups'])}",
                     _fmt_pct(ec["by_phase"][phase]["item_hit_rate_percent"]),
                 ]
-                for phase in ("history_build", "query_eval")
+                for phase, phase_label in (
+                    ("history_build", "记忆构建阶段"),
+                    ("query_eval", "题目评测阶段"),
+                )
             ],
         )
     )
@@ -1510,17 +2004,220 @@ def render_daily_report_markdown(report: Mapping[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def _html_table(headers: Sequence[str], rows: Sequence[Sequence[Any]]) -> str:
+def _html_table(
+    headers: Sequence[str],
+    rows: Sequence[Sequence[Any]],
+    *,
+    col_classes: Sequence[str] | None = None,
+    table_class: str = "",
+) -> str:
+    head_parts = []
+    for idx, h in enumerate(headers):
+        cls = (
+            col_classes[idx]
+            if col_classes and idx < len(col_classes) and col_classes[idx]
+            else ""
+        )
+        cls_attr = f' class="{cls}"' if cls else ""
+        label_html = "<br>".join(escape(part) for part in str(h).split("\n"))
+        head_parts.append(f"<th{cls_attr}>{label_html}</th>")
+    head = "".join(head_parts)
+    body_parts = []
+    for row in rows:
+        tds = []
+        for idx, c in enumerate(row):
+            cls = (
+                col_classes[idx]
+                if col_classes and idx < len(col_classes) and col_classes[idx]
+                else ""
+            )
+            cls_attr = f' class="{cls}"' if cls else ""
+            tds.append(f"<td{cls_attr}>{escape(str(c))}</td>")
+        body_parts.append("<tr>" + "".join(tds) + "</tr>")
+    tbl_cls = f' class="{table_class}"' if table_class else ""
+    return f'<div class="scroll"><table{tbl_cls}><thead><tr>{head}</tr></thead><tbody>{"".join(body_parts)}</tbody></table></div>'
+
+
+def _html_table_raw(headers: Sequence[str], rows: Sequence[Sequence[str]]) -> str:
     head = "".join(f"<th>{escape(str(h))}</th>" for h in headers)
     body = "".join(
-        "<tr>" + "".join(f"<td>{escape(str(c))}</td>" for c in row) + "</tr>"
-        for row in rows
+        "<tr>" + "".join(f"<td>{cell}</td>" for cell in row) + "</tr>" for row in rows
     )
     return f'<div class="scroll"><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>'
 
 
+def _status_badge_html(status: Any) -> str:
+    raw = str(status or "").strip()
+    label = _fmt_question_status(raw)
+    cls = (
+        "pass"
+        if raw == "succeeded"
+        else ("fail" if raw in {"failed", "blocked"} else "neutral")
+    )
+    return f'<span class="badge {cls}">{escape(label)}</span>'
+
+
+def _result_badge_html(label: Any) -> str:
+    text = str(label or "—").strip()
+    if text == "对":
+        return '<span class="badge pass">对</span>'
+    if text == "错":
+        return '<span class="badge fail">错</span>'
+    if text in {"—", ""}:
+        return "—"
+    return f'<span class="badge neutral">{escape(text)}</span>'
+
+
+def _diagnosis_badge_html(diag: Mapping[str, Any] | None) -> str:
+    if not isinstance(diag, Mapping) or not diag.get("code"):
+        return "—"
+    code = str(diag["code"])
+    label = str(diag.get("label") or code)
+    tone = failure_tone(code)
+    return f'<span class="badge {tone}">{escape(label)}</span>'
+
+
+def _render_question_detail_body_html(q: Mapping[str, Any]) -> str:
+    """Render the inline root-cause detail body for one failed/imperfect question."""
+    diag = q.get("diagnosis") or {}
+    ev = q.get("evidence_check") or {}
+    q_text = str(q.get("question") or "")
+    refs = q.get("reference_answers") or []
+    rubrics = q.get("rubric_items") or []
+    q_time_tag = (
+        f' <span class="muted">（{_question_time_label(str(q.get("source_id") or ""))}：<code>{escape(str(q["question_time"]))}</code>）</span>'
+        if q.get("question_time")
+        else ""
+    )
+    kv_rows = [
+        f"<div class='kv-row'><div class='kv-k'>题干</div><div class='kv-v'>{escape(q_text or '—')}{q_time_tag}</div></div>",
+    ]
+    if refs:
+        kv_rows.append(
+            f"<div class='kv-row'><div class='kv-k'>标准答案</div><div class='kv-v'><strong>{escape(' / '.join(refs))}</strong></div></div>"
+        )
+    if rubrics:
+        rubric_li = "".join(f"<li>{escape(str(r))}</li>" for r in rubrics)
+        kv_rows.append(
+            f"<div class='kv-row'><div class='kv-k'>评分要点</div><div class='kv-v'><ul class='compact-list'>{rubric_li}</ul></div></div>"
+        )
+    raw_ans = str(q.get("model_answer") or "")
+    final_ans, has_cot = _extract_final_answer(raw_ans)
+    if final_ans:
+        kv_rows.append(
+            f"<div class='kv-row'><div class='kv-k'>模型最终答案</div><div class='kv-v'>{_render_inline_bold_html(final_ans)}</div></div>"
+        )
+    if q.get("error"):
+        kv_rows.append(
+            f"<div class='kv-row'><div class='kv-k'>运行报错</div><div class='kv-v'><code>{escape(str(q['error']))}</code></div></div>"
+        )
+    if q.get("judge_rationale"):
+        kv_rows.append(
+            f"<div class='kv-row'><div class='kv-k'>判分理由</div><div class='kv-v'>{escape(str(q['judge_rationale']))}</div></div>"
+        )
+    if raw_ans and has_cot:
+        kv_rows.append(
+            f"<div class='kv-row'><div class='kv-k'>推理过程</div><div class='kv-v'>"
+            f"<details class='sub-details' style='margin-top:0'><summary>展开查看完整作答推理（{len(raw_ans)} 字）</summary>"
+            f"<pre class='ans' style='margin-top:6px'>{escape(raw_ans)}</pre></details>"
+            f"</div></div>"
+        )
+
+    gold_html = ""
+    gold_items = ev.get("gold_items") or []
+    if gold_items:
+        gold_rows = []
+        for g in gold_items:
+            store_cell = (
+                '<span class="badge pass">已入库</span>'
+                if g.get("persisted_in_store") is True
+                else (
+                    '<span class="badge fail">未落库</span>'
+                    if g.get("persisted_in_store") is False
+                    else "—"
+                )
+            )
+            if g.get("retrieved_in_top_k"):
+                rank_cell = f'<span class="badge pass">第 {escape(str(g["retrieved_rank"]))} 位</span>'
+                if g.get("timestamp") and g.get("retrieved_content_has_date") is False:
+                    rank_cell += ' <span class="badge warn">文本缺日期</span>'
+            else:
+                rank_cell = '<span class="badge fail">未命中</span>'
+            raw_gold_text = str(g.get("text") or "")
+            text_html = escape(raw_gold_text or "—")
+            snippets = g.get("persisted_snippets") or []
+            if snippets:
+                sn_parts_list: list[str] = []
+                for s in snippets:
+                    sn_ts = escape(str(s.get("timestamp") or "无时间"))
+                    sn_content = str(s.get("content") or "")
+                    if _texts_identical_ignoring_ws(raw_gold_text, sn_content):
+                        sn_parts_list.append(
+                            f"<div class='snippet snippet-same'>落库记忆与原始对话一致（时间：<code>{sn_ts}</code>）</div>"
+                        )
+                    else:
+                        sn_parts_list.append(
+                            f"<div class='snippet'>落库记忆（<code>{sn_ts}</code>）：{escape(sn_content)}</div>"
+                        )
+                text_html += "".join(sn_parts_list)
+            gold_rows.append(
+                [
+                    f"<code>{escape(str(g.get('event_id') or g.get('session_id') or '—'))}</code>",
+                    escape(str(g.get("timestamp") or "—")),
+                    store_cell,
+                    rank_cell,
+                    text_html,
+                ]
+            )
+        gold_html = "<h4>标准证据核查</h4>" + _html_table_raw(
+            [
+                "证据标识",
+                "原始时间",
+                "入库状态",
+                "Top K 命中",
+                "原始对话 / 落库记忆",
+            ],
+            gold_rows,
+        )
+
+    ctx_html = ""
+    ctxs = q.get("retrieved_contexts") or []
+    if ctxs:
+        ctx_trs = []
+        for c in ctxs:
+            row_cls = ' class="gold-hit"' if c.get("is_gold") else ""
+            gold_tag = (
+                '<span class="badge pass">★ 金标</span>' if c.get("is_gold") else "—"
+            )
+            ctx_trs.append(
+                f"<tr{row_cls}>"
+                f"<td>{escape(str(c.get('rank', '—')))}</td>"
+                f"<td>{gold_tag}</td>"
+                f"<td>{escape(_fmt_num(c.get('score'), digits=4))}</td>"
+                f"<td><code>{escape(str(c.get('timestamp') or '—'))}</code></td>"
+                f"<td>{escape(str(c.get('content') or '—'))}</td>"
+                f"</tr>"
+            )
+        ctx_html = (
+            f"<details class='sub-details'>"
+            f"<summary>展开查看实际召回片段（共保留 {len(ctxs)} 条 / 实际召回 {escape(_fmt_num(q.get('actual_k')))} 条，绿色高亮为金标命中）</summary>"
+            f"<div class='scroll'><table><thead><tr>"
+            f"<th>排名</th><th>金标</th><th>分数</th><th>元数据时间</th><th>送入作答模型的实际文本</th>"
+            f"</tr></thead><tbody>{''.join(ctx_trs)}</tbody></table></div>"
+            f"</details>"
+        )
+
+    return (
+        f'<div class="diag-body">'
+        f'<div class="diag-reason"><strong>根因判定：</strong>{_diagnosis_badge_html(diag)} {escape(str(diag.get("reason") or "—"))}</div>'
+        f'<div class="kv-grid">{"".join(kv_rows)}</div>'
+        f"{gold_html}{ctx_html}"
+        f"</div>"
+    )
+
+
 def render_daily_report_html(report: Mapping[str, Any]) -> str:
-    """Render the fixed 6-section self-contained HTML daily report."""
+    """Render the self-contained 6-section HTML daily evaluation report."""
     s1 = report["1_test_subject"]
     s2 = report["2_config_group"]
     s3 = report["3_question_results_and_accuracy"]
@@ -1529,6 +2226,7 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
     s6 = report["6_cache_hit_rate_stats"]
     acc = s3["overall_accuracy"]
     tot = s4["totals_by_stage"]
+    dur_sum = s5["summary"]["by_stage_seconds"]
     lc = s6["llm_cache"]
     ec = s6["embedding_cache"]
     sel = s1["selection"]
@@ -1540,28 +2238,28 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
         (
             "测试对象",
             s1["subject_name"],
-            "Agent Memory" if s1["subject_type"] == "agent_memory" else "竞品",
+            "Agent Memory（自研）" if s1["subject_type"] == "agent_memory" else "竞品",
         ),
-        ("配置组", s2["config_group"], f"主档 Top {s2['primary_cutoff']}"),
+        ("配置组", s2["config_group"], f"主评 Top {s2['primary_cutoff']}"),
         (
             "总正确率（均分）",
             _fmt_pct(acc["overall_mean_score_percent"]),
-            f"二元 {acc['binary_correct']}/{acc['binary_total']} · 完成 {acc['succeeded_questions']}/{acc['planned_questions']}",
+            f"对错题 {acc['binary_correct']}/{acc['binary_total']} · 完成 {acc['succeeded_questions']}/{acc['planned_questions']}",
         ),
         (
-            "LLM 总 Token（上游）",
+            "LLM 实际消耗 Token",
             _fmt_num(tot["all_llm"]["total_tokens"]),
             f"Embedding {_fmt_num(tot['all_embedding']['total_tokens'])}",
         ),
         (
-            "整轮耗时",
-            f"{_fmt_num(s1['total_wall_seconds'], digits=2)} s",
-            f"查询均值 {_fmt_num(s5['summary']['by_stage_seconds']['query_total']['mean'], digits=2)} s",
+            "整轮总耗时",
+            f"{_fmt_num(s1['total_wall_seconds'], digits=2)} 秒",
+            f"单题查询均值 {_fmt_num(dur_sum['query_total']['mean'], digits=2)} 秒",
         ),
         (
             "缓存命中率",
             f"LLM {_fmt_pct(lc['hit_rate_percent'])}",
-            f"Embed {_fmt_pct(ec['item_hit_rate_percent'])}",
+            f"Embedding {_fmt_pct(ec['item_hit_rate_percent'])}",
         ),
     ]
     cards_html = (
@@ -1576,64 +2274,112 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
     )
 
     sec1 = _html_table(
-        ["字段", "值"],
+        ["字段", "内容"],
         [
-            ["测试对象", f"{s1['subject_name']} ({s1['subject_id']})"],
+            ["测试对象", f"{s1['subject_name']}（{s1['subject_id']}）"],
             [
                 "对象类型",
                 "Agent Memory（自研）"
                 if s1["subject_type"] == "agent_memory"
-                else "竞品（Competitor）",
+                else "竞品",
             ],
             ["代码仓库", s1["repository"] or "—"],
             [
-                "被测提交 / 评测工具提交",
+                "被测代码版本 / 评测工具版本",
                 f"{s1['commit'] or '—'} / {s1['kit_commit'] or '—'}",
             ],
-            ["运行 ID / 日期", f"{s1['run_id']} ({s1['run_date']})"],
-            ["开始 / 结束", f"{s1['started_at'] or '—'} / {s1['finished_at'] or '—'}"],
+            ["任务编号 / 评测日期", f"{s1['run_id']}（{s1['run_date']}）"],
             [
-                "样本集",
-                f"{sel['selection_key'] or '—'} · {sel['dataset_count']} 数据集 · {sel['history_count']} 历史 ({_fmt_num(sel['event_count'])} 事件) · {sel['question_count']} 题",
+                "开始 / 结束时间",
+                f"{s1['started_at'] or '—'} / {s1['finished_at'] or '—'}",
+            ],
+            [
+                "评测样本集",
+                f"{sel['selection_key'] or '—'} · 共 {sel['dataset_count']} 个数据集 · {sel['history_count']} 份历史（{_fmt_num(sel['event_count'])} 条事件）· {sel['question_count']} 道题",
             ],
         ],
+        table_class="kv-table",
     )
     sec2 = _html_table(
-        ["配置项", "值"],
+        ["配置项", "配置值"],
         [
             ["配置组", f"{s2['config_group']} — {s2['description'] or '—'}"],
             [
-                "检索深度",
+                "检索深度档位",
                 ", ".join(f"Top {k}" for k in s2["cutoffs"])
-                + f"（主档 Top {s2['primary_cutoff']}）",
+                + f"（主评 Top {s2['primary_cutoff']}）",
             ],
             [
-                "LLM",
-                f"{llm_cfg.get('model', '—')} @ {llm_cfg.get('endpoint', '—')} | max_tokens={_fmt_num(llm_cfg.get('max_tokens'))} | thinking={_fmt_num(llm_cfg.get('thinking_enabled'))}",
+                "LLM 模型 / 推理参数",
+                f"{llm_cfg.get('model', '—')} @ {llm_cfg.get('endpoint', '—')} · 最大输出 Token：{_fmt_num(llm_cfg.get('max_tokens'))} · 深度思考：{_fmt_toggle(llm_cfg.get('thinking_enabled'))}",
             ],
             [
-                "Embedding",
-                f"{emb_cfg.get('model', '—')} ({_fmt_num(emb_cfg.get('dimensions'))}d) | digest={str(emb_cfg.get('digest', ''))[:16] or '—'}",
+                "Embedding 模型 / 维度",
+                f"{emb_cfg.get('model', '—')}（{_fmt_num(emb_cfg.get('dimensions'))} 维，模型版本：{_fmt_embed_digest(emb_cfg.get('digest'))}）",
             ],
-            [
-                "系统参数",
-                json.dumps(
-                    s2.get("system_params") or {}, ensure_ascii=False, sort_keys=True
-                ),
-            ],
+            ["系统参数", _fmt_system_params(s2.get("system_params"))],
             [
                 "缓存策略",
-                f"LLM={cache_cfg.get('llm_cache_mode', '—')} | Embedding={cache_cfg.get('embedding_cache_mode', '—')}",
+                f"LLM：{_fmt_cache_mode(cache_cfg.get('llm_cache_mode'))} · Embedding：{_fmt_cache_mode(cache_cfg.get('embedding_cache_mode'))}",
             ],
             ["方法指纹", s2["method_fingerprint"] or "—"],
         ],
+        table_class="kv-table",
     )
+    sec3_overview = _html_table(
+        ["总览指标", "数值"],
+        [
+            [
+                "计划题数 / 成功题数 / 失败 / 阻塞",
+                f"{acc['planned_questions']} / {acc['succeeded_questions']} / {acc['failed_questions']} / {acc['blocked_questions']}",
+            ],
+            [
+                "总正确率（综合均分 / 已评题）",
+                f"{_fmt_pct(acc['overall_mean_score_percent'])}（{_fmt_num(acc['overall_mean_score'], digits=4)}）",
+            ],
+            [
+                "总正确率（综合均分 / 全部计划题）",
+                f"{_fmt_pct(acc['overall_mean_score_planned_percent'])}（{_fmt_num(acc['overall_mean_score_planned'], digits=4)}）",
+            ],
+            [
+                "对错题正确率（答对 / 对错题总数）",
+                f"{acc['binary_correct']} / {acc['binary_total']}（{_fmt_pct(acc['binary_accuracy_percent'])}）",
+            ],
+            [
+                "按点打分题均分（如 BEAM）",
+                f"{_fmt_num(acc['continuous_mean_score'], digits=4)}（{acc['continuous_count']} 题）",
+            ],
+        ],
+        table_class="kv-table",
+    )
+    sec3_cutoff_html = ""
+    if len(acc.get("by_cutoff") or []) > 1:
+        sec3_cutoff_html = "<h3>按检索深度汇总</h3>" + _html_table(
+            [
+                "检索深度",
+                "完成 / 计划",
+                "综合均分（总正确率）",
+                "对错题正确率",
+                "按点打分均分",
+            ],
+            [
+                [
+                    f"Top {row['top_k']}",
+                    f"{row['succeeded_questions']}/{row['planned_questions']}",
+                    _fmt_pct(row["overall_mean_score_percent"]),
+                    f"{row['binary_correct']}/{row['binary_total']}（{_fmt_pct(row['binary_accuracy_percent'])}）",
+                    _fmt_num(row["continuous_mean_score"], digits=4),
+                ]
+                for row in acc["by_cutoff"]
+            ],
+            col_classes=["col-nowrap", "num", "num", "num", "num"],
+        )
     sec3_ds = _html_table(
-        ["数据集", "原生指标", "有效 / 计划", "二元通过", "均值"],
+        ["数据集", "评分指标", "完成 / 计划", "对错题通过", "均分"],
         [
             [
                 row["dataset_name"],
-                row["metric_name"] or "—",
+                _fmt_metric_name(row["metric_name"]),
                 f"{row['succeeded_questions']}/{row['planned_questions']}",
                 f"{row['binary_correct']}/{row['binary_total']}"
                 if row["binary_total"]
@@ -1642,47 +2388,194 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
             ]
             for row in acc["by_dataset"]
         ],
+        col_classes=["col-nowrap", "col-nowrap", "num", "num", "num"],
     )
-    sec3_q = _html_table(
-        [
-            "#",
-            "数据集",
-            "题目 ID",
-            "题型",
-            "Top K",
-            "状态",
-            "指标",
-            "得分",
-            "结果",
-            "实际召回",
-            "错误",
-        ],
-        [
-            [
-                row["index"],
-                row["dataset_name"],
-                row["query_id"],
-                row["canonical_family"] or row["raw_family"] or "—",
-                row["top_k"],
-                row["status"],
-                row["metric_name"] or "—",
-                _fmt_num(row["score"], digits=4),
-                row["result_label"],
-                _fmt_num(row["actual_k"]),
-                row["error"] or "—",
-            ]
-            for row in s3["questions"]
-        ],
+    diag_sum = s3.get("failure_diagnosis_summary") or {}
+    sec3_diag_sum_html = ""
+    if diag_sum.get("failed_or_imperfect_count") or diag_sum.get(
+        "gold_annotated_count"
+    ):
+        recall_note = (
+            f"金标证据 Top {escape(str(s3['primary_cutoff']))} 召回率：<strong>{escape(_fmt_pct(diag_sum.get('evidence_recall_at_k_percent')))}</strong>"
+            f"（完全命中 {escape(str(diag_sum.get('gold_full_hit_count', 0)))}/{escape(str(diag_sum.get('gold_annotated_count', 0)))} 题）"
+            if diag_sum.get("gold_annotated_count")
+            else "当前样本集无金标证据标注"
+        )
+        diag_table = ""
+        if diag_sum.get("by_category"):
+            cat_trs = []
+            for cat in diag_sum["by_category"]:
+                qids_html = ", ".join(
+                    f"<code>{escape(str(qid))}</code>" for qid in cat["query_ids"][:16]
+                ) + (
+                    f" 等共 {len(cat['query_ids'])} 题"
+                    if len(cat["query_ids"]) > 16
+                    else ""
+                )
+                cat_trs.append(
+                    f'<tr class="diag-sum-row" data-jump-diag="{escape(str(cat["code"]))}" title="点击筛选该类错题">'
+                    f"<td>{_diagnosis_badge_html(cat)}</td>"
+                    f"<td>{escape(str(cat['count']))}</td>"
+                    f"<td>{escape(_fmt_pct(cat['share_percent']))}</td>"
+                    f"<td>{qids_html}</td>"
+                    f"</tr>"
+                )
+            diag_table = (
+                "<div class='scroll'><table><thead><tr>"
+                "<th>错因类别（点击筛选）</th><th>题数</th><th>占错题比例</th><th>涉及题目 ID</th>"
+                f"</tr></thead><tbody>{''.join(cat_trs)}</tbody></table></div>"
+            )
+        sec3_diag_sum_html = (
+            f"<h3>错题根因分布</h3>"
+            f"<p class='note'>主评 Top {escape(str(s3['primary_cutoff']))} 共 {escape(str(diag_sum.get('failed_or_imperfect_count', 0)))} 道未满分/错题 · {recall_note}</p>"
+            + diag_table
+        )
+
+    all_q_rows = s3["questions"]
+    failed_count_all = sum(
+        1
+        for r in all_q_rows
+        if isinstance(r.get("diagnosis"), Mapping)
+        and r["diagnosis"].get("code") not in {"", "passed"}
     )
+    diag_counts_all: Counter[str] = Counter()
+    diag_labels_all: dict[str, str] = {}
+    ds_labels_all: dict[str, str] = {}
+    for r in all_q_rows:
+        ds_labels_all[str(r["source_id"])] = str(r["dataset_name"])
+        d = r.get("diagnosis") if isinstance(r.get("diagnosis"), Mapping) else {}
+        c = str(d.get("code") or "")
+        if c and c != "passed":
+            diag_counts_all[c] += 1
+            diag_labels_all[c] = str(d.get("label") or c)
+
+    filter_chips = [
+        f'<button type="button" class="chip active" data-filter-mode="all">全部 ({len(all_q_rows)})</button>',
+    ]
+    if failed_count_all:
+        filter_chips.append(
+            f'<button type="button" class="chip" data-filter-mode="failed">仅看错题 ({failed_count_all})</button>'
+        )
+    for code, cnt in diag_counts_all.most_common():
+        filter_chips.append(
+            f'<button type="button" class="chip" data-filter-diag="{escape(code)}">{escape(diag_labels_all[code])} ({cnt})</button>'
+        )
+    ds_select_html = ""
+    if len(ds_labels_all) > 1:
+        opts = '<option value="">全部数据集</option>' + "".join(
+            f'<option value="{escape(sid)}">{escape(dname)}</option>'
+            for sid, dname in sorted(ds_labels_all.items())
+        )
+        ds_select_html = f'<select id="q-ds-filter" class="filter-select" aria-label="按数据集筛选">{opts}</select>'
+    expand_btns = (
+        '<span class="toolbar-actions">'
+        '<button type="button" class="chip ghost" data-bulk="expand">展开可见错题</button>'
+        '<button type="button" class="chip ghost" data-bulk="collapse">全部收起</button>'
+        "</span>"
+        if failed_count_all
+        else ""
+    )
+    search_html = '<input id="q-search" class="filter-input" type="search" placeholder="搜索题目 ID 或题干…" aria-label="搜索题目">'
+    sec3_toolbar_html = (
+        f'<div class="q-toolbar" id="q-toolbar">'
+        f'<div class="chip-group">{"".join(filter_chips)}</div>'
+        f"{ds_select_html}{search_html}{expand_btns}"
+        f"</div>"
+        f'<p class="note">提示：点击错题行或其「错因定位」按钮，可直接在当前行下方展开题干、标准答案、模型作答、标准证据核查与召回片段。</p>'
+        if failed_count_all or len(all_q_rows) > 10
+        else ""
+    )
+
+    has_any_error = any(bool(r.get("error")) for r in all_q_rows)
+    q_headers_spec: list[tuple[str, str]] = [
+        ("#", "num"),
+        ("题目 ID", "col-sticky"),
+        ("数据集", "col-nowrap"),
+        ("题型", "col-nowrap"),
+        ("Top K", "num"),
+        ("状态", "col-nowrap"),
+        ("得分", "num"),
+        ("结果", "col-nowrap"),
+        ("召回\n条数", "num"),
+        ("证据\n命中", "col-nowrap"),
+        ("错因定位", "col-nowrap"),
+    ]
+    if has_any_error:
+        q_headers_spec.append(("错误", ""))
+    q_thead = "".join(
+        f"<th{f' class={chr(34)}{cls}{chr(34)}' if cls else ''}>"
+        + "<br>".join(escape(p) for p in h.split("\n"))
+        + "</th>"
+        for h, cls in q_headers_spec
+    )
+    q_tbody_parts: list[str] = []
+    for row in all_q_rows:
+        diag = row.get("diagnosis") if isinstance(row.get("diagnosis"), Mapping) else {}
+        diag_code = str(diag.get("code") or "")
+        is_failed_row = bool(diag_code and diag_code != "passed")
+        row_id = f"diag-row-{row['index']}"
+        q_search_blob = f"{row['query_id']} {row.get('question', '')}".lower()
+        metric_tip = _fmt_metric_name(row["metric_name"])
+        if is_failed_row:
+            tone = failure_tone(diag_code)
+            diag_cell = (
+                f'<button type="button" class="diag-toggle badge {tone}" '
+                f'data-target="{row_id}" aria-expanded="false">'
+                f'{escape(str(diag.get("label") or diag_code))} <span class="caret">▾</span></button>'
+            )
+            tr_cls = "q-row q-failed"
+            tr_attrs = (
+                f' class="{tr_cls}" data-diag="{escape(diag_code)}" '
+                f'data-ds="{escape(str(row["source_id"]))}" '
+                f'data-search="{escape(q_search_blob)}" '
+                f'data-failed="1" data-target="{row_id}"'
+            )
+        else:
+            diag_cell = _diagnosis_badge_html(diag)
+            tr_attrs = (
+                f' class="q-row" data-diag="{escape(diag_code or "passed")}" '
+                f'data-ds="{escape(str(row["source_id"]))}" '
+                f'data-search="{escape(q_search_blob)}" data-failed="0"'
+            )
+        err_td = f"<td>{escape(str(row['error'] or '—'))}</td>" if has_any_error else ""
+        q_tbody_parts.append(
+            f"<tr{tr_attrs}>"
+            f'<td class="num">{escape(str(row["index"]))}</td>'
+            f'<td class="col-sticky"><code>{escape(str(row["query_id"]))}</code></td>'
+            f'<td class="col-nowrap">{escape(str(row["dataset_name"]))}</td>'
+            f'<td class="col-nowrap">{escape(_fmt_task_family(row["canonical_family"] or row["raw_family"]))}</td>'
+            f'<td class="num">{escape(str(row["top_k"]))}</td>'
+            f'<td class="col-nowrap">{_status_badge_html(row["status"])}</td>'
+            f'<td class="num" title="评分指标：{escape(metric_tip)}">{escape(_fmt_num(row["score"], digits=4))}</td>'
+            f'<td class="col-nowrap">{_result_badge_html(row["result_label"])}</td>'
+            f'<td class="num">{escape(_fmt_num(row["actual_k"]))}</td>'
+            f'<td class="col-nowrap">{escape(_fmt_evidence_hit(row.get("evidence_check")))}</td>'
+            f'<td class="col-nowrap">{diag_cell}</td>'
+            f"{err_td}"
+            f"</tr>"
+        )
+        if is_failed_row:
+            q_tbody_parts.append(
+                f'<tr id="{row_id}" class="diag-row" hidden>'
+                f'<td colspan="{len(q_headers_spec)}">{_render_question_detail_body_html(row)}</td>'
+                f"</tr>"
+            )
+    sec3_q = (
+        f'{sec3_toolbar_html}<div class="scroll"><table id="q-detail-table" class="wide-table">'
+        f"<thead><tr>{q_thead}</tr></thead>"
+        f"<tbody>{''.join(q_tbody_parts)}</tbody>"
+        f"</table></div>"
+    )
+    sec3_diag_details_html = ""
     sec4_sum = _html_table(
         [
             "阶段",
-            "上游请求",
+            "实际调用\n次数",
             "输入 Token",
             "输出 Token",
-            "LLM 总 Token",
-            "逻辑 Token（含缓存）",
-            "Embedding Token",
+            "LLM 实际\n消耗 Token",
+            "LLM 含缓存\n等效 Token",
+            "Embedding\nToken",
         ],
         [
             [
@@ -1695,10 +2588,10 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
                 _fmt_num(tot[k]["embedding_tokens"]),
             ]
             for k, label in (
-                ("history_build", "history_build（灌历史）"),
-                ("retrieval", "retrieval（检索）"),
-                ("answer", "answer（作答）"),
-                ("judge", "judge（判分）"),
+                ("history_build", "记忆构建"),
+                ("retrieval", "记忆检索"),
+                ("answer", "答案生成"),
+                ("judge", "自动判分"),
             )
         ]
         + [
@@ -1712,26 +2605,27 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
                 _fmt_num(tot["all_embedding"]["total_tokens"]),
             ]
         ],
+        col_classes=["col-nowrap", "num", "num", "num", "num", "num", "num"],
     )
     sec4_q = _html_table(
         [
-            "数据集",
             "题目 ID",
+            "数据集",
             "Top K",
-            "共享题数",
-            "灌历史(原)",
-            "灌历史(摊)",
-            "检索",
-            "作答",
-            "判分",
-            "单题查询 LLM",
-            "均摊总 LLM",
-            "均摊 Embed",
+            "同历史\n题数",
+            "记忆构建\n（原始）",
+            "记忆构建\n（均摊）",
+            "记忆检索",
+            "答案生成",
+            "自动判分",
+            "单题查询\nToken",
+            "单题均摊\n总 Token",
+            "均摊\nEmbedding",
         ],
         [
             [
-                r["dataset_name"],
                 r["query_id"],
+                r["dataset_name"],
                 r["top_k"],
                 r["history_shared_by"],
                 _fmt_num(r["stages"]["history_build_raw"]["total_tokens"]),
@@ -1745,25 +2639,57 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
             ]
             for r in s4["questions"]
         ],
+        col_classes=["col-sticky", "col-nowrap", *("num" for _ in range(10))],
+        table_class="wide-table",
     )
-    sec5_q = _html_table(
+    sec5_sum = _html_table(
         [
-            "数据集",
-            "题目 ID",
-            "Top K",
-            "共享题数",
-            "灌历史(原 s)",
-            "灌历史(摊 s)",
-            "检索 (s)",
-            "作答 (s)",
-            "判分 (s)",
-            "查询总计 (s)",
-            "均摊总计 (s)",
+            "阶段",
+            "样本数",
+            "累计（秒）",
+            "均值（秒）",
+            "中位数（秒）",
+            "P90（秒）",
+            "最大（秒）",
         ],
         [
             [
-                r["dataset_name"],
+                label,
+                dur_sum[key]["count"],
+                _fmt_num(dur_sum[key]["total"], digits=2),
+                _fmt_num(dur_sum[key]["mean"], digits=2),
+                _fmt_num(dur_sum[key]["p50"], digits=2),
+                _fmt_num(dur_sum[key]["p90"], digits=2),
+                _fmt_num(dur_sum[key]["max"], digits=2),
+            ]
+            for key, label in (
+                ("history_build", "记忆构建（按历史）"),
+                ("retrieval", "记忆检索"),
+                ("answer", "答案生成"),
+                ("judge", "自动判分"),
+                ("query_total", "单题评测总计"),
+            )
+        ],
+        col_classes=["col-nowrap", "num", "num", "num", "num", "num", "num"],
+    )
+    sec5_q = _html_table(
+        [
+            "题目 ID",
+            "数据集",
+            "Top K",
+            "同历史\n题数",
+            "记忆构建\n（原始，秒）",
+            "记忆构建\n（均摊，秒）",
+            "记忆检索\n（秒）",
+            "答案生成\n（秒）",
+            "自动判分\n（秒）",
+            "单题查询\n总计（秒）",
+            "均摊总计\n（秒）",
+        ],
+        [
+            [
                 r["query_id"],
+                r["dataset_name"],
                 r["top_k"],
                 r["history_shared_by"],
                 _fmt_num(r["stages_seconds"]["history_build_raw"], digits=2),
@@ -1776,16 +2702,18 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
             ]
             for r in s5["questions"]
         ],
+        col_classes=["col-sticky", "col-nowrap", *("num" for _ in range(9))],
+        table_class="wide-table",
     )
     sec6_sum = _html_table(
         [
             "缓存类型",
-            "查库数",
+            "缓存查询数",
             "命中数",
             "未命中数",
-            "绕过数",
+            "跳过缓存",
             "命中率",
-            "上游实发",
+            "实际调用次数",
             "节省量",
         ],
         [
@@ -1797,20 +2725,20 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
                 _fmt_num(lc["bypass"]),
                 _fmt_pct(lc["hit_rate_percent"]),
                 _fmt_num(lc["upstream_requests"]),
-                f"省 {_fmt_num(lc['saved_requests'])} 请求 / {_fmt_num(lc['saved_tokens'])} token",
+                f"节省 {_fmt_num(lc['saved_requests'])} 次请求 / {_fmt_num(lc['saved_tokens'])} Token",
             ],
             [
-                "Embedding 向量缓存（按文本）",
+                "Embedding 向量缓存（按文本条数）",
                 _fmt_num(ec["item_lookups"]),
                 _fmt_num(ec["item_hits"]),
                 _fmt_num(ec["item_misses"]),
                 _fmt_num(ec["item_bypass"]),
                 _fmt_pct(ec["item_hit_rate_percent"]),
                 f"{_fmt_num(ec['upstream_requests'])} 批 / {_fmt_num(ec['upstream_items'])} 条",
-                f"省 {_fmt_num(ec['saved_items'])} 条向量化",
+                f"节省 {_fmt_num(ec['saved_items'])} 条文本向量化",
             ],
             [
-                "Embedding 向量缓存（按批次）",
+                "Embedding 向量缓存（按整批命中）",
                 _fmt_num(ec["batch_lookups"]),
                 _fmt_num(ec["fully_cached_batches"]),
                 _fmt_num(ec["batch_lookups"] - ec["fully_cached_batches"]),
@@ -1820,25 +2748,67 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
                 f"部分命中 {_fmt_num(ec['partially_cached_batches'])} 批",
             ],
         ],
+        col_classes=[
+            "col-nowrap",
+            "num",
+            "num",
+            "num",
+            "num",
+            "num",
+            "num",
+            "col-nowrap",
+        ],
+    )
+    sec6_stage = _html_table(
+        [
+            "阶段",
+            "缓存查询数",
+            "命中数",
+            "未命中",
+            "跳过缓存",
+            "命中率",
+            "实际调用次数",
+            "节省 Token",
+        ],
+        [
+            [
+                _fmt_llm_stage(stage),
+                _fmt_num(b["lookups"]),
+                _fmt_num(b["hits"]),
+                _fmt_num(b["misses"]),
+                _fmt_num(b["bypass"]),
+                _fmt_pct(b["hit_rate_percent"]),
+                _fmt_num(b["upstream_requests"]),
+                _fmt_num(b["saved_tokens"]),
+            ]
+            for stage, b in sorted(lc["by_stage"].items())
+            if b["requests"] > 0
+        ]
+        or [["—", "0", "0", "0", "0", "—", "0", "0"]],
+        col_classes=["col-nowrap", "num", "num", "num", "num", "num", "num", "num"],
     )
     sec6_phase = _html_table(
         [
             "执行阶段",
-            "LLM 命中 / 查库",
+            "LLM 命中 / 查询",
             "LLM 命中率",
-            "Embedding 命中 / 查库",
+            "Embedding 命中 / 查询（条）",
             "Embedding 命中率",
         ],
         [
             [
-                phase,
+                phase_label,
                 f"{_fmt_num(lc['by_phase'][phase]['hits'])} / {_fmt_num(lc['by_phase'][phase]['lookups'])}",
                 _fmt_pct(lc["by_phase"][phase]["hit_rate_percent"]),
                 f"{_fmt_num(ec['by_phase'][phase]['item_hits'])} / {_fmt_num(ec['by_phase'][phase]['item_lookups'])}",
                 _fmt_pct(ec["by_phase"][phase]["item_hit_rate_percent"]),
             ]
-            for phase in ("history_build", "query_eval")
+            for phase, phase_label in (
+                ("history_build", "记忆构建阶段"),
+                ("query_eval", "题目评测阶段"),
+            )
         ],
+        col_classes=["col-nowrap", "num", "num", "num", "num"],
     )
 
     return f"""<!doctype html>
@@ -1846,36 +2816,93 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>每日记忆评测报告 · {escape(s1["subject_name"])} · {escape(s2["config_group"])}</title>
+<title>每日评测报告 · {escape(s1["subject_name"])}（{escape(s2["config_group"])}）· {escape(s1["run_date"])}</title>
 <style>
 :root{{--ink:#162d35;--muted:#4d656c;--line:#d2dde0;--accent:#00685c;--bg:#f5f7f6;--card:#f8fbfa}}
 *{{box-sizing:border-box}}
-body{{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 system-ui,-apple-system,sans-serif}}
-main{{max-width:1280px;margin:0 auto;padding:28px clamp(14px,3vw,44px) 56px;background:#fff}}
-header{{border-bottom:3px solid var(--accent);padding-bottom:14px;margin-bottom:20px}}
-h1{{margin:4px 0 8px;font-size:clamp(22px,3vw,32px);line-height:1.25}}
-h2{{margin:30px 0 10px;font-size:20px;border-left:4px solid var(--accent);padding-left:10px}}
-h3{{margin:18px 0 8px;font-size:16px;color:var(--muted)}}
+body{{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}}
+main{{max-width:1280px;margin:0 auto;padding:30px clamp(16px,3vw,44px) 56px;background:#fff;box-shadow:0 1px 4px rgba(16,42,50,.06)}}
+header{{border-bottom:3px solid var(--accent);padding-bottom:16px;margin-bottom:22px}}
+.eyebrow{{font-size:13px;font-weight:600;color:var(--accent);letter-spacing:0.04em}}
+h1{{margin:6px 0 8px;font-size:clamp(22px,3vw,30px);line-height:1.25}}
+.meta{{margin:0 0 10px;color:var(--muted);font-size:13.5px}}
+h2{{margin:32px 0 12px;font-size:20px;border-left:4px solid var(--accent);padding-left:10px}}
+h3{{margin:20px 0 8px;font-size:15.5px;color:var(--muted)}}
 p.note{{color:var(--muted);font-size:13.5px;margin:6px 0 12px}}
-.cards{{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:12px;margin:18px 0}}
-.card{{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px 14px}}
+.cards{{display:grid;grid-template-columns:repeat(auto-fit,minmax(205px,1fr));gap:12px;margin:18px 0}}
+.card{{min-width:0;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:13px 15px}}
 .card .label{{font-size:12px;color:var(--muted)}}
-.card .val{{font-size:20px;font-weight:700;color:var(--accent);margin:4px 0}}
-.card .sub{{font-size:12.5px;color:var(--muted)}}
+.card .val{{font-size:clamp(16px,1.5vw,20px);font-weight:700;line-height:1.3;color:var(--accent);margin:4px 0;overflow-wrap:anywhere;word-break:break-word}}
+.card .sub{{font-size:12.5px;color:var(--muted);overflow-wrap:anywhere;word-break:break-word}}
 .scroll{{overflow-x:auto;margin:8px 0 16px}}
 table{{border-collapse:collapse;width:100%;font-size:13.5px;font-variant-numeric:tabular-nums}}
-th,td{{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}}
-th{{background:#eaf3f0;white-space:nowrap}}
+th,td{{border-bottom:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:middle}}
+th{{background:#eaf3f0;white-space:nowrap;font-weight:600;line-height:1.3}}
+th.num,td.num{{text-align:right;white-space:nowrap}}
+th.col-nowrap,td.col-nowrap{{white-space:nowrap}}
+table.kv-table th:first-child,table.kv-table td:first-child{{width:210px;white-space:nowrap}}
+table.kv-table td:first-child{{color:var(--muted);font-weight:500}}
+table.wide-table th{{white-space:normal}}
+table.wide-table th.col-sticky,table.wide-table td.col-sticky{{position:sticky;left:0;z-index:2;white-space:nowrap;box-shadow:1px 0 0 var(--line)}}
+table.wide-table th.col-sticky{{background:#eaf3f0;z-index:3}}
+table.wide-table tbody tr td.col-sticky{{background:#fff}}
+table.wide-table tbody tr:nth-child(even) td.col-sticky{{background:#f9fbfb}}
+table.wide-table tbody tr.q-failed:hover td.col-sticky{{background:#f3f9f7}}
+table.wide-table tbody tr.q-row.is-open td.col-sticky{{background:#eaf4f1}}
 tbody tr:nth-child(even){{background:#f9fbfb}}
-nav{{display:flex;flex-wrap:wrap;gap:14px;font-size:13.5px;margin-top:8px}}
+code{{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;background:#f0f4f5;padding:1px 4px;border-radius:3px}}
+.badge{{display:inline-block;padding:1px 7px;border-radius:4px;font-size:12px;font-weight:600;white-space:nowrap}}
+.badge.pass{{background:#e3f5ec;color:#0b6b41}}
+.badge.fail{{background:#fdecec;color:#a61d24}}
+.badge.warn{{background:#fff3d6;color:#8c5400}}
+.badge.neutral{{background:#eef2f4;color:#4d656c}}
+.muted{{color:var(--muted);font-size:12.5px}}
+.q-toolbar{{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 0 6px}}
+.chip-group{{display:flex;flex-wrap:wrap;gap:6px}}
+.chip{{border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:999px;padding:4px 11px;font-size:12.5px;cursor:pointer;font-family:inherit}}
+.chip:hover{{background:#edf5f3;border-color:var(--accent)}}
+.chip.active{{background:var(--accent);color:#fff;border-color:var(--accent)}}
+.chip.ghost{{background:#f7fafa;color:var(--muted)}}
+.toolbar-actions{{margin-left:auto;display:flex;gap:6px}}
+.filter-select,.filter-input{{border:1px solid var(--line);border-radius:6px;padding:4px 8px;font-size:12.5px;background:#fff;color:var(--ink);font-family:inherit}}
+.filter-input{{flex:1 1 220px;max-width:340px}}
+tr.diag-sum-row{{cursor:pointer}}
+tr.diag-sum-row:hover{{background:#edf5f3 !important}}
+tr.q-failed{{cursor:pointer}}
+tr.q-failed:hover{{background:#f3f9f7 !important}}
+tr.q-row.is-open{{background:#eaf4f1 !important}}
+button.diag-toggle{{border:none;cursor:pointer;font-family:inherit;display:inline-flex;align-items:center;gap:4px}}
+button.diag-toggle:hover{{filter:brightness(0.95)}}
+button.diag-toggle[aria-expanded="true"] .caret{{transform:rotate(180deg)}}
+.caret{{display:inline-block;transition:transform 0.15s ease}}
+tr.diag-row>td{{padding:0;background:#fcfefd;border-bottom:2px solid var(--accent);vertical-align:top}}
+.diag-body{{padding:14px 18px}}
+.diag-reason{{background:#fff8eb;border-left:3px solid #d9822b;padding:8px 12px;border-radius:4px;margin-bottom:12px;font-size:13.5px}}
+.kv-grid{{display:flex;flex-direction:column;gap:8px;margin-bottom:12px}}
+.kv-row{{display:grid;grid-template-columns:86px 1fr;gap:10px;font-size:13.5px}}
+.kv-k{{color:var(--muted);font-weight:600}}
+.kv-v{{min-width:0;overflow-wrap:anywhere}}
+pre.ans{{margin:0;padding:10px 12px;background:#f5f8f9;border:1px solid var(--line);border-radius:6px;white-space:pre-wrap;word-break:break-word;font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;max-height:360px;overflow:auto}}
+ul.compact-list{{margin:0;padding-left:18px}}
+.snippet{{margin-top:5px;padding:4px 8px;background:#f2f6f7;border-radius:4px;font-size:12.5px;color:#27444c}}
+.snippet-same{{background:#f6f9f9;color:var(--muted);font-style:italic}}
+details.sub-details{{margin-top:10px;border:1px dashed var(--line);border-radius:6px;padding:8px 10px;background:#fff}}
+details.sub-details>summary{{cursor:pointer;font-size:13px;font-weight:600;color:var(--accent)}}
+tr.gold-hit{{background:#e9f7ef !important}}
+h4{{margin:14px 0 6px;font-size:14px;color:var(--ink)}}
+nav{{display:flex;flex-wrap:wrap;gap:8px 14px;font-size:13.5px;margin-top:8px}}
+nav a{{text-decoration:none;padding:3px 9px;border-radius:999px;background:#edf5f3}}
+nav a:hover{{background:#dcece8}}
 a{{color:var(--accent)}}
-footer{{margin-top:30px;padding-top:12px;border-top:1px solid var(--line);color:var(--muted);font-size:12.5px}}
+footer{{margin-top:32px;padding-top:12px;border-top:1px solid var(--line);color:var(--muted);font-size:12.5px}}
+@media print{{body{{background:#fff}}main{{box-shadow:none;padding:0}}nav{{display:none}}}}
 </style>
 </head>
 <body><main>
 <header>
-  <div>每日评测固定格式报告 · {escape(s1["run_date"])}</div>
-  <h1>{escape(s1["subject_name"])} — {escape(s2["config_group"])}</h1>
+  <div class="eyebrow">每日评测报告 · {escape(s1["run_date"])}</div>
+  <h1>{escape(s1["subject_name"])}（{escape(s2["config_group"])}）</h1>
+  <p class="meta">样本集：{escape(sel["selection_key"] or "—")} · 共 {sel["dataset_count"]} 个数据集 / {sel["question_count"]} 题 · 整轮耗时 {_fmt_num(s1["total_wall_seconds"], digits=2)} 秒 · 生成时间 {escape(report["generated_at"])}</p>
   <nav>
     <a href="#s1">1. 测试对象</a>
     <a href="#s2">2. 配置组</a>
@@ -1888,9 +2915,13 @@ footer{{margin-top:30px;padding-top:12px;border-top:1px solid var(--line);color:
 {cards_html}
 <section id="s1"><h2>1. 测试对象</h2>{sec1}</section>
 <section id="s2"><h2>2. 配置组</h2>{sec2}</section>
-<section id="s3"><h2>3. 每道题的结果与总正确率（主档 Top {s3["primary_cutoff"]}）</h2>
-  <h3>按数据集原生指标汇总</h3>{sec3_ds}
+<section id="s3"><h2>3. 每道题的结果与总正确率（主评 Top {s3["primary_cutoff"]}）</h2>
+  <h3>总览指标</h3>{sec3_overview}
+  {sec3_cutoff_html}
+  <h3>按数据集评分汇总</h3>{sec3_ds}
+  {sec3_diag_sum_html}
   <h3>每道题结果明细</h3>{sec3_q}
+  {sec3_diag_details_html}
 </section>
 <section id="s4"><h2>4. 每道题的 Token 消耗（分阶段）</h2>
   <p class="note">{escape(s4["accounting_note"])}</p>
@@ -1899,17 +2930,94 @@ footer{{margin-top:30px;padding-top:12px;border-top:1px solid var(--line);color:
 </section>
 <section id="s5"><h2>5. 每道题的执行时间（分阶段）</h2>
   <p class="note">{escape(s5["accounting_note"])}</p>
-  {sec5_q}
+  <h3>分阶段耗时统计（秒）</h3>{sec5_sum}
+  <h3>每道题分阶段耗时明细（秒）</h3>{sec5_q}
 </section>
 <section id="s6"><h2>6. LLM 缓存与 Embedding 缓存命中率统计</h2>
   {sec6_sum}
-  <h3>按执行阶段统计</h3>{sec6_phase}
+  <h3>LLM 缓存分阶段统计</h3>{sec6_stage}
+  <h3>按执行阶段统计（LLM + Embedding）</h3>{sec6_phase}
 </section>
 <footer>
-  生成时间：{escape(report["generated_at"])} · Schema v{report["schema_version"]} · SHA-256: {escape(report["report_content_sha256"])} ·
-  <a href="daily_eval_report.json">JSON</a> · <a href="daily_eval_report.md">Markdown</a>
+  评测日期：{escape(s1["run_date"])} · 生成时间：{escape(report["generated_at"])} · 校验码：{escape(report["report_content_sha256"][:12])} ·
+  <a href="daily_eval_report.json">数据文件 (JSON)</a> · <a href="daily_eval_report.md">Markdown 版本</a>
 </footer>
-</main></body></html>
+</main>
+<script>
+(function(){{
+  var table = document.getElementById('q-detail-table');
+  if (!table) return;
+  var state = {{mode: 'all', diag: '', ds: '', q: ''}};
+  function toggleRow(row, forceOpen) {{
+    var tid = row.getAttribute('data-target');
+    if (!tid) return;
+    var detail = document.getElementById(tid);
+    if (!detail) return;
+    var open = forceOpen !== undefined ? forceOpen : detail.hidden;
+    detail.hidden = !open;
+    row.classList.toggle('is-open', open);
+    var btn = row.querySelector('.diag-toggle');
+    if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }}
+  function applyFilters() {{
+    table.querySelectorAll('tr.q-row').forEach(function(row) {{
+      var show = true;
+      if (state.mode === 'failed' && row.getAttribute('data-failed') !== '1') show = false;
+      if (state.diag && row.getAttribute('data-diag') !== state.diag) show = false;
+      if (state.ds && row.getAttribute('data-ds') !== state.ds) show = false;
+      if (state.q && (row.getAttribute('data-search') || '').indexOf(state.q) === -1) show = false;
+      row.hidden = !show;
+      if (!show) toggleRow(row, false);
+    }});
+  }}
+  function setActiveChip(el) {{
+    document.querySelectorAll('#q-toolbar .chip-group .chip').forEach(function(c) {{
+      c.classList.toggle('active', c === el);
+    }});
+  }}
+  table.addEventListener('click', function(e) {{
+    if (e.target.closest('tr.diag-row')) return;
+    var row = e.target.closest('tr.q-failed');
+    if (row) toggleRow(row);
+  }});
+  var tb = document.getElementById('q-toolbar');
+  if (tb) {{
+    tb.addEventListener('click', function(e) {{
+      var chip = e.target.closest('button.chip');
+      if (!chip) return;
+      var bulk = chip.getAttribute('data-bulk');
+      if (bulk) {{
+        var open = bulk === 'expand';
+        table.querySelectorAll('tr.q-failed').forEach(function(r) {{
+          if (!r.hidden) toggleRow(r, open);
+        }});
+        return;
+      }}
+      var mode = chip.getAttribute('data-filter-mode');
+      var diag = chip.getAttribute('data-filter-diag');
+      if (mode) {{ state.mode = mode; state.diag = ''; setActiveChip(chip); applyFilters(); }}
+      else if (diag) {{ state.mode = 'all'; state.diag = diag; setActiveChip(chip); applyFilters(); }}
+    }});
+    var sel = document.getElementById('q-ds-filter');
+    if (sel) sel.addEventListener('change', function() {{ state.ds = sel.value; applyFilters(); }});
+    var inp = document.getElementById('q-search');
+    if (inp) inp.addEventListener('input', function() {{ state.q = inp.value.trim().toLowerCase(); applyFilters(); }});
+  }}
+  document.querySelectorAll('tr.diag-sum-row').forEach(function(r) {{
+    r.addEventListener('click', function() {{
+      var code = r.getAttribute('data-jump-diag');
+      var chip = null;
+      document.querySelectorAll('#q-toolbar .chip[data-filter-diag]').forEach(function(c) {{
+        if (!chip && c.getAttribute('data-filter-diag') === code) chip = c;
+      }});
+      if (chip) chip.click();
+      var anchor = document.getElementById('q-toolbar') || table;
+      anchor.scrollIntoView({{behavior: 'smooth', block: 'start'}});
+    }});
+  }});
+}})();
+</script>
+</body></html>
 """
 
 
@@ -1959,25 +3067,43 @@ def _load_canonical_fixtures(
 
 def _questions_from_docs(
     query_docs: Mapping[str, Mapping[str, Any]],
+    history_docs: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> tuple[QuestionInfo, ...]:
     items = []
     for qid in sorted(query_docs):
         doc = query_docs[qid]
         q = doc["query"]
         ev = q.get("evaluation") or {}
+        hid = str(q["history_id"])
+        evidence_ids = tuple(
+            str(x) for x in (q.get("evidence_event_ids") or ()) if str(x)
+        )
+        answer_sessions = tuple(
+            str(x) for x in (q.get("answer_session_ids") or ()) if str(x)
+        )
+        gold_events = extract_gold_events(
+            (history_docs or {}).get(hid),
+            evidence_ids,
+            answer_sessions,
+            sanitize=_redact_public_text,
+        )
         items.append(
             QuestionInfo(
                 query_id=qid,
                 source_id=str(doc["source_id"]),
-                history_id=str(q["history_id"]),
+                history_id=hid,
                 canonical_family=str(q.get("canonical_family", "")),
                 raw_family=str(q.get("raw_family", "")),
                 question=str(q.get("question", "")),
+                question_time=str(q.get("question_time") or ""),
                 reference_answers=tuple(
                     str(x) for x in (ev.get("reference_answers") or ())
                 ),
                 rubric_items=tuple(str(x) for x in (ev.get("rubric_items") or ())),
                 options=tuple(str(x) for x in (ev.get("answer_options") or ())),
+                evidence_event_ids=evidence_ids,
+                answer_session_ids=answer_sessions,
+                gold_events=gold_events,
             )
         )
     return tuple(items)
@@ -2013,10 +3139,75 @@ def collect_agent_memory_run(
 
     canonical_dir = root / "artifacts" / "canonical"
     history_docs, query_docs = _load_canonical_fixtures(canonical_dir)
-    questions = _questions_from_docs(query_docs)
+    questions = _questions_from_docs(query_docs, history_docs)
     source_by_history = {
         hid: str(doc["source_id"]) for hid, doc in history_docs.items()
     }
+
+    # Load history-builds provenance & persisted units (for extraction_loss & timestamp inspection)
+    history_build_indexes: dict[str, dict[str, Any]] = {}
+    for attempt in attempts:
+        hb_dir = attempt / "artifacts" / "canonical" / "history-builds"
+        if not hb_dir.is_dir():
+            continue
+        for hb_path in sorted(hb_dir.glob("*.json")):
+            try:
+                hb_doc = _read_json(hb_path)
+                hid = str(hb_doc.get("history_id") or "")
+                if hid and hid not in history_build_indexes:
+                    history_build_indexes[hid] = extract_history_build_index(
+                        hb_doc, sanitize=_redact_public_text
+                    )
+            except (OSError, ValueError, TypeError):
+                continue
+
+    # Load full-text retrieved contexts from worker query_execution.json (preferred over
+    # truncated retrieved_contexts in query-results/*.json; for retries prefer succeeded/latest).
+    worker_contexts_by_qid: dict[str, tuple[dict[str, Any], ...]] = {}
+    worker_contexts_rank: dict[str, tuple[int, float]] = {}
+    for attempt in attempts:
+        qe_root = attempt / "canonical-worker" / "query_eval"
+        if not qe_root.is_dir():
+            continue
+        for qe_path in sorted(qe_root.glob("*/query_execution.json")):
+            try:
+                qe_doc = _read_json(qe_path)
+                qe_qid = str(qe_doc.get("query_id") or "")
+                qe_hid = str(qe_doc.get("history_id") or "")
+                ranked_items = qe_doc.get("ranked_items")
+                if not qe_qid or not isinstance(ranked_items, list):
+                    continue
+                cutoffs_map = qe_doc.get("cutoffs")
+                has_succeeded = (
+                    1
+                    if isinstance(cutoffs_map, Mapping)
+                    and any(
+                        isinstance(c_row, Mapping)
+                        and isinstance(c_row.get("evaluation"), Mapping)
+                        and c_row["evaluation"].get("status") == "succeeded"
+                        for c_row in cutoffs_map.values()
+                    )
+                    else 0
+                )
+                mtime = qe_path.stat().st_mtime
+                priority = (has_succeeded, mtime)
+                prev_priority = worker_contexts_rank.get(qe_qid)
+                if prev_priority is not None and prev_priority >= priority:
+                    continue
+                units_by_id = (history_build_indexes.get(qe_hid) or {}).get(
+                    "units_by_id"
+                )
+                worker_contexts_by_qid[qe_qid] = normalize_agent_memory_contexts(
+                    ranked_items,
+                    events_by_item=qe_doc.get("events_by_item") or (),
+                    sessions_by_item=qe_doc.get("context_session_ids") or (),
+                    units_by_id=units_by_id,
+                    sanitize=_redact_public_text,
+                    keep_full_content=True,
+                )
+                worker_contexts_rank[qe_qid] = priority
+            except (OSError, ValueError, TypeError):
+                continue
 
     # Determine cutoffs
     spec_cg = (
@@ -2063,10 +3254,29 @@ def collect_agent_memory_run(
                 ans_ms = metrics.get("answer_latency_ms")
                 jdg_ms = metrics.get("judge_latency_ms")
                 actual_k = metrics.get("retrieved_context_count")
+                hid_ev = str(ev.get("history_id", ""))
+                worker_ctxs = worker_contexts_by_qid.get(qid)
+                if worker_ctxs:
+                    ctx_tuple = tuple(worker_ctxs[:k])
+                else:
+                    raw_ctxs = payload.get("retrieved_contexts")
+                    if isinstance(raw_ctxs, list) and raw_ctxs:
+                        units_by_id = (history_build_indexes.get(hid_ev) or {}).get(
+                            "units_by_id"
+                        )
+                        ctx_tuple = normalize_agent_memory_contexts(
+                            raw_ctxs,
+                            units_by_id=units_by_id,
+                            top_k=k,
+                            sanitize=_redact_public_text,
+                            keep_full_content=True,
+                        )
+                    else:
+                        ctx_tuple = ()
                 outcomes_by_key[key] = CutoffOutcome(
                     query_id=qid,
                     source_id=str(ev.get("source_id", "")),
-                    history_id=str(ev.get("history_id", "")),
+                    history_id=hid_ev,
                     top_k=k,
                     status=str(ev.get("status", "unknown")),
                     metric_name=str(ev.get("primary_metric_name", "")),
@@ -2095,6 +3305,7 @@ def collect_agent_memory_run(
                     judge_seconds=(float(jdg_ms) / 1000.0)
                     if jdg_ms is not None
                     else None,
+                    retrieved_contexts=ctx_tuple,
                 )
 
     cutoffs = tuple(sorted(int(c) for c in (raw_cutoffs or observed_cutoffs or (50,))))
@@ -2340,6 +3551,7 @@ def collect_agent_memory_run(
         questions=questions,
         outcomes=tuple(outcomes_by_key.values()),
         events=tuple(all_events),
+        history_build_indexes=history_build_indexes,
     )
 
 
@@ -2373,7 +3585,7 @@ def collect_competitor_run(
         )
 
     history_docs, query_docs = _load_canonical_fixtures(canonical_dir)
-    questions = _questions_from_docs(query_docs)
+    questions = _questions_from_docs(query_docs, history_docs)
     source_by_history = {
         hid: str(doc["source_id"]) for hid, doc in history_docs.items()
     }
@@ -2390,8 +3602,9 @@ def collect_competitor_run(
         elif isinstance(item.get("seconds"), (int, float)):
             history_build_seconds[hid] = float(item["seconds"])
 
-    # Retrieval durations
+    # Retrieval durations & hits
     retrieval_seconds: dict[str, float] = {}
+    evidence_hits_by_qid: dict[str, list[dict[str, Any]]] = {}
     for path in sorted(root.glob("evidence-*.json")):
         item = _read_json(path)
         qid = str(item["query"])
@@ -2399,6 +3612,9 @@ def collect_competitor_run(
             retrieval_seconds[qid] = float(item["wall_ms"]) / 1000.0
         elif isinstance(item.get("seconds"), (int, float)):
             retrieval_seconds[qid] = float(item["seconds"])
+        hits = item.get("hits")
+        if isinstance(hits, list):
+            evidence_hits_by_qid[qid] = hits
 
     spec_cg = (
         spec.get("config_group")
@@ -2490,6 +3706,25 @@ def collect_competitor_run(
             if isinstance(row.get("retrieval_latency_ms"), (int, float))
             else retrieval_seconds.get(qid)
         )
+        full_hits = evidence_hits_by_qid.get(qid)
+        if full_hits:
+            comp_ctxs = normalize_competitor_contexts(
+                full_hits,
+                top_k=k,
+                sanitize=_redact_public_text,
+                keep_full_content=True,
+            )
+        else:
+            raw_comp_ctxs = row.get("retrieved_contexts")
+            if isinstance(raw_comp_ctxs, list) and raw_comp_ctxs:
+                comp_ctxs = normalize_competitor_contexts(
+                    raw_comp_ctxs,
+                    top_k=k,
+                    sanitize=_redact_public_text,
+                    keep_full_content=True,
+                )
+            else:
+                comp_ctxs = ()
         outcomes_by_key[(qid, k)] = CutoffOutcome(
             query_id=qid,
             source_id=src,
@@ -2515,6 +3750,7 @@ def collect_competitor_run(
             retrieval_seconds=ret_sec,
             answer_seconds=ans_sec,
             judge_seconds=jdg_sec,
+            retrieved_contexts=comp_ctxs,
         )
         ledger = result_path.with_name("cache-events.jsonl")
         for ev in _iter_jsonl(ledger):

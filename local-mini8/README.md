@@ -14,28 +14,37 @@
 
 1. **测试对象（`1_test_subject`）**：对象名称、`subject_id`、类型（`agent_memory` / `competitor`）、代码仓库与 commit、评测工具 commit、`run_id`、测试日期、起止与墙钟耗时、固定样本集信息。
 2. **配置组（`2_config_group`）**：配置组名称与说明、检索深度档位（`cutoffs` 与 `primary_cutoff`）、LLM 与 Embedding 模型参数、系统参数（`infer` / `classifier` / `query_rewrite` / 竞品原生参数）、缓存策略、方法指纹。
-3. **每道题的结果与总正确率（`3_question_results_and_accuracy`）**：主档与全档位总正确率（综合均分、二元题正确率、连续分题均分、按数据集原生指标汇总）以及逐题结果明细。
+3. **每道题的结果与总正确率（`3_question_results_and_accuracy`）**：主评与全档位总正确率（综合均分、对错题正确率、按点打分题均分、按数据集评分汇总）、**错题根因分布与金标证据召回率**、逐题结果明细以及**行内就地展开**的错题根因详情（顶部直接对比标准答案与提取后的模型最终答案，支持按错因/数据集/题干筛选，并折叠展示完整推理、标准证据核查与 Top K 召回片段）。
 4. **每道题的 Token 消耗（分阶段）（`4_question_token_usage_by_stage`）**：按 `history_build`（原始值与多题共享历史均摊值）、`retrieval`、`answer`、`judge` 统计每道题的 LLM 输入/输出/总 Token 及 Embedding Token，同时汇总全轮分阶段总消耗（均摊之和与全轮真实消耗严格对账，零重复计数）。
 5. **每道题的执行时间（分阶段）（`5_question_duration_by_stage`）**：按 `history_build`（原始与均摊）、`retrieval`、`answer`、`judge` 统计每道题各阶段执行耗时与总耗时，以及各阶段均值/P50/P90/最大值。
 6. **LLM 缓存与 Embedding 缓存命中率统计（`6_cache_hit_rate_stats`）**：
    - LLM 响应缓存：查库数、命中数、未命中数、绕过数、命中率、上游实发请求、节省请求与节省 Token（总体 + 分 stage + 分 phase + 分数据集）。
    - Embedding 向量缓存：按文本条数命中率（`item_hits / item_lookups`）与按批次整批命中率（`fully_cached_batches / batch_lookups`）、部分命中批数、上游提交文本数（总体 + 分 phase + 分数据集）。
 
-同一天运行多个测试对象/配置组时，额外在 `<MINI8_REPORTS_ROOT>/<YYYY-MM-DD>/` 下生成汇总索引 `daily-suite-index.{json,md}`，直接链接至每个对象的独立报告。
+同一天运行多个测试对象/配置组时，额外在 `<MINI8_REPORTS_ROOT>/<YYYY-MM-DD>/` 下生成：
+- **只追加不覆盖（Append-Only）**：同日重跑同一 `(subject_id, config_group)` 时（非 `--retry-failed`），若基础目录已有产物则自动追加 `__<HHMMSS>` 时间后缀，物理报告永久留存、永不覆写。`--retry-failed` 仅支持竞品目标原位重跑未完成/失败题（若需重试带 `__<HHMMSS>` 后缀的目录，配合 `--run-tag <HHMMSS>` 使用）；Agent Memory 失败任务请走 `template/evaluation/scripts/canonical_retry.py`（先清理失败 store 并封存审计记录）或不带 `--retry-failed` 开启新追加目录重跑。
+- **当日横向汇总对比报告** `daily-summary.{json,md,html}`（按 `selection_key` 分组：主表默认只展示每个 `(subject_id, config_group)` 当日最新一次有效运行，其余同日历史/未完成尝试折叠归档至分组底部；差异题支持行内就地展开并排根因对照；如需平铺全部尝试可传 `--include-all-runs`）。
+- **当日索引** `daily-suite-index.{json,md}`。
+- 同时**永久保留所有历史每日报告**，并在 `<MINI8_REPORTS_ROOT>/daily-trend.{json,md}` 自动聚合跨天趋势（主趋势表默认按每日最新完整运行展示，同日被替代重跑及 `0/N` 未完成/失败记录折叠归档留证）。
+
+- **默认题量**：`daily_suite.yml` 默认指向正式 390 题 daily 采样（`template/evaluation/configs/multi_dataset_sampling.daily.yml`）；本机快速冒烟验证可通过 `MINI8_SAMPLING_CONFIG=sampling.yml` 临时切为 8 题。
+- **跨平台后端与调度**：支持本机 macOS（Colima + `launchd`）与 Linux 例行机（外部 Redis/ES/Milvus + `cron`），通过 `MINI8_BACKEND_MODE=auto|colima|external` 自适应，全局互斥锁避免跨天任务撞车。可选配置 `DAILY_NOTIFY_WEBHOOK_URL`（仅支持 `http`/`https`）在每日任务结束后发送 JSON 汇总通知。
 
 ## 目录与核心模块
 
 | 文件 | 职责 |
 | --- | --- |
-| `daily_suite.yml` | 声明式每日测试矩阵（所有测试对象与配置组、模型/深度/缓存策略） |
+| `daily_suite.yml` | 声明式每日测试矩阵（所有测试对象与配置组、模型/深度/缓存策略，默认 390 题 daily 采样） |
 | `suite_config.py` | 配置解析与强校验（fail-closed） |
-| `daily_runner.py` | 每日编排 CLI（`plan` / `preflight` / `run` / `report`），按日期加锁、共享冻结样本、隔离单对象失败 |
-| `daily_report.py` | 固定 6 段单对象报告引擎（兼容 Agent Memory 与竞品，支持离线重建） |
+| `daily_runner.py` | 每日编排 CLI（`plan` / `preflight` / `run` / `report` / `summary` / `trend`），全局跨天互斥锁、共享冻结样本、隔离单对象失败、永久留存并聚合当日汇总与跨天趋势 |
+| `daily_report.py` | 固定 6 段单对象报告引擎（兼容 Agent Memory 与竞品，支持错题根因下钻与离线重建） |
+| `failure_diagnosis.py` | 确定性标准证据匹配（含 provenance 合并链溯源）、金标召回率统计与 7 类错因自动归类引擎 |
+| `daily_summary.py` | 当日多对象横向汇总对比报告引擎（消费各对象 `daily_eval_report.json`，输出 `daily-summary.{json,md,html}` 与差异题根因并排对照） |
 | `response_transport.py` | 共享 SQLite LLM 响应缓存 + Embedding 逐条向量缓存 + `telemetry_scope` + 竞品 `CachedEmbeddingProxy` |
-| `run.py` / `launch.py` / `deepseek_worker.py` / `daily_query.py` | 统一配置驱动的 Agent Memory 执行器与 worker（同时覆盖 `baseline` 与 `infer=false` 等配置组） |
+| `run.py` / `launch.py` / `deepseek_worker.py` / `daily_query.py` | 统一配置驱动的 Agent Memory 执行器与 worker（同时覆盖 `baseline` 与 `infer=false` 等配置组，支持 `MINI8_BACKEND_MODE`） |
 | `competitors/memory_run.py` / `competitors/score.py` | 配置驱动的竞品执行与评分（接入共享 Embedding 缓存与分阶段耗时记录，非交互式密钥读取） |
-| `daily.sh` | 每日执行薄封装脚本 |
-| `schedule_daily.sh` | 每日定时任务配置助手（`cron` / macOS `launchd`） |
+| `daily.sh` | 每日执行薄封装脚本（自动补全 cron/launchd `PATH`，支持按日日志轮转） |
+| `schedule_daily.sh` | 每日定时任务配置助手（支持 Linux/macOS `cron` 与 macOS `launchd`） |
 
 ## 快速使用
 
@@ -50,18 +59,21 @@ cp local-mini8/local.env.example local-mini8/local.env
 
 ```bash
 bash local-mini8/daily.sh plan
+# 如需本机 8 题快速冒烟查看计划：
+MINI8_SAMPLING_CONFIG=sampling.yml bash local-mini8/daily.sh plan
 ```
 
-3. 运行前只读健康检查：
+3. 运行前只读健康检查（加 `--check-services` 可同时探测本地 Redis/ES/Milvus/Embedding 端口）：
 
 ```bash
 bash local-mini8/daily.sh preflight
+bash local-mini8/daily.sh preflight --check-services
 ```
 
 4. 执行当日全套已启用配置组（或按对象/配置组筛选）：
 
 ```bash
-# 运行 daily_suite.yml 中所有 enabled=true 的测试对象与配置组
+# 运行 daily_suite.yml 中所有 enabled=true 的测试对象与配置组（默认 390 题 daily）
 bash local-mini8/daily.sh run
 
 # 仅运行指定测试对象或配置组
@@ -69,25 +81,35 @@ bash local-mini8/daily.sh run --subject agent_memory --config-group infer_false_
 bash local-mini8/daily.sh run --target resurface__default_top50
 ```
 
-5. 离线重建固定格式报告（无需 API Key 或网络）：
+5. 离线重建评测报告与跨天趋势（无需 API Key 或网络）：
 
 ```bash
 # 重建单个测试对象的报告
 bash local-mini8/daily.sh report --run-dir /path/to/reports/2026-11-30/agent_memory__baseline_top50
 
-# 批量重建某一天所有测试对象的报告及当日索引
+# 批量重建某一天所有测试对象的报告、当日索引、横向汇总对比报告及跨天趋势
 bash local-mini8/daily.sh report --date-dir /path/to/reports/2026-11-30
+
+# 单独离线生成/重建某天的多对象汇总对比报告（daily-summary.{json,md,html}）
+bash local-mini8/daily.sh summary --date-dir /path/to/reports/2026-11-30
+
+# 单独刷新所有保留报告的跨天趋势汇总
+bash local-mini8/daily.sh trend
 ```
 
-6. 配置每日定时运行：
+6. 配置每日定时运行（支持本机 macOS `launchd` 与 Linux `cron`）：
 
 ```bash
 # 仅预览 cron / launchd 配置（只读）
 bash local-mini8/schedule_daily.sh show-cron
 bash local-mini8/schedule_daily.sh show-launchd
-
-# macOS 安装 / 查看 / 卸载定时任务（默认每日 02:00，可用 DAILY_SCHEDULE_HOUR/MINUTE 覆盖）
-bash local-mini8/schedule_daily.sh install-launchd
 bash local-mini8/schedule_daily.sh status
+
+# Linux / macOS cron（默认每日 02:00，可用 DAILY_SCHEDULE_HOUR/MINUTE 覆盖）
+bash local-mini8/schedule_daily.sh install-cron
+bash local-mini8/schedule_daily.sh uninstall-cron
+
+# macOS LaunchAgent
+bash local-mini8/schedule_daily.sh install-launchd
 bash local-mini8/schedule_daily.sh uninstall-launchd
 ```

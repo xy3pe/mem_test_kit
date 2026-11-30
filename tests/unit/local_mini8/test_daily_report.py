@@ -561,6 +561,18 @@ class DailyReportTests(unittest.TestCase):
         ):
             self.assertIn(heading, md)
             self.assertIn(heading, html)
+        self.assertIn("# 每日评测报告 —", md)
+        self.assertIn("每日评测报告 ·", html)
+        for internal_jargon in (
+            "固定格式报告",
+            "Schema v",
+            "灌历史",
+            "二元",
+            "查库",
+            "主档",
+        ):
+            self.assertNotIn(internal_jargon, md)
+            self.assertNotIn(internal_jargon, html)
 
         with tempfile.TemporaryDirectory() as tmp:
             paths = write_daily_report(report, tmp)

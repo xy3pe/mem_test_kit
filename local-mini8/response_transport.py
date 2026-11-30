@@ -10,6 +10,7 @@ import sqlite3
 import struct
 import threading
 import time
+import urllib.parse
 import zlib
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
@@ -235,7 +236,7 @@ class LocalTransport:
         embedding_dimensions: int | None = None,
         allow_thinking: bool | None = None,
     ) -> None:
-        self.upstream = upstream or HttpxTransport(_client())
+        self.upstream = upstream or _RoutedHttpxTransport()
         self.response_check = response_check
         self.event_log_path = event_log_path
         self._llm_cache_mode = llm_cache_mode
@@ -534,12 +535,18 @@ class CachedEmbeddingProxy:
         cache_mode_value: str | None = None,
         dimensions: int = 1024,
         timeout_seconds: float = 120.0,
+        api_key: str | None = None,
     ) -> None:
         self.upstream_url = upstream_base_url.rstrip("/") + "/embeddings"
         self.expected_model = expected_model
         self.event_log_path = event_log_path
         self.scope_provider = scope_provider
         self.timeout_seconds = timeout_seconds
+        self.api_key = (
+            api_key.strip()
+            if api_key is not None
+            else os.getenv("EMBED_API_KEY", "").strip()
+        )
         self.transport = LocalTransport(
             upstream=upstream_transport,
             event_log_path=event_log_path,
@@ -592,9 +599,12 @@ class CachedEmbeddingProxy:
                     "X-Mem2-Stage": "embedding",
                     "Content-Type": "application/json",
                 }
-                auth = self.headers.get("Authorization")
-                if auth:
-                    headers["Authorization"] = auth
+                if outer.api_key:
+                    headers["Authorization"] = f"Bearer {outer.api_key}"
+                else:
+                    auth = self.headers.get("Authorization")
+                    if auth:
+                        headers["Authorization"] = auth
                 try:
                     with telemetry_scope(
                         phase=scope.get("phase"),
@@ -640,13 +650,59 @@ class CachedEmbeddingProxy:
         self.close()
 
 
-_CLIENT: httpx.Client | None = None
+def is_loopback_url(url: str) -> bool:
+    parsed = urllib.parse.urlparse(url if "://" in url else f"http://{url}")
+    host = (parsed.hostname or "").strip().lower()
+    return host in {"127.0.0.1", "localhost", "::1"}
+
+
+def should_trust_env(url: str) -> bool:
+    mode = os.getenv("MINI8_HTTP_TRUST_ENV", "auto").strip().lower() or "auto"
+    if mode in {"1", "true", "yes", "on"}:
+        return True
+    if mode in {"0", "false", "no", "off"}:
+        return False
+    return not is_loopback_url(url)
+
+
+_LOOPBACK_CLIENT: httpx.Client | None = None
+_REMOTE_CLIENT: httpx.Client | None = None
+
+
+def _client_for_url(url: str) -> httpx.Client:
+    global _LOOPBACK_CLIENT, _REMOTE_CLIENT
+    trust = should_trust_env(url)
+    with _LOCK:
+        if trust:
+            if _REMOTE_CLIENT is None:
+                _REMOTE_CLIENT = httpx.Client(
+                    timeout=90, trust_env=True, follow_redirects=False
+                )
+                atexit.register(_REMOTE_CLIENT.close)
+            return _REMOTE_CLIENT
+        if _LOOPBACK_CLIENT is None:
+            _LOOPBACK_CLIENT = httpx.Client(
+                timeout=90, trust_env=False, follow_redirects=False
+            )
+            atexit.register(_LOOPBACK_CLIENT.close)
+        return _LOOPBACK_CLIENT
 
 
 def _client() -> httpx.Client:
-    global _CLIENT
-    with _LOCK:
-        if _CLIENT is None:
-            _CLIENT = httpx.Client(timeout=90, trust_env=False, follow_redirects=False)
-            atexit.register(_CLIENT.close)
-        return _CLIENT
+    return _client_for_url("http://127.0.0.1")
+
+
+class _RoutedHttpxTransport:
+    """Route loopback URLs with trust_env=False and remote URLs with env proxy support."""
+
+    def post_json(
+        self,
+        url: str,
+        *,
+        headers: Mapping[str, str],
+        payload: Mapping[str, Any],
+        timeout: float,
+    ) -> HttpResponse:
+        return HttpxTransport(_client_for_url(url)).post_json(
+            url, headers=headers, payload=payload, timeout=timeout
+        )

@@ -22,6 +22,7 @@ if str(MINI8_DIR) not in sys.path:
     sys.path.insert(0, str(MINI8_DIR))
 
 from daily_report import generate_report_for_run
+from failure_diagnosis import normalize_competitor_contexts
 from suite_config import TargetConfig, load_suite_config
 
 SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
@@ -174,6 +175,10 @@ def score_competitor(
         read_json(p)
         for p in sorted((frozen_dir / "artifacts/canonical/queries").glob("*.json"))
     ]
+    if not all_queries:
+        raise RuntimeError(
+            f"No canonical query fixtures found under {frozen_dir / 'artifacts/canonical/queries'}"
+        )
     failed_count = 0
     try:
         for doc in all_queries:
@@ -235,7 +240,11 @@ def score_competitor(
                     failed_count += 1
                     continue
 
-                contexts = [hit["content"] for hit in evidence_obj["hits"][:k]]
+                top_hits = evidence_obj["hits"][:k]
+                contexts = [hit["content"] for hit in top_hits]
+                row["retrieved_contexts"] = list(
+                    normalize_competitor_contexts(top_hits, top_k=k)
+                )
                 score_dir.mkdir(parents=True, exist_ok=True)
                 os.environ["LME_CLIENT_API_AUDIT_PATH"] = str(
                     score_dir / "api_audit.jsonl"
@@ -326,9 +335,8 @@ def main(argv=None) -> int:
         args.cache_dir or Path(os.getenv("MINI8_CACHE_DIR", str(bench_root / "cache")))
     ).resolve()
 
-    for p in (str(MINI8_DIR), str(template_dir), str(sut_dir)):
-        if p not in sys.path:
-            sys.path.insert(0, p)
+    ordered_paths = [str(MINI8_DIR), str(template_dir), str(sut_dir)]
+    sys.path[:] = ordered_paths + [p for p in sys.path if p not in ordered_paths]
 
     args.out.mkdir(parents=True, exist_ok=True)
     with (args.out / ".scoring.lock").open("a") as lock:

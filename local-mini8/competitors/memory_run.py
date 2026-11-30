@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import inspect
 import itertools
 import json
 import os
@@ -21,10 +22,17 @@ from zoneinfo import ZoneInfo
 import httpx
 
 MINI8_DIR = Path(__file__).resolve().parents[1]
-if str(MINI8_DIR) not in sys.path:
-    sys.path.insert(0, str(MINI8_DIR))
+_KIT_DIR = Path(os.getenv("MINI8_KIT", str(MINI8_DIR.parent))).resolve()
+_TEMPLATE_DIR = _KIT_DIR / "template"
+_INITIAL_PATHS = [str(MINI8_DIR), str(_TEMPLATE_DIR)]
+sys.path[:] = _INITIAL_PATHS + [p for p in sys.path if p not in _INITIAL_PATHS]
 
-from response_transport import CachedEmbeddingProxy, init_vectors
+from response_transport import (
+    CachedEmbeddingProxy,
+    init_vectors,
+    is_loopback_url,
+    should_trust_env,
+)
 from suite_config import TargetConfig, load_suite_config
 
 SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
@@ -104,14 +112,42 @@ def resolve_embedding_digest(embed_base_url: str, model_name: str) -> str:
     if digest:
         return digest
     root_url = embed_base_url.rstrip("/").removesuffix("/v1")
-    with httpx.Client(timeout=15, trust_env=False) as client:
-        models = client.get(root_url + "/api/tags").raise_for_status().json()["models"]
-        matched = next((m for m in models if m["name"] == model_name), None)
-        if matched is None:
-            raise RuntimeError(
-                f"Embedding model {model_name!r} not found at {root_url}/api/tags"
-            )
-        return str(matched["digest"])
+    embed_key = os.getenv("EMBED_API_KEY", "").strip()
+    headers = {"Authorization": f"Bearer {embed_key}"} if embed_key else {}
+    try:
+        with httpx.Client(
+            timeout=15, trust_env=should_trust_env(root_url), headers=headers
+        ) as client:
+            resp = client.get(root_url + "/api/tags")
+            if resp.status_code == 200:
+                payload = resp.json()
+                models = payload.get("models") if isinstance(payload, dict) else None
+                if isinstance(models, list):
+                    matched = next(
+                        (
+                            m
+                            for m in models
+                            if isinstance(m, dict) and m.get("name") == model_name
+                        ),
+                        None,
+                    )
+                    if matched is None:
+                        if is_loopback_url(root_url):
+                            raise RuntimeError(
+                                f"Embedding model {model_name!r} not found at {root_url}/api/tags"
+                            )
+                    elif matched.get("digest"):
+                        return str(matched["digest"])
+                    elif is_loopback_url(root_url):
+                        raise RuntimeError(
+                            f"Embedding model {model_name!r} missing digest at {root_url}/api/tags"
+                        )
+            elif is_loopback_url(root_url):
+                resp.raise_for_status()
+    except (httpx.HTTPError, ValueError):
+        if is_loopback_url(root_url):
+            raise
+    return f"remote:{embed_base_url.rstrip('/')}|{model_name}"
 
 
 def _resolve_target(args: argparse.Namespace) -> TargetConfig:
@@ -198,6 +234,7 @@ def run_competitor_memory(
         },
     )
 
+    embed_api_key = os.getenv("EMBED_API_KEY", "").strip()
     current_scope: dict = {}
     with ExitStack() as stack:
         proxy = stack.enter_context(
@@ -209,6 +246,7 @@ def run_competitor_memory(
                 cache_mode_value=target.cache.embedding_cache_mode,
                 dimensions=target.embedding.dimensions,
                 timeout_seconds=target.embedding.attempt_timeout_seconds,
+                api_key=embed_api_key,
             )
         )
         service_key = "local-mini8"
@@ -238,13 +276,18 @@ def run_competitor_memory(
                     target.system_params.get("embed_max_concurrency", 64)
                 ),
             )
+            embedder_kwargs: dict = {
+                "base_url": proxy.base_url,
+                "batch": 10,
+                "timeout_s": int(target.embedding.attempt_timeout_seconds),
+                "max_tokens": settings.dashscope_max_tokens,
+            }
+            if "api_key" in inspect.signature(HttpEmbedder).parameters:
+                embedder_kwargs["api_key"] = embed_api_key
             embedder = HttpEmbedder(
                 target.embedding.model,
                 target.embedding.dimensions,
-                base_url=proxy.base_url,
-                batch=10,
-                timeout_s=int(target.embedding.attempt_timeout_seconds),
-                max_tokens=settings.dashscope_max_tokens,
+                **embedder_kwargs,
             )
             stack.enter_context(
                 patch.object(resurface, "_build_embedder", return_value=embedder)
@@ -263,7 +306,7 @@ def run_competitor_memory(
                 dimensions=target.embedding.dimensions,
                 revision=embed_digest,
                 base_url=target.embedding.endpoint.rstrip("/"),
-                api_key=os.getenv("EMBED_API_KEY", "ollama"),
+                api_key=embed_api_key or "ollama",
                 batch_size=10,
                 timeout=int(target.embedding.attempt_timeout_seconds),
                 max_attempts=target.embedding.max_attempts,
@@ -294,9 +337,15 @@ def run_competitor_memory(
             read(p)
             for p in sorted((frozen_dir / "artifacts/canonical/queries").glob("*.json"))
         ]
-        for file_path in sorted(
+        history_files = sorted(
             (frozen_dir / "artifacts/canonical/histories").glob("*.json")
-        ):
+        )
+        if not history_files or not questions:
+            raise RuntimeError(
+                f"Frozen canonical fixtures missing under {frozen_dir}: "
+                f"found {len(history_files)} histories and {len(questions)} queries"
+            )
+        for file_path in history_files:
             doc = read(file_path)
             h = doc["history"]
             src = doc["source_id"]
@@ -498,9 +547,8 @@ def main(argv=None) -> int:
 
     template_dir = kit_dir / "template"
     sut_dir = Path(os.getenv("MINI8_SUT", str(env_dir / "sut"))).resolve()
-    for p in (str(MINI8_DIR), str(template_dir), str(sut_dir)):
-        if p not in sys.path:
-            sys.path.insert(0, p)
+    ordered_paths = [str(MINI8_DIR), str(template_dir), str(sut_dir)]
+    sys.path[:] = ordered_paths + [p for p in sys.path if p not in ordered_paths]
 
     run_competitor_memory(
         target,

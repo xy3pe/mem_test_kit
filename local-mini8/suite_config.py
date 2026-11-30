@@ -344,12 +344,23 @@ def load_suite_config(
         seen_pairs.add((subject_id, config_group))
 
         sampling_raw = _require_non_empty_str(
-            merged.get("sampling_config", "sampling.yml"),
+            merged.get(
+                "sampling_config",
+                "../template/evaluation/configs/multi_dataset_sampling.daily.yml",
+            ),
             f"{target_id}.sampling_config",
         )
         sampling_path = Path(sampling_raw)
         if not sampling_path.is_absolute():
-            sampling_path = (config_path.parent / sampling_path).resolve()
+            candidate = (config_path.parent / sampling_path).resolve()
+            if not candidate.is_file():
+                active_env = env if env is not None else os.environ
+                kit_root = str(active_env.get("MINI8_KIT", "")).strip()
+                if kit_root:
+                    alt = (Path(kit_root) / "local-mini8" / sampling_path).resolve()
+                    if alt.is_file():
+                        candidate = alt
+            sampling_path = candidate
 
         cutoffs = parse_cutoffs(merged.get("cutoffs", [50]), f"{target_id}.cutoffs")
         primary_cutoff = _require_positive_int(
