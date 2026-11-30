@@ -1,97 +1,348 @@
-"""Score native retrieval results with the same pinned task protocols as Agent Memory."""
+"""Score competitor retrieval results with pinned task protocols and emit fixed daily reports."""
+
+from __future__ import annotations
+
 import argparse
-from dataclasses import replace
 import fcntl
 import getpass
 import hashlib
 import json
 import os
-from pathlib import Path
 import sys
 import time
+from dataclasses import replace
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
 
-BASE=Path("/Volumes/data1/agent-memory-daily-bench")
-ROOT=BASE/"reports/2026-11-27-mini8-competitors"
-FROZEN=BASE/"reports/2026-11-27-v41-mini8-warm"
-ENV=BASE/"env"
-sys.path[:0]=[str(ENV),str(ENV/"kit/template"),str(ENV/"sut")]
-from daily_metrics import read,save,public_error
-from deepseek_worker import DailyLLMCall
-from evaluation.model_access import llm_adapter
-from evaluation.scripts.canonical_job_worker import (
-    DEFAULT_TASK_PROTOCOL_RESOLVER, TaskProtocolRunner, _build_adapters, _load_memory_config,
-    query_from_mapping, snapshot_value)
-from response_transport import llm_store
+import yaml
 
-DEPTHS=(10,20,50,100,200)
+MINI8_DIR = Path(__file__).resolve().parents[1]
+if str(MINI8_DIR) not in sys.path:
+    sys.path.insert(0, str(MINI8_DIR))
 
+from daily_report import generate_report_for_run
+from suite_config import TargetConfig, load_suite_config
 
-def slug(text):
-    return hashlib.sha256(text.encode()).hexdigest()[:24]
+SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
+DEFAULT_SUITE = MINI8_DIR / "daily_suite.yml"
 
 
-def commit(path,obj):
-    path.parent.mkdir(parents=True,exist_ok=True)
-    save(path,json.dumps(obj,ensure_ascii=False,indent=2)+"\n")
+def slug(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:24]
 
 
-def main(retry):
+def read_json(path: Path) -> dict:
+    return json.loads(path.read_bytes())
+
+
+def commit_json(path: Path, obj: object) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(
+        json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    tmp.replace(path)
+
+
+def _resolve_target(args: argparse.Namespace) -> TargetConfig:
+    suite = load_suite_config(args.suite_config)
+    selected = suite.select_targets(
+        target_ids=(args.target,) if args.target else (),
+        subjects=(args.system,) if args.system else (),
+        config_groups=(args.config_group,) if args.config_group else (),
+        include_disabled=True,
+    )
+    competitors = [t for t in selected if t.subject_type == "competitor"]
+    if len(competitors) != 1:
+        raise SystemExit(
+            f"Expected exactly 1 competitor target, matched {[t.id for t in competitors]}"
+        )
+    return competitors[0]
+
+
+def _resolve_api_key() -> str:
+    key = (
+        os.getenv("API_KEY")
+        or os.getenv("MINI8_PROVIDER_KEY")
+        or os.getenv("JUDGE_API_KEY")
+        or ""
+    ).strip()
+    if key:
+        return key
+    if sys.stdin.isatty():
+        key = getpass.getpass("Inference credential (hidden): ").strip()
+    if not key:
+        raise ValueError(
+            "Missing inference credential: set API_KEY or MINI8_PROVIDER_KEY in environment"
+        )
+    return key
+
+
+def _build_memory_payload(
+    template_dir: Path, target: TargetConfig, custom_config: Path | None
+) -> dict:
+    if custom_config is not None and custom_config.is_file():
+        raw = yaml.safe_load(custom_config.read_text(encoding="utf-8"))
+    else:
+        raw = yaml.safe_load(
+            (template_dir / "evaluation/configs/longmemeval_0804.yml").read_text(
+                encoding="utf-8"
+            )
+        )
+    payload = raw.get("memory_api", raw)
+    globals_cfg = payload.setdefault("globals", {})
+    globals_cfg["llm_token_limit_enabled"] = True
+    globals_cfg["llm_max_tokens"] = target.llm.max_tokens
+    globals_cfg["qa_llm_max_attempts"] = target.llm.max_attempts
+    globals_cfg["qa_llm_attempt_timeout_seconds"] = target.llm.attempt_timeout_seconds
+    globals_cfg["qa_llm_deadline_seconds"] = target.llm.deadline_seconds
+    return payload
+
+
+def score_competitor(
+    target: TargetConfig,
+    *,
+    out_dir: Path,
+    frozen_dir: Path,
+    template_dir: Path,
+    cache_dir: Path,
+    memory_config: Path | None = None,
+    retry_failed: bool = False,
+) -> int:
+    from daily_metrics import public_error
+    from deepseek_worker import DailyLLMCall
+    from evaluation.model_access import llm_adapter
+    from evaluation.scripts.canonical_job_worker import (
+        DEFAULT_TASK_PROTOCOL_RESOLVER,
+        TaskProtocolRunner,
+        _build_adapters,
+        query_from_mapping,
+        snapshot_value,
+    )
+    from response_transport import llm_store, telemetry_scope
+
+    out_dir = out_dir.resolve()
+    frozen_dir = frozen_dir.resolve()
     os.umask(0o077)
-    key=getpass.getpass("Inference credential (hidden): ")
-    if not key: raise ValueError("Missing provider key")
-    os.environ.update(API_KEY=key,JUDGE_API_KEY=key)
-    deployment=read(FROZEN/"cache-deployment.json")
-    assert os.environ["API_BASE"]==deployment["endpoint"] and os.environ["MODEL_NAME"]==deployment["model"]
-    llm_adapter.LLMCall=DailyLLMCall
-    _,payload=_load_memory_config(FROZEN/"mini8-memory.json")
-    all_queries=[read(p) for p in sorted((FROZEN/"artifacts/canonical/queries").glob("*.json"))]
-    tasks=[(system,doc) for system in ("Resurface","mnemotree") for doc in all_queries]
-    while tasks:
-        remaining=[]
-        for system,doc in tasks:
-            q=query_from_mapping(doc["query"])
-            src=doc["source_id"];folder=ROOT/system
-            evidence=folder/("evidence-"+slug(q.query_id)+".json")
-            hist=folder/("history-"+slug(q.history_id)+".json")
-            if not evidence.exists() and not (hist.exists() and read(hist)["status"]=="failed"):
-                remaining.append((system,doc));continue
-            evidence_obj=read(evidence) if evidence.exists() else read(hist)
-            q=replace(q,metadata={**q.metadata,"source_id":src,"query_id":q.query_id,"question_type":q.raw_family})
-            protocol,binding=DEFAULT_TASK_PROTOCOL_RESOLVER.resolve(q,source_id=src)
-            os.environ.update(MINI8_CACHE_DIR=str(folder/"llm-cache"),RUN_ID="competitors-"+system,LME_AUDIT_SAMPLE=q.history_id+"/1")
-            llm_store()
-            for k in DEPTHS:
-                out=folder/"scores"/slug(q.query_id)/str(k)
-                target=out/"result.json"
-                if target.exists() and (read(target)["status"]=="succeeded" or not retry):continue
-                row=dict(source=src,query=q.query_id,history=q.history_id,depth=k,protocol=protocol.protocol_id)
-                if evidence_obj["status"]!="complete":
-                    commit(target,{**row,"status":"blocked","error":evidence_obj.get("error","Missing sealed history")});continue
-                contexts=[hit["content"] for hit in evidence_obj["hits"][:k]]
-                out.mkdir(parents=True,exist_ok=True)
-                os.environ["LME_CLIENT_API_AUDIT_PATH"]=str(out/"api_audit.jsonl")
-                a,j=_build_adapters(payload,timeout_seconds=120.0)
-                assert a._model==j._model==deployment["model"]
-                assert a._base_url.rstrip("/")==j._base_url.rstrip("/")==deployment["endpoint"].rstrip("/")
-                runner=TaskProtocolRunner(protocol=protocol,binding=binding,answer_adapter=a,judge_adapter=j)
-                tick=time.monotonic()
+    score_started = time.perf_counter()
+
+    key = _resolve_api_key()
+    os.environ["API_KEY"] = key
+    os.environ["JUDGE_API_KEY"] = os.getenv("JUDGE_API_KEY") or key
+    os.environ["MODEL_NAME"] = target.llm.model
+    os.environ["ANSWER_JUDGE_MODEL"] = target.llm.model
+    os.environ["API_BASE"] = target.llm.endpoint
+    os.environ["JUDGE_BASE_URL"] = target.llm.endpoint
+    os.environ["MINI8_MAX_TOKENS"] = str(target.llm.max_tokens)
+    os.environ["ANSWER_MAX_TOKENS"] = str(target.llm.max_tokens)
+    os.environ["JUDGE_MAX_TOKENS"] = str(target.llm.max_tokens)
+    os.environ["MINI8_THINKING_ENABLED"] = (
+        "true" if target.llm.thinking_enabled else "false"
+    )
+    os.environ["MINI8_ALLOW_THINKING"] = (
+        "true" if target.llm.thinking_enabled else "false"
+    )
+    os.environ["EXTRACT_THINKING_ENABLED"] = (
+        "true" if target.llm.thinking_enabled else "false"
+    )
+    os.environ["ANSWER_JUDGE_THINKING_ENABLED"] = (
+        "true" if target.llm.thinking_enabled else "false"
+    )
+    os.environ["MINI8_LLM_CACHE_MODE"] = target.cache.llm_cache_mode
+    os.environ["MINI8_LLM_RPM"] = str(target.llm.rpm)
+
+    effective_cache_dir = (
+        cache_dir.resolve()
+        if target.cache.shared_llm_cache
+        else (out_dir / "llm-cache").resolve()
+    )
+    os.environ["MINI8_CACHE_DIR"] = str(effective_cache_dir)
+    os.environ["RUN_ID"] = (
+        read_json(out_dir / "run-spec.json").get(
+            "run_id", f"competitor-{target.subject_id}"
+        )
+        if (out_dir / "run-spec.json").is_file()
+        else f"competitor-{target.subject_id}"
+    )
+
+    llm_adapter.LLMCall = DailyLLMCall
+    llm_store()
+
+    payload = _build_memory_payload(template_dir, target, memory_config)
+    all_queries = [
+        read_json(p)
+        for p in sorted((frozen_dir / "artifacts/canonical/queries").glob("*.json"))
+    ]
+    failed_count = 0
+    try:
+        for doc in all_queries:
+            q = query_from_mapping(doc["query"])
+            src = str(doc["source_id"])
+            evidence_path = out_dir / f"evidence-{slug(q.query_id)}.json"
+            hist_path = out_dir / f"history-{slug(q.history_id)}.json"
+            if evidence_path.is_file():
+                evidence_obj = read_json(evidence_path)
+            elif hist_path.is_file():
+                evidence_obj = read_json(hist_path)
+            else:
+                evidence_obj = {
+                    "status": "failed",
+                    "error": "Missing evidence artifact",
+                }
+
+            retrieval_latency_ms = evidence_obj.get("wall_ms")
+            if retrieval_latency_ms is None and isinstance(
+                evidence_obj.get("seconds"), (int, float)
+            ):
+                retrieval_latency_ms = float(evidence_obj["seconds"]) * 1000.0
+
+            q = replace(
+                q,
+                metadata={
+                    **q.metadata,
+                    "source_id": src,
+                    "query_id": q.query_id,
+                    "question_type": q.raw_family,
+                },
+            )
+            protocol, binding = DEFAULT_TASK_PROTOCOL_RESOLVER.resolve(q, source_id=src)
+            os.environ["LME_AUDIT_SAMPLE"] = f"{q.history_id}/1"
+
+            for k in target.cutoffs:
+                score_dir = out_dir / "scores" / slug(q.query_id) / str(k)
+                target_file = score_dir / "result.json"
+                if target_file.exists() and (
+                    read_json(target_file).get("status") == "succeeded"
+                    or not retry_failed
+                ):
+                    continue
+                row: dict = {
+                    "source": src,
+                    "query": q.query_id,
+                    "history": q.history_id,
+                    "depth": k,
+                    "protocol": protocol.protocol_id,
+                    "retrieval_latency_ms": retrieval_latency_ms,
+                }
+                if evidence_obj.get("status") != "complete":
+                    row.update(
+                        status="blocked",
+                        error=evidence_obj.get("error", "Missing sealed history"),
+                        actual_k=0,
+                    )
+                    commit_json(target_file, row)
+                    failed_count += 1
+                    continue
+
+                contexts = [hit["content"] for hit in evidence_obj["hits"][:k]]
+                score_dir.mkdir(parents=True, exist_ok=True)
+                os.environ["LME_CLIENT_API_AUDIT_PATH"] = str(
+                    score_dir / "api_audit.jsonl"
+                )
+                answer_adapter, judge_adapter = _build_adapters(
+                    payload,
+                    timeout_seconds=target.llm.qa_timeout_seconds,
+                )
+                runner = TaskProtocolRunner(
+                    protocol=protocol,
+                    binding=binding,
+                    answer_adapter=answer_adapter,
+                    judge_adapter=judge_adapter,
+                )
+                tick = time.perf_counter()
                 try:
-                    result=runner.execute(q,contexts)
-                    row.update(status="succeeded",answer=result.answer.answer,judge=snapshot_value(result.judge),
-                               logical_prompt_tokens=result.prompt_tokens,logical_completion_tokens=result.completion_tokens)
+                    with telemetry_scope(
+                        phase="query_eval",
+                        source_id=src,
+                        history_id=q.history_id,
+                        query_id=q.query_id,
+                        top_k=k,
+                    ):
+                        result = runner.execute(q, contexts)
+                    row.update(
+                        status="succeeded",
+                        answer=result.answer.answer,
+                        judge=snapshot_value(result.judge),
+                        logical_prompt_tokens=result.prompt_tokens,
+                        logical_completion_tokens=result.completion_tokens,
+                        answer_latency_ms=round(result.answer_latency_ms, 3),
+                        judge_latency_ms=round(result.judge_latency_ms, 3),
+                    )
                 except Exception as exc:
-                    row.update(status="failed",error=public_error(str(exc)),error_type=type(exc).__name__)
-                row.update(actual_k=len(contexts),seconds=time.monotonic()-tick)
-                commit(target,row)
-                print(system,src,q.query_id,k,row["status"],flush=True)
-        tasks=remaining
-        if tasks:time.sleep(3)
+                    failed_count += 1
+                    row.update(
+                        status="failed",
+                        error=public_error(str(exc)),
+                        error_type=type(exc).__name__,
+                    )
+                row.update(
+                    actual_k=len(contexts), seconds=round(time.perf_counter() - tick, 4)
+                )
+                commit_json(target_file, row)
+                print(
+                    target.subject_name, src, q.query_id, k, row["status"], flush=True
+                )
+    finally:
+        timing_path = out_dir / "timing.json"
+        timing = read_json(timing_path) if timing_path.is_file() else {}
+        scoring_seconds = round(time.perf_counter() - score_started, 4)
+        timing.update(
+            finished_at=datetime.now(SHANGHAI_TZ).isoformat(timespec="seconds"),
+            scoring_phase_seconds=scoring_seconds,
+            total_wall_seconds=round(
+                float(timing.get("retrieval_phase_seconds", 0.0)) + scoring_seconds, 4
+            ),
+        )
+        commit_json(timing_path, timing)
+        generate_report_for_run(
+            out_dir, frozen_dir=frozen_dir, subject_type="competitor"
+        )
+    return 0 if failed_count == 0 else 1
 
 
-if __name__=="__main__":
-    parser=argparse.ArgumentParser()
-    parser.add_argument("--retry-failed",action="store_true")
-    args=parser.parse_args()
-    with (ROOT/".scoring.lock").open("a") as lock:
-        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        main(args.retry_failed)
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--suite-config", type=Path, default=DEFAULT_SUITE)
+    parser.add_argument("--target", default=None)
+    parser.add_argument("--system", default=None)
+    parser.add_argument("--config-group", default=None)
+    parser.add_argument("--frozen-dir", type=Path, required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--cache-dir", type=Path, default=None)
+    parser.add_argument("--memory-config", type=Path, default=None)
+    parser.add_argument("--retry-failed", action="store_true")
+    args = parser.parse_args(argv)
+
+    target = _resolve_target(args)
+    bench_root = Path(
+        os.getenv("DAILY_BENCH_ROOT", "/Volumes/data1/agent-memory-daily-bench")
+    )
+    env_dir = Path(os.getenv("MINI8_WORK", str(bench_root / "env"))).resolve()
+    kit_dir = Path(os.getenv("MINI8_KIT", str(MINI8_DIR.parent))).resolve()
+    template_dir = kit_dir / "template"
+    sut_dir = Path(os.getenv("MINI8_SUT", str(env_dir / "sut"))).resolve()
+    cache_dir = (
+        args.cache_dir or Path(os.getenv("MINI8_CACHE_DIR", str(bench_root / "cache")))
+    ).resolve()
+
+    for p in (str(MINI8_DIR), str(template_dir), str(sut_dir)):
+        if p not in sys.path:
+            sys.path.insert(0, p)
+
+    args.out.mkdir(parents=True, exist_ok=True)
+    with (args.out / ".scoring.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return score_competitor(
+            target,
+            out_dir=args.out,
+            frozen_dir=args.frozen_dir,
+            template_dir=template_dir,
+            cache_dir=cache_dir,
+            memory_config=args.memory_config,
+            retry_failed=args.retry_failed,
+        )
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

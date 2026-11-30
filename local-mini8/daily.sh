@@ -1,7 +1,22 @@
 #!/usr/bin/env bash
 set -euo pipefail
+
 here=$(cd "$(dirname "$0")" && pwd)
-source "$here/local.env.example"
-run_dir="${1:-$DAILY_BENCH_ROOT/reports/$(TZ=Asia/Shanghai date +%F)-v41-mini8}"
-"$MINI8_WORK/venv/bin/python" "$here/run.py" prepare "$run_dir"
-exec "$MINI8_WORK/venv/bin/python" "$here/run.py" run "$run_dir"
+if [[ -f "$here/local.env" ]]; then
+  source "$here/local.env"
+else
+  source "$here/local.env.example"
+fi
+
+if [[ -x "${MINI8_WORK:-}/venv/bin/python" ]]; then
+  python_bin="$MINI8_WORK/venv/bin/python"
+else
+  python_bin="${PYTHON_BIN:-python3}"
+fi
+
+# Default subcommand to `run` if no arguments provided.
+if [[ $# -eq 0 ]]; then
+  set -- run
+fi
+
+exec "$python_bin" -B "$here/daily_runner.py" "$@"

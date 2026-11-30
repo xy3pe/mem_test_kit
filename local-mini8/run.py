@@ -1,10 +1,11 @@
-"""Prepare or run the four-source, eight-question local evaluation."""
+"""Prepare or run one Agent Memory evaluation target with config-group settings and fixed daily reporting."""
+
+from __future__ import annotations
 
 import argparse
 import csv
-import hashlib
-from datetime import datetime
 import fcntl
+import hashlib
 import json
 import os
 import subprocess
@@ -12,46 +13,65 @@ import sys
 import tempfile
 import time
 import uuid
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import yaml
 
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
 
-KIT_REV = "2594ac9c4d1f79f8947f210cbe01e2209e400937"
-SUT_REV = "c64e5644d582cde3381e38c44f1268151c6d9146"
-SOURCES = {"longmemeval", "locomo_refined", "personamem", "beam"}
-SAMPLING = Path(__file__).resolve().with_name("sampling.yml")
+from daily_report import generate_report_for_run
+from suite_config import TargetConfig, load_suite_config
+
+SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
+DEFAULT_SUITE = HERE / "daily_suite.yml"
+DEFAULT_SAMPLING = HERE / "sampling.yml"
 
 
-def sha(path):
+def sha(path: Path) -> str:
     with path.open("rb") as handle:
         return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
-def write_immutable(path, value):
-    data = (json.dumps(value, sort_keys=True, indent=2) + "\n").encode()
-    with tempfile.NamedTemporaryFile(dir=path.parent) as handle:
+def write_immutable(path: Path, value: object) -> None:
+    data = (
+        json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
+    ).encode("utf-8")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as handle:
+        tmp = Path(handle.name)
         handle.write(data)
         handle.flush()
-        try:
-            os.link(handle.name, path)
-        except FileExistsError:
-            if path.read_bytes() != data:
-                raise SystemExit(f"Frozen settings differ at {path}. Use a new output directory.")
+    try:
+        os.link(tmp, path)
+    except FileExistsError:
+        if path.read_bytes() != data:
+            raise SystemExit(
+                f"Frozen settings differ at {path}. Use a new output directory."
+            )
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
-def check_revision(root, expected):
-    actual = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
-    if actual != expected:
+def git_revision(root: Path, expected: str = "") -> str:
+    if not (root / ".git").exists():
+        return expected or "unknown"
+    actual = subprocess.check_output(
+        ["git", "-C", str(root), "rev-parse", "HEAD"], text=True
+    ).strip()
+    if expected and actual != expected:
         raise SystemExit(f"{root}: expected {expected}, found {actual}")
-    subprocess.run(["git", "-C", str(root), "diff", "--quiet", "HEAD", "--"], check=True)
+    return actual
 
 
-def persona_hashes(root):
+def persona_hashes(root: Path) -> dict[str, str]:
     table = root / "benchmark/text/benchmark.csv"
     with table.open(encoding="utf-8", newline="") as handle:
         histories = {row["chat_history_32k_link"] for row in csv.DictReader(handle)}
-    files = {}
+    files: dict[str, str] = {}
     for name in sorted(histories | {"benchmark/text/benchmark.csv"}):
         if Path(name).is_absolute() or ".." in Path(name).parts:
             raise ValueError(f"PersonaMem path outside snapshot: {name}")
@@ -59,50 +79,85 @@ def persona_hashes(root):
     return files
 
 
-def freeze_selection(paths, manifest_path):
+def freeze_selection(
+    paths,
+    manifest_path: Path,
+    *,
+    sampling_path: Path = DEFAULT_SAMPLING,
+    granularity: str = "turn",
+) -> dict:
     from evaluation.benchmark.source import parse_sampling_config
     from evaluation.contracts.specs import canonical_sha256
     from evaluation.control.canonical_launcher import (
-        build_daily_source_registry, query_manifest_sha256, selection_digest,
+        build_daily_source_registry,
+        query_manifest_sha256,
+        selection_digest,
     )
 
-    cfg = yaml.safe_load(SAMPLING.read_text())
-    raw = {
-        "longmemeval": {"longmemeval_s_cleaned_sha256": sha(paths.longmemeval_data)},
-        "locomo_refined": {"questions_sha256": sha(paths.locomo_questions),
-                          "conversations_sha256": sha(paths.locomo_conversations)},
-        "beam": {"100k_parquet_sha256": sha(paths.beam_parquet)},
-        "personamem": persona_hashes(paths.personamem_root),
+    cfg = yaml.safe_load(sampling_path.read_text(encoding="utf-8"))
+    raw: dict[str, object] = {}
+    if paths.longmemeval_data and paths.longmemeval_data.exists():
+        raw["longmemeval"] = {
+            "longmemeval_s_cleaned_sha256": sha(paths.longmemeval_data)
+        }
+    if paths.locomo_questions and paths.locomo_conversations:
+        raw["locomo_refined"] = {
+            "questions_sha256": sha(paths.locomo_questions),
+            "conversations_sha256": sha(paths.locomo_conversations),
+        }
+    if paths.beam_parquet and paths.beam_parquet.exists():
+        raw["beam"] = {"100k_parquet_sha256": sha(paths.beam_parquet)}
+    if paths.personamem_root and paths.personamem_root.exists():
+        raw["personamem"] = persona_hashes(paths.personamem_root)
+
+    registry = build_daily_source_registry(
+        paths, raw, longmemeval_granularity=granularity
+    )
+    selections = {
+        src: registry.create(src).materialize(req)
+        for src, req in parse_sampling_config(cfg).items()
     }
-    granularity = "turn"
-    registry = build_daily_source_registry(paths, raw, longmemeval_granularity=granularity)
-    selections = {src: registry.create(src).materialize(req)
-                  for src, req in parse_sampling_config(cfg).items()}
-    if set(selections) != SOURCES or any(len(b.queries) != 2 for b in selections.values()):
-        raise SystemExit("Expected two queries from each of four sources.")
-    for query in selections["beam"].queries:
-        if not query.evaluation.rubric_items:
-            raise SystemExit(f"BEAM input lacks the scoring rubric for {query.query_id}.")
+    if not selections:
+        raise SystemExit("Sampling config selected zero sources.")
+    if "beam" in selections:
+        for query in selections["beam"].queries:
+            if not query.evaluation.rubric_items:
+                raise SystemExit(
+                    f"BEAM input lacks the scoring rubric for {query.query_id}."
+                )
     sources = {}
     for src, bundle in sorted(selections.items()):
         sources[src] = {
-            "bundle_sha256": canonical_sha256(bundle), "history_count": len(bundle.histories),
-            "query_count": len(bundle.queries), "query_ids": [q.query_id for q in bundle.queries],
+            "bundle_sha256": canonical_sha256(bundle),
+            "history_count": len(bundle.histories),
+            "query_count": len(bundle.queries),
+            "query_ids": [q.query_id for q in bundle.queries],
         }
-        print(f"{src}: {len(bundle.queries)} queries, {len(bundle.histories)} histories", flush=True)
-    write_immutable(manifest_path, {
-        "selection_key": cfg["sampling"]["selection_key"], "config_sha256": sha(SAMPLING),
-        "longmemeval_granularity": granularity, "selection_digest": selection_digest(selections),
-        "query_manifest_sha256": query_manifest_sha256(selections), "raw_inputs": raw, "sources": sources,
-    })
+        print(
+            f"{src}: {len(bundle.queries)} queries, {len(bundle.histories)} histories",
+            flush=True,
+        )
+    manifest = {
+        "selection_key": cfg["sampling"]["selection_key"],
+        "config_sha256": sha(sampling_path),
+        "longmemeval_granularity": granularity,
+        "selection_digest": selection_digest(selections),
+        "query_manifest_sha256": query_manifest_sha256(selections),
+        "raw_inputs": raw,
+        "sources": sources,
+    }
+    write_immutable(manifest_path, manifest)
+    return manifest
 
 
-def check_storage():
+def check_storage() -> None:
     from elasticsearch import Elasticsearch
     from pymilvus import MilvusClient
     from redis import Redis
 
-    with Redis(host="127.0.0.1", port=int(os.environ["REDIS_PORT"]), socket_timeout=5) as redis:
+    with Redis(
+        host="127.0.0.1", port=int(os.environ["REDIS_PORT"]), socket_timeout=5
+    ) as redis:
         redis.ping()
     with Elasticsearch(os.environ["ES_HOSTS"], request_timeout=5) as es:
         es.info()
@@ -114,8 +169,7 @@ def check_storage():
             client.close()
 
 
-
-def ensure_embedding(out):
+def ensure_embedding(out: Path, *, expected_dimensions: int = 1024) -> None:
     import httpx
 
     endpoint = os.environ["EMBED_BASE_URL"].rstrip("/")
@@ -123,136 +177,322 @@ def ensure_embedding(out):
         try:
             client.get(endpoint + "/models").raise_for_status()
         except httpx.ConnectError:
-            launcher = Path("/Volumes/data1/agent-memory/bin/start-embedding")
-            with (out / "embedding-service.log").open("ab") as log:
-                subprocess.Popen([str(launcher)], stdout=log, stderr=log,
-                                 stdin=subprocess.DEVNULL, start_new_session=True)
-            for _ in range(30):
-                time.sleep(1)
-                try:
-                    client.get(endpoint + "/models").raise_for_status()
-                    break
-                except httpx.ConnectError:
-                    continue
-        probe = client.post(endpoint + "/embeddings",
-                            json={"model": os.environ["EMBED_MODEL_NAME"], "input": ["embedding readiness"]},
-                            timeout=120)
+            launcher_path = Path(
+                os.getenv(
+                    "MINI8_EMBED_LAUNCHER",
+                    "/Volumes/data1/agent-memory/bin/start-embedding",
+                )
+            )
+            if launcher_path.is_file():
+                with (out / "embedding-service.log").open("ab") as log:
+                    subprocess.Popen(
+                        [str(launcher_path)],
+                        stdout=log,
+                        stderr=log,
+                        stdin=subprocess.DEVNULL,
+                        start_new_session=True,
+                    )
+                for _ in range(30):
+                    time.sleep(1)
+                    try:
+                        client.get(endpoint + "/models").raise_for_status()
+                        break
+                    except httpx.ConnectError:
+                        continue
+            else:
+                raise
+        probe = client.post(
+            endpoint + "/embeddings",
+            json={
+                "model": os.environ["EMBED_MODEL_NAME"],
+                "input": ["embedding readiness"],
+            },
+            timeout=120,
+        )
         probe.raise_for_status()
-        if len(probe.json()["data"][0]["embedding"]) != 1024:
-            raise RuntimeError("BGE-M3 returned an unexpected vector dimension")
+        if len(probe.json()["data"][0]["embedding"]) != expected_dimensions:
+            raise RuntimeError(
+                f"Embedding model returned unexpected dimension (expected {expected_dimensions})"
+            )
 
 
-def configure_cache():
+def configure_cache() -> str:
     import httpx
     from response_transport import init_vectors, llm_store
 
     endpoint = os.environ["EMBED_BASE_URL"].removesuffix("/v1")
-    with httpx.Client(timeout=12, trust_env=False) as client:
-        tags = client.get(endpoint + "/api/tags")
-        tags.raise_for_status()
-        model = next(row for row in tags.json()["models"] if row["name"] == os.environ["EMBED_MODEL_NAME"])
-    os.environ["MINI8_EMBED_DIGEST"] = model["digest"]
+    digest = os.getenv("MINI8_EMBED_DIGEST", "").strip()
+    if not digest:
+        with httpx.Client(timeout=12, trust_env=False) as client:
+            tags = client.get(endpoint + "/api/tags")
+            tags.raise_for_status()
+            model = next(
+                row
+                for row in tags.json()["models"]
+                if row["name"] == os.environ["EMBED_MODEL_NAME"]
+            )
+            digest = str(model["digest"])
+    os.environ["MINI8_EMBED_DIGEST"] = digest
     init_vectors()
     llm_store()
+    return digest
 
 
-def run_with_report(cmd, out, manifest):
-    state = {"started_at": datetime.now().astimezone().isoformat(timespec="seconds"),
-             "steps": [], "state": "preflight", "note": ""}
+def _apply_target_memory_config(
+    base_config: dict,
+    target: TargetConfig,
+) -> dict:
+    config = json.loads(json.dumps(base_config))
+    globals_cfg = config.setdefault("memory_api", {}).setdefault("globals", {})
+    globals_cfg["llm_token_limit_enabled"] = True
+    globals_cfg["llm_max_tokens"] = target.llm.max_tokens
+    globals_cfg["schema_temporal_enabled"] = bool(
+        target.system_params.get("schema_temporal_enabled", False)
+    )
+    for group in ("construction_llm", "qa_llm"):
+        globals_cfg[group + "_max_attempts"] = target.llm.max_attempts
+        globals_cfg[group + "_attempt_timeout_seconds"] = (
+            target.llm.attempt_timeout_seconds
+        )
+        globals_cfg[group + "_deadline_seconds"] = target.llm.deadline_seconds
+    globals_cfg["embedding_max_attempts"] = target.embedding.max_attempts
+    globals_cfg["embedding_attempt_timeout_seconds"] = (
+        target.embedding.attempt_timeout_seconds
+    )
+    globals_cfg["embedding_deadline_seconds"] = target.embedding.deadline_seconds
+
+    classifier = str(target.system_params.get("classifier", "llm")).strip().lower()
+    if classifier == "keyword":
+        config["memory_api"].setdefault("classifier", {})["default"] = {
+            "target": "keyword",
+            "params": {},
+        }
+    return config
+
+
+def _apply_target_env(target: TargetConfig) -> None:
+    os.environ["MODEL_NAME"] = target.llm.model
+    os.environ["ANSWER_JUDGE_MODEL"] = target.llm.model
+    os.environ["API_BASE"] = target.llm.endpoint
+    os.environ["JUDGE_BASE_URL"] = target.llm.endpoint
+    os.environ["EMBED_MODEL_NAME"] = target.embedding.model
+    os.environ["EMBED_BASE_URL"] = target.embedding.endpoint
+    os.environ["MINI8_EMBED_DIMENSIONS"] = str(target.embedding.dimensions)
+    os.environ["MINI8_CUTOFFS"] = ",".join(str(c) for c in target.cutoffs)
+    os.environ["MINI8_MAX_TOKENS"] = str(target.llm.max_tokens)
+    os.environ["ANSWER_MAX_TOKENS"] = str(target.llm.max_tokens)
+    os.environ["JUDGE_MAX_TOKENS"] = str(target.llm.max_tokens)
+    os.environ["MINI8_THINKING_ENABLED"] = (
+        "true" if target.llm.thinking_enabled else "false"
+    )
+    os.environ["MINI8_ALLOW_THINKING"] = (
+        "true" if target.llm.thinking_enabled else "false"
+    )
+    os.environ["EXTRACT_THINKING_ENABLED"] = (
+        "true" if target.llm.thinking_enabled else "false"
+    )
+    os.environ["ANSWER_JUDGE_THINKING_ENABLED"] = (
+        "true" if target.llm.thinking_enabled else "false"
+    )
+    os.environ["EXTRACT_REASONING_EFFORT"] = target.llm.reasoning_effort
+    os.environ["ANSWER_JUDGE_REASONING_EFFORT"] = target.llm.reasoning_effort
+    os.environ["CANONICAL_LLM_TIMEOUT_SECONDS"] = str(target.llm.qa_timeout_seconds)
+    os.environ["MINI8_LLM_RPM"] = str(target.llm.rpm)
+    os.environ["MINI8_LLM_CACHE_MODE"] = target.cache.llm_cache_mode
+    os.environ["MINI8_EMBED_CACHE_MODE"] = target.cache.embedding_cache_mode
+
+    infer_val = bool(target.system_params.get("infer", True))
+    os.environ["MINI8_INFER_ENABLED"] = "true" if infer_val else "false"
+    os.environ["MINI8_CLASSIFIER"] = str(target.system_params.get("classifier", "llm"))
+    os.environ["QUERY_REWRITE_ENABLED"] = (
+        "true" if target.system_params.get("query_rewrite_enabled", False) else "false"
+    )
+    os.environ["CANONICAL_FEATURE_ARM"] = str(
+        target.system_params.get("feature_arm", target.config_group)
+    )
+    provider_key = os.getenv("API_KEY") or os.getenv("MINI8_PROVIDER_KEY") or ""
+    if provider_key:
+        os.environ["API_KEY"] = provider_key
+        os.environ["JUDGE_API_KEY"] = os.getenv("JUDGE_API_KEY") or provider_key
+
+
+def run_with_report(
+    cmd: list[str],
+    out: Path,
+    manifest: dict,
+    target: TargetConfig,
+    *,
+    run_spec_base: dict,
+) -> int:
+    state = {
+        "started_at": datetime.now(SHANGHAI_TZ).isoformat(timespec="seconds"),
+        "steps": [],
+        "state": "preflight",
+        "note": "",
+    }
     status_path = out / "run-status.md"
-    source = os.getenv("MINI8_RECOVERY_SOURCE", "")
-    sources = {source: manifest["sources"][source]} if source else manifest["sources"]
-    scope = set(filter(None, os.getenv("MINI8_RECOVERY_HISTORIES", "").split(",")))
-    if scope:
-        recovery = {}
-        for item in (out/"artifacts/canonical/histories").glob("*.json"):
-            history = json.loads(item.read_bytes())
-            if history["history"]["history_id"] in scope:
-                group = recovery.setdefault(history["source_id"], {"history_count": 0, "query_count": 0})
-                group["history_count"] += 1
-                group["query_count"] += len(history["queries"])
-        sources = recovery
+    sources = manifest["sources"]
     expected = sum(item["query_count"] for item in sources.values())
+    expected_cutoffs = expected * len(target.cutoffs)
 
-    def record():
-        lines = ["# Agent Memory 抽样评测运行记录", "",
-                 f"开始时间  {state['started_at']}", "",
-                 f"运行状态  {state['state']}", "",
-                 "模型为 DeepSeek-V4.1-Flash-1017，OpenAI 格式，关闭思考。",
-                 "向量使用本地 bge-m3:567m，1024 维。五档检索深度为 10、20、50、100、200。",
-                 "抽取、去重、作答与裁判实际请求的输出上限统一为 65,536 token。", "",
-                 "| 来源 | 已选题数 | 历史数 |", "|---|---:|---:|"]
-        lines += [f"| {name} | {entry['query_count']} | {entry['history_count']} |"
-                  for name, entry in sorted(sources.items())]
-        lines += ["", *["- " + msg for msg in state["steps"]], "", state["note"], "",
-                  "更新时间  " + datetime.now().astimezone().isoformat(timespec="seconds")]
-        with tempfile.NamedTemporaryFile(dir=out, mode="w", delete=False) as f:
-            f.write("\n".join(lines) + "\n")
-        os.replace(f.name, status_path)
+    def record() -> None:
+        lines = [
+            f"# {target.subject_name} 每日评测运行记录 ({target.config_group})",
+            "",
+            f"开始时间  {state['started_at']}",
+            f"运行状态  {state['state']}",
+            f"模型  {target.llm.model} (max_tokens={target.llm.max_tokens}, thinking={target.llm.thinking_enabled})",
+            f"检索深度  {list(target.cutoffs)} (主档 Top {target.primary_cutoff})",
+            "",
+            "| 来源 | 已选题数 | 历史数 |",
+            "|---|---:|---:|",
+            *[
+                f"| {name} | {entry['query_count']} | {entry['history_count']} |"
+                for name, entry in sorted(sources.items())
+            ],
+            "",
+            *["- " + msg for msg in state["steps"]],
+            "",
+            state["note"],
+            "",
+            "更新时间  " + datetime.now(SHANGHAI_TZ).isoformat(timespec="seconds"),
+        ]
+        with tempfile.NamedTemporaryFile(
+            dir=out, mode="w", encoding="utf-8", delete=False
+        ) as handle:
+            handle.write("\n".join(lines) + "\n")
+        os.replace(handle.name, status_path)
 
     with (out / ".daily-run.lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise SystemExit("This experiment is already running")
+        exit_code = 1
         try:
             record()
-            subprocess.run(["bash", str(SAMPLING.with_name("backend-up.sh"))], check=True)
+            if os.getenv("MINI8_SKIP_BACKEND_UP", "false").lower() != "true":
+                subprocess.run(["bash", str(HERE / "backend-up.sh")], check=True)
             check_storage()
-            state["steps"].append("Redis、Elasticsearch、Milvus 已通过客户端探测，共用数据盘上的持久化目录。")
-            ensure_embedding(out)
-            state["steps"].append("BGE-M3 真实向量请求通过。")
+            state["steps"].append("Redis、Elasticsearch、Milvus 健康检查通过。")
+            ensure_embedding(out, expected_dimensions=target.embedding.dimensions)
+            state["steps"].append(f"Embedding ({target.embedding.model}) 探测通过。")
             record()
-            if not os.environ.get("MINI8_PROVIDER_KEY"):
-                raise ValueError("Missing MINI8_PROVIDER_KEY")
-            configure_cache()
-            state["steps"].append("两种 SQLite 缓存已打开，已固定本地向量模型的实际 digest。")
-            write_immutable(out / "cache-deployment.json", {
-                "endpoint": os.environ["API_BASE"], "model": os.environ["MODEL_NAME"],
-                "max_tokens": 65536, "thinking": "disabled", "embedding_digest": os.environ["MINI8_EMBED_DIGEST"],
-                "cache_dir": os.environ["MINI8_CACHE_DIR"]})
+            if not (os.environ.get("API_KEY") or os.environ.get("MINI8_PROVIDER_KEY")):
+                raise ValueError("Missing API_KEY / MINI8_PROVIDER_KEY")
+            embed_digest = configure_cache()
+            state["steps"].append("LLM 与 Embedding SQLite 缓存已就绪。")
+            cache_dep = {
+                "endpoint": target.llm.endpoint,
+                "model": target.llm.model,
+                "max_tokens": target.llm.max_tokens,
+                "thinking": "enabled" if target.llm.thinking_enabled else "disabled",
+                "embedding_digest": embed_digest,
+                "cache_dir": os.environ["MINI8_CACHE_DIR"],
+            }
+            write_immutable(out / "cache-deployment.json", cache_dep)
+            run_spec = json.loads(json.dumps(run_spec_base))
+            run_spec["config_group"]["embedding"]["digest"] = embed_digest
+            run_spec["config_group"]["cache_policy"]["cache_dir"] = os.environ[
+                "MINI8_CACHE_DIR"
+            ]
+            write_immutable(out / "run-spec.json", run_spec)
+
             state["state"] = "running"
             record()
             finished = subprocess.run(cmd, cwd=out, check=False)
-            report = json.loads((out / "report.json").read_text())
-            if not ((out / "EXPERIMENT_COMPLETE").is_file() and report["query_count"] == expected
-                    and set(report["source_ids"]) == set(sources) and report["query_cutoff_count"] == expected * 5
-                    and report["status_counts"] == {"succeeded": expected * 5}):
-                if not (out / "runtime/canonical-launcher.json").is_file():
-                    raise RuntimeError(f"Launcher did not finish (exit {finished.returncode})")
-                state.update(state="completed_with_errors", note="调度已结束。失败和阻塞的用例已单列，见 report.md。")
-                return
-            state.update(state="completed", note="完整指标见 [当日评测报告](report.md) 和 [结构化报告](report.json)。")
+            report_path = out / "report.json"
+            if report_path.is_file():
+                native_report = json.loads(report_path.read_text(encoding="utf-8"))
+                if (
+                    (out / "EXPERIMENT_COMPLETE").is_file()
+                    and native_report["query_count"] == expected
+                    and set(native_report["source_ids"]) == set(sources)
+                    and native_report["query_cutoff_count"] == expected_cutoffs
+                    and native_report["status_counts"]
+                    == {"succeeded": expected_cutoffs}
+                ):
+                    state.update(
+                        state="completed",
+                        note="完整固定格式报告见 [daily_eval_report.md](daily_eval_report.md) / [daily_eval_report.html](daily_eval_report.html)。",
+                    )
+                    exit_code = 0
+                else:
+                    state.update(
+                        state="completed_with_errors",
+                        note="调度已结束，存在失败或未完成题项，详见固定格式报告 daily_eval_report.md。",
+                    )
+                    exit_code = 1
+            elif not (out / "runtime/canonical-launcher.json").is_file():
+                raise RuntimeError(
+                    f"Launcher did not finish (exit {finished.returncode})"
+                )
         except KeyboardInterrupt:
             state.update(state="interrupted", note="评测进程已中断；保留本次运行产物。")
             raise
         except Exception as exc:
             preflight = state["state"] == "preflight"
-            state.update(state="blocked" if preflight else "failed",
-                         note=str(exc) + (" 本次尝试止于运行前检查，未产生新的评分。" if preflight else ""))
+            state.update(
+                state="blocked" if preflight else "failed",
+                note=str(exc) + ("（止于运行前检查）" if preflight else ""),
+            )
             raise
         finally:
             record()
-        print(out / "report.md")
+            if (out / "artifacts/canonical/histories").is_dir():
+                generate_report_for_run(out, subject_type="agent_memory")
+        return exit_code
 
-def main():
+
+def _resolve_target(args: argparse.Namespace) -> TargetConfig:
+    suite = load_suite_config(args.suite_config)
+    selected = suite.select_targets(
+        target_ids=(args.target,) if args.target else (),
+        subjects=("agent_memory",),
+        config_groups=(args.config_group,) if args.config_group else (),
+        include_disabled=True,
+    )
+    if not selected:
+        raise SystemExit(
+            f"No agent_memory target matched target={args.target!r}, config_group={args.config_group!r}"
+        )
+    if len(selected) > 1 and not args.target and not args.config_group:
+        return selected[0]
+    if len(selected) != 1:
+        raise SystemExit(f"Ambiguous target selection: {[t.id for t in selected]}")
+    return selected[0]
+
+
+def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("prepare", "run"))
     parser.add_argument("out", type=Path)
-    args = parser.parse_args()
-    kit = Path(os.environ["MINI8_KIT"]).resolve()
+    parser.add_argument("--suite-config", type=Path, default=DEFAULT_SUITE)
+    parser.add_argument("--target", default=None, help="Target id in daily_suite.yml")
+    parser.add_argument(
+        "--config-group", default=None, help="Config group name in daily_suite.yml"
+    )
+    parser.add_argument(
+        "--run-date", default=None, help="YYYY-MM-DD (defaults to Asia/Shanghai today)"
+    )
+    args = parser.parse_args(argv)
+
+    target = _resolve_target(args)
+    _apply_target_env(target)
+
+    kit = Path(os.environ.get("MINI8_KIT", str(HERE.parent))).resolve()
     sut = Path(os.environ["MINI8_SUT"]).resolve()
     data = Path(os.environ["MINI8_DATA"]).resolve()
-    check_revision(kit, KIT_REV)
-    sut_rev = subprocess.check_output(["git", "-C", str(sut), "rev-parse", "HEAD"], text=True).strip()
-    check_revision(sut, sut_rev)
+    kit_rev = git_revision(kit, expected=os.getenv("MINI8_KIT_REV", ""))
+    sut_rev = git_revision(sut, expected=os.getenv("MINI8_SUT_REV", ""))
+
     template = kit / "template"
-    # The coordinator launches each job from its experiment directory.
-    os.environ["PYTHONPATH"] = os.pathsep.join(map(str, (template, sut)))
-    sys.path[:0] = [str(template), str(sut)]
+    os.environ["PYTHONPATH"] = os.pathsep.join(map(str, (HERE, template, sut)))
+    sys.path[:0] = [str(HERE), str(template), str(sut)]
     os.environ["SUT_COMMIT"] = sut_rev
-    from evaluation.control.canonical_launcher import CanonicalSourcePaths
+
     from evaluation.contracts.specs import canonical_sha256
+    from evaluation.control.canonical_launcher import CanonicalSourcePaths
 
     paths = CanonicalSourcePaths(
         longmemeval_data=data / "longmemeval_s_cleaned.json",
@@ -265,65 +505,147 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     manifest_path = out / "mini8-selection-manifest.json"
     identity_path = out / "mini8-run.json"
-    if args.mode == "prepare":
-        freeze_selection(paths, manifest_path)
-    manifest = json.loads(manifest_path.read_text())
-    if args.mode == "run":
-        if persona_hashes(paths.personamem_root) != manifest["raw_inputs"]["personamem"]:
+    if args.mode == "prepare" or not manifest_path.exists():
+        freeze_selection(
+            paths,
+            manifest_path,
+            sampling_path=target.sampling_config,
+            granularity=target.longmemeval_granularity,
+        )
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if args.mode == "run" and "personamem" in manifest.get("raw_inputs", {}):
+        if (
+            persona_hashes(paths.personamem_root)
+            != manifest["raw_inputs"]["personamem"]
+        ):
             raise SystemExit("PersonaMem input differs from the prepared run.")
-    # Freeze the actual provider output budgets alongside the sample manifest.
-    # Keep environment placeholders in the file; the config loader expands them at runtime.
-    base_config = yaml.safe_load((template / "evaluation/configs/longmemeval_0804.yml").read_text())
-    llm_settings = base_config["memory_api"]["globals"]
-    llm_settings["llm_token_limit_enabled"] = True
-    llm_settings["llm_max_tokens"] = 65536
-    for group in ("construction_llm", "qa_llm", "embedding"):
-        llm_settings[group + "_max_attempts"] = 2
-        llm_settings[group + "_attempt_timeout_seconds"] = 120
-        llm_settings[group + "_deadline_seconds"] = 245
+
+    base_config = yaml.safe_load(
+        (template / "evaluation/configs/longmemeval_0804.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    resolved_memory_cfg = _apply_target_memory_config(base_config, target)
     memory_config = out / "mini8-memory.json"
-    write_immutable(memory_config, base_config)
-    role_settings = ("MODEL_NAME", "ANSWER_JUDGE_MODEL", "EMBED_MODEL_NAME", "EXTRACT_REASONING_EFFORT",
-                     "ANSWER_JUDGE_REASONING_EFFORT", "EXTRACT_THINKING_ENABLED", "ANSWER_JUDGE_THINKING_ENABLED",
-                     "EXTRACT_SOURCE_ID_NORMALIZATION", "EXTRACT_JSON_RESPONSE_MODE", "QUERY_REWRITE_ENABLED",
-                     "ANSWER_MAX_TOKENS", "JUDGE_MAX_TOKENS", "CANONICAL_FEATURE_ARM")
-    launcher_script = SAMPLING.with_name("launch.py")
-    worker_script = SAMPLING.with_name("deepseek_worker.py")
-    method = canonical_sha256({"launcher": sha(launcher_script), "worker": sha(worker_script), "query": sha(SAMPLING.with_name("daily_query.py")), "cache_transport": sha(SAMPLING.with_name("response_transport.py")),
-                               "history_scope": os.getenv("MINI8_RECOVERY_HISTORIES", ""),
-                               "source_scope": os.getenv("MINI8_RECOVERY_SOURCE", "") or "all", "kit": KIT_REV, "sut": sut_rev, "memory_config": sha(memory_config),
-                               "manifest": sha(manifest_path),
-                               "roles": {k: os.environ[k] for k in role_settings}})
-    deployment = canonical_sha256({k: os.environ[k] for k in (
-        "API_BASE", "JUDGE_BASE_URL", "EMBED_BASE_URL", "REDIS_PORT", "ES_HOSTS", "MILVUS_LOW", "MILVUS_HIGH")})
-    if args.mode == "prepare" and not identity_path.exists():
-        write_immutable(identity_path, {"run_id": "local-mini8-" + uuid.uuid4().hex,
-                                        "method_fingerprint": method, "deployment_id": deployment})
-    identity = json.loads(identity_path.read_text())
-    if method != identity["method_fingerprint"] or deployment != identity["deployment_id"]:
-        raise SystemExit("The method or endpoints changed after prepare. Use a fresh output directory.")
+    write_immutable(memory_config, resolved_memory_cfg)
+
+    launcher_script = HERE / "launch.py"
+    worker_script = HERE / "deepseek_worker.py"
+    method = canonical_sha256(
+        {
+            "target_id": target.id,
+            "config_group": target.config_group,
+            "cutoffs": list(target.cutoffs),
+            "system_params": dict(target.system_params),
+            "launcher": sha(launcher_script),
+            "worker": sha(worker_script),
+            "query": sha(HERE / "daily_query.py"),
+            "cache_transport": sha(HERE / "response_transport.py"),
+            "kit": kit_rev,
+            "sut": sut_rev,
+            "memory_config": sha(memory_config),
+            "manifest": sha(manifest_path),
+            "llm": {
+                "model": target.llm.model,
+                "max_tokens": target.llm.max_tokens,
+                "thinking_enabled": target.llm.thinking_enabled,
+                "reasoning_effort": target.llm.reasoning_effort,
+                "temperature": target.llm.temperature,
+            },
+            "embedding": {
+                "model": target.embedding.model,
+                "dimensions": target.embedding.dimensions,
+            },
+        }
+    )
+    deployment = canonical_sha256(
+        {
+            k: os.environ.get(k, "")
+            for k in (
+                "API_BASE",
+                "JUDGE_BASE_URL",
+                "EMBED_BASE_URL",
+                "REDIS_PORT",
+                "ES_HOSTS",
+                "MILVUS_LOW",
+                "MILVUS_HIGH",
+            )
+        }
+    )
+    run_date = args.run_date or datetime.now(SHANGHAI_TZ).strftime("%Y-%m-%d")
+    if not identity_path.exists():
+        write_immutable(
+            identity_path,
+            {
+                "run_id": f"daily-{target.subject_id}-{target.config_group}-{uuid.uuid4().hex[:12]}",
+                "method_fingerprint": method,
+                "deployment_id": deployment,
+            },
+        )
+    identity = json.loads(identity_path.read_text(encoding="utf-8"))
+    if (
+        method != identity["method_fingerprint"]
+        or deployment != identity["deployment_id"]
+    ):
+        raise SystemExit(
+            "The method or endpoints changed after prepare. Use a fresh output directory."
+        )
+
+    run_spec_base = target.to_run_spec(
+        run_date=run_date,
+        run_id=identity["run_id"],
+        kit_commit=kit_rev,
+        subject_commit=sut_rev,
+        method_fingerprint=method,
+        deployment_id=deployment,
+        selection_digest=manifest["selection_digest"],
+        selection_key=manifest["selection_key"],
+        cache_dir=os.environ.get("MINI8_CACHE_DIR", ""),
+    )
+
     cmd = [
-        sys.executable, str(launcher_script),
-        "--exp", str(out), "--run-store", str(out / "runtime/run_store.sqlite3"),
-        "--artifact-root", str(out / "artifacts"), "--run-id", identity["run_id"],
-        "--attempt-id", "1", "--method-fingerprint", method, "--deployment-id", deployment,
-        "--sampling-config", str(SAMPLING), "--selection-manifest", str(manifest_path),
-        "--memory-config", str(memory_config), "--workers", os.environ.get("MINI8_WORKERS", "4"),
-        "--longmemeval-data", str(paths.longmemeval_data),
-        "--locomo-questions", str(paths.locomo_questions), "--locomo-conversations", str(paths.locomo_conversations),
-        "--personamem-root", str(paths.personamem_root), "--beam-parquet", str(paths.beam_parquet),
+        sys.executable,
+        str(launcher_script),
+        "--exp",
+        str(out),
+        "--run-store",
+        str(out / "runtime/run_store.sqlite3"),
+        "--artifact-root",
+        str(out / "artifacts"),
+        "--run-id",
+        identity["run_id"],
+        "--attempt-id",
+        "1",
+        "--method-fingerprint",
+        method,
+        "--deployment-id",
+        deployment,
+        "--sampling-config",
+        str(target.sampling_config),
+        "--selection-manifest",
+        str(manifest_path),
+        "--memory-config",
+        str(memory_config),
+        "--workers",
+        str(target.workers),
+        "--longmemeval-data",
+        str(paths.longmemeval_data),
+        "--locomo-questions",
+        str(paths.locomo_questions),
+        "--locomo-conversations",
+        str(paths.locomo_conversations),
+        "--personamem-root",
+        str(paths.personamem_root),
+        "--beam-parquet",
+        str(paths.beam_parquet),
     ]
     if args.mode == "prepare":
+        write_immutable(out / "run-spec.json", run_spec_base)
         cmd.append("--prepare-only")
         subprocess.run(cmd, cwd=out, check=True)
-    else:
-        try:
-            run_with_report(cmd, out, manifest)
-        finally:
-            if (out / "artifacts/canonical/selection.json").exists():
-                from daily_metrics import write_report
-                write_report(out)
+        return 0
+    return run_with_report(cmd, out, manifest, target, run_spec_base=run_spec_base)
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
