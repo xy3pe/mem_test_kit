@@ -318,6 +318,25 @@ class LLMGatewayTests(unittest.TestCase):
             "Bearer key-b",
         )
 
+    def test_non_success_audit_records_complete_upstream_error_body(self) -> None:
+        payload_bytes = payload()
+        body = b'{\n  "error": {\n    "message": "invalid parameter"\n  }\n}'
+        self.upstream.reply(400, raw_body=body)
+        response = self.post(payload_bytes)
+        self.assertEqual(response.status_code, 400)
+        rows = [
+            json.loads(line)
+            for line in (self.root / "audit.jsonl")
+            .read_text(encoding="utf-8")
+            .splitlines()
+        ]
+        request_row = next(row for row in rows if row["event"] == "proxy_request")
+        self.assertEqual(request_row["upstream_error_body"], body.decode())
+        self.assertEqual(
+            request_row["upstream_request_body"],
+            self.upstream.requests[0]["body"].decode(),
+        )
+
     def test_upstream_5xx_cools_key_and_next_request_rotates(self) -> None:
         self.upstream.reply(500, {"error": {"message": "upstream failed"}})
         response = self.post(payload())
@@ -419,6 +438,10 @@ class LLMGatewayTests(unittest.TestCase):
             probe_lease.release()
         self.assertEqual(self.runtime.pool.snapshot()["active"], 2)
         self.assertEqual(self.runtime.snapshot()["probe"]["successes"], 1)
+        self.assertEqual(
+            json.loads(self.upstream.requests[-1]["body"])["model"],
+            "GLM-5.2",
+        )
 
     def test_quota_probe_auth_failure_cools_key(self) -> None:
         lease = self.runtime.pool.acquire(

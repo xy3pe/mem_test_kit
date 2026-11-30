@@ -15,6 +15,15 @@ class _Extractor:
         return [{"id": "unit-1", "content": candidates[0]}]
 
 
+class _KeywordExtractor:
+    def __init__(self):
+        self.seen = None
+
+    def extract(self, units, *, context=None):
+        self.seen = (list(units), context)
+        return [{"id": "unit-1", "content": units[0]}]
+
+
 class _Storage:
     def __init__(self):
         self.calls = 0
@@ -106,6 +115,20 @@ class _API:
         return SimpleNamespace(items=items, trajectory=trajectory)
 
 
+class _KeywordAPI(_API):
+    def __init__(self):
+        super().__init__()
+        self.extractor = _KeywordExtractor()
+        self._engine._evolver._extractor = self.extractor
+
+    def add(self, content, scope, *, tags, occurred_at, metadata, identity):
+        self.add_calls.append((content, scope, tags, occurred_at, metadata, identity))
+        units = self.extractor.extract([content])
+        self._engine._evolver._dedup_batch(units)
+        self._engine._evolver._persist(units)
+        return units
+
+
 class SUTAdapterObserverTests(unittest.TestCase):
     def test_observer_does_not_change_add_or_search(self) -> None:
         with patch("template.evaluation.sut.harness.assemble") as assemble:
@@ -152,6 +175,33 @@ class SUTAdapterObserverTests(unittest.TestCase):
             snapshot["retrievals"][0]["observation"]["storage_recall_wall_ms"] >= 0,
             True,
         )
+
+    def test_raw_keyword_extractor_is_observed_without_changing_output(self) -> None:
+        with patch("template.evaluation.sut.harness.assemble") as assemble:
+            api = _KeywordAPI()
+            assemble.return_value = api
+            observer = ArtifactObserver()
+            adapter = SUTAdapter(observer=observer)
+            adapter.set_extraction_context(
+                "q1", "seed-1", turn_id="turn-1", history_id="history-1"
+            )
+
+            units = adapter.add(
+                "hello",
+                "scope",
+                tags=["session"],
+                occurred_at=None,
+                metadata={"m": "v"},
+            )
+
+        self.assertEqual(units, [{"id": "unit-1", "content": "hello"}])
+        self.assertEqual(api.extractor.seen, (["hello"], None))
+        snapshot = observer.snapshot()
+        self.assertEqual(snapshot["extraction_count"], 1)
+        observation = snapshot["extractions"][0]["observation"]
+        self.assertEqual(observation["boundary"], "extract")
+        self.assertEqual(observation["candidates"], ["hello"])
+        self.assertEqual(observation["memory_units"], units)
 
 
 if __name__ == "__main__":

@@ -101,7 +101,11 @@ class TaskProtocolRunnerTests(unittest.TestCase):
             binding=binding,
             answer_adapter=answer,
             judge_adapter=judge,
-        ).execute(query, ["Ada traveled to the French capital."])
+        ).execute(
+            query,
+            ["Ada traveled to the French capital."],
+            observe_answer_input=lambda _answer_input: None,
+        )
 
         self.assertEqual(execution.answer.answer, "Aurora")
         self.assertTrue(execution.judge.passed)
@@ -150,7 +154,7 @@ class TaskProtocolRunnerTests(unittest.TestCase):
             binding=binding,
             answer_adapter=answer,
             judge_adapter=judge,
-        ).execute(query, ["retrieved"])
+        ).execute(query, ["retrieved"], observe_answer_input=lambda _answer_input: None)
         self.assertTrue(execution.judge.passed)
         self.assertEqual(len(execution.judge_outputs), 2)
         self.assertEqual(execution.prompt_tokens, 6)
@@ -192,7 +196,7 @@ class TaskProtocolRunnerTests(unittest.TestCase):
             binding=binding,
             answer_adapter=answer,
             judge_adapter=judge,
-        ).execute(query, ["I like tea."])
+        ).execute(query, ["I like tea."], observe_answer_input=lambda _answer_input: None)
         self.assertTrue(execution.judge.passed)
         self.assertEqual(execution.judge_outputs, ())
         self.assertEqual(judge.calls, [])
@@ -230,10 +234,43 @@ class TaskProtocolRunnerTests(unittest.TestCase):
             binding=binding,
             answer_adapter=answer,
             judge_adapter=judge,
-        ).execute(query, ["Paris"])
+        ).execute(query, ["Paris"], observe_answer_input=lambda _answer_input: None)
 
         self.assertEqual(execution.cache_status, "hit")
         self.assertEqual(execution.upstream_requests, 0)
+
+    def test_answer_input_observer_runs_before_model_and_keeps_prompt(self):
+        query = _query()
+        protocol = LoCoMoRefinedProtocol(
+            get_qa_prompt_profile("locomo_refined", DAILY_NATIVE_PROFILE_ID)
+        )
+        binding = TaskBinding(
+            requested_protocol=protocol.protocol_id,
+            resolved_protocol=protocol.protocol_id,
+            fallback_reason=None,
+            fallback_source=None,
+            protocol_version=protocol.protocol_version,
+            qa_prompt_profile_id=DAILY_NATIVE_PROFILE_ID,
+        )
+        answer = FakeAdapter(
+            [_result("Paris", cache_status="miss", prompt_tokens=1, completion_tokens=1)]
+        )
+        judge = FakeAdapter(
+            [_result('{"label":"CORRECT"}', cache_status="miss", prompt_tokens=1, completion_tokens=1)]
+        )
+        observed = []
+        TaskProtocolRunner(
+            protocol=protocol,
+            binding=binding,
+            answer_adapter=answer,
+            judge_adapter=judge,
+        ).execute(
+            query,
+            ["memory"],
+            observe_answer_input=observed.append,
+        )
+        self.assertEqual(observed[0].rendered_context_fragments, ("(unknown date) memory",))
+        self.assertIn("(unknown date) memory", observed[0].prompt.messages[0].content)
 
 
 if __name__ == "__main__":

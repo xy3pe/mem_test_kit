@@ -4,6 +4,7 @@ profile: local
 
 memory_api:
   globals:
+    add_infer: true
     vector_enabled: true
     graph_enabled: false
     rerank_enabled: false

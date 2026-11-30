@@ -87,6 +87,13 @@ class EvaluationJobStoreTests(unittest.TestCase):
         statuses = [job.status for job in self.jobs.list_jobs("run-1") if job.kind == "query_eval"]
         self.assertEqual(statuses, ["blocked", "blocked"])
 
+    def test_claim_serializes_queries_for_same_history(self):
+        history = self.jobs.claim("run-1", "worker-1", 30, now=NOW)
+        self.jobs.finish(history, "succeeded", now=NOW)
+        first = self.jobs.claim("run-1", "worker-1", 30, now=NOW)
+        self.assertEqual(first.query_id, "q1")
+        self.assertIsNone(self.jobs.claim("run-1", "worker-2", 30, now=NOW))
+
     def test_requeue_failed_history_reopens_blocked_queries(self):
         history = self.jobs.claim("run-1", "worker-1", 30, now=NOW)
         self.jobs.finish(history, "failed", now=NOW)

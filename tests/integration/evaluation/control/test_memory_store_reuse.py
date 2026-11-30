@@ -1,4 +1,5 @@
 import hashlib
+import json
 import os
 import tempfile
 import unittest
@@ -10,21 +11,40 @@ from unittest.mock import patch
 
 from jiuwen_memory.common.type_def import Scope
 
-from template.evaluation.control.memory_store_lifecycle import MemoryStoreLifecycle
+from template.evaluation.control.memory_store_lifecycle import (
+    MemoryStoreLifecycle,
+    allocation_from_environment,
+)
 from template.evaluation.control.memory_store_reuse import (
     _validate_ingest_payload,
     MemoryStoreReuseError,
     MemoryStoreReuseRequest,
     persisted_unit_content,
+    resolve_canonical_history_store_reuse,
     resolve_memory_store_reuse,
 )
+from template.evaluation.control.canonical_launcher import history_build_path
 from template.evaluation.control.sample_pipeline import SamplePipeline
 from template.evaluation.control.stage_executor import StageExecutor
 from template.evaluation.control.stage_graph import longmemeval_stage_graph
 from template.evaluation.contracts.memory_store import manifest_content_sha256
+from template.evaluation.contracts.benchmark import (
+    ContextProfile,
+    EvaluationSpec,
+    HistoryCase,
+    HistoryEvent,
+    QueryCase as BenchmarkQueryCase,
+    ResponseContract,
+    SelectedBenchmarkBundle,
+    SelectionDiagnostics,
+    TaskFamily,
+)
+from template.evaluation.contracts.specs import canonical_sha256
 from template.evaluation.core.types import CaseOutcome, Dataset, MemorySeed, QueryCase
 from template.evaluation.storage.artifact_store import ArtifactStore
+from template.evaluation.storage.evaluation_jobs import EvaluationJobStore
 from template.evaluation.storage.run_store import RunStore
+from template.evaluation.sut.observer import snapshot_value
 
 
 class _Redis:
@@ -146,11 +166,13 @@ class _SUT:
 class _Observer:
     def snapshot(self):
         return {
-            "schema_version": 1,
+            "schema_version": 2,
             "extraction_count": 0,
             "retrieval_count": 0,
+            "stage_count": 0,
             "extractions": [],
             "retrievals": [],
+            "stages": [],
         }
 
 
@@ -245,11 +267,13 @@ def _ingest_payload(persisted_units, source_commit):
         "key2ids": {"seed-1": ["unit-1"]},
         "persisted_units": persisted_units,
         "observer": {
-            "schema_version": 1,
+            "schema_version": 2,
             "extraction_count": 0,
             "retrieval_count": 0,
+            "stage_count": 0,
             "extractions": [],
             "retrievals": [],
+            "stages": [],
         },
         "provenance": {
             "sut_commit": source_commit,
@@ -316,9 +340,10 @@ class MemoryStoreReuseTests(unittest.TestCase):
             milvus_client=_Milvus(),
         )
         observer = {
-            "schema_version": 1,
+            "schema_version": 2,
             "extraction_count": 1,
             "retrieval_count": 0,
+            "stage_count": 0,
             "extractions": [
                 {
                     "context": {
@@ -333,6 +358,7 @@ class MemoryStoreReuseTests(unittest.TestCase):
                 }
             ],
             "retrievals": [],
+            "stages": [],
         }
         payload = {
             "key2ids": {"seed-1": ["unit-1"]},
@@ -647,6 +673,16 @@ class MemoryStoreReuseTests(unittest.TestCase):
                 mismatched_manifest,
             )
 
+    def test_observer_stage_count_must_match_snapshot_stages(self):
+        payload = _ingest_payload(
+            [{"id": "unit-1", "content": "memory"}],
+            self.source_commit,
+        )
+        payload["observer"]["stage_count"] = 1
+
+        with self.assertRaisesRegex(MemoryStoreReuseError, "stage_count"):
+            _validate_ingest_payload(payload, self.manifest)
+
     def test_incomplete_manifest_requires_successful_live_measurement(self):
         lifecycle = MemoryStoreLifecycle(self.source_store, self.source_artifacts)
         lifecycle.seal(
@@ -771,6 +807,190 @@ class MemoryStoreReuseTests(unittest.TestCase):
             self._pipeline().run()
 
         self.assertEqual(_TreatmentHarness.instances, [])
+
+    def test_canonical_history_reuse_resolves_only_successful_sealed_build(self):
+        root = self.root / "canonical-source"
+        run_id = "canonical-source-run"
+        history_id = "longmemeval:h1"
+        event = HistoryEvent(
+            event_id="event-1",
+            turn_id="turn-1",
+            session_id="session-1",
+            role="user",
+            content="memory",
+        )
+        history = HistoryCase(
+            history_id=history_id,
+            dataset_id="longmemeval",
+            source_version="source-v1",
+            context_profile_id="full",
+            scope_org="longmemeval",
+            scope_user="question-1",
+            events=(event,),
+        )
+        query = BenchmarkQueryCase(
+            query_id="longmemeval:q1",
+            history_id=history_id,
+            question="question",
+            canonical_family=TaskFamily.SINGLE_FACT_RECALL,
+            raw_family="single-session-user",
+            response_contract=ResponseContract.OPEN_ENDED,
+            evaluation=EvaluationSpec(
+                profile_id="fixture-v1",
+                qa_prompt_profile_id="daily-native-v1",
+            ),
+            evidence_event_ids=("event-1",),
+            answer_session_ids=("session-1",),
+        )
+        counts = {"single_fact_recall": 1}
+        bundle = SelectedBenchmarkBundle(
+            source_id="longmemeval",
+            source_version="source-v1",
+            mapping_version="mapping-v1",
+            context_profile=ContextProfile("full", "full", None),
+            sampling_algorithm_version="query-first-balanced-v2",
+            histories=(history,),
+            queries=(query,),
+            diagnostics=SelectionDiagnostics(
+                requested_query_count_by_family=counts,
+                eligible_query_count_by_family=counts,
+                actual_query_count_by_family=counts,
+                candidate_history_count_by_family=counts,
+                selected_history_count_by_family=counts,
+                selected_history_count=1,
+                history_reuse_count=0,
+                sampling_algorithm_version="query-first-balanced-v2",
+                mapping_version="mapping-v1",
+                context_profile_id="full",
+                random_tie_break_digest="a" * 64,
+            ),
+        )
+        store = RunStore(root / "run-store.sqlite3")
+        artifacts = ArtifactStore(root / "artifacts")
+        store.register_run(
+            run_id,
+            "a" * 64,
+            "deployment",
+            "1",
+            status="running",
+        )
+        jobs = EvaluationJobStore(store)
+        jobs.enqueue_bundle(run_id, bundle)
+        job = jobs.claim(run_id, "worker", 30)
+        self.assertEqual((job.kind, job.history_id), ("history_build", history_id))
+
+        allocation = allocation_from_environment(
+            run_id=run_id,
+            sample_id=7,
+            sample_attempt=1,
+            scope=Scope(org="eval:source:longmemeval", user="question-1"),
+            method_fingerprint="a" * 64,
+            purpose="canonical_history_build",
+        )
+        lifecycle = MemoryStoreLifecycle(store, artifacts)
+        lifecycle.ensure_allocation(allocation)
+        manifest = lifecycle.seal(
+            allocation,
+            sut_commit=self.source_commit,
+            adapter_contract_version="test-v1",
+            unit_ids=["unit-1"],
+            unit_contents=["memory"],
+            index_manifest={"indexes": ["source"]},
+            redis_client=_Redis(),
+            elasticsearch_client=SimpleNamespace(indices=_Indices()),
+            milvus_client=_Milvus(),
+        )
+        artifacts.put_json(
+            "canonical/selection.json",
+            {
+                "schema_version": 1,
+                "history_sample_ids": {history_id: 7},
+            },
+        )
+        artifacts.put_json(
+            "canonical/histories/"
+            + canonical_sha256(
+                {"schema_version": 1, "history_id": history_id}
+            )
+            + ".json",
+            {
+                "schema_version": 2,
+                "history": {
+                    **snapshot_value(history),
+                },
+                "sample_id": 7,
+            },
+        )
+        artifacts.put_json(
+            history_build_path(history_id),
+            {
+                "schema_version": 2,
+                "history_id": history_id,
+                "sample_id": 7,
+                "key2ids": {"event-1": ["unit-1"]},
+                "key_sessions": {"event-1": ["session-1"]},
+                "persisted_units": [{"id": "unit-1", "content": "memory"}],
+                "observer": {
+                    "schema_version": 2,
+                    "extraction_count": 0,
+                    "retrieval_count": 0,
+                    "stage_count": 0,
+                    "extractions": [],
+                    "retrievals": [],
+                    "stages": [],
+                },
+                "provenance": {
+                    "sut_commit": self.source_commit,
+                    "adapter_contract_version": "test-v1",
+                    "private_boundaries": [],
+                },
+                "allocation": snapshot_value(allocation),
+                "manifest_sha256": canonical_sha256(manifest),
+                "add_infer": True,
+                "seeded_event_count": 1,
+            },
+        )
+        metrics_path = (
+            root
+            / "experiment/canonical-worker/history_build"
+            / job.job_id
+            / "add_metrics.json"
+        )
+        metrics_path.parent.mkdir(parents=True)
+        metrics_path.write_text(
+            json.dumps(
+                {
+                    "history_id": history_id,
+                    "source_id": "longmemeval",
+                    "status": "completed",
+                    "wall_ms": 10.0,
+                    "turns": [],
+                    "usage": {},
+                }
+            ),
+            encoding="utf-8",
+        )
+        jobs.finish(job, "succeeded")
+        store.set_run_status(run_id, "completed")
+
+        reuse = resolve_canonical_history_store_reuse(
+            root,
+            source_run_id=run_id,
+            history_id=history_id,
+            expected_history_sha256=canonical_sha256(history),
+            sut_commit=self.source_commit,
+        )
+
+        self.assertEqual(reuse.memory_store_id, allocation.memory_store_id)
+        self.assertEqual(snapshot_value(reuse.allocation), snapshot_value(allocation))
+        self.assertEqual(reuse.source_job_id, job.job_id)
+        self.assertEqual(reuse.source_sample_id, 7)
+        self.assertEqual(reuse.content_hash_compatibility, "canonical")
+        self.assertEqual(reuse.source_add_metrics["status"], "completed")
+        self.assertEqual(
+            reuse.evidence({"redis": 1})["source_run_status"],
+            "completed",
+        )
 
     def test_current_adapter_contract_must_match_source(self):
         self._treatment_stores()

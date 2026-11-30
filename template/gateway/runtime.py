@@ -150,11 +150,14 @@ def _key_specs(
         for item in keys
     )
     ids = [item.id for item in specs]
-    values = [item.value for item in specs]
+    bindings = [
+        (item.value, item.upstream.id if item.upstream is not None else None)
+        for item in specs
+    ]
     if len(ids) != len(set(ids)):
         raise ValueError("duplicate key id")
-    if len(values) != len(set(values)):
-        raise ValueError("duplicate API key")
+    if len(bindings) != len(set(bindings)):
+        raise ValueError("duplicate API key binding")
     return specs
 
 
@@ -253,13 +256,20 @@ class KeyPool:
     ) -> KeyRecord | None:
         self._recover_expired_locked()
         excluded_values = excluded or set()
+        def group_inflight(value: str) -> int:
+            return sum(
+                item.inflight
+                for item in self._records.values()
+                if item.spec.value == value
+            )
+
         eligible = {
             value
             for value in self._order
             if (
                 value not in excluded_values
                 and self._records[value].state == KeyState.ACTIVE
-                and self._records[value].inflight
+                and group_inflight(self._records[value].spec.value)
                 < (
                     self._records[value].spec.max_inflight
                     or max_inflight_per_key
@@ -272,8 +282,16 @@ class KeyPool:
         }
         if not eligible:
             return None
-        minimum = min(self._records[value].inflight for value in eligible)
-        tied = [value for value in self._order if value in eligible and self._records[value].inflight == minimum]
+        minimum = min(
+            group_inflight(self._records[value].spec.value)
+            for value in eligible
+        )
+        tied = [
+            value
+            for value in self._order
+            if value in eligible
+            and group_inflight(self._records[value].spec.value) == minimum
+        ]
         if not tied:
             return None
         start = self._cursor % len(self._order)
@@ -998,6 +1016,9 @@ class GatewayRuntime:
     def upstream_body_for_record(self, record: KeyRecord, body: bytes) -> bytes:
         return body
 
+    def quota_probe_body_for_record(self, record: KeyRecord) -> bytes | None:
+        return self.quota_probe_payload
+
     def upstream_timeout_seconds_for_record(
         self, record: KeyRecord, remaining_seconds: float
 ) -> float:
@@ -1322,41 +1343,45 @@ class GatewayRuntime:
                     prompt_tokens=prompt_tokens,
                     completion_tokens=completion_tokens,
                 )
-                self.audit(
-                    {
-                        "event": "proxy_request",
-                        "status": response.status_code,
-                        "stage": request_stage(headers),
-                        "correlation_sha256": opaque_sha256(
-                            headers.get(CORRELATION_ID_HEADER, "")
-                        ),
-                        "cache_profile_sha256": opaque_sha256(
-                            headers.get(CACHE_PROFILE_HEADER, "")
-                        ),
-                        "key_id": lease.record.opaque_id,
-                        "key_state": lease.record.state.value,
-                        "upstream_id": (
-                            lease.record.upstream.id
-                            if lease.record.upstream is not None
-                            else None
-                        ),
-                        "provider_model": (
-                            lease.record.upstream.model
-                            if lease.record.upstream is not None
-                            else None
-                        ),
-                        "canonical_model_id": (
-                            lease.record.upstream.canonical_model_id
-                            if lease.record.upstream is not None
-                            else None
-                        ),
-                        "admission_wait_ms": admission_ms,
-                        "upstream_elapsed_ms": upstream_ms,
-                        "scheduler_reason": "least_inflight_round_robin",
-                        "cache_status": cache_status,
-                        "usage": usage,
-                    }
-                )
+                audit_row = {
+                    "event": "proxy_request",
+                    "status": response.status_code,
+                    "stage": request_stage(headers),
+                    "correlation_sha256": opaque_sha256(
+                        headers.get(CORRELATION_ID_HEADER, "")
+                    ),
+                    "cache_profile_sha256": opaque_sha256(
+                        headers.get(CACHE_PROFILE_HEADER, "")
+                    ),
+                    "key_id": lease.record.opaque_id,
+                    "key_state": lease.record.state.value,
+                    "upstream_id": (
+                        lease.record.upstream.id
+                        if lease.record.upstream is not None
+                        else None
+                    ),
+                    "provider_model": (
+                        lease.record.upstream.model
+                        if lease.record.upstream is not None
+                        else None
+                    ),
+                    "canonical_model_id": (
+                        lease.record.upstream.canonical_model_id
+                        if lease.record.upstream is not None
+                        else None
+                    ),
+                    "admission_wait_ms": admission_ms,
+                    "upstream_elapsed_ms": upstream_ms,
+                    "scheduler_reason": "least_inflight_round_robin",
+                    "cache_status": cache_status,
+                    "usage": usage,
+                }
+                if not 200 <= response.status_code < 300:
+                    audit_row["upstream_request_body"] = upstream_body.decode(
+                        "utf-8", errors="replace"
+                    )
+                    audit_row["upstream_error_body"] = body_text
+                self.audit(audit_row)
                 return ForwardResult(
                     status=response.status_code,
                     headers=filtered_response_headers(dict(response.headers)),
@@ -1537,6 +1562,9 @@ class GatewayRuntime:
             )
             self.metrics.probe("attempts")
             self.metrics.upstream()
+            probe_body = self.quota_probe_body_for_record(record)
+            if probe_body is None:
+                return
             response = self.client.post(
                 self.upstream_url_for_record(record),
                 headers={
@@ -1544,7 +1572,7 @@ class GatewayRuntime:
                     "Content-Type": "application/json",
                     "Accept-Encoding": "identity",
                 },
-                content=self.quota_probe_payload,
+                content=probe_body,
                 timeout=min(30.0, self.default_timeout_seconds),
             )
             usage = self._usage_from_body(response.content)

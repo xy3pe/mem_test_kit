@@ -4,9 +4,11 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sys
+import time
 import traceback
 from datetime import datetime
 from pathlib import Path
@@ -20,33 +22,56 @@ if str(_ROOT) not in sys.path:
 from jiuwen_memory.common.type_def import Context, Scope
 from jiuwen_memory.retrieval.types import DisclosureLevel
 from jiuwen_memory.config.config import Config
-from jiuwen_memory_entry.core.config_loader import load_layer
 
 from evaluation.contracts.benchmark import QueryCase
+from evaluation.contracts.specs import canonical_sha256
+from evaluation.contracts.sut import (
+    AddRequest,
+    BuildState,
+    SUTScope,
+    SearchRequest,
+)
+from evaluation.control.sut_config import (
+    EvaluatorComparisonConfig,
+    SUTRuntimeConfig,
+    load_evaluator_config,
+    load_sut_config,
+)
 from evaluation.control.canonical_launcher import (
     history_build_path,
     history_from_mapping,
     query_from_mapping,
     query_result_path,
+    retrieval_snapshot_path,
 )
 from evaluation.control.memory_store_lifecycle import (
     MemoryStoreLifecycle,
     allocation_from_environment,
+    allocation_from_mapping,
     apply_allocation_to_environment,
 )
-from evaluation.control.memory_store_reuse import persisted_unit_content
+from evaluation.control.memory_store_reuse import (
+    READONLY_REUSE_PURPOSE,
+    persisted_unit_content,
+    resolve_canonical_history_store_reuse,
+    restore_source_scope,
+    verify_memory_store_allocation,
+)
+from evaluation.control.jiuwen_config import load_jiuwen_config
 from evaluation.core.harness import EvalHarness
 from evaluation.core.types import MemorySeed
 from evaluation.metrics.add_usage import collect_add_usage, sum_add_usage
+from evaluation.metrics.context_tokens import count_context_tokens
 from evaluation.metrics.evaluation_report import CANONICAL_CUTOFFS, QueryEvaluation
 from evaluation.model_access.common_call import (
-    ContentPolicyRejected, ModelCallContext, model_call_boundary,
+    ContentPolicyRejected, ModelCallContext, model_call_boundary, append_audit,
 )
 from evaluation.model_access.llm_adapter import LLMAdapter
 from evaluation.model_access.qa_adapter_factory import build_qa_adapters
 from evaluation.model_access.task_protocol_runner import TaskProtocolRunner
 from evaluation.model_access.task_protocols import DEFAULT_TASK_PROTOCOL_RESOLVER
 from evaluation.sut.backend_clients import open_memory_store_backends
+from evaluation.sut.factory import build_memory_sut
 from evaluation.sut.observer import snapshot_value
 from evaluation.sut.schema_temporal import ranked_provenance_units, temporal_extensions
 
@@ -56,6 +81,34 @@ def _read_json(path: str | Path) -> Mapping[str, Any]:
     if not isinstance(payload, Mapping):
         raise ValueError(f"expected JSON object: {path}")
     return payload
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _load_comparison_configs(
+    args: argparse.Namespace,
+) -> tuple[SUTRuntimeConfig | None, EvaluatorComparisonConfig | None]:
+    sut_path = getattr(args, "sut_config", None)
+    evaluator_path = getattr(args, "evaluator_config", None)
+    sut_config = load_sut_config(sut_path) if sut_path else None
+    evaluator_config = (
+        load_evaluator_config(evaluator_path) if evaluator_path else None
+    )
+    if (sut_config is None) != (evaluator_config is None):
+        raise ValueError(
+            "sut-config and evaluator-config must be supplied together"
+        )
+    return sut_config, evaluator_config
+
+
+def _top_ns(config: EvaluatorComparisonConfig | None) -> tuple[int, ...]:
+    return config.top_ns if config is not None else CANONICAL_CUTOFFS
 
 
 def _write_json(path: Path, payload: Mapping[str, Any]) -> None:
@@ -70,11 +123,8 @@ def _write_json(path: Path, payload: Mapping[str, Any]) -> None:
 
 
 def _load_memory_config(path: str | Path) -> tuple[Config, Mapping[str, Any]]:
-    raw = load_layer(str(path))
-    payload = raw.get("memory_api", raw) if isinstance(raw, Mapping) else raw
-    if not isinstance(payload, Mapping):
-        raise ValueError("memory config root must be a mapping")
-    return Config.from_dict(payload), payload
+    config, payload, _arm = load_jiuwen_config(path)
+    return config, payload
 
 
 def _parse_datetime(value: object) -> datetime | None:
@@ -111,7 +161,11 @@ def _validate_job(path: str | Path, kind: str) -> Mapping[str, Any]:
 def _seeds_from_history(
     history_payload: Mapping[str, Any],
     scope: Scope,
+    *,
+    infer: bool,
 ) -> list[MemorySeed]:
+    if type(infer) is not bool:
+        raise ValueError("history add infer must be a boolean")
     history = history_from_mapping(history_payload["history"])
     answer_sessions = tuple(
         sorted(
@@ -127,13 +181,14 @@ def _seeds_from_history(
         metadata = {
             str(key): str(value)
             for key, value in event.metadata.items()
+            if key not in {"infer", "middle", "middle_interval", "procedural"}
         }
         metadata.update(
             {
                 "session_id": event.session_id,
                 "turn_id": event.turn_id,
                 "role": event.role,
-                "infer": True,
+                "infer": infer,
             }
         )
         seeds.append(
@@ -154,6 +209,297 @@ def _seeds_from_history(
     return seeds
 
 
+def _http_sut_scope(
+    *,
+    run_id: str,
+    history_id: str,
+    method_fingerprint: str,
+    deployment_id: str,
+    attempt: int,
+) -> SUTScope:
+    store_id = canonical_sha256(
+        {
+            "schema_version": 1,
+            "run_id": run_id,
+            "history_id": history_id,
+            "attempt": attempt,
+        }
+    )
+    return SUTScope(
+        run_id=run_id,
+        history_id=history_id,
+        store_id=store_id,
+        store_attempt=attempt,
+        method_fingerprint=method_fingerprint,
+        deployment_id=deployment_id,
+    )
+
+
+def _wait_for_sut_completion(
+    client,
+    store_id: str,
+    *,
+    timeout_seconds: float,
+) -> Any:
+    deadline = time.monotonic() + timeout_seconds
+    while True:
+        status = client.status(store_id)
+        if status.build_state is BuildState.UNCERTAIN:
+            raise RuntimeError("memory SUT has an uncertain operation; refusing automatic retry")
+        if status.terminal:
+            return status
+        if time.monotonic() >= deadline:
+            raise TimeoutError("memory SUT build did not reach completion")
+        time.sleep(min(1.0, max(0.05, timeout_seconds - (deadline - time.monotonic()))))
+
+
+def _usage_from_sut_observations(
+    observations: Any,
+) -> dict[str, Any]:
+    totals: dict[str, dict[str, dict[str, int]]] = {}
+    for observation in observations:
+        row = snapshot_value(observation)
+        if not isinstance(row, Mapping):
+            continue
+        if row.get("usage_status") == "not_applicable":
+            continue
+        stage = str(row.get("work_kind", "unknown"))
+        usage = row.get("usage") or {}
+        if not isinstance(usage, Mapping):
+            continue
+        origin = (
+            "cache"
+            if str(row.get("usage_status", "")).lower() == "cache"
+            else "upstream"
+        )
+        counts = totals.setdefault(
+            stage,
+            {
+                "cache": {
+                    "attempts": 0,
+                    "retries": 0,
+                    "missing_usage": 0,
+                    "prompt_tokens": 0,
+                    "completion_tokens": 0,
+                    "total_tokens": 0,
+                },
+                "upstream": {
+                    "attempts": 0,
+                    "retries": 0,
+                    "missing_usage": 0,
+                    "prompt_tokens": 0,
+                    "completion_tokens": 0,
+                    "total_tokens": 0,
+                },
+            },
+        )[origin]
+        counts["attempts"] += 1
+        counts["retries"] += int(row.get("metadata", {}).get("attempt", 1) > 1)
+        prompt = usage.get("prompt_tokens")
+        completion = usage.get("completion_tokens")
+        total = usage.get("total_tokens")
+        if type(prompt) is not int or type(completion) is not int:
+            counts["missing_usage"] += 1
+            continue
+        counts["prompt_tokens"] += prompt
+        counts["completion_tokens"] += completion
+        counts["total_tokens"] += (
+            total if type(total) is int else prompt + completion
+        )
+    return totals
+
+
+def _sut_usage_metrics(usage: Mapping[str, Any]) -> dict[str, float]:
+    totals = {
+        "attempts": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0,
+        "missing_usage": 0,
+    }
+    for stages in usage.values():
+        if not isinstance(stages, Mapping):
+            continue
+        for counts in stages.values():
+            if not isinstance(counts, Mapping):
+                continue
+            for name in totals:
+                value = counts.get(name, 0)
+                if type(value) is int:
+                    totals[name] += value
+    return {
+        f"sut_{name}": float(value)
+        for name, value in totals.items()
+    }
+
+
+def _record_sut_query_audit(observations, audit_path: Path, *, query_id: str, run_id: str) -> None:
+    recorded = set()
+    if audit_path.is_file():
+        for line in audit_path.read_text().splitlines():
+            if line.strip():
+                recorded.add(json.loads(line).get("observation_id"))
+    for observation in observations:
+        if (
+            observation.query_id != query_id
+            or observation.usage_status == "not_applicable"
+            or observation.observation_id in recorded
+        ):
+            continue
+        append_audit({
+            "event": "model_call_attempt", "query_id": query_id, "run_id": run_id,
+            "stage": observation.work_kind, "status": observation.state,
+            "elapsed_ms": observation.duration_ms, "usage": dict(observation.usage),
+            "cache_status": observation.metadata.get("cache_status", "bypass"),
+            "observation_id": observation.observation_id,
+            "logical_request_id": observation.metadata.get("logical_request_id", observation.observation_id),
+            "business_attempt_id": observation.observation_id,
+            "attempt": observation.metadata.get("attempt", 1), "model": observation.metadata.get("model"),
+        }, audit_path)
+        recorded.add(observation.observation_id)
+
+
+def _history_job_http(
+    args: argparse.Namespace,
+    *,
+    class_payload: Mapping[str, Any],
+    history: Any,
+    scope: Any,
+    sample_id: int,
+    output_dir: Path,
+    sut_config: SUTRuntimeConfig,
+) -> int:
+    client = build_memory_sut(sut_config)
+    sut_scope = _http_sut_scope(
+        run_id=args.run_id,
+        history_id=history.history_id,
+        method_fingerprint=args.method_fingerprint,
+        deployment_id=os.getenv("DEPLOYMENT_ID", args.run_id),
+        attempt=int(args.attempt),
+    )
+    turns: list[dict[str, Any]] = []
+    history_started = perf_counter()
+    _write_json(output_dir / "add_metrics.json", {
+        "history_id": history.history_id,
+        "source_id": class_payload["source_id"],
+        "status": "running", "wall_ms": 0.0, "turns": [], "usage": {},
+    })
+    client.create(sut_scope)
+    history_payload_sha256 = canonical_sha256(history)
+    for event in history.events:
+        request_id = canonical_sha256(
+            {
+                "schema_version": 1,
+                "store_id": sut_scope.store_id,
+                "event_id": event.event_id,
+            }
+        )
+        started = perf_counter()
+        receipt = client.add(
+            AddRequest(
+                scope=sut_scope,
+                request_id=request_id,
+                event=event,
+                history_payload_sha256=history_payload_sha256,
+            )
+        )
+        turns.append(
+            {
+                "event_id": event.event_id,
+                "session_id": event.session_id,
+                "turn_id": event.turn_id,
+                "wall_ms": (perf_counter() - started) * 1000.0,
+                "accepted": receipt.accepted,
+                "operation_id": receipt.operation_id,
+                "state": receipt.state,
+                "native_ids": list(receipt.native_ids),
+                "usage": {},
+            }
+        )
+        _write_json(
+            output_dir / "add_metrics.json",
+            {
+                "history_id": history.history_id,
+                "source_id": class_payload["source_id"],
+                "status": "running",
+                "wall_ms": (perf_counter() - history_started) * 1000.0,
+                "turns": turns,
+                "usage": {},
+            },
+        )
+        if not receipt.accepted:
+            raise RuntimeError(
+                f"memory SUT rejected event {event.event_id}: {receipt.state}"
+            )
+    client.seal(sut_scope.store_id)
+    status = _wait_for_sut_completion(
+        client,
+        sut_scope.store_id,
+        timeout_seconds=float(
+            os.getenv(
+                "MEMORY_SUT_BUILD_TIMEOUT_SECONDS",
+                os.getenv("CANONICAL_SUT_BUILD_TIMEOUT_SECONDS", "43200"),
+            )
+        ),
+    )
+    if not status.observation_complete or status.completed_operations != len(history.events):
+        raise RuntimeError("memory SUT completion evidence is incomplete")
+    observations = client.read_observations(sut_scope.store_id, watermark=status.observation_watermark)
+    for turn in turns:
+        operation_observations = tuple(item for item in observations if item.operation_id == turn["operation_id"])
+        turn["usage"] = _usage_from_sut_observations(operation_observations)
+        turn["completed_wall_ms"] = sum(item.duration_ms or 0 for item in operation_observations if item.work_kind == "native_operation")
+    deferred = tuple(item for item in observations if item.operation_id not in {turn["operation_id"] for turn in turns})
+    deferred_usage = _usage_from_sut_observations(deferred)
+    history_wall_ms = (perf_counter() - history_started) * 1000.0
+    observed_usage = _usage_from_sut_observations(observations)
+    add_payload = {
+        "history_id": history.history_id,
+        "source_id": class_payload["source_id"],
+        "status": status.build_state.value,
+        "wall_ms": history_wall_ms,
+        "turns": turns,
+        "usage": observed_usage,
+        "store_status": snapshot_value(status),
+        "observations": snapshot_value(observations),
+        "deferred_build_usage": deferred_usage,
+        "deferred_build_wall_ms": sum(item.duration_ms or 0 for item in deferred if item.work_kind == "native_operation"),
+    }
+    _write_json(output_dir / "add_metrics.json", add_payload)
+    if status.build_state is BuildState.FAILED:
+        raise RuntimeError("memory SUT build failed")
+    query_ids = [
+        str(item["query_id"])
+        for item in class_payload.get("queries", ())
+    ]
+    _write_json(
+        Path(args.artifact_root) / history_build_path(history.history_id),
+        {
+            "schema_version": 2,
+            "history_id": history.history_id,
+            "source_id": class_payload["source_id"],
+            "sample_id": sample_id,
+            "runtime_scope": snapshot_value(scope),
+            "sut_scope": snapshot_value(sut_scope),
+            "sut_spec": snapshot_value(sut_config.spec),
+            "key2ids": {},
+            "key_sessions": {
+                event.event_id: [event.session_id] if event.session_id else []
+                for event in history.events
+            },
+            "persisted_units": [],
+            "native_receipts": turns,
+            "store_status": snapshot_value(status),
+            "observations": snapshot_value(observations),
+            "usage": observed_usage,
+            "seeded_event_count": len(history.events),
+            "query_ids": query_ids,
+        },
+    )
+    client.close()
+    return 0
+
+
 def _history_job(args: argparse.Namespace) -> int:
     class_payload = _read_json(args.history_artifact)
     history = history_from_mapping(class_payload["history"])
@@ -161,13 +507,62 @@ def _history_job(args: argparse.Namespace) -> int:
     if job.get("history_id") != history.history_id:
         raise ValueError("history job does not match history artifact")
     scope = _runtime_scope(class_payload)
-    seeds = _seeds_from_history(class_payload, scope)
     sample_id = int(class_payload["sample_id"])
     artifact_store_root = Path(args.artifact_root).resolve()
     output_dir = Path(args.output_dir).resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    config, _memory_payload = _load_memory_config(args.memory_config)
+    sut_config, _evaluator_config = _load_comparison_configs(args)
+    if sut_config is not None and sut_config.spec.kind != "jiuwen":
+        history_started = perf_counter()
+        try:
+            return _history_job_http(
+                args,
+                class_payload=class_payload,
+                history=history,
+                scope=scope,
+                sample_id=sample_id,
+                output_dir=output_dir,
+                sut_config=sut_config,
+            )
+        except Exception:
+            metrics_path = output_dir / "add_metrics.json"
+            if metrics_path.is_file():
+                metrics = dict(_read_json(metrics_path))
+                try:
+                    client = build_memory_sut(sut_config)
+                    sut_scope = _http_sut_scope(
+                        run_id=args.run_id,
+                        history_id=history.history_id,
+                        method_fingerprint=args.method_fingerprint,
+                        deployment_id=os.getenv(
+                            "DEPLOYMENT_ID", args.run_id
+                        ),
+                        attempt=int(args.attempt),
+                    )
+                    status = client.status(sut_scope.store_id)
+                    observations = client.read_observations(sut_scope.store_id, watermark=status.observation_watermark)
+                    client.close()
+                    metrics["usage"] = _usage_from_sut_observations(
+                        observations
+                    )
+                    metrics["observations"] = snapshot_value(observations)
+                except Exception:
+                    pass
+                metrics["status"] = "failed"
+                metrics["wall_ms"] = (perf_counter() - history_started) * 1000.0
+                _write_json(metrics_path, metrics)
+            raise
+    config, memory_payload, arm = load_jiuwen_config(args.memory_config)
+    if arm == "jiuwen-st-rewrite":
+        return _history_reuse_job(
+            args,
+            class_payload=class_payload,
+            history=history,
+            sample_id=sample_id,
+            output_dir=output_dir,
+        )
+    seeds = _seeds_from_history(class_payload, scope, infer=memory_payload["globals"]["add_infer"])
     run_store_path = Path(args.run_store).resolve()
     from evaluation.storage.artifact_store import ArtifactStore
     from evaluation.storage.run_store import RunStore
@@ -188,22 +583,59 @@ def _history_job(args: argparse.Namespace) -> int:
 
     harness = EvalHarness(config=config, artifact_dir=output_dir)
     started = perf_counter()
-    add_wall_ms = harness.ingest(seeds)
+    turns: list[dict[str, Any]] = []
+
+    def record_turn(seed: MemorySeed, wall_ms: float) -> None:
+        turns.append(
+            {
+                "event_id": seed.key,
+                "session_id": seed.source_session_id,
+                "turn_id": seed.metadata["turn_id"],
+                "wall_ms": wall_ms,
+                "usage": {},
+            }
+        )
+        _write_json(
+            output_dir / "add_metrics.json",
+            {
+                "history_id": history.history_id,
+                "source_id": class_payload["source_id"],
+                "status": "running",
+                "wall_ms": (perf_counter() - started) * 1000.0,
+                "turns": turns,
+                "usage": sum_add_usage(turns),
+            },
+        )
+
+    try:
+        add_wall_ms = harness.ingest(seeds, on_turn=record_turn)
+    except Exception:
+        usage = collect_add_usage(
+            output_dir / "api_audit.jsonl",
+            {seed.key for seed in seeds},
+        )
+        for turn in turns:
+            turn["usage"] = usage.get(turn["event_id"], {})
+        _write_json(
+            output_dir / "add_metrics.json",
+            {
+                "history_id": history.history_id,
+                "source_id": class_payload["source_id"],
+                "status": "failed",
+                "wall_ms": (perf_counter() - started) * 1000.0,
+                "turns": turns,
+                "usage": sum_add_usage(turns),
+            },
+        )
+        raise
     history_wall_ms = (perf_counter() - started) * 1000
     usage = collect_add_usage(output_dir / "api_audit.jsonl", set(add_wall_ms))
-    turns = [
-        {
-            "event_id": seed.key,
-            "session_id": seed.source_session_id,
-            "turn_id": seed.metadata["turn_id"],
-            "wall_ms": add_wall_ms[seed.key],
-            "usage": usage.get(seed.key, {}),
-        }
-        for seed in seeds
-    ]
+    for turn in turns:
+        turn["usage"] = usage.get(turn["event_id"], {})
     _write_json(output_dir / "add_metrics.json", {
         "history_id": history.history_id, "source_id": class_payload["source_id"],
-        "wall_ms": history_wall_ms, "turns": turns, "usage": sum_add_usage(turns),
+        "status": "completed", "wall_ms": history_wall_ms,
+        "turns": turns, "usage": sum_add_usage(turns),
     })
     persisted = harness.persisted_units(scope)
     query_ids = [
@@ -247,7 +679,7 @@ def _history_job(args: argparse.Namespace) -> int:
     _write_json(
         Path(args.artifact_root) / history_build_path(history.history_id),
         {
-            "schema_version": 1,
+            "schema_version": 2,
             "history_id": history.history_id,
             "source_id": class_payload["source_id"],
             "sample_id": sample_id,
@@ -260,8 +692,83 @@ def _history_job(args: argparse.Namespace) -> int:
             "provenance": snapshot_value(provenance),
             "allocation": snapshot_value(allocation),
             "manifest_sha256": canonical_manifest_sha256(manifest),
+            "add_infer": memory_payload["globals"]["add_infer"],
             "seeded_event_count": len(seeds),
             "query_ids": query_ids,
+        },
+    )
+    return 0
+
+
+def _history_reuse_job(
+    args: argparse.Namespace,
+    *,
+    class_payload: Mapping[str, Any],
+    history: Any,
+    sample_id: int,
+    output_dir: Path,
+) -> int:
+    source_root = getattr(args, "reuse_result_root", None)
+    source_run_id = getattr(args, "reuse_run_id", None)
+    if not source_root or not source_run_id:
+        raise ValueError(
+            "jiuwen-st-rewrite requires --reuse-result-root and --reuse-run-id"
+        )
+    reuse = resolve_canonical_history_store_reuse(
+        source_root,
+        source_run_id=source_run_id,
+        history_id=history.history_id,
+        expected_history_sha256=canonical_sha256(history),
+        sut_commit=os.environ.get("SUT_COMMIT", ""),
+    )
+    apply_allocation_to_environment(reuse.allocation)
+    live_measurements = verify_memory_store_allocation(
+        reuse.allocation, open_memory_store_backends
+    )
+
+    from evaluation.storage.artifact_store import ArtifactStore
+    from evaluation.storage.run_store import RunStore
+
+    run_store = RunStore(Path(args.run_store).resolve())
+    run_store.add_memory_store_reference(
+        reuse.memory_store_id,
+        args.run_id,
+        READONLY_REUSE_PURPOSE,
+        active=True,
+    )
+    build_payload = {
+        **dict(reuse.build_payload),
+        "schema_version": 3,
+        "build_mode": "readonly_reuse",
+        "query_ids": [
+            str(item["query_id"])
+            for item in class_payload.get("queries", ())
+        ],
+        "reuse": reuse.evidence(live_measurements),
+    }
+    _write_json(
+        Path(args.artifact_root) / history_build_path(history.history_id),
+        build_payload,
+    )
+    add_metrics = {
+        "history_id": history.history_id,
+        "source_id": class_payload["source_id"],
+        "status": "reused",
+        "wall_ms": None,
+        "turns": [],
+        "usage": {},
+        "inherited_source": dict(reuse.source_add_metrics),
+        "reuse": build_payload["reuse"],
+    }
+    _write_json(output_dir / "add_metrics.json", add_metrics)
+    _write_json(
+        output_dir / "reuse.json",
+        {
+            "schema_version": 1,
+            "run_id": args.run_id,
+            "history_id": history.history_id,
+            "sample_id": sample_id,
+            **build_payload["reuse"],
         },
     )
     return 0
@@ -336,11 +843,180 @@ def _ranked_event_sessions(
     return tuple(events), tuple(sessions)
 
 
+def _collect_query_usage(
+    path: Path,
+    query_id: str,
+    *,
+    start_offset: int = 0,
+) -> dict[str, Any]:
+    def empty_bucket() -> dict[str, Any]:
+        return {
+            "usage_observed": False,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "upstream_prompt_tokens": 0,
+            "upstream_completion_tokens": 0,
+            "upstream_total_tokens": 0,
+            "upstream_requests": 0,
+            "attempts": 0,
+            "failures": 0,
+            "missing_usage": 0,
+            "latency_ms_sum": 0.0,
+            "latency_ms_max": 0.0,
+            "cache": {"hit": 0, "miss": 0, "bypass": 0, "unknown": 0},
+        }
+
+    result = {
+        **empty_bucket(),
+        "by_stage": {},
+    }
+    if not path.is_file():
+        return result
+    with path.open(encoding="utf-8") as handle:
+        handle.seek(start_offset)
+        lines = handle.readlines()
+    for line in lines:
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        if (
+            row.get("event") != "model_call_attempt"
+            or str(row.get("query_id", "")) != query_id
+        ):
+            continue
+        stage = str(row.get("stage", "") or "unknown")
+        targets = [
+            result,
+            result["by_stage"].setdefault(stage, empty_bucket()),
+        ]
+        for target in targets:
+            target["usage_observed"] = True
+            target["attempts"] += 1
+            if row.get("status") not in {None, "success", "succeeded"}:
+                target["failures"] += 1
+            cache_status = str(row.get("cache_status", "unknown"))
+            if cache_status not in target["cache"]:
+                cache_status = "unknown"
+            target["cache"][cache_status] += 1
+            if cache_status != "hit":
+                target["upstream_requests"] += 1
+            latency = row.get("elapsed_ms")
+            if isinstance(latency, (int, float)) and not isinstance(
+                latency, bool
+            ):
+                target["latency_ms_sum"] += float(latency)
+                target["latency_ms_max"] = max(
+                    target["latency_ms_max"], float(latency)
+                )
+        usage = row.get("usage") or {}
+        prompt = usage.get("prompt_tokens")
+        completion = usage.get("completion_tokens")
+        if type(prompt) is not int or type(completion) is not int:
+            for target in targets:
+                target["missing_usage"] += 1
+            continue
+        total = usage.get("total_tokens")
+        if type(total) is not int:
+            total = prompt + completion
+        for target in targets:
+            target["prompt_tokens"] += prompt
+            target["completion_tokens"] += completion
+            target["total_tokens"] += total
+            if cache_status != "hit":
+                target["upstream_prompt_tokens"] += prompt
+                target["upstream_completion_tokens"] += completion
+                target["upstream_total_tokens"] += total
+    return result
+
+
+def _write_query_state(
+    args: argparse.Namespace,
+    *,
+    query: QueryCase,
+    history: Any,
+    extensions: Mapping[str, Any],
+    rows: Mapping[str, Any],
+) -> None:
+    payload = {
+        "schema_version": 4,
+        "query_id": query.query_id,
+        "history_id": history.history_id,
+        "extensions": snapshot_value(extensions),
+        "cutoffs": snapshot_value(rows),
+    }
+    _write_json(
+        Path(args.artifact_root) / query_result_path(query.query_id),
+        payload,
+    )
+    _write_json(Path(args.output_dir) / "query_execution.json", payload)
+
+
+def _query_evaluation(
+    *,
+    query: QueryCase,
+    query_payload: Mapping[str, Any],
+    history: Any,
+    top_k: int,
+    retrieval_status: str,
+    qa_status: str,
+    protocol_id: str,
+    provenance_status: str = "supported",
+    ranked_events: tuple[str, ...] = (),
+    events_by_item: tuple[tuple[str, ...], ...] = (),
+    sessions_by_item: tuple[tuple[str, ...], ...] = (),
+    execution: Any | None = None,
+    usage: Mapping[str, Any] | None = None,
+    metrics: Mapping[str, float] | None = None,
+) -> QueryEvaluation:
+    usage = usage or {}
+    succeeded = retrieval_status == "succeeded" and qa_status == "succeeded"
+    cache_status = "unknown" if execution is None else execution.cache_status
+    if cache_status == "hit" and usage.get("upstream_requests", 0):
+        cache_status = "miss" if usage.get("cache", {}).get("miss", 0) else "bypass"
+    return QueryEvaluation(
+        query_id=query.query_id,
+        source_id=str(query_payload["source_id"]),
+        history_id=history.history_id,
+        canonical_family=query.canonical_family,
+        raw_family=query.raw_family,
+        protocol_id=protocol_id,
+        context_profile_id=str(query_payload["context_profile_id"]),
+        feature_arm=os.getenv("CANONICAL_FEATURE_ARM", "baseline"),
+        top_k=top_k,
+        status="succeeded" if succeeded else "failed",
+        retrieval_status=retrieval_status,
+        qa_status=qa_status,
+        provenance_status=provenance_status,
+        usage_observed=bool(usage.get("usage_observed", False)),
+        ranked_event_ids=ranked_events,
+        relevant_event_ids=query.evidence_event_ids,
+        events_by_item=events_by_item if retrieval_status == "succeeded" else None,
+        sessions_by_item=sessions_by_item if retrieval_status == "succeeded" else None,
+        gold_session_ids=query.answer_session_ids,
+        judge_score=None if execution is None else execution.judge.score,
+        judge_passed=None if execution is None else execution.judge.passed,
+        primary_metric_name=(
+            "" if execution is None else execution.judge.primary_metric_name
+        ),
+        primary_metric_value=(
+            None if execution is None else execution.judge.primary_metric_value
+        ),
+        cache_status=cache_status,
+        prompt_tokens=int(usage.get("prompt_tokens", 0)),
+        completion_tokens=int(usage.get("completion_tokens", 0)),
+        upstream_requests=int(usage.get("upstream_requests", 0)),
+        latency_ms=None,
+        metrics=dict(metrics or {}),
+    )
+
+
 def _query_job(args: argparse.Namespace) -> int:
     history_payload = _read_json(args.history_artifact)
     query_payload = _read_json(args.query_artifact)
     build_payload = _read_json(
-        Path(args.artifact_root) / history_build_path(str(history_payload["history"]["history_id"]))
+        Path(args.artifact_root)
+        / history_build_path(str(history_payload["history"]["history_id"]))
     )
     history = history_from_mapping(history_payload["history"])
     scope = _runtime_scope(history_payload)
@@ -348,36 +1024,39 @@ def _query_job(args: argparse.Namespace) -> int:
     job = _validate_job(args.job_file, "query_eval")
     if job.get("history_id") != history.history_id or job.get("query_id") != query.query_id:
         raise ValueError("query job does not match query artifact")
+    if build_payload.get("build_mode") == "readonly_reuse":
+        if not isinstance(build_payload.get("reuse"), Mapping):
+            raise ValueError("readonly reuse build requires reuse evidence")
+        if not isinstance(build_payload.get("allocation"), Mapping):
+            raise ValueError("readonly reuse build requires source allocation")
+        allocation = allocation_from_mapping(build_payload["allocation"])
+        apply_allocation_to_environment(allocation)
+        scope = restore_source_scope(scope, allocation.scope)
     key_sessions = {
         str(key): [str(value) for value in values]
         for key, values in build_payload["key_sessions"].items()
     }
     config, memory_payload = _load_memory_config(args.memory_config)
-    harness = EvalHarness(config=config, artifact_dir=args.output_dir)
     schema_enabled = memory_payload.get("globals", {}).get("schema_temporal_enabled") is True
-    extensions = temporal_extensions(query.question, enabled=schema_enabled)
+    extensions = temporal_extensions(
+        query.question, enabled=schema_enabled,
+        force=memory_payload.get("globals", {}).get("schema_temporal_force_enabled") is True,
+    )
     call_context = ModelCallContext.from_environment(
         query_id=query.query_id, metadata={"history_id": history.history_id}
     )
-    with model_call_boundary(call_context):
-        outcome = harness.sut.search(
-            query.question, Context(scope=scope, extensions=extensions),
-            # Dataset question time is an event anchor, not SUT transaction time.
-            filters=None, as_of=None if extensions else _parse_datetime(query.question_time),
-            top_k=CANONICAL_CUTOFFS[-1],
-            disclosure=DisclosureLevel.L2 if schema_enabled else DisclosureLevel.L0,
-            query_id=query.query_id, sample_id=scope.user,
-        )
-    items = outcome.result.items
     inverse = _provenance_index(build_payload)
-    events_by_item = [
-        tuple(sorted({event for uid in ids for event in inverse.get(uid, ())}))
-        for ids in ranked_provenance_units(outcome.result)
-    ]
-    sessions_by_item = [
-        tuple(sorted({session for event in events for session in key_sessions.get(event, ())}))
-        for events in events_by_item
-    ]
+    sut_config, evaluator_config = _load_comparison_configs(args)
+    top_ns = _top_ns(evaluator_config)
+    if evaluator_config is not None:
+        configured_model = os.getenv("ANSWER_JUDGE_MODEL", "")
+        if (
+            evaluator_config.answer_model != configured_model
+            or evaluator_config.judge_model != configured_model
+        ):
+            raise ValueError(
+                "evaluator Answer/Judge models must match ANSWER_JUDGE_MODEL"
+            )
     from dataclasses import replace
 
     protocol_query = replace(
@@ -403,88 +1082,461 @@ def _query_job(args: argparse.Namespace) -> int:
         answer_adapter=answer_adapter,
         judge_adapter=judge_adapter,
     )
-    rows = {}
-    for top_k in CANONICAL_CUTOFFS:
-        execution = runner.execute(
-            protocol_query,
-            [item.content for item in items[:top_k]],
-            context_session_ids=sessions_by_item[:top_k],
-        )
-        ranked_events = tuple(dict.fromkeys(
-            event for row in events_by_item[:top_k] for event in row
-        ))
-        evaluation = QueryEvaluation(
-        query_id=query.query_id,
-        source_id=str(query_payload["source_id"]),
-        history_id=history.history_id,
-        canonical_family=query.canonical_family,
-        raw_family=query.raw_family,
-        protocol_id=execution.protocol_id,
-        context_profile_id=str(query_payload["context_profile_id"]),
-        feature_arm=os.getenv("CANONICAL_FEATURE_ARM", "baseline"),
-        top_k=top_k,
-        status="succeeded",
-        ranked_event_ids=ranked_events,
-        relevant_event_ids=query.evidence_event_ids,
-        events_by_item=tuple(events_by_item[:top_k]),
-        sessions_by_item=tuple(sessions_by_item[:top_k]),
-        gold_session_ids=query.answer_session_ids,
-        judge_score=execution.judge.score,
-        judge_passed=execution.judge.passed,
-        primary_metric_name=execution.judge.primary_metric_name,
-        primary_metric_value=execution.judge.primary_metric_value,
-        cache_status=execution.cache_status,
-        prompt_tokens=execution.prompt_tokens,
-        completion_tokens=execution.completion_tokens,
-        upstream_requests=execution.upstream_requests,
-        latency_ms=(
-            outcome.public_wall_ms
-            + execution.answer_latency_ms
-            + execution.judge_latency_ms
-        ),
-        metrics={
-            "memory_retrieval_e2e_wall_ms": outcome.public_wall_ms,
-            "storage_recall_wall_ms": outcome.storage_recall_wall_ms,
-            "answer_latency_ms": execution.answer_latency_ms,
-            "judge_latency_ms": execution.judge_latency_ms,
-            "retrieved_context_count": float(len(items[:top_k])),
-            **{
-                f"judge_{key}": float(value)
-                for key, value in execution.judge.metadata.items()
-                if isinstance(value, (int, float))
-                and not isinstance(value, bool)
-            },
-        },
-        )
-        rows[str(top_k)] = {
-            "protocol_binding": snapshot_value(execution.binding),
-            "answer": snapshot_value(execution.answer),
-            "answer_raw": execution.answer_raw,
-            "judge": snapshot_value(execution.judge),
-            "judge_outputs": execution.judge_outputs,
-            "evaluation": snapshot_value(evaluation),
-        }
-    _write_json(
-        Path(args.artifact_root) / query_result_path(query.query_id),
-        {
-            "schema_version": 3,
-            "cutoffs": rows,
-        },
-    )
-    _write_json(
-        Path(args.output_dir) / "query_execution.json",
-        {
-            "schema_version": 3,
-            "query_id": query.query_id,
-            "history_id": history.history_id,
-            "extensions": extensions,
-            "ranked_unit_ids": [item.unit_id for item in items],
-            "ranked_items": snapshot_value(items),
-            "events_by_item": events_by_item,
-            "context_session_ids": sessions_by_item,
-            "cutoffs": rows,
-        },
-    )
+    harness = None
+    http_client = None
+    if sut_config is None or sut_config.spec.kind == "jiuwen":
+        harness = EvalHarness(config=config, artifact_dir=args.output_dir)
+    else:
+        http_client = build_memory_sut(sut_config)
+        if build_payload.get("sut_scope") != snapshot_value(
+            _http_sut_scope(
+                run_id=args.run_id,
+                history_id=history.history_id,
+                method_fingerprint=args.method_fingerprint,
+                deployment_id=os.getenv("DEPLOYMENT_ID", args.run_id),
+                attempt=int(args.attempt),
+            )
+        ):
+            raise ValueError("query SUT scope differs from sealed history store")
+
+    rows: dict[str, Any] = {}
+    errors: list[str] = []
+    http_observation_cursor = 0
+    try:
+        for top_k in top_ns:
+            audit_path = Path(args.output_dir) / "api_audit.jsonl"
+            query_audit_offset = (
+                audit_path.stat().st_size if audit_path.is_file() else 0
+            )
+            try:
+                if http_client is not None:
+                    search_result = http_client.search(
+                        SearchRequest(
+                            store_id=build_payload["sut_scope"]["store_id"],
+                            query_id=query.query_id,
+                            retrieval_execution_id=canonical_sha256(
+                                {
+                                    "schema_version": 1,
+                                    "query_id": query.query_id,
+                                    "top_n": top_k,
+                                }
+                            ),
+                            question=query.question,
+                            top_n=top_k,
+                            question_time_ms=None,
+                        )
+                    )
+                    items = list(search_result.items)
+                    item_provenance = [
+                        item.provenance_status.value for item in items
+                    ]
+                    provenance_status = (
+                        "supported"
+                        if not item_provenance
+                        or all(
+                            value == "supported"
+                            for value in item_provenance
+                        )
+                        else (
+                            "partial"
+                            if any(
+                                value == "supported"
+                                for value in item_provenance
+                            )
+                            else "unavailable"
+                        )
+                    )
+                    events_by_item = [
+                        tuple(item.source_event_ids) for item in items
+                    ]
+                    sessions_by_item = [
+                        tuple(item.source_session_ids)
+                        or tuple(
+                            sorted(
+                                {
+                                    session
+                                    for event in item.source_event_ids
+                                    for session in key_sessions.get(event, ())
+                                }
+                            )
+                        )
+                        for item in items
+                    ]
+                    public_wall_ms = search_result.retrieval_wall_ms
+                    storage_wall_ms = search_result.raw_response.get("storage_recall_wall_ms")
+                    native_result = search_result
+                    observations = http_client.read_observations(
+                        build_payload["sut_scope"]["store_id"],
+                        watermark=search_result.observation_watermark,
+                        after_sequence=http_observation_cursor,
+                    )
+                    if observations:
+                        http_observation_cursor = max(
+                            http_observation_cursor,
+                            max(item.sequence for item in observations),
+                        )
+                    query_observations = tuple(
+                        item
+                        for item in observations
+                        if item.query_id == query.query_id
+                    )
+                    sut_usage = _usage_from_sut_observations(
+                        query_observations
+                    )
+                    _record_sut_query_audit(query_observations, audit_path, query_id=query.query_id, run_id=args.run_id)
+                else:
+                    assert harness is not None
+                    with model_call_boundary(call_context):
+                        outcome = harness.sut.search(
+                            query.question,
+                            Context(scope=scope, extensions=extensions),
+                            filters=None,
+                            as_of=(
+                                None
+                                if extensions
+                                else _parse_datetime(query.question_time)
+                            ),
+                            top_k=top_k,
+                            disclosure=(
+                                DisclosureLevel.L2
+                                if schema_enabled
+                                else DisclosureLevel.L0
+                            ),
+                            query_id=query.query_id,
+                            sample_id=scope.user,
+                        )
+                    items = list(outcome.result.items)
+                    provenance_status = "supported"
+                    events_by_item = [
+                        tuple(
+                            sorted(
+                                {
+                                    event
+                                    for uid in ids
+                                    for event in inverse.get(uid, ())
+                                }
+                            )
+                        )
+                        for ids in ranked_provenance_units(outcome.result)
+                    ]
+                    sessions_by_item = [
+                        tuple(
+                            sorted(
+                                {
+                                    session
+                                    for event in events
+                                    for session in key_sessions.get(event, ())
+                                }
+                            )
+                        )
+                        for events in events_by_item
+                    ]
+                    public_wall_ms = outcome.public_wall_ms
+                    storage_wall_ms = outcome.storage_recall_wall_ms
+                    native_result = outcome.result
+                    query_observations = ()
+                    sut_usage = {}
+                contents = [str(item.content) for item in items[:top_k]]
+                context_metrics = count_context_tokens(contents, ())
+                search_usage = _collect_query_usage(
+                    audit_path,
+                    query.query_id,
+                    start_offset=query_audit_offset,
+                )
+                ranked_events = tuple(
+                    dict.fromkeys(
+                        event for row in events_by_item[:top_k] for event in row
+                    )
+                )
+                ranked_ids = [
+                    str(
+                        getattr(item, "unit_id", None)
+                        or getattr(item, "native_id", "")
+                    )
+                    for item in items
+                ]
+                retrieval_snapshot = {
+                    "schema_version": 1,
+                    "query_id": query.query_id,
+                    "history_id": history.history_id,
+                    "status": "succeeded",
+                    "provenance_status": provenance_status,
+                    "requested_top_n": top_k,
+                    "returned_count": len(items),
+                    "public_wall_ms": public_wall_ms,
+                    "storage_recall_wall_ms": storage_wall_ms,
+                    "ranked_unit_ids": ranked_ids,
+                    "ranked_items": snapshot_value(items),
+                    "contents": contents,
+                    "events_by_item": [list(row) for row in events_by_item],
+                    "context_session_ids": [list(row) for row in sessions_by_item],
+                    "native_result": snapshot_value(native_result),
+                    "sut_observations": snapshot_value(query_observations),
+                    "sut_usage": sut_usage,
+                    "returned_text_tokens": context_metrics["returned_text_tokens"],
+                    "item_count": context_metrics["item_count"],
+                    "cost": search_usage,
+                }
+                snapshot_relpath = retrieval_snapshot_path(query.query_id, top_k)
+                snapshot_path = Path(args.artifact_root) / snapshot_relpath
+                _write_json(snapshot_path, retrieval_snapshot)
+                retrieval_record = {
+                    "status": "succeeded",
+                    "provenance_status": provenance_status,
+                    "artifact_path": snapshot_relpath,
+                    "artifact_sha256": _sha256_file(snapshot_path),
+                    "requested_top_n": top_k,
+                    "returned_count": len(items),
+                    "public_wall_ms": public_wall_ms,
+                    "storage_recall_wall_ms": storage_wall_ms,
+                    "ranked_unit_ids": ranked_ids,
+                    "ranked_items": snapshot_value(items),
+                    "contents": contents,
+                    "events_by_item": [list(row) for row in events_by_item],
+                    "context_session_ids": [
+                        list(row) for row in sessions_by_item
+                    ],
+                    "returned_text_tokens": context_metrics[
+                        "returned_text_tokens"
+                    ],
+                    "sut_observations": snapshot_value(query_observations),
+                    "sut_usage": sut_usage,
+                    "cost": search_usage,
+                }
+                retrieval_evaluation = _query_evaluation(
+                    query=query,
+                    query_payload=query_payload,
+                    history=history,
+                    top_k=top_k,
+                    retrieval_status="succeeded",
+                    qa_status="unavailable",
+                    protocol_id=binding.resolved_protocol,
+                    provenance_status=provenance_status,
+                    ranked_events=ranked_events,
+                    events_by_item=tuple(events_by_item[:top_k]),
+                    sessions_by_item=tuple(sessions_by_item[:top_k]),
+                    usage=search_usage,
+                    metrics={
+                        "memory_retrieval_e2e_wall_ms": float(public_wall_ms),
+                        "retrieved_context_count": float(len(contents)),
+                        "returned_text_tokens": float(
+                            context_metrics["returned_text_tokens"]
+                        ),
+                    },
+                )
+                rows[str(top_k)] = {
+                    "retrieval": retrieval_record,
+                    "cost": search_usage,
+                    "evaluation": snapshot_value(retrieval_evaluation),
+                }
+                _write_query_state(
+                    args,
+                    query=query,
+                    history=history,
+                    extensions=extensions,
+                    rows=rows,
+                )
+
+                def observe_answer_input(answer_input) -> None:
+                    context_metrics.update(
+                        count_context_tokens(
+                            answer_input.contexts,
+                            answer_input.rendered_context_fragments,
+                        )
+                    )
+
+                execution = runner.execute(
+                    protocol_query,
+                    contents,
+                    context_session_ids=sessions_by_item[:top_k],
+                    observe_answer_input=observe_answer_input,
+                )
+                usage = _collect_query_usage(
+                    audit_path,
+                    query.query_id,
+                    start_offset=query_audit_offset,
+                )
+                evaluation = _query_evaluation(
+                    query=query,
+                    query_payload=query_payload,
+                    history=history,
+                    top_k=top_k,
+                    retrieval_status="succeeded",
+                    qa_status="succeeded",
+                    protocol_id=execution.protocol_id,
+                    provenance_status=provenance_status,
+                    ranked_events=ranked_events,
+                    events_by_item=tuple(events_by_item[:top_k]),
+                    sessions_by_item=tuple(sessions_by_item[:top_k]),
+                    execution=execution,
+                    usage=usage,
+                    metrics={
+                        "memory_retrieval_e2e_wall_ms": float(public_wall_ms),
+                        **(
+                            {"storage_recall_wall_ms": float(storage_wall_ms)}
+                            if storage_wall_ms is not None
+                            else {}
+                        ),
+                        "answer_latency_ms": execution.answer_latency_ms,
+                        "judge_latency_ms": execution.judge_latency_ms,
+                        "retrieved_context_count": float(len(contents)),
+                        **_sut_usage_metrics(sut_usage),
+                        **{
+                            key: float(value)
+                            for key, value in context_metrics.items()
+                        },
+                        **{
+                            f"judge_{key}": float(value)
+                            for key, value in execution.judge.metadata.items()
+                            if isinstance(value, (int, float))
+                            and not isinstance(value, bool)
+                        },
+                    },
+                )
+                evaluation = replace(
+                    evaluation,
+                    latency_ms=(
+                        public_wall_ms
+                        + execution.answer_latency_ms
+                        + execution.judge_latency_ms
+                    ),
+                )
+                rows[str(top_k)].update(
+                    {
+                        "protocol_binding": snapshot_value(execution.binding),
+                        "answer": snapshot_value(execution.answer),
+                        "answer_raw": execution.answer_raw,
+                        "judge": snapshot_value(execution.judge),
+                        "judge_outputs": list(execution.judge_outputs),
+                        "cost": {
+                            **usage,
+                            "answer_latency_ms": execution.answer_latency_ms,
+                            "judge_latency_ms": execution.judge_latency_ms,
+                        },
+                        "evaluation": snapshot_value(evaluation),
+                    }
+                )
+                _write_query_state(
+                    args,
+                    query=query,
+                    history=history,
+                    extensions=extensions,
+                    rows=rows,
+                )
+            except Exception as exc:
+                if http_client is not None:
+                    failed_store_id = build_payload["sut_scope"]["store_id"]
+                    try:
+                        failed_status = http_client.status(failed_store_id)
+                        failed_observations = http_client.read_observations(failed_store_id, watermark=failed_status.observation_watermark)
+                        _record_sut_query_audit(failed_observations, audit_path, query_id=query.query_id, run_id=args.run_id)
+                    except Exception as observation_error:
+                        _write_json(Path(args.output_dir) / "sut-observation-error.json", {
+                            "status": "unavailable", "error_type": type(observation_error).__name__,
+                            "query_id": query.query_id,
+                        })
+                usage = _collect_query_usage(
+                    Path(args.output_dir) / "api_audit.jsonl",
+                    query.query_id,
+                    start_offset=query_audit_offset,
+                )
+                retrieval_record = rows.get(str(top_k), {}).get("retrieval")
+                retrieval_status = (
+                    "succeeded"
+                    if isinstance(retrieval_record, Mapping)
+                    and retrieval_record.get("status") == "succeeded"
+                    else "failed"
+                )
+                qa_status = (
+                    "failed" if retrieval_status == "succeeded" else "unavailable"
+                )
+                provenance_status = (
+                    str(retrieval_record.get("provenance_status", "unavailable"))
+                    if isinstance(retrieval_record, Mapping)
+                    else "unavailable"
+                )
+                events = (
+                    tuple(
+                        tuple(str(value) for value in row)
+                        for row in retrieval_record.get("events_by_item", ())
+                    )
+                    if isinstance(retrieval_record, Mapping)
+                    else ()
+                )
+                sessions = (
+                    tuple(
+                        tuple(str(value) for value in row)
+                        for row in retrieval_record.get(
+                            "context_session_ids", ()
+                        )
+                    )
+                    if isinstance(retrieval_record, Mapping)
+                    else ()
+                )
+                ranked_events = tuple(
+                    dict.fromkeys(event for row in events for event in row)
+                )
+                evaluation = _query_evaluation(
+                    query=query,
+                    query_payload=query_payload,
+                    history=history,
+                    top_k=top_k,
+                    retrieval_status=retrieval_status,
+                    qa_status=qa_status,
+                    protocol_id=binding.resolved_protocol,
+                    provenance_status=provenance_status,
+                    ranked_events=ranked_events,
+                    events_by_item=events,
+                    sessions_by_item=sessions,
+                    usage=usage,
+                    metrics={
+                        "failure": 1.0,
+                        **(
+                            {
+                                "memory_retrieval_e2e_wall_ms": float(
+                                    retrieval_record["public_wall_ms"]
+                                ),
+                                "returned_text_tokens": float(
+                                    retrieval_record["returned_text_tokens"]
+                                ),
+                                **_sut_usage_metrics(
+                                    retrieval_record.get("sut_usage", {})
+                                ),
+                            }
+                            if isinstance(retrieval_record, Mapping)
+                            else {}
+                        ),
+                    },
+                )
+                rows[str(top_k)] = {
+                    **rows.get(str(top_k), {}),
+                    "status": "failed",
+                    "error": {
+                        "type": type(exc).__name__,
+                        "message": str(exc)[:4000],
+                    },
+                    "retrieval": retrieval_record
+                    or {
+                        "status": "failed",
+                        "requested_top_n": top_k,
+                        "error_type": type(exc).__name__,
+                    },
+                    "cost": usage,
+                    "evaluation": snapshot_value(evaluation),
+                }
+                _write_query_state(
+                    args,
+                    query=query,
+                    history=history,
+                    extensions=extensions,
+                    rows=rows,
+                )
+                errors.append(f"top{top_k}: {type(exc).__name__}: {exc}")
+    finally:
+        if http_client is not None:
+            http_client.close()
+    if errors:
+        raise RuntimeError("; ".join(errors))
     return 0
 
 
@@ -497,6 +1549,10 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--output-dir", required=True)
     parser.add_argument("--artifact-root", required=True)
     parser.add_argument("--memory-config", required=True)
+    parser.add_argument("--sut-config")
+    parser.add_argument("--evaluator-config")
+    parser.add_argument("--reuse-result-root")
+    parser.add_argument("--reuse-run-id")
     parser.add_argument("--run-store", default=os.getenv("RUN_STORE", ""))
     parser.add_argument("--run-id", default=os.getenv("RUN_ID", ""))
     parser.add_argument(
@@ -520,6 +1576,27 @@ def _cleanup_failed_job(args, *, outcome_status, failure_class):
         return {"attempted": False, "results": []}
     try:
         payload = _read_json(args.history_artifact)
+        sut_config, _evaluator_config = _load_comparison_configs(args)
+        if sut_config is not None and sut_config.spec.kind != "jiuwen":
+            history = history_from_mapping(payload["history"])
+            client = build_memory_sut(sut_config)
+            scope = _http_sut_scope(
+                run_id=args.run_id,
+                history_id=history.history_id,
+                method_fingerprint=args.method_fingerprint,
+                deployment_id=os.getenv("DEPLOYMENT_ID", args.run_id),
+                attempt=int(args.attempt),
+            )
+            client.delete(scope.store_id)
+            client.close()
+            return {
+                "attempted": True,
+                "results": [{
+                    "store_id": scope.store_id,
+                    "ok": True,
+                    "backend": sut_config.spec.kind,
+                }],
+            }
         sample_id = int(payload["sample_id"])
         from evaluation.storage.artifact_store import ArtifactStore
         from evaluation.storage.run_store import RunStore

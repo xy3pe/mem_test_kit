@@ -235,6 +235,7 @@ class BEAMProtocol(TaskProtocol):
             task_family=query.canonical_family,
             response_contract=query.response_contract,
             contexts=tuple(contexts),
+            rendered_context_fragments=(_context(contexts),),
             prompt=ModelPrompt((PromptMessage("user", prompt),)),
             metadata={
                 "evaluation_profile_id": query.evaluation.profile_id,

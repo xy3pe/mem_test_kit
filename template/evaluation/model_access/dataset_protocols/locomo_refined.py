@@ -194,14 +194,16 @@ class LoCoMoRefinedProtocol(TaskProtocol):
         self, query: QueryCase, contexts: list[str] | tuple[str, ...]
     ) -> AnswerInput:
         if self.qa_prompt_profile.profile_id == AML_COMPETITION_PROFILE_ID:
+            context_fragment = "\n".join(contexts) or "(no memories retrieved)"
             prompt = render_aml_answer_prompt(
                 question=query.question,
                 memories=contexts,
             )
             answer_prompt_id = "aml-locomo-answer-v1"
         else:
+            context_fragment = _memories(contexts)
             prompt = _ANSWER_PROMPT.format(
-                memories=_memories(contexts),
+                memories=context_fragment,
                 question=query.question,
                 reference_date=query.question_time or "2023",
             )
@@ -212,6 +214,7 @@ class LoCoMoRefinedProtocol(TaskProtocol):
             task_family=query.canonical_family,
             response_contract=query.response_contract,
             contexts=tuple(contexts),
+            rendered_context_fragments=(context_fragment,),
             prompt=ModelPrompt((PromptMessage("user", prompt),)),
             metadata={
                 "evaluation_profile_id": query.evaluation.profile_id,

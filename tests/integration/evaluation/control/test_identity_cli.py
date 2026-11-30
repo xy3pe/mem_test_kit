@@ -58,6 +58,7 @@ class IdentityCliIntegrationTests(unittest.TestCase):
                 "evaluation/configs/longmemeval_0804.yml",
                 "evaluation/metrics/mem0_longmemeval_prompt.py",
                 "evaluation/contracts/benchmark.py",
+                "evaluation/contracts/qa_prompt_profiles.py",
                 "evaluation/contracts/task_protocol.py",
                 "evaluation/model_access/task_protocols.py",
                 "evaluation/model_access/task_protocol_runner.py",
@@ -65,6 +66,7 @@ class IdentityCliIntegrationTests(unittest.TestCase):
                 "evaluation/model_access/dataset_protocols/locomo_refined.py",
                 "evaluation/model_access/dataset_protocols/personamem.py",
                 "evaluation/model_access/dataset_protocols/beam.py",
+                "evaluation/model_access/dataset_protocols/qa_prompt_profiles.py",
                 "evaluation/model_access/dataset_protocols/registry.py",
                 "jiuwen_memory/construction/extractor_impl/llm_extractor.py",
                 "jiuwen_memory/retrieval/query_parser_impl/simple_query_parser.py",
@@ -152,6 +154,7 @@ class IdentityCliIntegrationTests(unittest.TestCase):
             "BGE_TPM_LIMIT": "500000",
             "QA_CHAT_PORT": "18939",
             "BGE_PORT": "18937",
+            "MEMORY_SUT_PORT": "18950",
         }
 
     def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
@@ -219,6 +222,22 @@ class IdentityCliIntegrationTests(unittest.TestCase):
         built = self.build()
         self.assertNotEqual(built.returncode, 0)
         self.assertIn("clean Git worktree", built.stderr)
+
+    def test_native_memory_identity_build_verify_and_config_tamper(self):
+        self.env["CANONICAL_SUT_CONFIG"] = str(self.deployment / "evaluation/configs/sut.mnemotree.yml")
+        built = self.build()
+        self.assertEqual(built.returncode, 0, built.stderr)
+        payload = json.loads(self.identity.read_text())
+        self.assertEqual(payload["method_manifest"]["memory"]["memory_id"], "mnemotree")
+        verified = self.run_cli("verify", "--deployment-root", str(self.deployment), "--identity-file", str(self.identity))
+        self.assertEqual(verified.returncode, 0, verified.stderr)
+        config = self.deployment / "evaluation/configs/longmemeval_0804.yml"
+        config.write_text(config.read_text().replace("  add_infer: true", "  add_infer: false"))
+        # Some fixtures have no infer field; a semantic field always changes the config.
+        with config.open("a") as handle:
+            handle.write("native_test_semantic: changed\n")
+        rejected = self.run_cli("verify", "--deployment-root", str(self.deployment), "--identity-file", str(self.identity))
+        self.assertNotEqual(rejected.returncode, 0)
 
 
 if __name__ == "__main__":

@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
@@ -50,6 +51,7 @@ from .history_query_scheduler import (
     HistoryQueryWorkerPool,
     HistoryQueryWorkerResult,
 )
+from .memory_store_reuse import READONLY_REUSE_PURPOSE
 
 
 class CanonicalLauncherError(RuntimeError):
@@ -215,6 +217,14 @@ def query_result_path(query_id: str) -> str:
         "canonical/query-results/"
         + canonical_sha256({"schema_version": 1, "query_id": query_id})
         + ".json"
+    )
+
+
+def retrieval_snapshot_path(query_id: str, top_n: int) -> str:
+    return (
+        "canonical/retrievals/"
+        f"{canonical_sha256({'schema_version': 1, 'query_id': query_id})}"
+        f"-top{int(top_n)}.json"
     )
 
 
@@ -650,6 +660,77 @@ def materialize_daily_selection(
     return selections
 
 
+def history_subset(
+    selections: Mapping[str, SelectedBenchmarkBundle],
+    history_ids: Sequence[str],
+) -> dict[str, SelectedBenchmarkBundle]:
+    requested = {
+        history_id.strip()
+        for history_id in history_ids
+        if history_id.strip()
+    }
+    if not requested:
+        raise CanonicalLauncherError("history subset must not be empty")
+    available = {
+        history.history_id
+        for bundle in selections.values()
+        for history in bundle.histories
+    }
+    missing = sorted(requested - available)
+    if missing:
+        raise CanonicalLauncherError(
+            f"history is not selected: {', '.join(missing)}"
+        )
+
+    result: dict[str, SelectedBenchmarkBundle] = {}
+    for source_id, bundle in sorted(selections.items()):
+        histories = tuple(
+            history
+            for history in bundle.histories
+            if history.history_id in requested
+        )
+        if not histories:
+            continue
+        queries = tuple(
+            query for query in bundle.queries if query.history_id in requested
+        )
+        histories_without_queries = sorted(
+            history.history_id
+            for history in histories
+            if not any(query.history_id == history.history_id for query in queries)
+        )
+        if histories_without_queries:
+            raise CanonicalLauncherError(
+                "selected history has no queries: "
+                + ", ".join(histories_without_queries)
+            )
+        selected_histories: dict[str, set[str]] = {}
+        for query in queries:
+            selected_histories.setdefault(query.raw_family, set()).add(
+                query.history_id
+            )
+        diagnostics = replace(
+            bundle.diagnostics,
+            actual_query_count_by_family=dict(
+                sorted(Counter(query.raw_family for query in queries).items())
+            ),
+            selected_history_count_by_family={
+                family: len(ids)
+                for family, ids in sorted(selected_histories.items())
+            },
+            selected_history_count=len(histories),
+            history_reuse_count=0,
+            capacity_failures=(),
+        )
+        result[source_id] = replace(
+            bundle,
+            histories=histories,
+            queries=queries,
+            diagnostics=diagnostics,
+        )
+    return result
+
+
 def smoke_selection(
     selections: Mapping[str, SelectedBenchmarkBundle],
     *,
@@ -740,9 +821,21 @@ class CanonicalLauncher:
         workers: int,
         lease_seconds: float,
         poll_seconds: float = 1.0,
+        reuse_result_root: str | Path | None = None,
+        reuse_run_id: str | None = None,
     ) -> None:
         if workers <= 0 or lease_seconds <= 0 or poll_seconds <= 0:
             raise ValueError("workers, lease, and poll interval must be positive")
+        reuse_root_value = (
+            str(Path(reuse_result_root).expanduser().resolve())
+            if reuse_result_root
+            else ""
+        )
+        reuse_run_value = (reuse_run_id or "").strip()
+        if bool(reuse_root_value) != bool(reuse_run_value):
+            raise ValueError(
+                "reuse result root and run id must be supplied together"
+            )
         self.identity = identity
         self.run_store = run_store
         self.artifact_store = artifact_store
@@ -753,6 +846,8 @@ class CanonicalLauncher:
         self.workers = workers
         self.lease_seconds = lease_seconds
         self.poll_seconds = poll_seconds
+        self.reuse_result_root = reuse_root_value
+        self.reuse_run_id = reuse_run_value
         self.job_store = EvaluationJobStore(run_store)
         self.scheduler = HistoryQueryScheduler(identity.run_id, self.job_store)
         self.artifacts: CanonicalArtifacts | None = None
@@ -789,11 +884,18 @@ class CanonicalLauncher:
         )
         jobs = pool.run()
         snapshot = self.scheduler.status()
+        readonly_references = tuple(
+            item
+            for item in self.run_store.list_active_memory_store_references()
+            if item[1] == self.identity.run_id
+            and item[2] == READONLY_REUSE_PURPOSE
+        )
         evaluations = self._collect_evaluations()
         from ..metrics.evaluation_report import (
             build_evaluation_report,
             write_evaluation_report,
         )
+        comparison_identity = self._comparison_identity()
 
         report = build_evaluation_report(
             evaluations,
@@ -811,9 +913,14 @@ class CanonicalLauncher:
                 "jobs": snapshot_value(snapshot),
                 "worker_result": snapshot_value(jobs),
                 "add": self._collect_add_metrics(),
+                "reuse": self._collect_reuse_metrics(),
+                "query_costs": self._collect_query_cost_metrics(),
+                "comparison": comparison_identity,
             },
         )
         written = write_evaluation_report(report, self.experiment_root)
+        self._release_readonly_references(readonly_references)
+        comparison_cutoffs = self._comparison_cutoffs()
         complete = (
             snapshot.terminal
             and snapshot.failed == 0
@@ -821,7 +928,7 @@ class CanonicalLauncher:
             and snapshot.cancelled == 0
             and len(evaluations) == sum(
                 len(bundle.queries) for bundle in self.selections.values()
-            ) * len(CANONICAL_CUTOFFS)
+            ) * len(comparison_cutoffs)
             and all(item.status == "succeeded" for item in evaluations)
         )
         self.run_store.set_run_status(
@@ -855,6 +962,58 @@ class CanonicalLauncher:
             report_markdown=str(written["markdown_path"]),
             complete=complete,
         )
+
+    @staticmethod
+    def _comparison_identity() -> Mapping[str, Any]:
+        sut_path = os.environ.get("CANONICAL_SUT_CONFIG", "").strip()
+        evaluator_path = os.environ.get(
+            "CANONICAL_EVALUATOR_CONFIG", ""
+        ).strip()
+        if not sut_path and not evaluator_path:
+            return {}
+        if not sut_path or not evaluator_path:
+            raise CanonicalLauncherError(
+                "SUT and evaluator config must be passed together"
+            )
+        from .sut_config import load_evaluator_config, load_sut_config
+
+        sut = load_sut_config(sut_path)
+        evaluator = load_evaluator_config(evaluator_path)
+        return {
+            "sut": {
+                "spec": asdict(sut.spec),
+                "config_sha256": _sha256_file(Path(sut_path)),
+            },
+            "evaluator": {
+                "profile_id": evaluator.profile_id,
+                "top_ns": list(evaluator.top_ns),
+                "retrieval_input": evaluator.retrieval_input,
+                "context_tokenizer": evaluator.context_tokenizer,
+                "answer_model": evaluator.answer_model,
+                "judge_model": evaluator.judge_model,
+                "config_sha256": _sha256_file(Path(evaluator_path)),
+            },
+        }
+
+    def _release_readonly_references(
+        self, references: Sequence[tuple[str, str, str]]
+    ) -> None:
+        for memory_store_id, run_id, purpose in references:
+            self.run_store.add_memory_store_reference(
+                memory_store_id,
+                run_id,
+                purpose,
+                active=False,
+            )
+
+    @staticmethod
+    def _comparison_cutoffs() -> tuple[int, ...]:
+        path = os.environ.get("CANONICAL_EVALUATOR_CONFIG", "").strip()
+        if not path:
+            return CANONICAL_CUTOFFS
+        from .sut_config import load_evaluator_config
+
+        return load_evaluator_config(path).top_ns
 
     def _execute_job(self, job: EvaluationJob) -> HistoryQueryWorkerOutcome:
         if self.artifacts is None:
@@ -895,7 +1054,7 @@ class CanonicalLauncher:
             "--method-fingerprint",
             self.identity.method_fingerprint,
             "--attempt",
-            self.identity.attempt_id,
+            str(job.lease_epoch),
         ]
         if job.kind == "query_eval":
             command.extend(
@@ -907,13 +1066,33 @@ class CanonicalLauncher:
                     ),
                 ]
             )
+        if self.reuse_result_root:
+            command.extend(
+                [
+                    "--reuse-result-root",
+                    self.reuse_result_root,
+                    "--reuse-run-id",
+                    self.reuse_run_id,
+                ]
+            )
+        if os.environ.get("CANONICAL_SUT_CONFIG"):
+            command.extend(
+                ["--sut-config", os.environ["CANONICAL_SUT_CONFIG"]]
+            )
+        if os.environ.get("CANONICAL_EVALUATOR_CONFIG"):
+            command.extend(
+                [
+                    "--evaluator-config",
+                    os.environ["CANONICAL_EVALUATOR_CONFIG"],
+                ]
+            )
         env = os.environ.copy()
         env.update(
             self._job_environment(
                 run_id=self.identity.run_id,
                 history_id=job.history_id,
                 sample_id=self.artifacts.history_sample_ids[job.history_id],
-                attempt=1,
+                attempt=job.lease_epoch,
             )
         )
         env["LME_CLIENT_API_AUDIT_PATH"] = str(output_dir / "api_audit.jsonl")
@@ -983,6 +1162,7 @@ class CanonicalLauncher:
         }
 
     def _collect_evaluations(self) -> list[QueryEvaluation]:
+        comparison_cutoffs = self._comparison_cutoffs()
         queries = {
             query.query_id: (bundle, query)
             for bundle in self.selections.values()
@@ -995,16 +1175,31 @@ class CanonicalLauncher:
             bundle, query = queries[job.query_id]
             result_path = query_result_path(query.query_id)
             target = self.artifact_store.root / result_path
-            if job.status == "succeeded" and target.is_file():
+            rows: Mapping[str, Any] = {}
+            if target.is_file():
                 payload = json.loads(target.read_text(encoding="utf-8"))
-                rows = payload.get("cutoffs", {})
-                if set(rows) == set(map(str, CANONICAL_CUTOFFS)):
-                    parsed = [_evaluation_from_mapping(rows[str(k)]["evaluation"])
-                              for k in CANONICAL_CUTOFFS]
-                    if all(item.query_id == query.query_id and item.top_k == k
-                           for item, k in zip(parsed, CANONICAL_CUTOFFS)):
-                        evaluations.extend(parsed)
-                        continue
+                if payload.get("schema_version") == 4 and isinstance(
+                    payload.get("cutoffs"), Mapping
+                ):
+                    rows = payload["cutoffs"]
+            parsed_cutoffs: set[int] = set()
+            for cutoff in comparison_cutoffs:
+                row = rows.get(str(cutoff))
+                if not isinstance(row, Mapping):
+                    continue
+                raw_evaluation = row.get("evaluation")
+                if not isinstance(raw_evaluation, Mapping):
+                    continue
+                evaluation = _evaluation_from_mapping(raw_evaluation)
+                if (
+                    evaluation.query_id != query.query_id
+                    or evaluation.top_k != cutoff
+                ):
+                    raise ValueError(
+                        f"query result identity mismatch for {query.query_id} top{cutoff}"
+                    )
+                evaluations.append(evaluation)
+                parsed_cutoffs.add(cutoff)
             status = (
                 "blocked"
                 if job.status == "blocked"
@@ -1022,10 +1217,13 @@ class CanonicalLauncher:
                     feature_arm=os.getenv("CANONICAL_FEATURE_ARM", "baseline"),
                     top_k=cutoff,
                     status=status,
+                    retrieval_status="failed",
+                    qa_status="unavailable",
                     relevant_event_ids=query.evidence_event_ids,
                     gold_session_ids=query.answer_session_ids,
                 )
-                for cutoff in CANONICAL_CUTOFFS
+                for cutoff in comparison_cutoffs
+                if cutoff not in parsed_cutoffs
             )
         return sorted(evaluations, key=lambda item: (item.query_id, item.top_k))
 
@@ -1034,25 +1232,214 @@ class CanonicalLauncher:
 
         by_source: dict[str, list[Mapping[str, Any]]] = {}
         for job in self.scheduler.jobs():
-            if job.kind != "history_build" or job.status != "succeeded":
+            if job.kind != "history_build":
                 continue
             path = (self.experiment_root / "canonical-worker" / job.kind
                     / job.job_id / "add_metrics.json")
             if not path.is_file():
+                by_source.setdefault(
+                    next(
+                        bundle.source_id
+                        for bundle in self.selections.values()
+                        if bundle.histories
+                        and any(
+                            history.history_id == job.history_id
+                            for history in bundle.histories
+                        )
+                    ),
+                    [],
+                ).append(
+                    {
+                        "history_id": job.history_id,
+                        "status": job.status,
+                        "wall_ms": None,
+                        "turns": [],
+                        "usage": {},
+                    }
+                )
                 continue
             row = json.loads(path.read_text(encoding="utf-8"))
+            row = {**row, "job_status": job.status}
             by_source.setdefault(row["source_id"], []).append(row)
         result = {}
         for source_id, histories in by_source.items():
             turns = [turn for history in histories for turn in history["turns"]]
-            times = [turn["wall_ms"] for turn in turns]
+            times = [
+                float(turn["wall_ms"])
+                for turn in turns
+                if turn.get("wall_ms") is not None
+            ]
             result[source_id] = {
                 "history_count": len(histories),
                 "turn_count": len(turns),
+                "status_counts": dict(
+                    sorted(
+                        Counter(
+                            row.get("job_status", row.get("status", "unknown"))
+                            for row in histories
+                        ).items()
+                    )
+                ),
                 "turn_total_wall_ms": sum(times),
                 "turn_wall_ms": _distribution(times),
-                "history_wall_ms": _distribution([row["wall_ms"] for row in histories]),
-                "usage": sum_add_usage(turns),
+                "history_wall_ms": _distribution(
+                    [
+                        float(row["wall_ms"])
+                        for row in histories
+                        if row.get("wall_ms") is not None
+                    ]
+                ),
+                "usage": sum_add_usage(histories),
+                "deferred_build_wall_ms": _distribution([
+                    float(row["deferred_build_wall_ms"])
+                    for row in histories if row.get("deferred_build_wall_ms") is not None
+                ]),
+            }
+        return result
+
+    def _collect_reuse_metrics(self) -> dict[str, Any]:
+        from ..metrics.evaluation_report import _distribution
+
+        rows: list[Mapping[str, Any]] = []
+        missing: list[str] = []
+        for job in self.scheduler.jobs():
+            if job.kind != "history_build" or job.status != "succeeded":
+                continue
+            path = (
+                self.experiment_root
+                / "canonical-worker"
+                / job.kind
+                / job.job_id
+                / "add_metrics.json"
+            )
+            if not path.is_file():
+                missing.append(job.history_id)
+                continue
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            if payload.get("status") == "reused":
+                rows.append(payload)
+            elif self.reuse_result_root:
+                raise CanonicalLauncherError(
+                    f"reused history {job.history_id} did not record reuse metrics"
+                )
+        if not rows and not missing:
+            return {}
+
+        by_source: dict[str, list[Mapping[str, Any]]] = {}
+        inherited_walls: dict[str, list[float]] = {}
+        inherited_turns: dict[str, list[Mapping[str, Any]]] = {}
+        for row in rows:
+            source_id = str(row["source_id"])
+            inherited = row.get("inherited_source")
+            if not isinstance(inherited, Mapping):
+                raise CanonicalLauncherError(
+                    f"reused history {row.get('history_id')} lacks inherited add metrics"
+                )
+            by_source.setdefault(source_id, []).append(row)
+            inherited_walls.setdefault(source_id, []).append(
+                float(inherited["wall_ms"])
+            )
+            inherited_turns.setdefault(source_id, []).extend(
+                inherited.get("turns", ())
+            )
+        return {
+            "reused_history_count": len(rows),
+            "missing_reuse_metrics": sorted(missing),
+            "by_source": {
+                source_id: {
+                    "history_count": len(source_rows),
+                    "inherited_history_wall_ms": _distribution(
+                        inherited_walls[source_id]
+                    ),
+                    "inherited_usage": sum_add_usage(
+                        inherited_turns[source_id]
+                    ),
+                }
+                for source_id, source_rows in sorted(by_source.items())
+            },
+        }
+
+    def _collect_query_cost_metrics(self) -> dict[str, Any]:
+        from ..metrics.evaluation_report import _distribution
+
+        queries = [
+            job
+            for job in self.scheduler.jobs()
+            if job.kind == "query_eval"
+        ]
+        by_stage: dict[str, list[Mapping[str, Any]]] = {}
+        observed = 0
+        missing: list[str] = []
+        for job in queries:
+            target = (
+                self.artifact_store.root
+                / query_result_path(job.query_id)
+            )
+            if not target.is_file():
+                missing.append(job.query_id)
+                continue
+            payload = json.loads(target.read_text(encoding="utf-8"))
+            cutoffs = payload.get("cutoffs", {})
+            if not isinstance(cutoffs, Mapping):
+                missing.append(job.query_id)
+                continue
+            query_observed = False
+            for row in cutoffs.values():
+                if not isinstance(row, Mapping):
+                    continue
+                cost = row.get("cost")
+                if not isinstance(cost, Mapping):
+                    continue
+                stages = cost.get("by_stage")
+                if not isinstance(stages, Mapping):
+                    continue
+                for stage, values in stages.items():
+                    if isinstance(values, Mapping):
+                        by_stage.setdefault(str(stage), []).append(values)
+                        query_observed = True
+            if query_observed:
+                observed += 1
+            else:
+                missing.append(job.query_id)
+
+        def total(name: str, values: list[Mapping[str, Any]]) -> int:
+            return sum(
+                int(value.get(name, 0))
+                for value in values
+                if type(value.get(name, 0)) is int
+            )
+
+        result: dict[str, Any] = {
+            "observed_query_count": observed,
+            "missing_query_count": len(missing),
+            "missing_query_ids": sorted(missing),
+            "by_stage": {},
+        }
+        for stage, values in sorted(by_stage.items()):
+            result["by_stage"][stage] = {
+                "attempts": total("attempts", values),
+                "failures": total("failures", values),
+                "missing_usage": total("missing_usage", values),
+                "prompt_tokens": total("prompt_tokens", values),
+                "completion_tokens": total("completion_tokens", values),
+                "total_tokens": total("total_tokens", values),
+                "upstream_prompt_tokens": total(
+                    "upstream_prompt_tokens", values
+                ),
+                "upstream_completion_tokens": total(
+                    "upstream_completion_tokens", values
+                ),
+                "upstream_total_tokens": total(
+                    "upstream_total_tokens", values
+                ),
+                "upstream_requests": total("upstream_requests", values),
+                "latency_ms": _distribution(
+                    [
+                        float(value["latency_ms_sum"])
+                        for value in values
+                        if isinstance(value.get("latency_ms_sum"), (int, float))
+                    ]
+                ),
             }
         return result
 
@@ -1069,6 +1456,12 @@ def _evaluation_from_mapping(payload: Mapping[str, Any]) -> QueryEvaluation:
         feature_arm=str(payload["feature_arm"]),
         top_k=int(payload["top_k"]),
         status=str(payload["status"]),
+        retrieval_status=payload.get("retrieval_status"),
+        qa_status=payload.get("qa_status"),
+        provenance_status=str(
+            payload.get("provenance_status", "supported")
+        ),
+        usage_observed=bool(payload.get("usage_observed", False)),
         ranked_event_ids=tuple(str(item) for item in payload.get("ranked_event_ids", ())),
         relevant_event_ids=tuple(
             str(item) for item in payload.get("relevant_event_ids", ())
@@ -1117,6 +1510,7 @@ __all__ = [
     "materialize_daily_selection",
     "query_manifest_sha256",
     "query_result_path",
+    "retrieval_snapshot_path",
     "selection_digest",
     "selection_index_path",
     "validate_frozen_selection",

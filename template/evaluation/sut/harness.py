@@ -26,6 +26,7 @@ from .observer import ArtifactObserver, snapshot_value
 ADAPTER_CONTRACT_VERSION = "3"
 PRIVATE_BOUNDARIES = (
     "MemoryAPI._engine._evolver._extractor._build_units",
+    "MemoryAPI._engine._evolver._extractor.extract",
     "MemoryAPI._engine._evolver._dedup_batch",
     "MemoryAPI._engine._evolver._persist",
     "MemoryAPI._engine._retriever.storage.recall",
@@ -112,20 +113,53 @@ class SUTAdapter:
         evolver = getattr(engine, "_evolver", None)
         extractor = getattr(evolver, "_extractor", None)
         original_build_units = getattr(extractor, "_build_units", None)
-        if not callable(original_build_units):
-            raise RuntimeError("cannot install pre-dedup MemoryUnit observer")
+        if callable(original_build_units):
+            def observed_build_units(candidates, source_units):
+                started_at = self._utc_now()
+                started = perf_counter()
+                memory_units = original_build_units(candidates, source_units)
+                duration_ms = (perf_counter() - started) * 1000.0
+                try:
+                    self._observer.extraction_completed(
+                        self._extraction_context,
+                        {
+                            "boundary": "build_units",
+                            "candidates": snapshot_value(candidates),
+                            "source_units": snapshot_value(source_units),
+                            "memory_units": snapshot_value(memory_units),
+                        },
+                    )
+                except Exception:
+                    pass
+                self._observe_stage(
+                    "extract",
+                    started_at=started_at,
+                    duration_ms=duration_ms,
+                    input_count=len(candidates),
+                    output_count=len(memory_units),
+                    detail={"source_unit_count": len(source_units)},
+                )
+                return memory_units
 
-        def observed_build_units(candidates, source_units):
+            extractor._build_units = observed_build_units
+            return
+
+        original_extract = getattr(extractor, "extract", None)
+        if not callable(original_extract):
+            raise RuntimeError("cannot install MemoryUnit extraction observer")
+
+        def observed_extract(units, *args, **kwargs):
             started_at = self._utc_now()
             started = perf_counter()
-            memory_units = original_build_units(candidates, source_units)
+            memory_units = original_extract(units, *args, **kwargs)
             duration_ms = (perf_counter() - started) * 1000.0
             try:
                 self._observer.extraction_completed(
                     self._extraction_context,
                     {
-                        "candidates": snapshot_value(candidates),
-                        "source_units": snapshot_value(source_units),
+                        "boundary": "extract",
+                        "candidates": snapshot_value(units),
+                        "source_units": snapshot_value(units),
                         "memory_units": snapshot_value(memory_units),
                     },
                 )
@@ -135,13 +169,13 @@ class SUTAdapter:
                 "extract",
                 started_at=started_at,
                 duration_ms=duration_ms,
-                input_count=len(candidates),
+                input_count=len(units),
                 output_count=len(memory_units),
-                detail={"source_unit_count": len(source_units)},
+                detail={"source_unit_count": len(units)},
             )
             return memory_units
 
-        extractor._build_units = observed_build_units
+        extractor.extract = observed_extract
 
     def _install_construction_observer(self) -> None:
         assert self._observer is not None

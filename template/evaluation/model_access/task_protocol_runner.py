@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
-from typing import Sequence
+from typing import Callable, Sequence
 
 from ..contracts.benchmark import QueryCase
 from ..contracts.task_protocol import (
     AnswerResult,
+    AnswerInput,
     JudgeResult,
     ModelPrompt,
     TaskBinding,
@@ -81,8 +82,10 @@ class TaskProtocolRunner:
         contexts: Sequence[str],
         *,
         context_session_ids: Sequence[Sequence[str]] = (),
+        observe_answer_input: Callable[[AnswerInput], None],
     ) -> ProtocolExecution:
         answer_input = self.protocol.build_answer_input(query, contexts)
+        observe_answer_input(answer_input)
         answer_context = ModelCallContext.from_environment(
             query_id=query.query_id,
             answer_session_ids=query.answer_session_ids,

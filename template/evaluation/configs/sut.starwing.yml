@@ -1,0 +1,12 @@
+schema_version: 1
+sut:
+  kind: starwing
+  repository: https://github.com/seuclkzsd/starwingMem.git
+  commit: 66e299e027d4b57c57ce60a784b14627e699d4b9
+  adapter_contract: mem2-sut-v1
+  semantic_config_sha256: 67510b77880aa1b666609dbd89877602ac901a5166435b387a27bf735e8be9ee
+runtime:
+  transport: http
+  base_url: http://127.0.0.1:18953
+  token_env: MEM2_SUT_TOKEN
+  timeout_seconds: 300

@@ -267,6 +267,17 @@ Reporter -> RunStore / Event / Artifact
 
 ### 3.3 核心对象与不变量
 
+多 SUT 比较沿用同一 canonical 输入、Task Protocol 与 Reporter，厂商差异局限在
+`evaluation/sut`：JiuwenMemory、Resurface、Mnemotree、starwingMem 各自固定源码。
+第三方通过 `mem2-sut-v1` HTTP 暴露 identity、create/add/seal/status/search/observations/delete。
+服务 identity 必须匹配 MethodManifest 的 SUTSpec；原生配置、模型、输入映射进入方法身份，
+endpoint、token、timeout 与并发独立。统一模型配置下 starwing 的 sparse 通道显式关闭。
+
+原生 receipt、source ID 映射和 observation 由 `storage.sut_journal` 持久化；模型 attempt
+由 `model_access` 记录，CPU/原生 span 不重复计费。输入关闭后 seal 等真实 eager/lazy
+构建结束并发布 observation watermark；worker 分页读满后才接受完成。中断中的写入
+明确 uncertain，不自动重 Add。原生短缺、降级与不可用指标显式披露，禁止补齐或伪造零值。
+
 ```text
 Campaign
   -> Run

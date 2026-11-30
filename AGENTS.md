@@ -103,6 +103,7 @@ uv_test() {
     --with 'pyyaml==6.0.3' \
     --with 'httpx==0.28.1' \
     --with 'pytest>=8,<9' \
+    --with 'tiktoken==0.12.0' \
     --with "JiuwenMemory @ git+https://gitcode.com/openJiuwen/agent-memory.git@${SUT_COMMIT}" \
     "$@"
 }

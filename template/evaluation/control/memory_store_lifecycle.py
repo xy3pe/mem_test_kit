@@ -56,7 +56,7 @@ def _iso_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="microseconds")
 
 
-def _allocation_from_mapping(payload: Mapping[str, Any]) -> MemoryStoreAllocation:
+def allocation_from_mapping(payload: Mapping[str, Any]) -> MemoryStoreAllocation:
     return MemoryStoreAllocation(
         schema_version=int(payload["schema_version"]),
         memory_store_id=str(payload["memory_store_id"]),
@@ -236,7 +236,7 @@ class MemoryStoreLifecycle:
         for event in self.run_store.list_events(run_id, "memory_store.allocated"):
             payload = event.payload.get("allocation")
             if isinstance(payload, Mapping) and payload.get("memory_store_id") == memory_store_id:
-                return _allocation_from_mapping(payload)
+                return allocation_from_mapping(payload)
         return None
 
     def list_allocations(self, run_id: str) -> tuple[MemoryStoreAllocation, ...]:
@@ -244,7 +244,7 @@ class MemoryStoreLifecycle:
         for event in self.run_store.list_events(run_id, "memory_store.allocated"):
             payload = event.payload.get("allocation")
             if isinstance(payload, Mapping):
-                allocation = _allocation_from_mapping(payload)
+                allocation = allocation_from_mapping(payload)
                 allocations[allocation.memory_store_id] = allocation
         return tuple(allocations.values())
 
@@ -691,7 +691,7 @@ class MemoryStoreLifecycle:
 
 
 def manifest_from_mapping(payload: Mapping[str, Any]) -> MemoryStoreManifest:
-    allocation = _allocation_from_mapping(payload["allocation"])
+    allocation = allocation_from_mapping(payload["allocation"])
     raw_measurements = payload["measurements"]
 
     def measurement(name: str) -> BackendMeasurement:

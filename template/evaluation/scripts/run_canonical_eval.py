@@ -21,10 +21,15 @@ from evaluation.control.canonical_launcher import (
     CanonicalSourcePaths,
     build_daily_source_registry,
     canonical_run_identity_from_payload,
+    history_subset,
     materialize_daily_selection,
     smoke_selection,
 )
-from evaluation.control.identity import load_identity, verify_identity_payload
+from evaluation.control.identity import (
+    _method_config_sha256, load_identity, verify_identity_payload,
+)
+from evaluation.control.jiuwen_config import load_jiuwen_config
+from evaluation.control.sut_config import load_evaluator_config, load_sut_config
 from evaluation.storage.artifact_store import ArtifactStore
 from evaluation.storage.run_store import RunStore
 
@@ -60,6 +65,10 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--personamem-root", type=Path)
     parser.add_argument("--beam-parquet", type=Path)
     parser.add_argument("--memory-config", required=True)
+    parser.add_argument("--reuse-result-root", type=Path)
+    parser.add_argument("--reuse-run-id")
+    parser.add_argument("--sut-config", type=Path)
+    parser.add_argument("--evaluator-config", type=Path)
     parser.add_argument("--workers", type=int, default=40)
     parser.add_argument("--lease-seconds", type=float, default=43200)
     parser.add_argument("--poll-seconds", type=float, default=1.0)
@@ -69,6 +78,12 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--smoke-queries", type=int, default=0)
     parser.add_argument("--smoke-source-id", default="longmemeval")
     parser.add_argument("--smoke-query-id")
+    parser.add_argument(
+        "--history-id",
+        action="append",
+        default=[],
+        help="restrict a recovery run to frozen histories",
+    )
     return parser.parse_args()
 
 
@@ -77,6 +92,27 @@ def main() -> int:
     sampling_path = Path(args.sampling_config).resolve()
     manifest_path = Path(args.selection_manifest).resolve()
     memory_config = Path(args.memory_config).resolve()
+    reuse_result_root = (
+        args.reuse_result_root.resolve()
+        if args.reuse_result_root
+        else None
+    )
+    reuse_run_id = (args.reuse_run_id or "").strip()
+    if (reuse_result_root is None) != (not reuse_run_id):
+        raise ValueError(
+            "--reuse-result-root and --reuse-run-id must be supplied together"
+        )
+    sut_config_path = args.sut_config.resolve() if args.sut_config else None
+    evaluator_config_path = (
+        args.evaluator_config.resolve() if args.evaluator_config else None
+    )
+    if (sut_config_path is None) != (evaluator_config_path is None):
+        raise ValueError(
+            "--sut-config and --evaluator-config must be supplied together"
+        )
+    if sut_config_path is not None:
+        load_sut_config(sut_config_path)
+        load_evaluator_config(evaluator_config_path)
     source_paths = CanonicalSourcePaths(
         longmemeval_data=args.longmemeval_data,
         locomo_questions=args.locomo_questions,
@@ -88,6 +124,9 @@ def main() -> int:
         sampling_path,
         manifest_path,
         memory_config,
+        sut_config_path,
+        evaluator_config_path,
+        reuse_result_root,
         source_paths.longmemeval_data,
         source_paths.locomo_questions,
         source_paths.locomo_conversations,
@@ -100,6 +139,49 @@ def main() -> int:
     frozen_manifest = _read_json(manifest_path)
     identity_payload = load_identity(args.identity_file)
     verify_identity_payload(identity_payload, _ROOT)
+    release_identity = identity_payload.get("release_identity")
+    if not isinstance(release_identity, dict):
+        raise ValueError("canonical identity requires release_identity")
+    sut_commit = str(release_identity.get("sut_commit_sha", "")).strip()
+    if not sut_commit:
+        raise ValueError("canonical identity requires a SUT commit")
+    deployment_id = str(identity_payload.get("runtime_deployment_id", "")).strip()
+    if not deployment_id:
+        raise ValueError("canonical identity requires a runtime deployment id")
+    os.environ["SUT_COMMIT"] = sut_commit
+    os.environ["DEPLOYMENT_ID"] = deployment_id
+    if sut_config_path is None or load_sut_config(sut_config_path).spec.kind == "jiuwen":
+        _config, memory_payload, arm = load_jiuwen_config(memory_config)
+        is_reused_arm = arm == "jiuwen-st-rewrite"
+        if reuse_result_root is not None and not is_reused_arm:
+            raise ValueError(
+                "memory store reuse options require jiuwen-st-rewrite"
+            )
+        if is_reused_arm and reuse_result_root is None:
+            raise ValueError(
+                "jiuwen-st-rewrite requires --reuse-result-root "
+                "and --reuse-run-id"
+            )
+        if _method_config_sha256(memory_config) != identity_payload["method_manifest"]["memory"]["config_sha256"]:
+            raise ValueError("canonical memory config differs from the frozen method config")
+        actual_rewrite = memory_payload.get("query_parser", {}).get("default", {}).get("params", {}).get("rewrite_enabled", False)
+        if actual_rewrite is not identity_payload["method_manifest"]["protocol"]["parameters"]["query_rewrite_enabled"]:
+            raise ValueError("canonical rewrite flag differs from the frozen method")
+        os.environ["CANONICAL_FEATURE_ARM"] = arm or "jiuwen"
+    else:
+        from dataclasses import asdict
+        sut = load_sut_config(sut_config_path)
+        memory = identity_payload["method_manifest"]["memory"]
+        bound_sut = identity_payload["method_manifest"]["protocol"]["parameters"].get("memory_sut")
+        if (
+            memory["memory_id"] != sut.spec.kind
+            or memory["version"] != sut.spec.commit
+            or memory["config_sha256"] != sut.spec.semantic_config_sha256
+            or bound_sut != asdict(sut.spec)
+            or identity_payload["method_manifest"]["protocol"]["parameters"].get("evaluator_config_sha256") != _method_config_sha256(memory_config)
+        ):
+            raise ValueError("native SUT differs from frozen method identity")
+        os.environ["CANONICAL_FEATURE_ARM"] = sut.spec.kind
     sampling_config = yaml.safe_load(sampling_path.read_text(encoding="utf-8"))
     if not isinstance(sampling_config, dict):
         raise ValueError("sampling config must be a mapping")
@@ -125,6 +207,10 @@ def main() -> int:
         raise ValueError("--smoke-history-events and --smoke-queries must be set together")
     if args.smoke_query_id and not args.smoke_history_events:
         raise ValueError("--smoke-query-id requires smoke mode")
+    if args.history_id and args.smoke_history_events:
+        raise ValueError("--history-id cannot be combined with smoke mode")
+    if args.history_id:
+        selections = history_subset(selections, args.history_id)
     if args.smoke_history_events:
         selections = smoke_selection(
             selections,
@@ -135,6 +221,9 @@ def main() -> int:
         )
     manifest_sha = _sha256_file(manifest_path)
     os.environ["CANONICAL_MEMORY_CONFIG"] = str(memory_config)
+    if sut_config_path is not None:
+        os.environ["CANONICAL_SUT_CONFIG"] = str(sut_config_path)
+        os.environ["CANONICAL_EVALUATOR_CONFIG"] = str(evaluator_config_path)
     identity = canonical_run_identity_from_payload(
         identity_payload,
         run_id=args.run_id,
@@ -155,6 +244,8 @@ def main() -> int:
         workers=args.workers,
         lease_seconds=args.lease_seconds,
         poll_seconds=args.poll_seconds,
+        reuse_result_root=reuse_result_root,
+        reuse_run_id=reuse_run_id or None,
     )
     if args.prepare_only:
         prepared = launcher.prepare()

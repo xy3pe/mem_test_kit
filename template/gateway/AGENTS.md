@@ -13,7 +13,9 @@ authentication, admission, key lifecycle, one transparent upstream forward, and 
   key, admission, elapsed time, and scheduler decisions.
 - LLM, embedding, and rerank processes have independent config, key pool, limiter, state, metrics,
   logs, and drain lifecycle.
-- API keys, local tokens, prompt bodies, and response bodies never enter audit rows or metrics.
+- API keys, local tokens, and prompt bodies never enter audit rows or metrics. Successful response
+  bodies remain excluded; non-2xx upstream response bodies are recorded verbatim in
+  `upstream_error_body` to support failure diagnosis.
 - Hot reload accepts only each provider's own config file and a strictly increasing revision.
 - LLM keys are cooldown-only. Timeouts, transport errors, 401/403, 408/425/429, and all 5xx
   Persisted `quota_exceeded`, `probing`, or `exhausted` LLM states are recovered when config is applied.

@@ -6,6 +6,8 @@
 ## 边界
 
 - `identity.py` 读取 config、Git 和部署文件，构造 canonical identity；不得调用模型或启动进程。
+- `jiuwen_config.py` 生成并校验 Jiuwen 三组有效配置、Add infer、rewrite 布尔值与
+  Schema 内容摘要；不得启动任务或以重建 history 冒充跨 run store 复用。
 - `identity_cli.py` 只解析参数、调用 control API 和输出结果。
 - method、deployment、policy、state 四层身份必须分别计算和持久化。
 - key 值不得写入 identity；key-pool revision 只能保存 opaque digest。
@@ -23,6 +25,9 @@
   store/ingest 证据，恢复 scope/locator 并实时校验三后端；验证失败必须 fail closed，不得回退重新 ingest。
 - `audit_observability.py` 只读聚合 per-attempt business audit、Gateway audit 和 diagnostic capture；
   聚合结果不是 RunStore 状态源，不得修复或重写 audit。
+- `canonical_comparison.py` 只读多个 terminal canonical report；先验证 selection/query/frozen
+  manifest 一致，再输出按 source/family/N 分组的效果、成本、延迟、上下文和相邻 arm 差值。
+- `native_comparison.py` 校验原 A/B/C 冻结输入、模型和 Prompt，装配隔离原生 smoke；不重写正式结果。
 - `dedup_feasibility.py` 只读分析 raw audit 和完整 diagnostic capture，生成 dedup cache 的
   go/no-go 报告；不得启用 cache profile、修改 fingerprint 或把缺失 capture 误报为可行。
 - `history_query_scheduler.py` 编排 string history build/query eval job；同一 history 只有一个
@@ -49,6 +54,7 @@
 - `memory_store_lifecycle.py`：memory store allocation/seal/inventory record/delete audit。
 - `memory_store_reuse.py`：terminal run 的逐样本 source resolver、read-only reuse provenance 和 live backends gate。
 - `audit_observability.py`：run health 的 append-only audit 只读聚合和窗口统计。
+- `canonical_comparison.py`：多个 canonical report 的兼容性校验、配对汇总和 Markdown 渲染。
 - `dedup_feasibility.py`：raw/shadow key 复用统计、capture/audit/hash 校验和 feasibility 决策。
 - `qa_replay_report.py`：只读导出已完成 QA replay 的统一 report/CSV/JSONL/run metadata；不重建指标状态或修改源结果。
 - `history_query_scheduler.py`：history/query dependency scheduler 和 worker pool。

@@ -1,0 +1,14 @@
+pyyaml==6.0.3
+httpx==0.28.1
+tenacity==9.2.1
+tiktoken==0.12.0
+numpy==2.2.6
+bm25s==0.3.11
+PyStemmer==3.1.0
+snowballstemmer==3.1.1
+sqlite-vec==0.1.9
+fastapi==0.165.0
+pydantic==2.14.4
+starlette==1.10.0
+pyarrow==17.0.0
+JiuwenMemory @ git+https://gitcode.com/openJiuwen/agent-memory.git@c64e5644d582cde3381e38c44f1268151c6d9146

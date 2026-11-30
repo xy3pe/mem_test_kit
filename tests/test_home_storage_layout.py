@@ -15,6 +15,7 @@ class HomeStorageLayoutTests(unittest.TestCase):
         nightly = (ROOT / "start_nightly.sh").read_text()
         for name in ("CACHE_ROOT", "DOCKER_DATA_ROOT", "CONTAINERD_DATA_ROOT"):
             self.assertIn(name, setup)
+        self.assertIn("MEMORY_SUT_PORT=18950", setup)
         for name in ("XDG_CACHE_HOME", "PIP_CACHE_DIR", "UV_CACHE_DIR", "HF_HOME"):
             self.assertIn(name, nightly)
 

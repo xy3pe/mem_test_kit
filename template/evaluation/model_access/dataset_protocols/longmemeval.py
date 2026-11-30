@@ -20,6 +20,7 @@ from ...contracts.task_protocol import (
 from ...metrics.mem0_longmemeval_prompt import (
     get_answer_generation_prompt as _get_answer_generation_prompt,
     get_judge_prompt as _get_judge_prompt,
+    render_answer_memories,
 )
 from .qa_prompt_profiles import (
     AML_COMPETITION_PROFILE_ID,
@@ -89,18 +90,20 @@ class LongMemEvalProtocol(TaskProtocol):
         self, query: QueryCase, contexts: list[str] | tuple[str, ...]
     ) -> AnswerInput:
         if self.qa_prompt_profile.profile_id == AML_COMPETITION_PROFILE_ID:
+            context_fragment = "\n".join(contexts) or "(no memories retrieved)"
             prompt_text = render_aml_answer_prompt(
                 question=query.question,
                 memories=contexts,
             )
             answer_prompt_id = "aml-longmemeval-answer-v1"
         else:
+            search_results = [
+                {"memory": content, "created_at": ""} for content in contexts
+            ]
+            context_fragment = render_answer_memories(search_results)
             prompt_text = _get_answer_generation_prompt(
                 question=query.question,
-                search_results=[
-                    {"memory": content, "created_at": ""}
-                    for content in contexts
-                ],
+                search_results=search_results,
                 question_date=query.question_time or "",
             )
             answer_prompt_id = "longmemeval-jiuwen-answer-v1"
@@ -110,6 +113,7 @@ class LongMemEvalProtocol(TaskProtocol):
             task_family=query.canonical_family,
             response_contract=query.response_contract,
             contexts=tuple(contexts),
+            rendered_context_fragments=(context_fragment,),
             prompt=ModelPrompt((PromptMessage("user", prompt_text),)),
             metadata={
                 "evaluation_profile_id": query.evaluation.profile_id,
