@@ -17,6 +17,7 @@ business-side model-call auditing.
 - `model_io_capture.py` is the only full request/response diagnostic path. It is business-side,
   stage-filtered, bounded, append-only, and must never alter model output or retries.
 - `contracts/` remains the canonical source for identity and event schemas.
+- `sut_embedding.py` injects the existing EmbeddingCall into native provider seams and records each actual attempt, usage, cache origin and elapsed time; it never changes retrieval candidates or rankings.
 - Do not put scheduler, key-pool, RunStore, or artifact lifecycle logic in this package.
 - `task_protocols.py` owns protocol registration, answer/judge input assembly and deterministic
   resolution. It does not perform upstream calls or infer a stage from prompt text.

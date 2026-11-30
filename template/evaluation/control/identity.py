@@ -484,7 +484,7 @@ def build_method_manifest(
             "jiuwen-memory",
             "mem2.0",
             _method_config_sha256(root / METHOD_CONFIG_PATH),
-            ("infer", "retain-source=false"),
+            (),
         ),
         prompts=prompts,
         chat_models=chat_models,
@@ -507,6 +507,42 @@ def build_method_manifest(
             for path in code_sources
         },
     )
+    memory_config = yaml.safe_load((root / METHOD_CONFIG_PATH).read_text(encoding="utf-8"))
+    memory_config = memory_config.get("memory_api", memory_config)
+    retrieval = memory_config.get("retriever", {}).get("default", {}).get("params", {})
+    parameters = {
+        **manifest.protocol.parameters,
+        "rerank": memory_config["globals"].get("rerank_enabled", False),
+        "recall_top_k": retrieval.get("recall_max", 200),
+    }
+    evaluator_path = env.get("CANONICAL_EVALUATOR_CONFIG", "").strip()
+    if evaluator_path:
+        from .sut_config import load_evaluator_config
+
+        cutoffs = list(load_evaluator_config(evaluator_path).top_ns)
+        parameters.update(reported_cutoffs=cutoffs, answer_cutoffs=cutoffs)
+    manifest = replace(manifest, protocol=replace(manifest.protocol, parameters=parameters))
+    sut_path = env.get("CANONICAL_SUT_CONFIG", "").strip()
+    if sut_path:
+        from .sut_config import load_sut_config
+        sut = load_sut_config(sut_path)
+        if sut.spec.kind != "jiuwen":
+            parameters = {
+                **manifest.protocol.parameters,
+                "memory_sut": asdict(sut.spec),
+                "evaluator_config_sha256": _method_config_sha256(root / METHOD_CONFIG_PATH),
+                "recall_top_k": 100,
+                "reported_cutoffs": [100],
+                "answer_cutoffs": [100],
+                "retrieval_input": "question_only",
+            }
+            for field in ("chunk_size", "metric", "rrf", "dialogue_turn_max_chars", "oversized_dialogue_turn"):
+                parameters.pop(field, None)
+            manifest = replace(
+                manifest,
+                protocol=replace(manifest.protocol, parameters=parameters),
+                memory=MemorySpec(sut.spec.kind, sut.spec.commit, sut.spec.semantic_config_sha256),
+            )
     return materialize_method_manifest(manifest, root)
 
 
@@ -843,7 +879,18 @@ def verify_identity_payload(
     materialized = materialize_method_manifest(manifest, root)
     if dict(materialized.code_allowlist) != dict(manifest.code_allowlist):
         raise IdentityError("deployment method sources do not match the frozen manifest")
-    if _method_config_sha256(root / METHOD_CONFIG_PATH) != manifest.memory.config_sha256:
+    native_spec = manifest.protocol.parameters.get("memory_sut")
+    if native_spec:
+        from ..contracts.sut import SUTSpec
+        from ..contracts.native_suts import native_semantics
+        spec = SUTSpec(**native_spec)
+        if (
+            canonical_sha256(native_semantics(spec.kind)) != spec.semantic_config_sha256
+            or manifest.memory != MemorySpec(spec.kind, spec.commit, spec.semantic_config_sha256)
+            or manifest.protocol.parameters.get("evaluator_config_sha256") != _method_config_sha256(root / METHOD_CONFIG_PATH)
+        ):
+            raise IdentityError("native SUT semantics do not match the frozen manifest")
+    elif _method_config_sha256(root / METHOD_CONFIG_PATH) != manifest.memory.config_sha256:
         raise IdentityError("deployment method config does not match the frozen manifest")
     if method_fingerprint(materialized) != payload.get("method_fingerprint"):
         raise IdentityError("deployment method fingerprint mismatch")

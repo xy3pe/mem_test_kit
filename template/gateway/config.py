@@ -221,7 +221,7 @@ def _llm_credentials(
     by_id = {upstream.id: upstream for upstream in upstreams}
     credentials: list[LLMCredential] = []
     ids: set[str] = set()
-    secrets: set[str] = set()
+    bindings: set[tuple[str, str]] = set()
     for index, raw in enumerate(value):
         item = _strict_object(
             raw,
@@ -237,12 +237,15 @@ def _llm_credentials(
         api_key = _nonempty_string(
             item["api_key"], f"llm.credentials[{index}].api_key"
         )
-        if api_key in secrets:
-            raise ConfigError("llm.credentials contains duplicate api_key values")
-        secrets.add(api_key)
         upstream_id = _safe_id(
             item["upstream_id"], f"llm.credentials[{index}].upstream_id"
         )
+        binding = (api_key, upstream_id)
+        if binding in bindings:
+            raise ConfigError(
+                "llm.credentials contains duplicate api_key values for one upstream"
+            )
+        bindings.add(binding)
         try:
             upstream = by_id[upstream_id]
         except KeyError as exc:

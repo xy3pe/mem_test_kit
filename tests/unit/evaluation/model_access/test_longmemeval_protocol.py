@@ -70,6 +70,10 @@ class LongMemEvalProtocolTests(unittest.TestCase):
         self.assertIn("Off-by-one", plan.requests[0].prompt.messages[0].content)
         self.assertIn("FINAL CHECK", plan.requests[0].prompt.messages[0].content)
         self.assertNotIn("Ada left on June 2", plan.requests[0].prompt.messages[0].content)
+        self.assertIn(
+            answer_input.rendered_context_fragments[0],
+            answer_input.prompt.messages[0].content,
+        )
 
     def test_abstention_uses_the_same_unified_judge_with_gold_explanation(self):
         protocol = LongMemEvalProtocol(

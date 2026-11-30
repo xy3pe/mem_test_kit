@@ -99,6 +99,12 @@ class LLMGatewayRuntime(GatewayRuntime):
             payload, ensure_ascii=False, separators=(",", ":")
         ).encode("utf-8")
 
+    def quota_probe_body_for_record(self, record: KeyRecord) -> bytes | None:
+        payload = self.quota_probe_payload
+        if payload is None:
+            return None
+        return self.upstream_body_for_record(record, payload)
+
     def upstream_timeout_seconds_for_record(
         self, record: KeyRecord, remaining_seconds: float
     ) -> float:

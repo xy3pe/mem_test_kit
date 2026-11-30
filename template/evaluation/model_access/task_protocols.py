@@ -80,6 +80,7 @@ class PromptedTaskProtocol(TaskProtocol):
             task_family=query.canonical_family,
             response_contract=self.response_contract,
             contexts=tuple(contexts),
+            rendered_context_fragments=(self._context_text(contexts),),
             prompt=ModelPrompt(
                 (
                     PromptMessage(

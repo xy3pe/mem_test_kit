@@ -22,6 +22,7 @@ class TaskProtocolContractTests(unittest.TestCase):
             task_family=TaskFamily.SINGLE_FACT_RECALL,
             response_contract=ResponseContract.OPEN_ENDED,
             contexts=("memory",),
+            rendered_context_fragments=("memory",),
             prompt=ModelPrompt((PromptMessage("user", "question"),)),
         )
         self.assertFalse(hasattr(answer, "gold"))

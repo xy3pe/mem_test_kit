@@ -131,6 +131,8 @@ RunStore 的服务状态 projection 是正常恢复读路径，artifact file + S
 | canonical coordinator、smoke、resume 和报告 | [phase-33-feature-campaign-formal-acceptance.md](docs/development/phase-33-feature-campaign-formal-acceptance.md) |
 | 四数据集官方 Answer/Judge 对齐 | [phase-35-dataset-evaluation-parity.md](docs/development/phase-35-dataset-evaluation-parity.md) |
 | daily/AML 双 prompt profile 与三元解析 | [phase-39-dataset-qa-prompt-profiles.md](docs/development/phase-39-dataset-qa-prompt-profiles.md) |
+| 多 SUT / 多特征 arm 对比接入与 A/B/C 报告 | [phase-40-multi-sut-comparison.md](docs/development/phase-40-multi-sut-comparison.md) |
+| Resurface / Mnemotree / starwingMem 统一模型接入与运行 | [third-party-sut-comparison.md](docs/development/third-party-sut-comparison.md) |
 | QA cutoff replay | [phase-34-qa-cutoff-replay.md](docs/development/phase-34-qa-cutoff-replay.md) |
 | 模块内部 API 和边界 | [template/evaluation/README.md](template/evaluation/README.md) |
 
@@ -282,11 +284,12 @@ canonical run 终态失败后，可用 `evaluation.scripts.canonical_retry --que
 - 每个样本由 RunStore scheduler 保存独立 attempt job；默认最多 `SCHEDULER_MAX_ATTEMPTS=2` 次，失败后在同一个 SQLite 事务中生成下一 attempt。
 - 每题保存抽取去重前候选、实际落库 MemoryUnit、召回证据、Answer/Judge 调用审计及 SHA256；最后生成 500 题 canonical artifact manifest。
 
-已完成 canonical run 做多 cutoff QA replay 时，不重建记忆、不重新检索。工具复用源 run 的
-`ranked_unit_ids`、history-build 中的原始 unit 内容和指定的 Answer/Judge 模型配置。
+已完成 canonical run 做多 cutoff QA replay 时，不重建记忆、不重新检索。工具按
+`query/N` 读取独立 retrieval snapshot，校验 artifact SHA256，再使用该快照的内容、
+来源和 session 调用指定的 Answer/Judge 模型。
 
 如果源 run 是 schema v1、query 还没有 `evaluation` 对象，先用当前 source adapter 生成一个隔离的
-schema v2 replay source。该步骤只包装旧 history/query 和原有检索排名，不访问 Redis/ES/Milvus，
+schema 4 replay source。该步骤只包装旧 history/query 和原有检索排名，不访问 Redis/ES/Milvus，
 不改源 run；旧 answer/judge 结果会被排除。迁移会严格校验 query id、问题、题型、history 和
 context profile 一一对应，并要求每个 query 至少有 top100 的 ranked unit 内容：
 
@@ -315,7 +318,7 @@ PYTHONPATH=/path/to/sealed-deployment /path/to/.venv/bin/python \
   --source-result /path/to/completed-result \
   --output /path/to/isolated-replay-result \
   --memory-config /path/to/evaluation/configs/longmemeval_0804.yml \
-  --cutoffs 10,20,50,100 --workers 40
+  --cutoffs 10,20,50,100,200 --workers 40
 ```
 
 输出按 `topN/` 隔离。每题保存 query result、完整 answer、`judge_outputs[]`、协议绑定和评分
@@ -353,7 +356,9 @@ deploy/result 目录运行；`jiuwen_memory/` 本体仍强制零差异。沿用�
 
 推荐 Linux x86_64、8 核+、32 GB 内存、100 GB 可用磁盘。模型和 embedding 走远程 API，本机不需 GPU。
 
-必须有 Bash 4+、Git、curl、`ss`、Python 3.11+、`python3-venv`、`redis-server`、cron，以及 Elasticsearch 8.x 和两套 Milvus v2.4.13。
+必须有 Bash 4+、Git、curl、`ss`、Python 3.11+、`python3-venv`、cron，以及 Redis 7、
+Elasticsearch 8.x 和两套 Milvus v2.4.13。包内 Compose 已包含 Redis；非 Compose 部署可继续使用
+系统 `redis-server`。
 
 Ubuntu/Debian 常用准备命令：
 
@@ -371,7 +376,8 @@ sudo sysctl -w vm.max_map_count=262144
 ./mem2-lme infra status
 ```
 
-内置栈只监听 `127.0.0.1`：ES 19200、Milvus 19539/19540。
+内置栈只监听 `127.0.0.1`：Redis 6379、ES 19200、Milvus 19539/19540。Elasticsearch
+索引模板固定 1 个主分片、0 个副本；已有索引若已创建则不能在线修改主分片数。
 
 ### 停止本地基础设施并保留数据
 
@@ -381,7 +387,7 @@ sudo sysctl -w vm.max_map_count=262144
 
 ```bash
 cd infra
-docker compose stop elasticsearch milvus-low milvus-high \
+docker compose stop redis elasticsearch milvus-low milvus-high \
   etcd-low etcd-high minio-low minio-high
 ```
 

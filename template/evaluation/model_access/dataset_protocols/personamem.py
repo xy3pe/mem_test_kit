@@ -157,6 +157,7 @@ class PersonaMemMCQProtocol(TaskProtocol):
             task_family=query.canonical_family,
             response_contract=query.response_contract,
             contexts=tuple(contexts),
+            rendered_context_fragments=(_memories(contexts),),
             prompt=ModelPrompt(messages),
             metadata={
                 "evaluation_profile_id": query.evaluation.profile_id,
@@ -249,6 +250,7 @@ class PersonaMemOpenEndedProtocol(TaskProtocol):
             task_family=query.canonical_family,
             response_contract=query.response_contract,
             contexts=tuple(contexts),
+            rendered_context_fragments=(_memories(contexts),),
             prompt=ModelPrompt(messages),
             metadata={
                 "evaluation_profile_id": query.evaluation.profile_id,

@@ -14,7 +14,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from time import perf_counter
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional
 
 from jiuwen_memory.common.type_def import Context
 from jiuwen_memory.config.config import Config
@@ -110,7 +110,12 @@ class EvalHarness:
             scope, query_ids, persisted_units, extraction_snapshot
         )
 
-    def ingest(self, seeds: List[MemorySeed]) -> dict[str, float]:
+    def ingest(
+        self,
+        seeds: List[MemorySeed],
+        *,
+        on_turn: Callable[[MemorySeed, float], None] | None = None,
+    ) -> dict[str, float]:
         """逐条写入语料，捕获每个数据集 key 对应的真实 unit_id（可为多条：规约/切分）。"""
         self.prepare_seed_provenance(seeds)
         add_wall_ms = {}
@@ -137,6 +142,8 @@ class EvalHarness:
                 )
             self._key2ids[seed.key] = [u.id for u in units]
             add_wall_ms[seed.key] = (perf_counter() - started) * 1000
+            if on_turn is not None:
+                on_turn(seed, add_wall_ms[seed.key])
         self._rebuild_unit_sessions()
         return add_wall_ms
 

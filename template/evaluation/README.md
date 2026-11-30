@@ -5,6 +5,50 @@
 
 ## 1. 当前架构
 
+Jiuwen 三组配置可在仓库根目录生成（通过根 AGENTS 的 `uv_test` 环境）：
+
+```bash
+uv_test python template/evaluation/scripts/prepare_jiuwen_arms.py \
+  --schema /absolute/path/to/entity_schema.json \
+  --output work/local-daily-v1/jiuwen-arms
+```
+
+生成 `jiuwen-st.yml`、`jiuwen-st-rewrite.yml`、`jiuwen-raw.yml` 与冻结 Schema 副本。
+A/B 的 infer、schema、temporal 均为 true，rewrite 分别 false/true；C 均为 false，
+使用原生 keyword classifier 避免 raw 默认路径调用 LLM。字符串 true/false 在 canonical
+加载时转换为布尔值，组件覆盖与 arm 冲突直接失败。配置生成不启动测评。
+
+每个新 deployment 应将对应配置保存为 `evaluation/configs/longmemeval_0804.yml`，同时放置
+其引用的 `entity_schema.json`，重新生成 method identity；CLI 拒绝配置与冻结身份不符。
+B 是仅检索的实验组。启动时同时传入 A 的 state root 和 run id：
+
+```bash
+python -m evaluation.scripts.run_canonical_eval ... \
+  --memory-config evaluation/configs/jiuwen-st-rewrite.yml \
+  --reuse-result-root /absolute/path/to/arm-a/state \
+  --reuse-run-id <source-run-id>
+```
+
+B 的 history job 不调用 Add；它逐 history 校验 A 的 terminal run、成功 job、输入 hash、
+sealed manifest、unit 内容、SUT commit、scope 和三个 live backend，再把 source build
+以带 hash 的只读复用记录写入 B artifact。B 的 query job 恢复 source scope/locators 后执行
+真实 Search、Answer 和 Judge。source run 可因少量失败处于 `failed`，但只有成功的
+A history 可被复用，对应失败 history 的 B query 会被阻断。B 报告分别列出 inherited A
+construction cost、B query cost 和按 stage 分组的 token/upstream/cache/latency。
+
+三组完成后生成统一结果：
+
+```bash
+python -m evaluation.scripts.compare_canonical_runs \
+  --arm A=/absolute/path/to/arm-a/state/experiment \
+  --arm B=/absolute/path/to/arm-b/state/experiment \
+  --arm C=/absolute/path/to/arm-c/state/experiment \
+  --output-json /absolute/path/to/comparison.json \
+  --output-markdown /absolute/path/to/comparison.md
+```
+
+对比器拒绝 selection、query manifest 或 frozen manifest 不一致的 report。
+
 ```text
 YAML sampling config
   -> benchmark.source.SourceRegistry
@@ -136,9 +180,16 @@ $PYTHON_BIN -m evaluation.scripts.run_canonical_eval \
   --locomo-conversations /path/to/conversations.jsonl \
   --personamem-root /path/to/PersonaMem-v2-hf \
   --beam-parquet /path/to/100K.parquet \
+  --sut-config /path/to/evaluation/configs/sut.jiuwen.yml \
+  --evaluator-config /path/to/evaluation/configs/evaluator.comparison.yml \
   --memory-config /path/to/evaluation/configs/longmemeval_0804.yml \
   --workers 40 --prepare-only
 ```
+
+Jiuwen 配置使用本次 release 的实际 commit 与语义摘要；第三方的固定模板为
+`sut.resurface.yml`、`sut.mnemotree.yml`、`sut.starwing.yml`，已绑定原生服务的语义摘要，
+服务 identity 不一致会拒绝启动任务。安装、服务、冻结 A/B/C 数据和端到端 smoke 见
+[第三方统一模型运行指南](../../docs/development/third-party-sut-comparison.md)。
 
 `identity.json` 必须使用与这次 `--selection-manifest` 对应的
 `--sample-selection-sha256` 构建；launcher 会验证该绑定，并从 identity 读取
@@ -200,8 +251,9 @@ source run
   -> REPLAY_COMPLETE
 ```
 
-不重建记忆、不重新检索，也不覆盖源 run。旧 schema 源需要先通过
-`prepare_qa_replay_source` 生成隔离的 schema v2 replay source。
+不重建记忆、不重新检索，也不覆盖源 run。每档读取独立的 `query/N` retrieval snapshot
+并校验 SHA256。旧 schema 源需要先通过 `prepare_qa_replay_source` 生成隔离的 schema 4
+retrieval source。
 
 Schema Temporal 全量 run 使用 `run_qa_cutoff_replay --ranked-snapshot`，
 并传入冻结的 `--sampling-config`、`--selection-manifest`、`--locomo-questions`

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run Answer/Judge replay for stored top-k cutoffs from a completed run."""
+"""Run Answer/Judge replay for stored top-k cutoffs from a source run."""
 
 from __future__ import annotations
 
@@ -74,6 +74,10 @@ def _write_json(path: Path, payload: Mapping[str, Any]) -> None:
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-result", required=True)
+    parser.add_argument(
+        "--artifact-root",
+        help="canonical artifact root when separated from source-result",
+    )
     parser.add_argument("--output", required=True)
     parser.add_argument("--memory-config", required=True)
     parser.add_argument("--cutoffs", default="10,20,50,100")
@@ -85,6 +89,11 @@ def _parse_args() -> argparse.Namespace:
         action="append",
         default=[],
         help="restrict replay to one or more query ids",
+    )
+    parser.add_argument(
+        "--allow-failed-source",
+        action="store_true",
+        help="allow an explicit query subset from a terminally failed source run",
     )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--ranked-snapshot", action="store_true")
@@ -98,6 +107,11 @@ def _parse_args() -> argparse.Namespace:
 def main() -> int:
     args = _parse_args()
     source = Path(args.source_result).expanduser().resolve()
+    artifact_root = (
+        Path(args.artifact_root).expanduser().resolve()
+        if args.artifact_root
+        else None
+    )
     output = Path(args.output).expanduser().resolve()
     memory_config = Path(args.memory_config).expanduser().resolve()
     cutoffs = _parse_cutoffs(args.cutoffs)
@@ -134,13 +148,23 @@ def main() -> int:
         source_report = {}
     else:
         source_report = _read_json(source / "report.json")
-        cases = load_qa_cutoff_cases(source, cutoffs=cutoffs)
+        cases = load_qa_cutoff_cases(
+            source,
+            cutoffs=cutoffs,
+            allow_failed_source=args.allow_failed_source,
+            artifact_root=artifact_root,
+        )
     selected_ids = tuple(dict.fromkeys(args.query_id))
+    if args.allow_failed_source and not selected_ids:
+        raise ValueError("--allow-failed-source requires at least one --query-id")
     if args.dry_run:
         print(
             json.dumps(
                 {
                     "source_result": str(source),
+                    "artifact_root": str(
+                        artifact_root or source / "artifacts"
+                    ),
                     "source_query_count": len(cases),
                     "cutoffs": list(cutoffs),
                     "workers": args.workers,
@@ -178,6 +202,7 @@ def main() -> int:
         "replay_kind": "qa_cutoff",
         "created_at": datetime.now(timezone.utc).isoformat(),
         "source_result": str(source),
+        "artifact_root": str(artifact_root or source / "artifacts"),
         "source_report_sha256": None if ranked_source else _sha256_file(source / "report.json"),
         "source_report_content_sha256": source_report.get(
             "report_content_sha256"
@@ -190,6 +215,7 @@ def main() -> int:
         ),
         "cutoffs": list(cutoffs),
         "selected_query_ids": list(selected_ids),
+        "allow_failed_source": args.allow_failed_source,
         "workers": args.workers,
         "task_attempts": args.task_attempts,
         "timeout_seconds": args.timeout_seconds,

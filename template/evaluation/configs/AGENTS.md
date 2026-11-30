@@ -23,6 +23,10 @@
 - 新增影响模型输出的字段时必须进入 method manifest，并提供 canonical serialization 测试。
 - 新增运维字段时不得修改 method fingerprint；需要热更新时同时定义 policy revision 和 schema。
 - 配置文件保留稳定默认值；真实 secret 从 `config.env` 或运行目录注入，权限最小化。
+- canonical Jiuwen 配置必须显式声明 `memory_api.globals.add_infer`；三组实验配置由
+  `prepare_jiuwen_arms` 生成，`jiuwen_arm` 与实际组件必须一致，Schema 内容摘要必须匹配。
+- 第三方 `sut.resurface|mnemotree|starwing.yml` 固定 repository/commit/semantic hash，必须与服务 `/v1/identity` 一致。
+- `native-suts.requirements.txt` 是原生 textual 服务的 uv 依赖入口；不要安装多模态/coding track 或改共享环境。
 - 不提交实验产生的时间戳、UUID、运行 ID、远程路径、日志或测试结果。
 - 配置字段改名或删除时同步 `run.env`、CLI、manifest、README、测试和旧路径删除计划，不保留双读。
 - 上下文档位统一使用 `ContextProfile.profile_id`：`evidence_only`、`full`、精确 token 档位或

@@ -32,7 +32,7 @@
 │   │   ├── control/         # Run/Stage/Scheduler/Campaign/finalize/doctor
 │   │   ├── model_access/    # business attempt、payload、timeout 和错误语义
 │   │   ├── storage/         # ArtifactStore、RunStore、canonical freeze
-│   │   ├── sut/             # JiuwenMemory adapter、observer 和后端测量
+│   │   ├── sut/             # JiuwenMemory/第三方 adapter、observer 和后端测量
 │   │   ├── benchmark/       # 数据集适配和稳定 sample 映射
 │   │   ├── metrics/         # IR、Answer/Judge、prompt 和 run summary
 │   │   └── scripts/         # evalctl、scheduler_worker 和评测入口
@@ -144,7 +144,9 @@ root shell -> scripts CLI
 | Campaign/Run/Sample/Stage 编排、resume、doctor、scheduler | `evaluation/control/` |
 | prompt payload、业务重试、timeout、错误语义 | `evaluation/model_access/` |
 | Artifact 原子写、SQLite RunStore、lease | `evaluation/storage/` |
-| JiuwenMemory 公共 API 适配和 observer | `evaluation/sut/` |
+| JiuwenMemory/第三方原生 API 适配和 observer | `evaluation/sut/` |
+| 原生服务 receipt/source/observation SQLite journal | `evaluation/storage/` |
+| 第三方模型 provider seam 的 attempt/usage 观测 | `evaluation/model_access/` |
 | SUT memory store manifest、Redis/ES/Milvus 只读测量 | `evaluation/sut/` |
 | memory store 保留、active 保护、人工删除和 deletion audit | `evaluation/control/` |
 | 数据集读取和样本 ID 映射 | `evaluation/benchmark/` |

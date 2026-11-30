@@ -246,6 +246,29 @@ if __name__ == "__main__":
             {"test-model-v1"},
         )
 
+    def test_shared_secret_may_bind_to_distinct_upstreams(self) -> None:
+        raw = llm_config()
+        raw["upstreams"].append(
+            {
+                "id": "secondary",
+                "url": "http://127.0.0.1:9001/v1/chat/completions",
+                "model": "other-model",
+                "canonical_model_id": "other-model",
+                "request_timeout_seconds": 60,
+            }
+        )
+        raw["model_routes"]["other-model"] = "other-model"
+        raw["credentials"].append(
+            {
+                "id": "key-c",
+                "api_key": "llm-a",
+                "upstream_id": "secondary",
+                "max_inflight": 10,
+            }
+        )
+        parsed = parse_llm_config(raw)
+        self.assertEqual(len(parsed.credentials), 3)
+
     def test_invalid_credential_and_model_routes_are_rejected(self) -> None:
         conflict = llm_config()
         conflict["upstreams"].append(

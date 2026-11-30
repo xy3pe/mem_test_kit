@@ -1,6 +1,6 @@
 # Evaluation SUT
 
-`evaluation.sut` 是 JiuwenMemory 的唯一 adapter/observer 边界。
+`evaluation.sut` 是记忆引擎的 adapter/observer 边界，支持 JiuwenMemory、Resurface、Mnemotree、starwingMem。
 
 ## 边界
 
@@ -18,6 +18,17 @@
 - `observer.py`：observer protocol、snapshot 和 artifact observer。
 - `backend_clients.py`：按 allocation 装配并关闭 Redis/ES/Milvus 客户端，只用于测量和人工删除。
 - `memory_store_inventory.py`：Redis/ES/Milvus 只读测量。
+- `service_backend.py`：第三方服务的持久生命周期、来源映射和 operation 观测，不修改原生算法。
+- `third_party.py`：固定上游源码的三个原生实现；仅输入/输出、模型 provider seam 和 completion barrier。
+- `http_client.py`、`http_service.py`：鉴权、identity、receipt 和完整 observation watermark 协议。
+- 第三方 source checkout 必须零差异且匹配固定 commit；每个服务进程只装配一个 kind。
+- 原生 span 与模型 attempt 分开，内存缓存命中不能当 provider usage；恢复 uncertain Add 不自动重发。
+- 同一 store 的 Add/seal/Search/lifecycle 使用 store 级互斥；不同 store 可并行。registry lock 只保护
+  engine/lock 注册表，不得包住原生计算、模型 I/O、engine.close 或目录删除。
+- operation scope 由 ContextVar 隔离；provider 回调必须来自该 operation 的 task/thread，禁止共享
+  “当前 scope”字段。原生任务、provider attempt、observation 和最终 span 都持久化后才可返回完成。
+- 线程服务的 listen backlog 固定容纳至少 128 个连接；同 store 输入顺序仍由 canonical worker
+  顺序发送 Add 保证，不由 lock 实现任意客户端并发请求的重排。
 
 ## 测试
 

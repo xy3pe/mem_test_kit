@@ -60,17 +60,42 @@ def _measure_elasticsearch(
     client: Any, allocation: MemoryStoreAllocation
 ) -> BackendMeasurement:
     try:
-        response = client.indices.stats(index=list(allocation.elasticsearch.indexes))
-        total = response.get("_all", {}).get("total", {})
-        docs = total.get("docs", {})
-        store = total.get("store", {})
-        count = int(docs.get("count", 0))
-        size = store.get("size_in_bytes")
+        try:
+            response = client.indices.stats(
+                index=list(allocation.elasticsearch.indexes)
+            )
+        except Exception as exc:
+            if not _is_elasticsearch_not_found(exc):
+                raise
+            count = 0
+            size = 0
+            missing = 0
+            for index in allocation.elasticsearch.indexes:
+                try:
+                    response = client.indices.stats(index=index)
+                except Exception as index_exc:
+                    if _is_elasticsearch_not_found(index_exc):
+                        missing += 1
+                        continue
+                    raise
+                index_count, index_size = _elasticsearch_stats(response)
+                count += index_count
+                if index_size is None:
+                    size = None
+                elif size is not None:
+                    size += index_size
+            source = (
+                "elasticsearch:indices.stats"
+                + (f";missing={missing}" if missing else "")
+            )
+        else:
+            count, size = _elasticsearch_stats(response)
+            source = "elasticsearch:indices.stats"
         return BackendMeasurement(
             status=MeasurementStatus.MEASURED,
             object_count=count,
             storage_bytes=None if size is None else int(size),
-            source="elasticsearch:indices.stats",
+            source=source,
             observed_at=_observed_at(),
         )
     except Exception as exc:
@@ -82,6 +107,21 @@ def _measure_elasticsearch(
             observed_at=_observed_at(),
             error=f"{type(exc).__name__}: {exc}"[:1000],
         )
+
+
+def _elasticsearch_stats(response: Mapping[str, Any]) -> tuple[int, int | None]:
+    total = response.get("_all", {}).get("total", {})
+    docs = total.get("docs", {})
+    store = total.get("store", {})
+    size = store.get("size_in_bytes")
+    return int(docs.get("count", 0)), None if size is None else int(size)
+
+
+def _is_elasticsearch_not_found(exc: Exception) -> bool:
+    if getattr(exc, "status_code", None) == 404:
+        return True
+    info = getattr(exc, "info", None)
+    return isinstance(info, Mapping) and info.get("status") == 404
 
 
 def _milvus_count(client: Any, collection_name: str) -> int:
@@ -99,15 +139,23 @@ def _measure_milvus(
     client: Any, allocation: MemoryStoreAllocation
 ) -> BackendMeasurement:
     try:
-        count = sum(
-            _milvus_count(client, collection)
-            for collection in allocation.milvus.collections
-        )
+        count = 0
+        missing = 0
+        for collection in allocation.milvus.collections:
+            try:
+                count += _milvus_count(client, collection)
+            except Exception as exc:
+                if "collection not found" not in str(exc).lower():
+                    raise
+                missing += 1
         return BackendMeasurement(
             status=MeasurementStatus.MEASURED,
             object_count=count,
             storage_bytes=None,
-            source="milvus:get_collection_stats",
+            source=(
+                "milvus:get_collection_stats"
+                + (f";missing={missing}" if missing else "")
+            ),
             observed_at=_observed_at(),
         )
     except Exception as exc:

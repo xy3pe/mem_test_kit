@@ -181,6 +181,7 @@ class EmbeddingCall:
                 if failure_class in {
                     FailureClass.TRANSIENT_UPSTREAM,
                     FailureClass.POOL_UNAVAILABLE,
+                    FailureClass.INVALID_REQUEST,
                 } and attempts < self._policy.max_attempts:
                     self._sleep(self._policy.backoff(attempts, self._rng))
                     continue

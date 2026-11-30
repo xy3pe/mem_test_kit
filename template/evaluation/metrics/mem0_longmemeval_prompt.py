@@ -249,25 +249,7 @@ def get_answer_generation_prompt(
     Returns:
         Formatted prompt string.
     """
-    if not search_results:
-        memories_text = "(No relevant memories found)"
-    else:
-        # Preserve the RRF order supplied by the evaluator. Dates are display
-        # metadata only and must not reorder a selected Top-K.
-        lines = []
-        current_date = None
-        for result in search_results:
-            memory = result.get("memory", "")
-            created_at = result.get("created_at", "")
-            if created_at:
-                date_str = _to_human_date(created_at)
-                if date_str != current_date:
-                    current_date = date_str
-                    lines.append(f"\n--- {date_str} ---")
-                lines.append(f"- {memory}")
-            else:
-                lines.append(f"- {memory}")
-        memories_text = "\n".join(lines).strip()
+    memories_text = render_answer_memories(search_results)
 
     # Optionally prepend user profile section before memories
     profile_section = ""
@@ -281,6 +263,28 @@ def get_answer_generation_prompt(
         question_date=question_date,
         question=question,
     )
+
+
+def render_answer_memories(search_results: list[dict]) -> str:
+    """Render the exact memory fragment inserted into the Answer prompt."""
+    if not search_results:
+        return "(No relevant memories found)"
+    # Preserve the RRF order supplied by the evaluator. Dates are display
+    # metadata only and must not reorder a selected Top-K.
+    lines = []
+    current_date = None
+    for result in search_results:
+        memory = result.get("memory", "")
+        created_at = result.get("created_at", "")
+        if created_at:
+            date_str = _to_human_date(created_at)
+            if date_str != current_date:
+                current_date = date_str
+                lines.append(f"\n--- {date_str} ---")
+            lines.append(f"- {memory}")
+        else:
+            lines.append(f"- {memory}")
+    return "\n".join(lines).strip()
 
 
 # ===============================================================================

@@ -18,9 +18,12 @@ from ..contracts.benchmark import SelectedBenchmarkBundle, TaskFamily
 from ..contracts.specs import ContractError, canonical_sha256
 
 
-REPORT_SCHEMA_VERSION = 2
+REPORT_SCHEMA_VERSION = 3
 _REPORT_STATUSES = frozenset(
     {"succeeded", "failed", "blocked", "excluded", "quarantined"}
+)
+_COMPONENT_STATUSES = frozenset(
+    {"succeeded", "failed", "blocked", "unavailable", "skipped"}
 )
 _CACHE_STATUSES = frozenset({"hit", "miss", "bypass", "unknown"})
 CANONICAL_CUTOFFS = (10, 20, 50, 100, 200)
@@ -63,6 +66,10 @@ class QueryEvaluation:
     feature_arm: str
     top_k: int
     status: str = "succeeded"
+    retrieval_status: str | None = None
+    qa_status: str | None = None
+    provenance_status: str = "supported"
+    usage_observed: bool = False
     ranked_event_ids: tuple[str, ...] = ()
     relevant_event_ids: tuple[str, ...] = ()
     returned_session_ids: tuple[tuple[str, ...], ...] = ()
@@ -102,6 +109,22 @@ class QueryEvaluation:
             raise ContractError("evaluation top_k must be positive")
         if self.status not in _REPORT_STATUSES:
             raise ContractError(f"unknown evaluation status: {self.status}")
+        for value, name in (
+            (self.retrieval_status, "retrieval_status"),
+            (self.qa_status, "qa_status"),
+        ):
+            if value is not None and value not in _COMPONENT_STATUSES:
+                raise ContractError(f"unknown {name}: {value}")
+        if self.provenance_status not in {
+            "supported",
+            "unavailable",
+            "partial",
+        }:
+            raise ContractError(
+                f"unknown provenance_status: {self.provenance_status}"
+            )
+        if type(self.usage_observed) is not bool:
+            raise ContractError("usage_observed must be boolean")
         _unique_text(self.ranked_event_ids, "ranked_event_ids")
         _unique_text(self.relevant_event_ids, "relevant_event_ids")
         _unique_text(self.gold_session_ids, "gold_session_ids")
@@ -160,6 +183,14 @@ class QueryEvaluation:
         ):
             raise ContractError("metrics must map names to finite numbers")
 
+    @property
+    def retrieval_succeeded(self) -> bool:
+        return (self.retrieval_status or self.status) == "succeeded"
+
+    @property
+    def qa_succeeded(self) -> bool:
+        return (self.qa_status or self.status) == "succeeded"
+
 
 def _mean(values: Sequence[float]) -> float | None:
     return statistics.fmean(values) if values else None
@@ -196,7 +227,11 @@ def _distribution(values: Sequence[float]) -> Mapping[str, float | int | None]:
     }
 
 
-def _event_metrics(evaluations: Sequence[QueryEvaluation]) -> dict[str, Any]:
+def _event_metrics(
+    evaluations: Sequence[QueryEvaluation],
+    *,
+    cutoff: int,
+) -> dict[str, Any]:
     graded = [item for item in evaluations if item.relevant_event_ids]
     event_ranks = [
         (item, _first_ranks(
@@ -206,28 +241,30 @@ def _event_metrics(evaluations: Sequence[QueryEvaluation]) -> dict[str, Any]:
         for item in graded
     ]
     result: dict[str, Any] = {"graded_events": len(graded)}
-    for cutoff in _CUTOFFS:
-        recalls: list[float] = []
-        hits: list[float] = []
-        ndcgs: list[float] = []
-        for item, ranks in event_ranks:
-            relevant = set(item.relevant_event_ids)
-            matched = [rank for event, rank in ranks.items()
-                       if event in relevant and rank <= cutoff]
-            hit_count = len(matched)
-            recalls.append(hit_count / len(relevant))
-            hits.append(1.0 if hit_count else 0.0)
-            if item.events_by_item is not None:
-                continue
-            dcg = sum(1.0 / math.log2(rank + 1) for rank in matched)
-            ideal = sum(
-                1.0 / math.log2(index + 2)
-                for index in range(min(len(relevant), cutoff))
-            )
-            ndcgs.append(dcg / ideal if ideal else 0.0)
-        result[f"recall@{cutoff}"] = _mean(recalls)
-        result[f"hit@{cutoff}"] = _mean(hits)
-        result[f"ndcg@{cutoff}"] = _mean(ndcgs)
+    recalls: list[float] = []
+    precisions: list[float] = []
+    hits: list[float] = []
+    ndcgs: list[float] = []
+    for item, ranks in event_ranks:
+        relevant = set(item.relevant_event_ids)
+        matched = [rank for event, rank in ranks.items()
+                   if event in relevant and rank <= cutoff]
+        hit_count = len(matched)
+        recalls.append(hit_count / len(relevant))
+        precisions.append(hit_count / cutoff)
+        hits.append(1.0 if hit_count else 0.0)
+        if item.events_by_item is not None:
+            continue
+        dcg = sum(1.0 / math.log2(rank + 1) for rank in matched)
+        ideal = sum(
+            1.0 / math.log2(index + 2)
+            for index in range(min(len(relevant), cutoff))
+        )
+        ndcgs.append(dcg / ideal if ideal else 0.0)
+    result[f"recall@{cutoff}"] = _mean(recalls)
+    result[f"precision@{cutoff}"] = _mean(precisions)
+    result[f"hit@{cutoff}"] = _mean(hits)
+    result[f"ndcg@{cutoff}"] = _mean(ndcgs) if ndcgs else None
     reciprocal_ranks = []
     for item, ranks in event_ranks:
         relevant = set(item.relevant_event_ids)
@@ -264,34 +301,37 @@ def _ordered_sessions(item: QueryEvaluation) -> tuple[str, ...]:
     return tuple(ordered)
 
 
-def _session_metrics(evaluations: Sequence[QueryEvaluation]) -> dict[str, Any]:
+def _session_metrics(
+    evaluations: Sequence[QueryEvaluation],
+    *,
+    cutoff: int,
+) -> dict[str, Any]:
     graded = [item for item in evaluations if item.gold_session_ids]
     result: dict[str, Any] = {"graded_sessions": len(graded)}
     first_ranks: list[float] = []
-    for cutoff in _CUTOFFS:
-        recalls: list[float] = []
-        enrichments: list[float] = []
-        for item in graded:
-            gold = set(item.gold_session_ids)
-            aligned = (
-                item.returned_session_ids if item.sessions_by_item is None
-                else item.sessions_by_item
-            )[:cutoff]
-            sessions = (
-                _ordered_sessions(item)[:cutoff] if item.sessions_by_item is None
-                else {session for row in aligned for session in row}
-            )
-            recalls.append(
-                len(gold.intersection(sessions)) / len(gold) if gold else 0.0
-            )
-            enrichments.append(
-                sum(1 for sessions in aligned if gold.intersection(sessions))
-                / len(aligned)
-                if aligned
-                else 0.0
-            )
-        result[f"session_recall@{cutoff}"] = _mean(recalls)
-        result[f"session_enrichment@{cutoff}"] = _mean(enrichments)
+    recalls: list[float] = []
+    enrichments: list[float] = []
+    for item in graded:
+        gold = set(item.gold_session_ids)
+        aligned = (
+            item.returned_session_ids if item.sessions_by_item is None
+            else item.sessions_by_item
+        )[:cutoff]
+        sessions = (
+            _ordered_sessions(item)[:cutoff] if item.sessions_by_item is None
+            else {session for row in aligned for session in row}
+        )
+        recalls.append(
+            len(gold.intersection(sessions)) / len(gold) if gold else 0.0
+        )
+        enrichments.append(
+            sum(1 for sessions in aligned if gold.intersection(sessions))
+            / len(aligned)
+            if aligned
+            else 0.0
+        )
+    result[f"session_recall@{cutoff}"] = _mean(recalls)
+    result[f"session_enrichment@{cutoff}"] = _mean(enrichments)
     for item in graded:
         gold = set(item.gold_session_ids)
         first_ranks.append(
@@ -363,27 +403,55 @@ def _rank_distribution(evaluations: Sequence[QueryEvaluation]) -> Mapping[str, i
 
 
 def _group_metrics(evaluations: Sequence[QueryEvaluation]) -> dict[str, Any]:
-    formal = [item for item in evaluations if item.status == "succeeded"]
-    metric_names = {
-        item.primary_metric_name
-        for item in formal
-        if item.primary_metric_name
-    }
-    if formal and len(metric_names) != 1:
-        raise ContractError(
-            "successful evaluations in one report group must share one primary metric"
-        )
+    cutoffs = {item.top_k for item in evaluations}
+    if len(cutoffs) != 1:
+        raise ContractError("report group values must share one top_k")
+    cutoff = next(iter(cutoffs))
+    retrieval = [item for item in evaluations if item.retrieval_succeeded]
+    graded_retrieval = [
+        item
+        for item in retrieval
+        if item.provenance_status == "supported"
+    ]
+    formal = [item for item in evaluations if item.qa_succeeded]
+    cost_items = [item for item in evaluations if item.usage_observed]
     if formal and any(
         item.primary_metric_value is None for item in formal
     ):
         raise ContractError(
             "successful evaluations must provide primary_metric_value"
         )
-    primary_values = [
-        float(item.primary_metric_value)
-        for item in formal
-        if item.primary_metric_value is not None
+    primary_values_by_name: dict[str, list[float]] = defaultdict(list)
+    for item in formal:
+        if item.primary_metric_name:
+            primary_values_by_name[item.primary_metric_name].append(
+                float(item.primary_metric_value)
+            )
+    primary_scores = [
+        {
+            "name": name,
+            "value": _mean(values),
+            "count": len(values),
+            "aggregation": "mean",
+        }
+        for name, values in sorted(primary_values_by_name.items())
     ]
+    if not primary_scores:
+        primary_score = {
+            "name": "",
+            "value": None,
+            "count": 0,
+            "aggregation": "mean",
+        }
+    elif len(primary_scores) == 1:
+        primary_score = primary_scores[0]
+    else:
+        primary_score = {
+            "name": "multiple",
+            "value": None,
+            "count": len(formal),
+            "aggregation": "not_applicable",
+        }
     status_counts = Counter(item.status for item in evaluations)
     cache_counts = Counter(item.cache_status for item in formal)
     answer_scores = [
@@ -408,10 +476,16 @@ def _group_metrics(evaluations: Sequence[QueryEvaluation]) -> dict[str, Any]:
     cache_requests = sum(cache_counts.values())
     return {
         "status_counts": dict(sorted(status_counts.items())),
+        "retrieval_query_count": len(retrieval),
+        "qa_query_count": len(formal),
         "formal_query_count": len(formal),
-        "event_metrics": _event_metrics(formal),
-        "session_metrics": _session_metrics(formal),
-        "event_rank_distribution": _rank_distribution(formal),
+        "graded_retrieval_count": len(graded_retrieval),
+        "unavailable_provenance_count": sum(
+            item.provenance_status != "supported" for item in retrieval
+        ),
+        "event_metrics": _event_metrics(graded_retrieval, cutoff=cutoff),
+        "session_metrics": _session_metrics(graded_retrieval, cutoff=cutoff),
+        "event_rank_distribution": _rank_distribution(graded_retrieval),
         "answer": {
             "count": len(answer_scores),
             "mean_score": _mean(answer_scores),
@@ -422,12 +496,8 @@ def _group_metrics(evaluations: Sequence[QueryEvaluation]) -> dict[str, Any]:
             "pass_count": int(sum(judge_passed)),
             "pass_rate": _mean(judge_passed),
         },
-        "primary_score": {
-            "name": next(iter(metric_names), ""),
-            "value": _mean(primary_values),
-            "count": len(primary_values),
-            "aggregation": "mean",
-        },
+        "primary_score": primary_score,
+        "primary_scores": primary_scores,
         "cache": {
             "counts": dict(sorted(cache_counts.items())),
             "hit_rate": (
@@ -436,14 +506,16 @@ def _group_metrics(evaluations: Sequence[QueryEvaluation]) -> dict[str, Any]:
                 else None
             ),
             "upstream_requests": sum(
-                item.upstream_requests for item in formal
+                item.upstream_requests for item in cost_items
             ),
         },
         "usage": {
-            "prompt_tokens": sum(item.prompt_tokens for item in formal),
-            "completion_tokens": sum(item.completion_tokens for item in formal),
+            "observed_query_count": len(cost_items),
+            "missing_query_count": len(evaluations) - len(cost_items),
+            "prompt_tokens": sum(item.prompt_tokens for item in cost_items),
+            "completion_tokens": sum(item.completion_tokens for item in cost_items),
             "total_tokens": sum(
-                item.prompt_tokens + item.completion_tokens for item in formal
+                item.prompt_tokens + item.completion_tokens for item in cost_items
             ),
         },
         "latency_ms": _distribution(
@@ -616,8 +688,8 @@ def render_evaluation_markdown(report: Mapping[str, Any]) -> str:
         f"- Queries: {report.get('query_count', 0)}",
         f"- Sources: {', '.join(report.get('source_ids', [])) or '-'}",
         "",
-        "| Source | Family | Protocol | Raw family | Top K | Arm | Primary metric | Score | Recall@10 | Cache hit |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| Source | Family | Protocol | Raw family | Top K | Arm | Retrieval N | QA N | Primary metric | Score | Recall@N | Precision@N | Hit@N | Cache hit |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for group in report.get("groups", []):
         metrics = group["metrics"]
@@ -635,9 +707,13 @@ def render_evaluation_markdown(report: Mapping[str, Any]) -> str:
                     group["raw_family"],
                     group["top_k"],
                     group["feature_arm"],
+                    metrics["retrieval_query_count"],
+                    metrics["qa_query_count"],
                     primary["name"],
                     primary["value"],
-                    event_metrics["recall@10"],
+                    event_metrics[f"recall@{group['top_k']}"],
+                    event_metrics[f"precision@{group['top_k']}"],
+                    event_metrics[f"hit@{group['top_k']}"],
                     cache["hit_rate"],
                 )
             )

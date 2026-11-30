@@ -98,6 +98,22 @@ class EmbeddingGatewayTests(unittest.TestCase):
         ]
         self.assertIn("upstream_key_rate_limited", events)
 
+    def test_non_success_audit_records_complete_upstream_error_body(self) -> None:
+        payload = b'{"model":"bge-m3","input":["hello"]}'
+        body = b'{\n  "code": 20015,\n  "message": "parameter invalid: bad value",\n  "data": null\n}'
+        self.upstream.reply(400, raw_body=body)
+        response = self.post(payload)
+        self.assertEqual(response.status_code, 400)
+        rows = [
+            json.loads(line)
+            for line in (self.root / "audit.jsonl")
+            .read_text(encoding="utf-8")
+            .splitlines()
+        ]
+        request_row = next(row for row in rows if row["event"] == "proxy_request")
+        self.assertEqual(request_row["upstream_error_body"], body.decode())
+        self.assertEqual(request_row["upstream_request_body"], payload.decode())
+
     def test_auth_failure_exhausts_key_and_malformed_input_is_local_400(self) -> None:
         self.upstream.reply(403, {"response": "Forbidden"})
         response = self.post(b'{"input":["hello"]}')

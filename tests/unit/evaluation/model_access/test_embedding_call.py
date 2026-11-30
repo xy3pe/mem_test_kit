@@ -133,6 +133,31 @@ class EmbeddingCallTests(unittest.TestCase):
         self.assertEqual(len(transport.calls), 2)
         self.assertEqual(len(sleeps), 1)
 
+    def test_invalid_request_can_retry_three_times_before_success(self) -> None:
+        transport = FakeTransport(
+            [
+                response(400, {"code": 20015, "message": "parameter invalid"}),
+                response(400, {"code": 20015, "message": "parameter invalid"}),
+                vectors((0, [1, 2, 3]), (1, [4, 5, 6])),
+            ]
+        )
+        sleeps: list[float] = []
+        result = self.execute(transport, sleeps=sleeps)
+        self.assertEqual(result.attempts, 3)
+        self.assertEqual(len(transport.calls), 3)
+        self.assertEqual(len(sleeps), 2)
+        self.assertTrue(all(0 < value <= 0.25 for value in sleeps))
+        rows = [
+            json.loads(line)
+            for line in (Path(self.temporary.name) / "audit.jsonl")
+            .read_text(encoding="utf-8")
+            .splitlines()
+        ]
+        self.assertEqual(
+            [row["status"] for row in rows],
+            ["error", "error", "success"],
+        )
+
     def test_dimension_mismatch_is_protocol_invalid_and_not_retried(self) -> None:
         transport = FakeTransport([vectors((0, [1, 2]), (1, [3, 4]))])
         with self.assertRaises(ModelCallError) as raised:

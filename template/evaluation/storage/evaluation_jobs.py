@@ -297,9 +297,19 @@ class EvaluationJobStore:
                         AND dep.status='succeeded'
                     )
                   )
+                  AND (
+                    job.kind='history_build'
+                    OR NOT EXISTS (
+                      SELECT 1 FROM evaluation_jobs AS live
+                      WHERE live.run_id=job.run_id
+                        AND live.kind='query_eval'
+                        AND live.history_id=job.history_id
+                        AND live.status='running'
+                    )
+                  )
                 ORDER BY
                   CASE job.kind WHEN 'query_eval' THEN 0 ELSE 1 END,
-                  job.created_at, job.history_id, job.query_id, job.job_id
+                  job.history_id, job.query_id, job.job_id
                 LIMIT 1
                 """,
                 (run_id,),

@@ -152,6 +152,60 @@ class KeyPoolTests(unittest.TestCase):
             )
         lease.release()
 
+    def test_shared_secret_has_one_cross_upstream_inflight_budget(self) -> None:
+        from template.gateway.config import LLMUpstream
+
+        primary = LLMUpstream(
+            id="primary",
+            url="http://127.0.0.1:9000/v1/chat/completions",
+            model="model-a",
+            canonical_model_id="canonical-a",
+            request_timeout_seconds=60,
+        )
+        secondary = LLMUpstream(
+            id="secondary",
+            url="http://127.0.0.1:9001/v1/chat/completions",
+            model="model-b",
+            canonical_model_id="canonical-b",
+            request_timeout_seconds=60,
+        )
+        pool = KeyPool(
+            [
+                KeySpec(
+                    id="key-a",
+                    value="shared-secret",
+                    upstream=primary,
+                    max_inflight=1,
+                ),
+                KeySpec(
+                    id="key-b",
+                    value="shared-secret",
+                    upstream=secondary,
+                    max_inflight=1,
+                ),
+            ]
+        )
+        lease = pool.acquire(
+            max_inflight_per_key=1,
+            timeout_seconds=0.1,
+            eligible_filter=lambda record: record.upstream is primary,
+        )
+        try:
+            with self.assertRaises(AdmissionTimeout):
+                pool.acquire(
+                    max_inflight_per_key=1,
+                    timeout_seconds=0.01,
+                    eligible_filter=lambda record: record.upstream is secondary,
+                )
+        finally:
+            lease.release()
+        secondary_lease = pool.acquire(
+            max_inflight_per_key=1,
+            timeout_seconds=0.1,
+            eligible_filter=lambda record: record.upstream is secondary,
+        )
+        secondary_lease.release()
+
     def test_state_restores_only_matching_key_generation(self) -> None:
 
         with tempfile.TemporaryDirectory() as raw:
