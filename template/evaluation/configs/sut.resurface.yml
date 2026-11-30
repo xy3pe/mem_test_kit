@@ -1,0 +1,12 @@
+schema_version: 1
+sut:
+  kind: resurface
+  repository: https://github.com/lilysttail/Resurface.git
+  commit: 2e56bdbc9908b3798b08fde87f03a17ef9e4bc7a
+  adapter_contract: mem2-sut-v1
+  semantic_config_sha256: b28e8b8961f21c0c199902496bc262d08cab1df8a0db6254a2e5d77fdf397968
+runtime:
+  transport: http
+  base_url: http://127.0.0.1:18951
+  token_env: MEM2_SUT_TOKEN
+  timeout_seconds: 300

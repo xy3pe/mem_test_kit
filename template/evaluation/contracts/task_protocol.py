@@ -50,6 +50,7 @@ class AnswerInput:
     task_family: TaskFamily
     response_contract: ResponseContract
     contexts: tuple[str, ...]
+    rendered_context_fragments: tuple[str, ...]
     prompt: ModelPrompt
     metadata: Mapping[str, Any] = field(default_factory=dict)
 
@@ -62,6 +63,10 @@ class AnswerInput:
             raise ContractError("answer input response_contract must be ResponseContract")
         if any(not isinstance(item, str) for item in self.contexts):
             raise ContractError("answer contexts must be strings")
+        if not isinstance(self.rendered_context_fragments, tuple) or any(
+            not isinstance(item, str) for item in self.rendered_context_fragments
+        ):
+            raise ContractError("rendered_context_fragments must be a tuple of strings")
         if not isinstance(self.prompt, ModelPrompt):
             raise ContractError("answer input prompt must be ModelPrompt")
         _mapping(self.metadata, "answer metadata")

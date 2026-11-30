@@ -13,6 +13,7 @@
 ## 文件
 
 - `artifact_store.py`：temp file、fsync、atomic publish、SHA-256 和 integrity validation。
+- `sut_journal.py`：原生 SUT 服务的持久 scope、receipt、source ID 和 observation；不解释模型或 stage 成败。
 - `run_store.py`：WAL SQLite schema、lease acquisition、transactional stage commit 和 reopen query。
 - `run_store.py` 同时维护 `run_schedules`、`scheduler_jobs`、task projection 和 fenced scheduler lease；claim/finish 的短事务是调度事实源。
 - `run_store.py` 同时维护 memory-store active references，供跨 RunStore 删除保护查询。

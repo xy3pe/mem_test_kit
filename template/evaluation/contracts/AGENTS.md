@@ -18,6 +18,7 @@
 - `events.py`：event envelope、上下文和 secret guard。
 - `benchmark.py`：canonical history/query、`ContextProfile`、query-first selected bundle。
 - `task_protocol.py`：answer/judge/evaluate 的纯协议契约和 TaskBinding。
+- `native_suts.py`：第三方固定 source commit、repository 与语义配置；不 import 原生 SDK 或执行 IO。
 - `governance.py`：turn checkpoint key/status、content-policy incident、治理决策和 cleaned bundle schema。
 
 ## 测试

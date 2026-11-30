@@ -28,11 +28,23 @@ from ..model_access.task_protocol_runner import ProtocolExecution, TaskProtocolR
 from ..model_access.task_protocols import DEFAULT_TASK_PROTOCOL_RESOLVER
 from ..sut.observer import snapshot_value
 from .canonical_launcher import query_from_mapping, query_result_path
-from .memory_store_reuse import MemoryStoreReuseError, persisted_unit_content
 
 
 class QACutoffReplayError(RuntimeError):
-    """A completed run cannot be replayed without changing its semantics."""
+    """A source run cannot be replayed without changing its semantics."""
+
+
+@dataclass(frozen=True)
+class ReplayRetrievalSnapshot:
+    cutoff: int
+    ranked_unit_ids: tuple[str, ...]
+    contents: tuple[str, ...]
+    events_by_item: tuple[tuple[str, ...], ...]
+    context_session_ids: tuple[tuple[str, ...], ...]
+    provenance_status: str
+    source_retrieval_sha256: str
+    memory_retrieval_e2e_wall_ms: float
+    storage_recall_wall_ms: float | None
 
 
 @dataclass(frozen=True)
@@ -50,12 +62,16 @@ class ReplayCase:
     source_history_build_sha256: str
     source_memory_retrieval_e2e_wall_ms: float
     source_storage_recall_wall_ms: float
+    retrieval_snapshots: Mapping[int, ReplayRetrievalSnapshot] = field(
+        default_factory=dict
+    )
 
 
 @dataclass(frozen=True)
 class ReplayCaseExecution:
     evaluation: QueryEvaluation
     execution: ProtocolExecution
+    source_retrieval_sha256: str
 
 
 @dataclass(frozen=True)
@@ -109,31 +125,57 @@ def _write_json(path: Path, payload: Mapping[str, Any]) -> None:
         raise
 
 
-def _validate_source(source_result: Path) -> Mapping[str, Any]:
-    if not (source_result / "EXPERIMENT_COMPLETE").is_file():
+def _validate_source(
+    source_result: Path,
+    *,
+    allow_failed_source: bool = False,
+) -> Mapping[str, Any]:
+    complete = (source_result / "EXPERIMENT_COMPLETE").is_file()
+    failed = (source_result / "EXPERIMENT_FAILED").is_file()
+    if complete and failed:
+        raise QACutoffReplayError("source run has conflicting terminal markers")
+    if not complete and not (allow_failed_source and failed):
         raise QACutoffReplayError(
             f"source run is not complete: {source_result / 'EXPERIMENT_COMPLETE'}"
         )
     report = _read_json(source_result / "report.json")
     if report.get("report_kind") != "canonical_memory_evaluation":
         raise QACutoffReplayError("source report kind is not canonical_memory_evaluation")
-    if report.get("status_counts") != {
-        "succeeded": report.get("query_count")
-    }:
-        raise QACutoffReplayError(
-            f"source report is not fully successful: {report.get('status_counts')!r}"
+    query_count = report.get("query_count")
+    status_counts = report.get("status_counts")
+    if (
+        type(query_count) is not int
+        or query_count <= 0
+        or not isinstance(status_counts, Mapping)
+        or sum(
+            value
+            for value in status_counts.values()
+            if type(value) is int
         )
+        != query_count
+    ):
+        raise QACutoffReplayError(
+            f"source report has invalid status counts: {status_counts!r}"
+        )
+    if complete and status_counts != {"succeeded": query_count}:
+        raise QACutoffReplayError(
+            f"source report is not fully successful: {status_counts!r}"
+        )
+    if failed and status_counts.get("failed", 0) <= 0:
+        raise QACutoffReplayError("failed source report has no failed query")
     return report
 
 
-def _load_histories(source: Path) -> dict[str, tuple[Path, Mapping[str, Any]]]:
+def _load_histories(
+    artifact_root: Path,
+) -> dict[str, tuple[Path, Mapping[str, Any]]]:
     result: dict[str, tuple[Path, Mapping[str, Any]]] = {}
-    for path in sorted((source / "artifacts/canonical/history-builds").glob("*.json")):
+    for path in sorted((artifact_root / "canonical/history-builds").glob("*.json")):
         payload = _read_json(path)
         history_id = str(payload.get("history_id", "")).strip()
-        if payload.get("schema_version") != 2:
+        if payload.get("schema_version") not in {2, 3}:
             raise QACutoffReplayError(
-                f"history artifact schema is not v2: {path}"
+                f"history artifact schema is not v2/v3: {path}"
             )
         if not history_id or history_id in result:
             raise QACutoffReplayError(
@@ -143,9 +185,11 @@ def _load_histories(source: Path) -> dict[str, tuple[Path, Mapping[str, Any]]]:
     return result
 
 
-def _load_queries(source: Path) -> dict[str, tuple[Path, Mapping[str, Any]]]:
+def _load_queries(
+    artifact_root: Path,
+) -> dict[str, tuple[Path, Mapping[str, Any]]]:
     result: dict[str, tuple[Path, Mapping[str, Any]]] = {}
-    for path in sorted((source / "artifacts/canonical/queries").glob("*.json")):
+    for path in sorted((artifact_root / "canonical/queries").glob("*.json")):
         payload = _read_json(path)
         raw_query = payload.get("query")
         if payload.get("schema_version") != 2:
@@ -168,37 +212,15 @@ def _load_executions(source: Path) -> dict[str, tuple[Path, Mapping[str, Any]]]:
     ):
         payload = _read_json(path)
         query_id = str(payload.get("query_id", "")).strip()
-        if payload.get("schema_version") != 2:
+        if payload.get("schema_version") != 4:
             raise QACutoffReplayError(
-                f"query execution schema is not v2: {path}"
+                f"query execution schema is not v4: {path}"
             )
         if not query_id or query_id in result:
             raise QACutoffReplayError(
                 f"query execution id is missing or duplicated: {query_id!r}"
             )
         result[query_id] = (path, payload)
-    return result
-
-
-def _unit_contents(history: Mapping[str, Any]) -> dict[str, str]:
-    units = history.get("persisted_units")
-    if not isinstance(units, list):
-        raise QACutoffReplayError("history-build persisted_units must be an array")
-    result: dict[str, str] = {}
-    for unit in units:
-        if not isinstance(unit, Mapping):
-            raise QACutoffReplayError("history-build persisted unit must be an object")
-        unit_id = str(unit.get("id", "")).strip()
-        if not unit_id or unit_id in result:
-            raise QACutoffReplayError(
-                f"history-build unit id is missing or duplicated: {unit_id!r}"
-            )
-        try:
-            result[unit_id] = persisted_unit_content(unit)
-        except MemoryStoreReuseError as exc:
-            raise QACutoffReplayError(
-                f"history-build unit {unit_id} has no content: {exc}"
-            ) from exc
     return result
 
 
@@ -211,48 +233,126 @@ def _source_run_id(report: Mapping[str, Any], source: Path) -> str:
     return source.name
 
 
-def _load_original_metrics(source: Path) -> dict[str, Mapping[str, Any]]:
-    result: dict[str, Mapping[str, Any]] = {}
-    for path in sorted((source / "artifacts/canonical/query-results").glob("*.json")):
-        payload = _read_json(path)
-        evaluation = payload.get("evaluation")
-        if payload.get("schema_version") != 2:
-            raise QACutoffReplayError(
-                f"query result schema is not v2: {path}"
-            )
-        if not isinstance(evaluation, Mapping):
-            raise QACutoffReplayError(f"query result has no evaluation object: {path}")
-        query_id = str(evaluation.get("query_id", "")).strip()
-        if not query_id or query_id in result:
-            raise QACutoffReplayError(
-                f"query result id is missing or duplicated: {query_id!r}"
-            )
-        metrics = evaluation.get("metrics", {})
-        if not isinstance(metrics, Mapping):
-            raise QACutoffReplayError(
-                f"query result metrics must be an object: {path}"
-            )
-        result[query_id] = metrics
-    return result
+def _load_retrieval_snapshot(
+    artifact_root: Path,
+    execution: Mapping[str, Any],
+    cutoff: int,
+) -> ReplayRetrievalSnapshot:
+    cutoffs = execution.get("cutoffs")
+    if not isinstance(cutoffs, Mapping):
+        raise QACutoffReplayError("query execution cutoffs must be an object")
+    row = cutoffs.get(str(cutoff))
+    if not isinstance(row, Mapping):
+        raise QACutoffReplayError(
+            f"query execution has no retrieval for top{cutoff}"
+        )
+    retrieval = row.get("retrieval")
+    if not isinstance(retrieval, Mapping) or retrieval.get("status") != "succeeded":
+        raise QACutoffReplayError(
+            f"query execution top{cutoff} retrieval did not succeed"
+        )
+    if int(retrieval.get("requested_top_n", -1)) != cutoff:
+        raise QACutoffReplayError(
+            f"query execution top{cutoff} retrieval request binding differs"
+        )
+    artifact_path = str(retrieval.get("artifact_path", "")).strip()
+    expected_hash = str(retrieval.get("artifact_sha256", "")).strip()
+    if not artifact_path or len(expected_hash) != 64:
+        raise QACutoffReplayError(
+            f"query execution top{cutoff} lacks retrieval artifact binding"
+        )
+    artifact = (artifact_root / artifact_path).resolve()
+    if artifact_root not in artifact.parents or not artifact.is_file():
+        raise QACutoffReplayError(
+            f"query execution top{cutoff} retrieval artifact is missing"
+        )
+    if _sha256_file(artifact) != expected_hash:
+        raise QACutoffReplayError(
+            f"query execution top{cutoff} retrieval artifact hash differs"
+        )
+    payload = _read_json(artifact)
+    if (
+        payload.get("schema_version") != 1
+        or str(payload.get("query_id", "")) != str(execution.get("query_id", ""))
+        or int(payload.get("requested_top_n", -1)) != cutoff
+        or payload.get("status") != "succeeded"
+    ):
+        raise QACutoffReplayError(
+            f"query execution top{cutoff} retrieval artifact identity differs"
+        )
+    ranked_unit_ids = tuple(
+        str(value) for value in payload.get("ranked_unit_ids", ())
+    )
+    contents = tuple(str(value) for value in payload.get("contents", ()))
+    session_rows = payload.get("context_session_ids")
+    if len(ranked_unit_ids) != len(contents):
+        raise QACutoffReplayError(
+            f"query execution top{cutoff} ranked ids and contents differ"
+        )
+    if not isinstance(session_rows, list) or len(session_rows) != len(contents):
+        raise QACutoffReplayError(
+            f"query execution top{cutoff} session rows do not align"
+        )
+    context_session_ids = tuple(
+        tuple(str(value) for value in row) for row in session_rows
+    )
+    event_rows = payload.get("events_by_item")
+    if not isinstance(event_rows, list) or len(event_rows) != len(contents):
+        raise QACutoffReplayError(
+            f"query execution top{cutoff} event rows do not align"
+        )
+    events_by_item = tuple(
+        tuple(str(value) for value in row) for row in event_rows
+    )
+    storage_wall = payload.get("storage_recall_wall_ms")
+    return ReplayRetrievalSnapshot(
+        cutoff=cutoff,
+        ranked_unit_ids=ranked_unit_ids,
+        contents=contents,
+        events_by_item=events_by_item,
+        context_session_ids=context_session_ids,
+        provenance_status=str(
+            payload.get("provenance_status", "supported")
+        ),
+        source_retrieval_sha256=expected_hash,
+        memory_retrieval_e2e_wall_ms=float(
+            payload.get("public_wall_ms", 0.0)
+        ),
+        storage_recall_wall_ms=(
+            None if storage_wall is None else float(storage_wall)
+        ),
+    )
+
 
 def load_qa_cutoff_cases(
     source_result: str | Path,
     *,
     cutoffs: Sequence[int],
+    allow_failed_source: bool = False,
+    artifact_root: str | Path | None = None,
 ) -> tuple[ReplayCase, ...]:
     source = Path(source_result).expanduser().resolve()
+    artifacts = (
+        Path(artifact_root).expanduser().resolve()
+        if artifact_root is not None
+        else source / "artifacts"
+    )
+    if not artifacts.is_dir():
+        raise QACutoffReplayError(f"source artifact root does not exist: {artifacts}")
     normalized = tuple(sorted(dict.fromkeys(int(value) for value in cutoffs)))
     if not normalized or normalized[0] <= 0:
         raise QACutoffReplayError("cutoffs must contain positive integers")
-    if normalized[-1] > 100:
-        raise QACutoffReplayError("this replay supports cutoffs no greater than 100")
-    report = _validate_source(source)
+    if normalized[-1] > 200:
+        raise QACutoffReplayError("this replay supports cutoffs no greater than 200")
+    report = _validate_source(
+        source,
+        allow_failed_source=allow_failed_source,
+    )
     query_count = int(report.get("query_count", 0))
     source_run_id = _source_run_id(report, source)
-    queries = _load_queries(source)
-    histories = _load_histories(source)
+    queries = _load_queries(artifacts)
+    histories = _load_histories(artifacts)
     executions = _load_executions(source)
-    original_metrics = _load_original_metrics(source)
     if query_count != len(queries) or query_count != len(executions):
         raise QACutoffReplayError(
             "source query count mismatch: "
@@ -265,14 +365,10 @@ def load_qa_cutoff_cases(
             f"query artifact/execution mismatch: missing={missing[:5]} extra={extra[:5]}"
         )
 
-    unit_cache: dict[str, dict[str, str]] = {}
     result: list[ReplayCase] = []
     for query_id in sorted(queries):
         _, query_payload = queries[query_id]
         execution_path, execution = executions[query_id]
-        source_metrics = original_metrics.get(query_id)
-        if source_metrics is None:
-            raise QACutoffReplayError(f"query {query_id} has no original metrics")
         history_id = str(query_payload.get("history_id", "")).strip()
         if not history_id or history_id not in histories:
             raise QACutoffReplayError(
@@ -283,35 +379,11 @@ def load_qa_cutoff_cases(
             raise QACutoffReplayError(
                 f"query execution {query_id} references a different history"
             )
-        ranked_unit_ids = tuple(
-            str(value) for value in execution.get("ranked_unit_ids", ())
-        )
-        if len(ranked_unit_ids) < normalized[-1]:
-            raise QACutoffReplayError(
-                f"query {query_id} has only {len(ranked_unit_ids)} ranked units; "
-                f"need {normalized[-1]}"
-            )
-        session_rows = execution.get("context_session_ids")
-        if not isinstance(session_rows, list) or len(session_rows) != len(
-            ranked_unit_ids
-        ):
-            raise QACutoffReplayError(
-                f"query {query_id} context_session_ids do not align with ranked units"
-            )
-        context_session_ids = tuple(
-            tuple(str(value) for value in row) for row in session_rows
-        )
-        if history_id not in unit_cache:
-            unit_cache[history_id] = _unit_contents(history)
-        contents_by_id = unit_cache[history_id]
-        missing_units = [
-            unit_id for unit_id in ranked_unit_ids if unit_id not in contents_by_id
-        ]
-        if missing_units:
-            raise QACutoffReplayError(
-                f"query {query_id} has ranked units missing from history content: "
-                f"{missing_units[:5]}"
-            )
+        snapshots = {
+            cutoff: _load_retrieval_snapshot(artifacts, execution, cutoff)
+            for cutoff in normalized
+        }
+        largest = snapshots[normalized[-1]]
         query = query_from_mapping(query_payload["query"])
         if query.query_id != query_id:
             raise QACutoffReplayError(
@@ -331,9 +403,9 @@ def load_qa_cutoff_cases(
                 query=query,
                 source_id=source_id,
                 context_profile_id=context_profile_id,
-                ranked_unit_ids=ranked_unit_ids,
-                contents=tuple(contents_by_id[value] for value in ranked_unit_ids),
-                context_session_ids=context_session_ids,
+                ranked_unit_ids=largest.ranked_unit_ids,
+                contents=largest.contents,
+                context_session_ids=largest.context_session_ids,
                 key2ids={
                     str(key): [str(value) for value in values]
                     for key, values in history.get("key2ids", {}).items()
@@ -344,12 +416,13 @@ def load_qa_cutoff_cases(
                 },
                 source_query_execution_sha256=_sha256_file(execution_path),
                 source_history_build_sha256=_sha256_file(history_path),
-                source_memory_retrieval_e2e_wall_ms=float(
-                    source_metrics.get("memory_retrieval_e2e_wall_ms", 0.0)
+                source_memory_retrieval_e2e_wall_ms=(
+                    largest.memory_retrieval_e2e_wall_ms
                 ),
-                source_storage_recall_wall_ms=float(
-                    source_metrics.get("storage_recall_wall_ms", 0.0)
+                source_storage_recall_wall_ms=(
+                    largest.storage_recall_wall_ms or 0.0
                 ),
+                retrieval_snapshots=snapshots,
             )
         )
     return tuple(result)
@@ -385,6 +458,27 @@ def _ranked_event_sessions(
     return tuple(events), tuple(sessions)
 
 
+def _snapshot_event_sessions(
+    events_by_item: Sequence[Sequence[str]],
+    sessions_by_item: Sequence[Sequence[str]],
+) -> tuple[tuple[str, ...], tuple[tuple[str, ...], ...]]:
+    if len(events_by_item) != len(sessions_by_item):
+        raise QACutoffReplayError(
+            "retrieval event rows and session rows differ"
+        )
+    events: list[str] = []
+    sessions: list[tuple[str, ...]] = []
+    seen: set[str] = set()
+    for event_ids, session_ids in zip(events_by_item, sessions_by_item):
+        for event_id in event_ids:
+            if event_id in seen:
+                continue
+            seen.add(event_id)
+            events.append(event_id)
+            sessions.append(tuple(session_ids) or (event_id,))
+    return tuple(events), tuple(sessions)
+
+
 def _result_path(output_root: Path, cutoff: int, query_id: str) -> Path:
     return (
         output_root
@@ -401,6 +495,7 @@ def _completed_result(
     cutoff: int,
     query_id: str,
     qa_prompt_profile_id: str,
+    source_retrieval_sha256: str,
 ) -> Mapping[str, Any] | None:
     if not path.is_file():
         return None
@@ -426,7 +521,23 @@ def _completed_result(
         != qa_prompt_profile_id
     ):
         return None
+    replay = payload.get("replay")
+    if (
+        not isinstance(replay, Mapping)
+        or str(replay.get("source_retrieval_sha256", ""))
+        != source_retrieval_sha256
+    ):
+        return None
     return payload
+
+
+def _case_retrieval_hash(case: ReplayCase, cutoff: int) -> str:
+    snapshot = case.retrieval_snapshots.get(cutoff)
+    return (
+        snapshot.source_retrieval_sha256
+        if snapshot is not None
+        else case.source_query_execution_sha256
+    )
 
 
 def _execute_case(
@@ -435,6 +546,29 @@ def _execute_case(
     answer_adapter: LLMAdapter,
     judge_adapter: LLMAdapter,
 ) -> ReplayCaseExecution:
+    snapshot = case.retrieval_snapshots.get(cutoff)
+    if snapshot is None:
+        ranked_unit_ids = case.ranked_unit_ids[:cutoff]
+        contents = case.contents[:cutoff]
+        context_session_ids = case.context_session_ids[:cutoff]
+        events_by_item = tuple(
+            tuple(_inverse_units(case.key2ids).get(unit_id, ()))
+            for unit_id in ranked_unit_ids
+        )
+        memory_retrieval_ms = case.source_memory_retrieval_e2e_wall_ms
+        storage_recall_ms = case.source_storage_recall_wall_ms
+        retrieval_hash = case.source_query_execution_sha256
+    else:
+        ranked_unit_ids = snapshot.ranked_unit_ids[:cutoff]
+        contents = snapshot.contents[:cutoff]
+        context_session_ids = snapshot.context_session_ids[:cutoff]
+        events_by_item = snapshot.events_by_item[:cutoff]
+        provenance_status = snapshot.provenance_status
+        memory_retrieval_ms = snapshot.memory_retrieval_e2e_wall_ms
+        storage_recall_ms = snapshot.storage_recall_wall_ms
+        retrieval_hash = snapshot.source_retrieval_sha256
+    if snapshot is None:
+        provenance_status = "supported"
     query = replace(
         case.query,
         metadata={
@@ -456,13 +590,13 @@ def _execute_case(
         judge_adapter=judge_adapter,
     ).execute(
         query,
-        case.contents[:cutoff],
-        context_session_ids=case.context_session_ids[:cutoff],
+        contents,
+        context_session_ids=context_session_ids,
+        observe_answer_input=lambda _answer_input: None,
     )
-    ranked_event_ids, returned_session_ids = _ranked_event_sessions(
-        case.ranked_unit_ids[:cutoff],
-        _inverse_units(case.key2ids),
-        case.key_sessions,
+    ranked_event_ids, returned_session_ids = _snapshot_event_sessions(
+        events_by_item,
+        context_session_ids,
     )
     evaluation = QueryEvaluation(
         query_id=query.query_id,
@@ -475,6 +609,8 @@ def _execute_case(
         feature_arm="baseline",
         top_k=cutoff,
         status="succeeded",
+        provenance_status=provenance_status,
+        usage_observed=True,
         ranked_event_ids=ranked_event_ids,
         relevant_event_ids=query.evidence_event_ids,
         returned_session_ids=returned_session_ids,
@@ -494,14 +630,18 @@ def _execute_case(
             "retrieved_context_count": float(cutoff),
             "judge_output_count": float(len(execution.judge_outputs)),
             "source_memory_retrieval_e2e_wall_ms": (
-                case.source_memory_retrieval_e2e_wall_ms
+                memory_retrieval_ms
             ),
             "source_storage_recall_wall_ms": (
-                case.source_storage_recall_wall_ms
+                storage_recall_ms or 0.0
             ),
         },
     )
-    return ReplayCaseExecution(evaluation=evaluation, execution=execution)
+    return ReplayCaseExecution(
+        evaluation=evaluation,
+        execution=execution,
+        source_retrieval_sha256=retrieval_hash,
+    )
 
 
 def _evaluation_from_result(payload: Mapping[str, Any]) -> QueryEvaluation:
@@ -517,6 +657,12 @@ def _evaluation_from_result(payload: Mapping[str, Any]) -> QueryEvaluation:
         feature_arm=str(raw["feature_arm"]),
         top_k=int(raw["top_k"]),
         status=str(raw["status"]),
+        retrieval_status=raw.get("retrieval_status"),
+        qa_status=raw.get("qa_status"),
+        provenance_status=str(
+            raw.get("provenance_status", "supported")
+        ),
+        usage_observed=bool(raw.get("usage_observed", False)),
         ranked_event_ids=tuple(
             str(item) for item in raw.get("ranked_event_ids", ())
         ),
@@ -529,6 +675,16 @@ def _evaluation_from_result(payload: Mapping[str, Any]) -> QueryEvaluation:
         ),
         gold_session_ids=tuple(
             str(item) for item in raw.get("gold_session_ids", ())
+        ),
+        events_by_item=(
+            tuple(map(tuple, raw["events_by_item"]))
+            if raw.get("events_by_item") is not None
+            else None
+        ),
+        sessions_by_item=(
+            tuple(map(tuple, raw["sessions_by_item"]))
+            if raw.get("sessions_by_item") is not None
+            else None
         ),
         answer_score=raw.get("answer_score"),
         judge_score=raw.get("judge_score"),
@@ -580,6 +736,7 @@ def _distribution(values: Sequence[float]) -> Mapping[str, float | int | None]:
 
 def _summary(cutoff: int, evaluations: Sequence[QueryEvaluation]) -> Mapping[str, Any]:
     successful = [item for item in evaluations if item.status == "succeeded"]
+    cost_items = [item for item in evaluations if item.usage_observed]
     judge = [
         1.0 if item.judge_passed else 0.0
         for item in successful
@@ -600,14 +757,18 @@ def _summary(cutoff: int, evaluations: Sequence[QueryEvaluation]) -> Mapping[str
         ),
         "primary_scores": summarize_primary_scores(successful),
         "cache_counts": dict(sorted(cache.items())),
-        "prompt_tokens": sum(item.prompt_tokens for item in successful),
+        "observed_cost_query_count": len(cost_items),
+        "missing_cost_query_count": len(evaluations) - len(cost_items),
+        "prompt_tokens": sum(item.prompt_tokens for item in cost_items),
         "completion_tokens": sum(
-            item.completion_tokens for item in successful
+            item.completion_tokens for item in cost_items
         ),
         "total_tokens": sum(
-            item.prompt_tokens + item.completion_tokens for item in successful
+            item.prompt_tokens + item.completion_tokens for item in cost_items
         ),
-        "upstream_requests": sum(item.upstream_requests for item in successful),
+        "upstream_requests": sum(
+            item.upstream_requests for item in cost_items
+        ),
         "answer_judge_latency_ms": _distribution(
             [
                 float(item.latency_ms)
@@ -729,6 +890,7 @@ def run_qa_cutoff_replay(
                 cutoff,
                 case.query.query_id,
                 case.query.evaluation.qa_prompt_profile_id,
+                _case_retrieval_hash(case, cutoff),
             )
             is not None
         ):
@@ -749,6 +911,9 @@ def run_qa_cutoff_replay(
                             "source_run_id": source_run_id,
                             "source_query_execution_sha256": (
                                 case.source_query_execution_sha256
+                            ),
+                            "source_retrieval_sha256": (
+                                replayed.source_retrieval_sha256
                             ),
                             "source_history_build_sha256": (
                                 case.source_history_build_sha256
@@ -816,6 +981,7 @@ def run_qa_cutoff_replay(
                 cutoff,
                 case.query.query_id,
                 case.query.evaluation.qa_prompt_profile_id,
+                _case_retrieval_hash(case, cutoff),
             )
             if payload is not None:
                 items.append(_evaluation_from_result(payload))

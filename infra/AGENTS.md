@@ -9,6 +9,8 @@
 - 不把 Redis、Elasticsearch、Milvus 的状态当作评测 checkpoint；RunStore 和 artifact 才是控制面事实源。
 - 修改网络、卷、端口或数据路径时，同时检查部署脚本、README 和远程迁移步骤。
 - 不在本目录执行会停止主线程测评服务的命令；运维动作必须由用户明确请求并在独立发布流程中执行。
+- 内置 Compose 的 Redis 必须启用 AOF、`appendfsync everysec` 并支持 canonical 使用的
+  database 0–15；Elasticsearch 默认必须是 1 个主分片、0 个副本，索引模板不得留下额外副本。
 
 ## 竞赛 Redis 前缀索引 Overlay
 

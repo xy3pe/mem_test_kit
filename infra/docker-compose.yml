@@ -5,6 +5,29 @@ x-logging: &default-logging
     max-file: "3"
 
 services:
+  redis:
+    image: redis:7-alpine
+    logging: *default-logging
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+      - --databases
+      - "32"
+      - --bind
+      - 0.0.0.0
+      - --protected-mode
+      - "no"
+      - --save
+      - ""
+    ports:
+      - "127.0.0.1:${INFRA_REDIS_PORT:-6379}:6379"
+    volumes:
+      - ${INFRA_DATA_ROOT:-../work/infra-data}/redis:/data
+    restart: unless-stopped
+
   elasticsearch:
     image: docker.elastic.co/elasticsearch/elasticsearch:8.15.3
     logging: *default-logging
@@ -32,12 +55,12 @@ services:
     restart: unless-stopped
 
   minio-low:
-    image: minio/minio:RELEASE.2023-03-20T20-16-18Z
+    image: alpine/minio:RELEASE.2025-10-15T17-29-55Z
     logging: *default-logging
     environment:
-      MINIO_ACCESS_KEY: minioadmin
-      MINIO_SECRET_KEY: minioadmin
-    command: minio server /data --console-address ":9001"
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    command: server /data --console-address ":9001"
     volumes:
       - ${INFRA_DATA_ROOT:-../work/infra-data}/minio-low:/data
     restart: unless-stopped
@@ -72,12 +95,12 @@ services:
     restart: unless-stopped
 
   minio-high:
-    image: minio/minio:RELEASE.2023-03-20T20-16-18Z
+    image: alpine/minio:RELEASE.2025-10-15T17-29-55Z
     logging: *default-logging
     environment:
-      MINIO_ACCESS_KEY: minioadmin
-      MINIO_SECRET_KEY: minioadmin
-    command: minio server /data --console-address ":9001"
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    command: server /data --console-address ":9001"
     volumes:
       - ${INFRA_DATA_ROOT:-../work/infra-data}/minio-high:/data
     restart: unless-stopped

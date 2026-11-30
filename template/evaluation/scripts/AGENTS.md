@@ -9,6 +9,8 @@
 - `scheduler_worker.py` 只解析 worker 参数、claim job、装配隔离环境和调用 sample pipeline；retry 由 Scheduler 事务决定。
 - `canonical_retry.py` 装配失败 history 清理或单个 429 失败 query 的恢复；默认 dry-run，`--confirm` 才修改状态。
 - `evalctl.py` 是 run、scheduler、campaign、gateway 和 memory store 运维子命令的薄装配层，不复制 control 规则。
+- `compare_canonical_runs.py` 只解析重复的 `NAME=REPORT` 参数并调用 control 对比器写出 JSON/Markdown。
+- `serve_memory_sut.py` 装配单 kind 原生服务；`run_native_sut_smoke.py` 装配冻结四源 smoke，业务规则归 control/sut。
 - `export_qa_replay_report.py` 只调用 control 导出器并输出结果摘要；不实现指标或 artifact 解析。
 - 脚本之间不互相 import 私有实现。共享行为提取到对应模块。
 - CLI 参数名是对外接口；新增、重命名或删除时同步 manifest、run.env、README 和测试。

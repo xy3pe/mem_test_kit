@@ -19,12 +19,16 @@ from ..contracts.memory_store import (
     manifest_content_sha256,
     sanitize_backend_url,
 )
-from ..contracts.specs import ArtifactRef, StageStatus
+from ..contracts.specs import ArtifactRef, StageStatus, canonical_sha256
 from ..storage.artifact_store import ArtifactStore
+from ..storage.evaluation_jobs import EvaluationJobStore
 from ..storage.run_store import RunStore
 from ..sut.memory_store_inventory import measure_memory_store
-from ..sut.observer import snapshot_value
-from .memory_store_lifecycle import MemoryStoreLifecycle
+from ..sut.observer import OBSERVER_SNAPSHOT_SCHEMA_VERSION, snapshot_value
+from .memory_store_lifecycle import (
+    MemoryStoreLifecycle,
+    allocation_from_mapping,
+)
 from .stage_graph import make_stage_execution_id
 
 READONLY_REUSE_PURPOSE = "readonly-reuse"
@@ -142,6 +146,60 @@ class ResolvedMemoryStoreReuse:
         return payload
 
 
+@dataclass(frozen=True)
+class ResolvedCanonicalHistoryStoreReuse:
+    source_result_root: str | Path
+    source_run_id: str
+    source_run_status: str
+    source_history_id: str
+    source_sample_id: int
+    source_job_id: str
+    source_build_artifact_path: str
+    source_build_artifact_sha256: str
+    source_history_artifact_path: str
+    source_history_artifact_sha256: str
+    source_add_metrics_path: str
+    source_add_metrics_sha256: str
+    source_add_metrics: Mapping[str, Any]
+    allocation: MemoryStoreAllocation
+    manifest: MemoryStoreManifest
+    manifest_artifact_path: str
+    manifest_file_sha256: str
+    build_payload: Mapping[str, Any]
+    content_hash_compatibility: str
+
+    @property
+    def memory_store_id(self) -> str:
+        return self.allocation.memory_store_id
+
+    @property
+    def scope(self) -> ScopeIdentity:
+        return self.allocation.scope
+
+    def evidence(self, live_measurements: Mapping[str, Any]) -> dict[str, Any]:
+        return {
+            "schema_version": 1,
+            "kind": "canonical-history-reuse",
+            "source_result_root": str(self.source_result_root),
+            "source_run_id": self.source_run_id,
+            "source_run_status": self.source_run_status,
+            "source_history_id": self.source_history_id,
+            "source_sample_id": self.source_sample_id,
+            "source_job_id": self.source_job_id,
+            "source_build_artifact_path": self.source_build_artifact_path,
+            "source_build_artifact_sha256": self.source_build_artifact_sha256,
+            "source_history_artifact_path": self.source_history_artifact_path,
+            "source_history_artifact_sha256": self.source_history_artifact_sha256,
+            "source_add_metrics_path": self.source_add_metrics_path,
+            "source_add_metrics_sha256": self.source_add_metrics_sha256,
+            "memory_store_id": self.memory_store_id,
+            "manifest_artifact_path": self.manifest_artifact_path,
+            "manifest_file_sha256": self.manifest_file_sha256,
+            "content_hash_compatibility": self.content_hash_compatibility,
+            "live_measurements": snapshot_value(live_measurements),
+        }
+
+
 def _required_mapping(value: Any, name: str) -> Mapping[str, Any]:
     if not isinstance(value, Mapping):
         raise MemoryStoreReuseError(f"source ingest {name} must be an object")
@@ -150,18 +208,28 @@ def _required_mapping(value: Any, name: str) -> Mapping[str, Any]:
 
 def _validate_observer(value: Any) -> Mapping[str, Any]:
     observer = _required_mapping(value, "observer")
-    if observer.get("schema_version") != 1:
-        raise MemoryStoreReuseError("source observer schema_version must be 1")
+    if observer.get("schema_version") != OBSERVER_SNAPSHOT_SCHEMA_VERSION:
+        raise MemoryStoreReuseError(
+            "source observer schema_version must be "
+            f"{OBSERVER_SNAPSHOT_SCHEMA_VERSION}"
+        )
     extractions = observer.get("extractions")
     retrievals = observer.get("retrievals")
-    if not isinstance(extractions, list) or not isinstance(retrievals, list):
+    stages = observer.get("stages")
+    if (
+        not isinstance(extractions, list)
+        or not isinstance(retrievals, list)
+        or not isinstance(stages, list)
+    ):
         raise MemoryStoreReuseError(
-            "source observer extractions and retrievals must be arrays"
+            "source observer extractions, retrievals, and stages must be arrays"
         )
     if observer.get("extraction_count") != len(extractions):
         raise MemoryStoreReuseError("source observer extraction_count is inconsistent")
     if observer.get("retrieval_count") != len(retrievals):
         raise MemoryStoreReuseError("source observer retrieval_count is inconsistent")
+    if observer.get("stage_count") != len(stages):
+        raise MemoryStoreReuseError("source observer stage_count is inconsistent")
     return observer
 
 
@@ -286,6 +354,214 @@ def _effective_reuse_allocation(
         }
     }
     return adjusted, adjustment
+
+
+def _read_required_json(path: Path, label: str) -> Mapping[str, Any]:
+    if not path.is_file():
+        raise MemoryStoreReuseError(f"source {label} is missing: {path}")
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise MemoryStoreReuseError(
+            f"source {label} is invalid: {path}: {exc}"
+        ) from exc
+    if not isinstance(payload, Mapping):
+        raise MemoryStoreReuseError(
+            f"source {label} must be a JSON object: {path}"
+        )
+    return payload
+
+
+def resolve_canonical_history_store_reuse(
+    source_result_root: str | Path,
+    *,
+    source_run_id: str,
+    history_id: str,
+    expected_history_sha256: str,
+    sut_commit: str,
+) -> ResolvedCanonicalHistoryStoreReuse:
+    """Resolve one successful canonical history build for read-only reuse."""
+
+    root = Path(source_result_root).expanduser().resolve()
+    if not source_run_id:
+        raise MemoryStoreReuseError("source run id is required")
+    if not history_id:
+        raise MemoryStoreReuseError("source history id is required")
+    if not expected_history_sha256:
+        raise MemoryStoreReuseError("expected history sha256 is required")
+    if not sut_commit:
+        raise MemoryStoreReuseError("current SUT commit is required")
+    database_path = root / "run-store.sqlite3"
+    artifact_root = root / "artifacts"
+    source_store = RunStore(database_path, read_only=True)
+    source_artifacts = ArtifactStore(artifact_root)
+    source_run = source_store.get_run(source_run_id)
+    if source_run is None:
+        raise MemoryStoreReuseError(f"source run does not exist: {source_run_id}")
+    if source_run.status not in {"completed", "failed"}:
+        raise MemoryStoreReuseError(
+            "source run must be terminal completed or failed, "
+            f"got {source_run.status}"
+        )
+
+    jobs = [
+        job
+        for job in EvaluationJobStore(
+            source_store, read_only=True
+        ).list_jobs(source_run_id, "succeeded")
+        if job.kind == "history_build" and job.history_id == history_id
+    ]
+    if len(jobs) != 1:
+        raise MemoryStoreReuseError(
+            f"source history {history_id} must have exactly one successful build"
+        )
+    source_job = jobs[0]
+    if source_job.payload_sha256 != expected_history_sha256:
+        raise MemoryStoreReuseError(
+            "source history input differs from the requested canonical history"
+        )
+
+    selection_path = artifact_root / "canonical/selection.json"
+    selection = _read_required_json(
+        selection_path, "canonical selection index"
+    )
+    sample_ids = selection.get("history_sample_ids")
+    if not isinstance(sample_ids, Mapping) or history_id not in sample_ids:
+        raise MemoryStoreReuseError(
+            f"source selection has no sample id for history {history_id}"
+        )
+    source_sample_id = int(sample_ids[history_id])
+
+    history_path = (
+        artifact_root
+        / "canonical/histories"
+        / (
+            canonical_sha256(
+                {"schema_version": 1, "history_id": history_id}
+            )
+            + ".json"
+        )
+    )
+    history_payload = _read_required_json(
+        history_path, "canonical history artifact"
+    )
+    history_object = history_payload.get("history")
+    if (
+        not isinstance(history_object, Mapping)
+        or history_object.get("history_id") != history_id
+    ):
+        raise MemoryStoreReuseError(
+            "source canonical history artifact identity is inconsistent"
+        )
+    if int(history_payload.get("sample_id", -1)) != source_sample_id:
+        raise MemoryStoreReuseError(
+            "source canonical history sample id is inconsistent"
+        )
+    if canonical_sha256(history_object) != expected_history_sha256:
+        raise MemoryStoreReuseError(
+            "source canonical history artifact content differs from the job"
+        )
+
+    build_relpath = (
+        "canonical/history-builds/"
+        + canonical_sha256(
+            {"schema_version": 1, "history_id": history_id}
+        )
+        + ".json"
+    )
+    build_path = artifact_root / build_relpath
+    build_payload = _read_required_json(
+        build_path, "canonical history build artifact"
+    )
+    if build_payload.get("history_id") != history_id:
+        raise MemoryStoreReuseError(
+            "source history build artifact identity is inconsistent"
+        )
+    if int(build_payload.get("sample_id", -1)) != source_sample_id:
+        raise MemoryStoreReuseError(
+            "source history build sample id is inconsistent"
+        )
+    if build_payload.get("add_infer") is not True:
+        raise MemoryStoreReuseError(
+            "source history build was not produced with infer=true"
+        )
+
+    lifecycle = MemoryStoreLifecycle(source_store, source_artifacts)
+    records = [
+        record
+        for record in lifecycle.list_records(source_run_id)
+        if record.allocation.sample_id == source_sample_id
+        and record.allocation.sample_attempt == 1
+    ]
+    if len(records) != 1:
+        raise MemoryStoreReuseError(
+            f"source history {history_id} must have exactly one sealed store"
+        )
+    record = records[0]
+    if record.manifest is None:
+        raise MemoryStoreReuseError(
+            f"source memory store is not sealed: {record.allocation.memory_store_id}"
+        )
+    if snapshot_value(record.allocation) != build_payload.get("allocation"):
+        raise MemoryStoreReuseError(
+            "source build allocation differs from the sealed store allocation"
+        )
+    manifest = record.manifest
+    if manifest.sut_commit != sut_commit:
+        raise MemoryStoreReuseError(
+            "source and treatment SUT commit differ: "
+            f"source={manifest.sut_commit} current={sut_commit}"
+        )
+    if (
+        build_payload.get("manifest_sha256")
+        != canonical_sha256(manifest)
+    ):
+        raise MemoryStoreReuseError(
+            "source build manifest hash differs from the sealed manifest"
+        )
+    _, content_hash_compatibility = _validate_ingest_payload(
+        build_payload, manifest
+    )
+
+    add_metrics_path = (
+        root
+        / "experiment/canonical-worker/history_build"
+        / source_job.job_id
+        / "add_metrics.json"
+    )
+    add_metrics = _read_required_json(
+        add_metrics_path, "history add metrics"
+    )
+    if (
+        add_metrics.get("history_id") != history_id
+        or add_metrics.get("status") != "completed"
+    ):
+        raise MemoryStoreReuseError(
+            "source history add metrics are incomplete or have the wrong identity"
+        )
+
+    manifest_path = artifact_root / record.manifest_artifact_path
+    return ResolvedCanonicalHistoryStoreReuse(
+        source_result_root=root,
+        source_run_id=source_run_id,
+        source_run_status=source_run.status,
+        source_history_id=history_id,
+        source_sample_id=source_sample_id,
+        source_job_id=source_job.job_id,
+        source_build_artifact_path=build_relpath,
+        source_build_artifact_sha256=_manifest_sha256(build_path),
+        source_history_artifact_path=str(history_path.relative_to(artifact_root)),
+        source_history_artifact_sha256=_manifest_sha256(history_path),
+        source_add_metrics_path=str(add_metrics_path),
+        source_add_metrics_sha256=_manifest_sha256(add_metrics_path),
+        source_add_metrics=add_metrics,
+        allocation=allocation_from_mapping(build_payload["allocation"]),
+        manifest=manifest,
+        manifest_artifact_path=record.manifest_artifact_path,
+        manifest_file_sha256=_manifest_sha256(manifest_path),
+        build_payload=build_payload,
+        content_hash_compatibility=content_hash_compatibility,
+    )
 
 
 def resolve_memory_store_reuse(
@@ -445,9 +721,18 @@ def verify_live_memory_store(
     reuse: ResolvedMemoryStoreReuse,
     backend_factory: Callable[[MemoryStoreAllocation], Any],
 ) -> Mapping[str, Any]:
-    with backend_factory(reuse.allocation) as backends:
+    return verify_memory_store_allocation(
+        reuse.allocation, backend_factory
+    )
+
+
+def verify_memory_store_allocation(
+    allocation: MemoryStoreAllocation,
+    backend_factory: Callable[[MemoryStoreAllocation], Any],
+) -> Mapping[str, Any]:
+    with backend_factory(allocation) as backends:
         measurements = measure_memory_store(
-            reuse.allocation,
+            allocation,
             redis_client=backends.redis_client,
             elasticsearch_client=backends.elasticsearch_client,
             milvus_client=backends.milvus_client,

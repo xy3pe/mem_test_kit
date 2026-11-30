@@ -11,6 +11,8 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Mapping, Protocol
 
+OBSERVER_SNAPSHOT_SCHEMA_VERSION = 2
+
 
 def snapshot_value(value: Any) -> Any:
     """Return a JSON-safe snapshot without mutating the observed object."""
@@ -155,7 +157,7 @@ class ArtifactObserver:
 
     def snapshot(self) -> Mapping[str, Any]:
         return {
-            "schema_version": 2,
+            "schema_version": OBSERVER_SNAPSHOT_SCHEMA_VERSION,
             "extraction_count": len(self._extractions),
             "retrieval_count": len(self._retrievals),
             "stage_count": len(self._stages),

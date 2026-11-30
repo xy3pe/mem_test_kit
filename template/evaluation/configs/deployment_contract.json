@@ -3,20 +3,31 @@
   "topology": [
     "control-plane",
     "llm-gateway",
-    "embedding-gateway"
+    "embedding-gateway",
+    "memory-sut"
   ],
   "processes": [
     "control-plane",
     "llm-gateway",
-    "embedding-gateway"
+    "embedding-gateway",
+    "memory-sut"
   ],
   "routes": [
     "POST /v1/chat/completions",
-    "POST /v1/embeddings"
+    "POST /v1/embeddings",
+    "POST /v1/identity",
+    "POST /v1/stores/create",
+    "POST /v1/memories/add",
+    "POST /v1/stores/seal",
+    "POST /v1/stores/status",
+    "POST /v1/memories/search",
+    "POST /v1/observations/read",
+    "POST /v1/stores/delete"
   ],
   "listeners": {
     "llm": "127.0.0.1:{QA_CHAT_PORT}",
-    "embedding": "127.0.0.1:{BGE_PORT}"
+    "embedding": "127.0.0.1:{BGE_PORT}",
+    "memory_sut": "127.0.0.1:{MEMORY_SUT_PORT}"
   },
   "runtime_config_schema": {
     "schema_version": 1,
@@ -40,7 +51,10 @@
       "embedding.rpm_limit",
       "embedding.tpm_limit",
       "embedding.rate_limit_scope",
-      "embedding.rate_limit_cooldown_seconds"
+      "embedding.rate_limit_cooldown_seconds",
+      "memory_sut.request_timeout_seconds",
+      "memory_sut.build_timeout_seconds",
+      "memory_sut.max_upstream_concurrency"
     ]
   },
   "cache_schema": {

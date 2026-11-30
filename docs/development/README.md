@@ -18,6 +18,21 @@
 4. [Phase 35 dataset parity](phase-35-dataset-evaluation-parity.md)：四源 Answer/Judge 官方口径。
 5. [Phase 36 Schema Temporal](phase-36-canonical-schema-temporal-full-evaluation.md)：下一阶段全量测评和恢复边界。
 
+多 SUT 扩展的接入调查与实施草案见
+[Phase 40 多 SUT 对比](phase-40-multi-sut-comparison.md)：以 SUT adapter 为扩展点，
+定义相同 add / TopN 下的质量与成本指标、异步观测和逐 N 结果封存，并衔接 Phase 39
+QA prompt profiles。三个真实引擎的接入见
+[Phase 41](phase-41-third-party-native-suts.md)，可执行步骤见
+[统一模型对比运行指南](third-party-sut-comparison.md)。
+
+Mnemotree 全局操作锁的并发改造见
+[Phase 42 原生 SUT 并发与准确观测](phase-42-native-sut-observation-concurrency.md)：
+按 store 互斥、operation 上下文隔离、观测持久化屏障，以及 64 路并发和指标对账验收。
+
+竞赛检索配置对齐实验见
+[Phase 43](phase-43-aml-aligned-retrieval-experiment.md)：主 rerank、Schema 选择、
+强制 Temporal 的 history/range 视图，以及独立建库的 60 worker 配对测评。
+
 ## 流程
 
 1. 开始架构 Phase 前，复制 [phase-template.md](phase-template.md) 为 `phase-N-<slug>.md`。

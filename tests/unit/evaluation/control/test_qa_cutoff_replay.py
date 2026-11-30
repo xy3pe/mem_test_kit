@@ -1,4 +1,6 @@
+import hashlib
 import json
+import shutil
 import tempfile
 import unittest
 from dataclasses import replace
@@ -8,9 +10,11 @@ from template.evaluation.control.qa_cutoff_replay import (
     QACutoffReplayError,
     ReplayCase,
     _ranked_event_sessions,
+    _snapshot_event_sessions,
     load_qa_cutoff_cases,
     run_qa_cutoff_replay,
 )
+from template.evaluation.control.canonical_launcher import retrieval_snapshot_path
 from template.evaluation.contracts.benchmark import (
     EvaluationSpec,
     QueryCase,
@@ -161,21 +165,56 @@ class QACutoffReplayLoaderTests(unittest.TestCase):
                     },
                 },
             )
+            cutoffs = {}
+            for cutoff in (1, 2, 3):
+                artifact_path = retrieval_snapshot_path(query_id, cutoff)
+                artifact = self.source / "artifacts" / artifact_path
+                _write_json(
+                    artifact,
+                    {
+                        "schema_version": 1,
+                        "query_id": query_id,
+                        "history_id": "h1",
+                        "status": "succeeded",
+                        "requested_top_n": cutoff,
+                        "returned_count": cutoff,
+                        "public_wall_ms": float(cutoff),
+                        "storage_recall_wall_ms": 0.5,
+                        "ranked_unit_ids": ["u1", "u2", "u3"][:cutoff],
+                        "ranked_items": [],
+                        "contents": [
+                            "memory-one",
+                            "memory-two",
+                            "memory-three",
+                        ][:cutoff],
+                        "events_by_item": [["event-1"], ["event-2"], []][
+                            :cutoff
+                        ],
+                        "context_session_ids": [
+                            ["session-1"],
+                            ["session-2"],
+                            [],
+                        ][:cutoff],
+                    },
+                )
+                cutoffs[str(cutoff)] = {
+                    "retrieval": {
+                        "status": "succeeded",
+                        "requested_top_n": cutoff,
+                        "artifact_path": artifact_path,
+                        "artifact_sha256": hashlib.sha256(
+                            artifact.read_bytes()
+                        ).hexdigest(),
+                    }
+                }
             _write_json(
                 self.source
                 / f"canonical-worker/query_eval/job-{order}/query_execution.json",
                 {
                     "query_id": query_id,
                     "history_id": "h1",
-                    "schema_version": 2,
-                    "ranked_unit_ids": ["u1", "u2", "u3"],
-                    "context_session_ids": [
-                        ["session-1"],
-                        ["session-2"],
-                        [],
-                    ],
-                    "memory_retrieval_e2e_wall_ms": 1.0,
-                    "storage_recall_wall_ms": 0.5,
+                    "schema_version": 4,
+                    "cutoffs": cutoffs,
                 },
             )
             _write_json(
@@ -205,25 +244,88 @@ class QACutoffReplayLoaderTests(unittest.TestCase):
         )
         self.assertEqual(cases[0].ranked_unit_ids, ("u1", "u2", "u3"))
 
+    def test_allows_failed_source_only_with_explicit_opt_in(self) -> None:
+        (self.source / "EXPERIMENT_COMPLETE").unlink()
+        (self.source / "EXPERIMENT_FAILED").write_text(
+            "failed\n", encoding="utf-8"
+        )
+        _write_json(
+            self.source / "report.json",
+            {
+                "report_kind": "canonical_memory_evaluation",
+                "query_count": 2,
+                "status_counts": {"succeeded": 1, "failed": 1},
+                "campaign": {},
+            },
+        )
+
+        with self.assertRaisesRegex(
+            QACutoffReplayError, "source run is not complete"
+        ):
+            load_qa_cutoff_cases(self.source, cutoffs=(1,))
+
+        cases = load_qa_cutoff_cases(
+            self.source,
+            cutoffs=(1,),
+            allow_failed_source=True,
+        )
+        self.assertEqual(
+            [case.query.query_id for case in cases],
+            ["q1", "q2"],
+        )
+
+    def test_loads_separated_canonical_artifact_root(self) -> None:
+        artifact_root = self.source.parent / "artifacts"
+        shutil.move(str(self.source / "artifacts"), artifact_root)
+
+        cases = load_qa_cutoff_cases(
+            self.source,
+            cutoffs=(1,),
+            artifact_root=artifact_root,
+        )
+        self.assertEqual(len(cases), 2)
+
+    def test_accepts_readonly_reuse_history_build(self) -> None:
+        path = self.source / "artifacts/canonical/history-builds/history.json"
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload["schema_version"] = 3
+        payload["build_mode"] = "readonly_reuse"
+        _write_json(path, payload)
+
+        cases = load_qa_cutoff_cases(self.source, cutoffs=(1,))
+        self.assertEqual(len(cases), 2)
+
     def test_rejects_cutoff_above_available_ranked_units(self) -> None:
-        with self.assertRaisesRegex(QACutoffReplayError, "need 100"):
-            load_qa_cutoff_cases(self.source, cutoffs=(10, 20, 50, 100))
+        with self.assertRaisesRegex(
+            QACutoffReplayError, "no retrieval for top10"
+        ):
+            load_qa_cutoff_cases(self.source, cutoffs=(10,))
 
-    def test_rejects_legacy_schema_and_missing_unit_content(self) -> None:
-        path = self.source / "artifacts/canonical/history-builds/history.json"
+    def test_rejects_legacy_query_schema_and_tampered_retrieval(self) -> None:
+        path = (
+            self.source
+            / "canonical-worker/query_eval/job-0/query_execution.json"
+        )
         payload = json.loads(path.read_text(encoding="utf-8"))
-        payload["schema_version"] = 1
+        payload["schema_version"] = 3
         _write_json(path, payload)
-        with self.assertRaisesRegex(QACutoffReplayError, "schema is not v2"):
-            load_qa_cutoff_cases(self.source, cutoffs=(1, 2))
+        with self.assertRaisesRegex(
+            QACutoffReplayError, "schema is not v4"
+        ):
+            load_qa_cutoff_cases(self.source, cutoffs=(1,))
 
-        path = self.source / "artifacts/canonical/history-builds/history.json"
-        payload = json.loads(path.read_text(encoding="utf-8"))
-        payload["schema_version"] = 2
-        payload["persisted_units"] = payload["persisted_units"][:2]
+        payload["schema_version"] = 4
         _write_json(path, payload)
-        with self.assertRaisesRegex(QACutoffReplayError, "missing from history"):
-            load_qa_cutoff_cases(self.source, cutoffs=(1, 2))
+        artifact = (
+            self.source
+            / "artifacts"
+            / payload["cutoffs"]["1"]["retrieval"]["artifact_path"]
+        )
+        artifact.write_text("{}\n", encoding="utf-8")
+        with self.assertRaisesRegex(
+            QACutoffReplayError, "artifact hash differs"
+        ):
+            load_qa_cutoff_cases(self.source, cutoffs=(1,))
 
     def test_ranked_event_sessions_preserve_first_unit_order(self) -> None:
         events, sessions = _ranked_event_sessions(
@@ -233,6 +335,27 @@ class QACutoffReplayLoaderTests(unittest.TestCase):
         )
         self.assertEqual(events, ("event-2", "event-1"))
         self.assertEqual(sessions, (("s2",), ("s1",)))
+
+    def test_snapshot_event_sessions_expand_repeated_item_events_once(
+        self,
+    ) -> None:
+        events, sessions = _snapshot_event_sessions(
+            (
+                ("event-1", "event-2"),
+                ("event-2",),
+                ("event-3",),
+            ),
+            (
+                ("session-1",),
+                ("session-2",),
+                ("session-3",),
+            ),
+        )
+        self.assertEqual(events, ("event-1", "event-2", "event-3"))
+        self.assertEqual(
+            sessions,
+            (("session-1",), ("session-1",), ("session-3",)),
+        )
 
     def test_replay_result_records_raw_judge_outputs(self) -> None:
         query = QueryCase(
@@ -300,6 +423,9 @@ class QACutoffReplayLoaderTests(unittest.TestCase):
         self.assertEqual(payload["evaluation"]["metrics"]["judge_output_count"], 1.0)
         summary = json.loads((output / "summary.json").read_text(encoding="utf-8"))
         self.assertEqual(summary["cutoffs"]["1"]["judge_output_count"], 1)
+        self.assertEqual(
+            summary["cutoffs"]["1"]["observed_cost_query_count"], 1
+        )
         profile_manifest = json.loads(
             (output / "qa-prompt-profiles.json").read_text(encoding="utf-8")
         )

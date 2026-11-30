@@ -16,6 +16,7 @@ from template.evaluation.control.canonical_launcher import (
     history_build_path,
     query_manifest_sha256,
     query_result_path,
+    history_subset,
     selection_digest,
     smoke_selection,
     validate_frozen_selection,
@@ -36,16 +37,26 @@ from template.evaluation.model_access.dataset_protocols.qa_prompt_profiles impor
     DAILY_NATIVE_PROFILE_ID,
 )
 from template.evaluation.control.canonical_query_recovery import retry_failed_query
+from template.evaluation.control.memory_store_lifecycle import (
+    allocation_from_environment,
+)
 from template.evaluation.storage.artifact_store import ArtifactStore
 from template.evaluation.storage.evaluation_jobs import EvaluationJobStore
 from template.evaluation.storage.run_store import RunStore
+from template.evaluation.sut.observer import snapshot_value
 from template.evaluation.scripts.canonical_job_worker import (
     _cleanup_failed_job,
+    _collect_query_usage,
+    _history_job,
+    _history_reuse_job,
+    _load_memory_config,
+    _query_job,
     _ranked_event_sessions,
     _seeds_from_history,
 )
 from types import SimpleNamespace
 from jiuwen_memory.common.type_def import Scope
+from template.evaluation.control.jiuwen_config import prepare_jiuwen_arms
 
 
 def _selection(source_id: str) -> SelectedBenchmarkBundle:
@@ -108,6 +119,717 @@ def _selection(source_id: str) -> SelectedBenchmarkBundle:
 
 
 class CanonicalLauncherTests(unittest.TestCase):
+    def test_first_native_add_failure_keeps_durable_usage_and_wall_time(self):
+        bundle = _selection("longmemeval")
+        history = bundle.histories[0]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            history_path = root / "history.json"
+            history_path.write_text(json.dumps({
+                "source_id": bundle.source_id, "history": snapshot_value(history),
+                "runtime_scope": {"org": "eval", "user": "h1"}, "sample_id": 1,
+            }))
+            job_path = root / "job.json"
+            job_path.write_text(json.dumps({"job": {
+                "kind": "history_build", "history_id": history.history_id,
+            }}))
+            args = SimpleNamespace(
+                history_artifact=history_path, job_file=job_path,
+                artifact_root=root / "artifacts", output_dir=root / "output",
+                run_id="failed-add", method_fingerprint="f" * 64, attempt="1",
+            )
+            client = Mock()
+            client.add.side_effect = RuntimeError("provider failed")
+            client.status.return_value = SimpleNamespace(observation_watermark=1)
+            observed_usage = {"embedding": {"upstream": {
+                "attempts": 1, "missing_usage": 1, "total_tokens": 0,
+            }}}
+            config = SimpleNamespace(spec=SimpleNamespace(kind="mnemotree"))
+            module = "template.evaluation.scripts.canonical_job_worker"
+            with patch(module + "._load_comparison_configs", return_value=(config, None)), \
+                 patch(module + ".build_memory_sut", return_value=client), \
+                 patch(module + "._usage_from_sut_observations", return_value=observed_usage):
+                client.read_observations.return_value = []
+                with self.assertRaisesRegex(RuntimeError, "provider failed"):
+                    _history_job(args)
+            path = root / "output/add_metrics.json"
+            self.assertTrue(path.is_file(), "first failed Add must produce durable cost evidence")
+            metrics = json.loads(path.read_text())
+            self.assertEqual(metrics["status"], "failed")
+            self.assertEqual(metrics["usage"], observed_usage)
+            self.assertGreater(metrics["wall_ms"], 0)
+            self.assertEqual(metrics["turns"], [])
+            client.add.assert_called_once()
+            client.read_observations.assert_called_once()
+
+    def test_add_report_includes_failed_history_usage_and_deferred_cost_once(self):
+        def usage(tokens, missing=0):
+            return {"embedding": {"upstream": {
+                "attempts": 1, "retries": 0, "missing_usage": missing,
+                "prompt_tokens": tokens, "completion_tokens": 0,
+                "total_tokens": tokens,
+            }}}
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            launcher = CanonicalLauncher.__new__(CanonicalLauncher)
+            launcher.experiment_root = root
+            launcher.scheduler = Mock()
+            launcher.scheduler.jobs.return_value = [
+                SimpleNamespace(kind="history_build", job_id="completed", status="succeeded"),
+                SimpleNamespace(kind="history_build", job_id="failed", status="failed"),
+            ]
+            rows = {
+                "completed": {
+                    "history_id": "h1", "source_id": "longmemeval",
+                    "status": "completed", "wall_ms": 30,
+                    "turns": [{"wall_ms": 10, "usage": usage(5)}],
+                    "usage": usage(12), "deferred_build_usage": usage(7),
+                },
+                "failed": {
+                    "history_id": "h2", "source_id": "longmemeval",
+                    "status": "failed", "wall_ms": 20,
+                    "turns": [{"wall_ms": 10, "usage": {}}],
+                    "usage": usage(3, missing=1),
+                },
+            }
+            for name, row in rows.items():
+                path = root / "canonical-worker/history_build" / name / "add_metrics.json"
+                path.parent.mkdir(parents=True)
+                path.write_text(json.dumps(row), encoding="utf-8")
+            result = launcher._collect_add_metrics()["longmemeval"]
+            counts = result["usage"]["embedding"]["upstream"]
+            self.assertEqual(counts["total_tokens"], 15)
+            self.assertEqual(counts["missing_usage"], 1)
+            self.assertEqual(counts["attempts"], 2)
+            self.assertEqual(result["status_counts"], {"failed": 1, "succeeded": 1})
+
+    def test_rewrite_arm_requires_explicit_source_store_reuse(self):
+        bundle = _selection("longmemeval")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            schema = root / "schema.json"
+            schema.write_text(
+                '[{"entity_type":"person","dynamic_property":{"fact":{"desc":"A fact"}}}]',
+                encoding="utf-8",
+            )
+            prepare_jiuwen_arms(
+                Path("template/evaluation/configs/longmemeval_0804.yml"), schema, root,
+            )
+            history_path = root / "history.json"
+            history_path.write_text(json.dumps({
+                "history": snapshot_value(bundle.histories[0]),
+                "runtime_scope": {"org": "eval", "user": "h1"},
+                "sample_id": 1,
+            }), encoding="utf-8")
+            job_path = root / "job.json"
+            job_path.write_text(json.dumps({"job": {
+                "kind": "history_build", "history_id": bundle.histories[0].history_id,
+            }}), encoding="utf-8")
+            args = SimpleNamespace(
+                history_artifact=history_path, job_file=job_path,
+                artifact_root=root / "artifacts", output_dir=root / "output",
+                memory_config=root / "jiuwen-st-rewrite.yml",
+            )
+            with patch("template.evaluation.scripts.canonical_job_worker.EvalHarness") as harness:
+                with self.assertRaisesRegex(ValueError, "requires --reuse-result-root"):
+                    _history_job(args)
+                harness.assert_not_called()
+
+    def test_rewrite_history_reuse_never_calls_add_and_uses_source_scope(self):
+        bundle = _selection("longmemeval")
+        history = bundle.histories[0]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            schema = root / "schema.json"
+            schema.write_text(
+                '[{"entity_type":"person","dynamic_property":{"fact":{"desc":"A fact"}}}]',
+                encoding="utf-8",
+            )
+            prepare_jiuwen_arms(
+                Path("template/evaluation/configs/longmemeval_0804.yml"),
+                schema,
+                root,
+            )
+            history_path = root / "history.json"
+            history_path.write_text(
+                json.dumps(
+                    {
+                        "schema_version": 2,
+                        "source_id": "longmemeval",
+                        "history": snapshot_value(history),
+                        "runtime_scope": {
+                            "org": "eval:rewrite-run:longmemeval",
+                            "user": history.scope_user,
+                        },
+                        "sample_id": 7,
+                        "queries": [],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            job_path = root / "job.json"
+            job_path.write_text(
+                json.dumps(
+                    {
+                        "job": {
+                            "kind": "history_build",
+                            "history_id": history.history_id,
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            output_dir = root / "output"
+            artifact_root = root / "artifacts"
+            run_store = RunStore(root / "run-store.sqlite3")
+            run_store.register_run(
+                "rewrite-run",
+                "f" * 64,
+                "deployment",
+                "1",
+                status="running",
+            )
+            env = {
+                "REDIS_URL": "redis://127.0.0.1:6379/5",
+                "ES_URL": "http://127.0.0.1:9200",
+                "ES_FULLTEXT_INDEX": "source_l2",
+                "ES_FULLTEXT_INDEX_L0": "source_l0",
+                "ES_FULLTEXT_INDEX_L1": "source_l1",
+                "MEM2_MILVUS_URI": "http://127.0.0.1:19530",
+                "MEM2_MILVUS_COLLECTION": "source_c2",
+                "MEM2_MILVUS_COLLECTION_L0": "source_c0",
+                "MEM2_MILVUS_COLLECTION_L1": "source_c1",
+                "SUT_COMMIT": "c" * 40,
+            }
+            with patch.dict(os.environ, env, clear=False):
+                allocation = allocation_from_environment(
+                    run_id="source-run",
+                    sample_id=7,
+                    sample_attempt=1,
+                    scope=Scope(
+                        org="eval:source-run:longmemeval",
+                        user=history.scope_user,
+                    ),
+                    method_fingerprint="a" * 64,
+                    purpose="canonical_history_build",
+                )
+                reuse = SimpleNamespace(
+                    allocation=allocation,
+                    memory_store_id=allocation.memory_store_id,
+                    build_payload={
+                        "history_id": history.history_id,
+                        "source_id": "longmemeval",
+                        "sample_id": 7,
+                        "runtime_scope": {
+                            "org": allocation.scope.org,
+                            "user": allocation.scope.user,
+                        },
+                        "sut_scope": {"store_id": allocation.memory_store_id},
+                        "key2ids": {history.events[0].event_id: ["unit-1"]},
+                        "key_sessions": {
+                            history.events[0].event_id: [
+                                history.events[0].session_id
+                            ]
+                        },
+                        "persisted_units": [{"id": "unit-1", "content": "memory"}],
+                        "observer": {},
+                        "provenance": {
+                            "sut_commit": "c" * 40,
+                            "adapter_contract_version": "mem2-sut-v1",
+                            "private_boundaries": [],
+                        },
+                        "allocation": snapshot_value(allocation),
+                        "manifest_sha256": "d" * 64,
+                        "add_infer": True,
+                        "seeded_event_count": 1,
+                    },
+                    source_add_metrics={
+                        "history_id": history.history_id,
+                        "source_id": "longmemeval",
+                        "status": "completed",
+                        "wall_ms": 123.0,
+                        "turns": [],
+                        "usage": {},
+                    },
+                    evidence=lambda live: {
+                        "kind": "canonical-history-reuse",
+                        "source_run_id": "source-run",
+                        "source_history_id": history.history_id,
+                        "memory_store_id": allocation.memory_store_id,
+                        "live_measurements": live,
+                    },
+                )
+                args = SimpleNamespace(
+                    history_artifact=history_path,
+                    job_file=job_path,
+                    artifact_root=artifact_root,
+                    output_dir=output_dir,
+                    memory_config=root / "jiuwen-st-rewrite.yml",
+                    run_store=run_store.database_path,
+                    run_id="rewrite-run",
+                    method_fingerprint="f" * 64,
+                    attempt="1",
+                    reuse_result_root=root / "source-state",
+                    reuse_run_id="source-run",
+                )
+                with patch(
+                    "template.evaluation.scripts.canonical_job_worker.resolve_canonical_history_store_reuse",
+                    return_value=reuse,
+                ), patch(
+                    "template.evaluation.scripts.canonical_job_worker.verify_memory_store_allocation",
+                    return_value={"redis": 1, "elasticsearch": 1, "milvus": 1},
+                ), patch(
+                    "template.evaluation.scripts.canonical_job_worker.EvalHarness"
+                ) as harness:
+                    _history_reuse_job(
+                        args,
+                        class_payload=json.loads(
+                            history_path.read_text(encoding="utf-8")
+                        ),
+                        history=history,
+                        sample_id=7,
+                        output_dir=output_dir,
+                    )
+            harness.assert_not_called()
+            build = json.loads(
+                (
+                    artifact_root / history_build_path(history.history_id)
+                ).read_text(encoding="utf-8")
+            )
+            self.assertEqual(build["build_mode"], "readonly_reuse")
+            self.assertEqual(
+                build["allocation"]["memory_store_id"],
+                allocation.memory_store_id,
+            )
+            self.assertEqual(
+                build["reuse"]["source_run_id"],
+                "source-run",
+            )
+            metrics = json.loads(
+                (output_dir / "add_metrics.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(metrics["status"], "reused")
+            self.assertEqual(metrics["wall_ms"], None)
+            self.assertEqual(
+                metrics["inherited_source"]["history_id"],
+                history.history_id,
+            )
+
+    def test_canonical_rewrite_false_is_a_boolean_after_environment_expansion(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "memory.yml"
+            path.write_text(
+                'memory_api:\n  globals: {add_infer: true}\n'
+                '  query_parser:\n    default:\n      target: simple\n'
+                '      params: {rewrite_enabled: "${QUERY_REWRITE_ENABLED:-false}"}\n',
+                encoding="utf-8",
+            )
+            for value in ("false", "true"):
+                with self.subTest(value=value), patch.dict(
+                    os.environ, {"QUERY_REWRITE_ENABLED": value}
+                ):
+                    _, payload = _load_memory_config(path)
+                    self.assertIs(
+                        payload["query_parser"]["default"]["params"]["rewrite_enabled"],
+                        value == "true",
+                    )
+
+    def test_query_usage_separates_rewrite_and_upstream_tokens(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "api_audit.jsonl"
+            rows = [
+                {
+                    "event": "model_call_attempt",
+                    "query_id": "q1",
+                    "stage": "query_rewrite",
+                    "status": "success",
+                    "cache_status": "miss",
+                    "usage": {
+                        "prompt_tokens": 10,
+                        "completion_tokens": 5,
+                        "total_tokens": 15,
+                    },
+                    "elapsed_ms": 20.0,
+                },
+                {
+                    "event": "model_call_attempt",
+                    "query_id": "q1",
+                    "stage": "answer",
+                    "status": "success",
+                    "cache_status": "hit",
+                    "usage": {
+                        "prompt_tokens": 7,
+                        "completion_tokens": 3,
+                        "total_tokens": 10,
+                    },
+                    "elapsed_ms": 2.0,
+                },
+            ]
+            path.write_text(
+                "".join(json.dumps(row) + "\n" for row in rows),
+                encoding="utf-8",
+            )
+
+            usage = _collect_query_usage(path, "q1")
+
+        self.assertEqual(usage["prompt_tokens"], 17)
+        self.assertEqual(usage["completion_tokens"], 8)
+        self.assertEqual(usage["total_tokens"], 25)
+        self.assertEqual(usage["upstream_total_tokens"], 15)
+        self.assertEqual(usage["upstream_requests"], 1)
+        self.assertEqual(
+            usage["by_stage"]["query_rewrite"]["total_tokens"], 15
+        )
+        self.assertEqual(
+            usage["by_stage"]["query_rewrite"]["latency_ms_sum"], 20.0
+        )
+        self.assertEqual(usage["by_stage"]["answer"]["total_tokens"], 10)
+
+    def test_query_job_restores_source_scope_and_locators_for_reuse(self):
+        bundle = _selection("longmemeval")
+        history = bundle.histories[0]
+        query = replace(
+            bundle.queries[0],
+            evaluation=replace(
+                bundle.queries[0].evaluation,
+                profile_id="longmemeval-cleaned-2025-09",
+            ),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            history_path = root / "history.json"
+            query_path = root / "query.json"
+            job_path = root / "job.json"
+            history_path.write_text(
+                json.dumps(
+                    {
+                        "sample_id": 7,
+                        "runtime_scope": {
+                            "org": "eval:rewrite-run:longmemeval",
+                            "user": history.scope_user,
+                        },
+                        "history": snapshot_value(history),
+                    }
+                ),
+                encoding="utf-8",
+            )
+            query_path.write_text(
+                json.dumps(
+                    {
+                        "source_id": "longmemeval",
+                        "context_profile_id": "full",
+                        "query": snapshot_value(query),
+                    }
+                ),
+                encoding="utf-8",
+            )
+            job_path.write_text(
+                json.dumps(
+                    {
+                        "job": {
+                            "kind": "query_eval",
+                            "history_id": history.history_id,
+                            "query_id": query.query_id,
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            env = {
+                "REDIS_URL": "redis://127.0.0.1:6379/5",
+                "ES_URL": "http://127.0.0.1:9200",
+                "ES_FULLTEXT_INDEX": "source_l2",
+                "ES_FULLTEXT_INDEX_L0": "source_l0",
+                "ES_FULLTEXT_INDEX_L1": "source_l1",
+                "MEM2_MILVUS_URI": "http://127.0.0.1:19530",
+                "MEM2_MILVUS_COLLECTION": "source_c2",
+                "MEM2_MILVUS_COLLECTION_L0": "source_c0",
+                "MEM2_MILVUS_COLLECTION_L1": "source_c1",
+                "SUT_COMMIT": "c" * 40,
+            }
+            with patch.dict(os.environ, env, clear=False):
+                allocation = allocation_from_environment(
+                    run_id="source-run",
+                    sample_id=7,
+                    sample_attempt=1,
+                    scope=Scope(
+                        org="eval:source-run:longmemeval",
+                        user=history.scope_user,
+                    ),
+                    method_fingerprint="a" * 64,
+                    purpose="canonical_history_build",
+                )
+                artifact_root = root / "artifacts"
+                build_path = (
+                    artifact_root / history_build_path(history.history_id)
+                )
+                build_path.parent.mkdir(parents=True)
+                build_path.write_text(
+                    json.dumps(
+                        {
+                            "schema_version": 3,
+                            "history_id": history.history_id,
+                            "build_mode": "readonly_reuse",
+                            "reuse": {"source_run_id": "source-run"},
+                            "allocation": snapshot_value(allocation),
+                            "key2ids": {},
+                            "key_sessions": {},
+                            "persisted_units": [],
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                sut_config_path = root / "sut.yml"
+                sut_config_path.write_text(
+                    "schema_version: 1\n"
+                    "sut:\n"
+                    "  kind: jiuwen\n"
+                    "  repository: fixture\n"
+                    "  commit: " + "a" * 40 + "\n"
+                    "  adapter_contract: mem2-sut-v1\n"
+                    "  semantic_config_sha256: " + "b" * 64 + "\n"
+                    "runtime:\n"
+                    "  transport: http\n"
+                    "  base_url: http://127.0.0.1:1\n"
+                    "  token_env: MEM2_SUT_TOKEN\n"
+                    "  timeout_seconds: 1\n",
+                    encoding="utf-8",
+                )
+                args = SimpleNamespace(
+                    history_artifact=str(history_path),
+                    query_artifact=str(query_path),
+                    artifact_root=str(artifact_root),
+                    output_dir=str(root / "output"),
+                    job_file=str(job_path),
+                    memory_config=str(root / "memory.yml"),
+                    sut_config=str(sut_config_path),
+                    evaluator_config=str(
+                        Path(
+                            "template/evaluation/configs/evaluator.comparison.yml"
+                        ).resolve()
+                    ),
+                    run_id="rewrite-run",
+                    method_fingerprint="a" * 64,
+                    attempt="1",
+                )
+                outcome = SimpleNamespace(
+                    result=SimpleNamespace(items=[]),
+                    public_wall_ms=2.0,
+                    storage_recall_wall_ms=1.0,
+                )
+                harness = SimpleNamespace(
+                    sut=SimpleNamespace(search=Mock(return_value=outcome))
+                )
+                observed_environment = {}
+
+                def load_config(_path):
+                    observed_environment.update(
+                        {
+                            "redis": os.environ["REDIS_URL"],
+                            "es": os.environ["ES_FULLTEXT_INDEX"],
+                            "milvus": os.environ["MEM2_MILVUS_COLLECTION"],
+                        }
+                    )
+                    return None, {}
+
+                with patch(
+                    "template.evaluation.scripts.canonical_job_worker.EvalHarness",
+                    return_value=harness,
+                ), patch(
+                    "template.evaluation.scripts.canonical_job_worker._load_memory_config",
+                    side_effect=load_config,
+                ), patch(
+                    "template.evaluation.scripts.canonical_job_worker._build_adapters",
+                    return_value=(None, None),
+                ), patch(
+                    "template.evaluation.scripts.canonical_job_worker.TaskProtocolRunner"
+                ) as runner, patch.dict(
+                    os.environ,
+                    {"ANSWER_JUDGE_MODEL": "GLM-5.2"},
+                    clear=False,
+                ):
+                    runner.return_value.execute.side_effect = RuntimeError(
+                        "stop after retrieval"
+                    )
+                    with self.assertRaisesRegex(
+                        RuntimeError, "stop after retrieval"
+                    ):
+                        _query_job(args)
+
+        self.assertEqual(
+            observed_environment,
+            {
+                "redis": "redis://127.0.0.1:6379/5",
+                "es": "source_l2",
+                "milvus": "source_c2",
+            },
+        )
+        search_context = harness.sut.search.call_args.args[1]
+        self.assertEqual(search_context.scope.org, "eval:source-run:longmemeval")
+        self.assertEqual(search_context.scope.user, history.scope_user)
+
+    def test_query_job_persists_each_retrieval_before_qa(self):
+        bundle = _selection("longmemeval")
+        history = bundle.histories[0]
+        query = replace(
+            bundle.queries[0],
+            evaluation=replace(
+                bundle.queries[0].evaluation,
+                profile_id="longmemeval-cleaned-2025-09",
+            ),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            history_path = root / "history.json"
+            query_path = root / "query.json"
+            job_path = root / "job.json"
+            history_path.write_text(
+                json.dumps(
+                    {
+                        "sample_id": 1,
+                        "runtime_scope": {"org": "eval", "user": "h1"},
+                        "history": snapshot_value(history),
+                    }
+                ),
+                encoding="utf-8",
+            )
+            query_path.write_text(
+                json.dumps(
+                    {
+                        "source_id": "longmemeval",
+                        "context_profile_id": "full",
+                        "query": snapshot_value(query),
+                    }
+                ),
+                encoding="utf-8",
+            )
+            job_path.write_text(
+                json.dumps(
+                    {
+                        "job": {
+                            "kind": "query_eval",
+                            "history_id": history.history_id,
+                            "query_id": query.query_id,
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            artifact_root = root / "artifacts"
+            build_path = artifact_root / history_build_path(history.history_id)
+            build_path.parent.mkdir(parents=True)
+            build_path.write_text(
+                json.dumps(
+                    {
+                        "history_id": history.history_id,
+                        "key2ids": {},
+                        "key_sessions": {},
+                        "persisted_units": [],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            sut_config_path = root / "sut.yml"
+            sut_config_path.write_text(
+                "schema_version: 1\n"
+                "sut:\n"
+                "  kind: jiuwen\n"
+                "  repository: fixture\n"
+                "  commit: " + "a" * 40 + "\n"
+                "  adapter_contract: mem2-sut-v1\n"
+                "  semantic_config_sha256: " + "b" * 64 + "\n"
+                "runtime:\n"
+                "  transport: http\n"
+                "  base_url: http://127.0.0.1:1\n"
+                "  token_env: MEM2_SUT_TOKEN\n"
+                "  timeout_seconds: 1\n",
+                encoding="utf-8",
+            )
+            args = SimpleNamespace(
+                history_artifact=str(history_path),
+                query_artifact=str(query_path),
+                artifact_root=str(artifact_root),
+                output_dir=str(root / "output"),
+                job_file=str(job_path),
+                memory_config=str(root / "memory.yml"),
+                sut_config=str(sut_config_path),
+                evaluator_config=str(
+                    Path(
+                        "template/evaluation/configs/evaluator.comparison.yml"
+                    ).resolve()
+                ),
+                run_id="run-1",
+                method_fingerprint="a" * 64,
+                attempt="1",
+            )
+            outcome = SimpleNamespace(
+                result=SimpleNamespace(items=[]),
+                public_wall_ms=2.0,
+                storage_recall_wall_ms=1.0,
+            )
+            harness = SimpleNamespace(
+                sut=SimpleNamespace(search=Mock(return_value=outcome))
+            )
+            judge = SimpleNamespace(
+                score=1.0,
+                passed=True,
+                primary_metric_name="qa_accuracy",
+                primary_metric_value=1.0,
+                metadata={},
+            )
+            success = SimpleNamespace(
+                protocol_id="longmemeval.cleaned-2025-09.v2",
+                binding={"qa_prompt_profile_id": "daily-native-v1"},
+                judge=judge,
+                cache_status="miss",
+                prompt_tokens=10,
+                completion_tokens=2,
+                upstream_requests=2,
+                answer_latency_ms=3.0,
+                judge_latency_ms=4.0,
+                answer={"answer": "Paris"},
+                answer_raw="Paris",
+                judge_outputs=("yes",),
+            )
+            runner = SimpleNamespace(
+                execute=Mock(side_effect=RuntimeError("mock QA failure"))
+            )
+            with patch(
+                "template.evaluation.scripts.canonical_job_worker.EvalHarness",
+                return_value=harness,
+            ), patch(
+                "template.evaluation.scripts.canonical_job_worker._load_memory_config",
+                return_value=(None, {}),
+            ), patch(
+                "template.evaluation.scripts.canonical_job_worker._build_adapters",
+                return_value=(None, None),
+            ), patch(
+                "template.evaluation.scripts.canonical_job_worker.TaskProtocolRunner",
+                return_value=runner,
+            ), patch.dict(
+                os.environ,
+                {"ANSWER_JUDGE_MODEL": "GLM-5.2"},
+                clear=False,
+            ):
+                with self.assertRaisesRegex(RuntimeError, "mock QA failure"):
+                    _query_job(args)
+            result = json.loads(
+                (artifact_root / query_result_path(query.query_id)).read_text(
+                    encoding="utf-8"
+                )
+            )
+            self.assertEqual(result["schema_version"], 4)
+            self.assertEqual(set(result["cutoffs"]), {"100"})
+            self.assertEqual(
+                result["cutoffs"]["100"]["evaluation"]["retrieval_status"],
+                "succeeded",
+            )
+            self.assertEqual(
+                result["cutoffs"]["100"]["evaluation"]["qa_status"],
+                "failed",
+            )
+
     def test_identity_binds_method_fingerprint_to_selection_manifest(self):
         payload = {
             "method_fingerprint": "b" * 64,
@@ -215,7 +937,7 @@ class CanonicalLauncherTests(unittest.TestCase):
                         "session_id": "session-1",
                         "role": "user",
                         "content": "Paris is the capital of France.",
-                        "metadata": {},
+                        "metadata": {"infer": True, "procedural": True, "middle": True},
                     }
                 ],
                 "metadata": {},
@@ -223,11 +945,19 @@ class CanonicalLauncherTests(unittest.TestCase):
             "queries": [],
         }
         seeds = _seeds_from_history(
-            payload, Scope(org="run", user="history-1")
+            payload, Scope(org="run", user="history-1"), infer=True
         )
 
         self.assertIs(seeds[0].metadata["infer"], True)
         self.assertNotIn("retain_source", seeds[0].metadata)
+
+        raw_seeds = _seeds_from_history(
+            payload, Scope(org="run", user="history-1"), infer=False
+        )
+        self.assertIs(raw_seeds[0].metadata["infer"], False)
+        self.assertNotIn("procedural", raw_seeds[0].metadata)
+        self.assertNotIn("middle", raw_seeds[0].metadata)
+        self.assertEqual(raw_seeds[0].content, seeds[0].content)
 
     def test_ranked_sessions_align_with_deduplicated_events(self):
         events, sessions = _ranked_event_sessions(
@@ -338,12 +1068,19 @@ class CanonicalLauncherTests(unittest.TestCase):
                 job_worker_command=("python", "worker.py"),
                 workers=1,
                 lease_seconds=30,
+                reuse_result_root=root / "source-state",
+                reuse_run_id="source-run",
             )
             launcher.prepare()
-            job = EvaluationJobStore(run_store).list_jobs("run-1")[0]
+            job = EvaluationJobStore(run_store).claim("run-1", "worker-1", 30)
+            assert job is not None
             with patch.dict(
                 os.environ,
-                {"CANONICAL_MEMORY_CONFIG": "/tmp/memory.yml"},
+                {
+                    "CANONICAL_MEMORY_CONFIG": "/tmp/memory.yml",
+                    "CANONICAL_SUT_CONFIG": "/tmp/sut.yml",
+                    "CANONICAL_EVALUATOR_CONFIG": "/tmp/evaluator.yml",
+                },
             ), patch(
                 "template.evaluation.control.canonical_launcher.subprocess.run",
                 return_value=Mock(returncode=0),
@@ -360,6 +1097,88 @@ class CanonicalLauncherTests(unittest.TestCase):
                 run.call_args.kwargs["env"]["LME_CLIENT_API_AUDIT_PATH"],
                 str(audit_path),
             )
+            command = run.call_args.args[0]
+            self.assertIn("--sut-config", command)
+            self.assertIn("/tmp/sut.yml", command)
+            self.assertIn("--evaluator-config", command)
+            self.assertIn("/tmp/evaluator.yml", command)
+            self.assertIn("--reuse-result-root", command)
+            self.assertIn(str((root / "source-state").resolve()), command)
+            self.assertIn("--reuse-run-id", command)
+            self.assertIn("source-run", command)
+            attempt_index = command.index("--attempt")
+            self.assertEqual(command[attempt_index + 1], "1")
+
+    def test_retried_job_uses_claim_epoch_as_attempt(self):
+        selections = {"source_a": _selection("source_a")}
+        identity = CanonicalRunIdentity(
+            run_id="run-1",
+            attempt_id="1",
+            method_fingerprint="b" * 64,
+            deployment_id="deployment-1",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            run_store = RunStore(root / "runtime/run_store.sqlite3")
+            launcher = CanonicalLauncher(
+                identity=identity,
+                run_store=run_store,
+                artifact_store=ArtifactStore(root / "artifacts"),
+                experiment_root=root,
+                selections=selections,
+                frozen_manifest_sha256="c" * 64,
+                job_worker_command=("python", "worker.py"),
+                workers=1,
+                lease_seconds=30,
+            )
+            launcher.prepare()
+            jobs = EvaluationJobStore(run_store)
+            first = jobs.claim("run-1", "worker-1", 30)
+            assert first is not None
+            jobs.finish(first, "failed")
+            jobs.requeue_failed_history("run-1", first.history_id)
+            retried = jobs.claim("run-1", "worker-2", 30)
+            assert retried is not None
+            with patch.dict(
+                os.environ,
+                {
+                    "CANONICAL_MEMORY_CONFIG": "/tmp/memory.yml",
+                    "CANONICAL_SUT_CONFIG": "/tmp/sut.yml",
+                    "CANONICAL_EVALUATOR_CONFIG": "/tmp/evaluator.yml",
+                },
+            ), patch(
+                "template.evaluation.control.canonical_launcher.subprocess.run",
+                return_value=Mock(returncode=0),
+            ) as run:
+                launcher._execute_job(retried)
+            command = run.call_args.args[0]
+            attempt_index = command.index("--attempt")
+            self.assertEqual(retried.lease_epoch, 3)
+            self.assertEqual(command[attempt_index + 1], "3")
+
+    def test_history_subset_preserves_only_requested_histories_and_queries(self):
+        selections = {
+            "source_a": _selection("source_a"),
+            "source_b": _selection("source_b"),
+        }
+        subset = history_subset(selections, ("source_b:h1",))
+        self.assertEqual(tuple(subset), ("source_b",))
+        self.assertEqual(
+            [history.history_id for history in subset["source_b"].histories],
+            ["source_b:h1"],
+        )
+        self.assertEqual(
+            [query.query_id for query in subset["source_b"].queries],
+            ["source_b:q1"],
+        )
+        self.assertEqual(
+            subset["source_b"].diagnostics.actual_query_count_by_family,
+            {"single_fact_recall": 1},
+        )
+        with self.assertRaisesRegex(
+            CanonicalLauncherError, "history is not selected"
+        ):
+            history_subset(selections, ("missing",))
 
     def test_retry_resumes_only_failed_query_and_republishes_report(self):
         bundle = _selection("source_a")
@@ -414,13 +1233,18 @@ class CanonicalLauncherTests(unittest.TestCase):
             def succeed(job):
                 self.assertEqual((job.kind, job.query_id), ("query_eval", query.query_id))
                 artifacts.put_json(query_result_path(query.query_id), {
+                    "schema_version": 4,
                     "cutoffs": {str(k): {"evaluation": {
                         "query_id": query.query_id, "source_id": "source_a",
                         "history_id": query.history_id,
                         "canonical_family": query.canonical_family.value,
                         "raw_family": query.raw_family, "protocol_id": "fixture-v1",
                         "context_profile_id": "full", "feature_arm": "TS",
-                        "top_k": k, "status": "succeeded", "judge_passed": True,
+                        "top_k": k, "status": "succeeded",
+                        "retrieval_status": "succeeded",
+                        "qa_status": "succeeded",
+                        "usage_observed": True,
+                        "judge_passed": True,
                         "primary_metric_name": "qa_accuracy", "primary_metric_value": 1.0,
                     }} for k in CANONICAL_CUTOFFS}
                 })
@@ -482,6 +1306,18 @@ class CanonicalLauncherTests(unittest.TestCase):
                     "sources": {},
                 },
             )
+
+    def test_comparison_cutoffs_follow_frozen_evaluator_config(self):
+        with patch.dict(
+            os.environ,
+            {
+                "CANONICAL_EVALUATOR_CONFIG": str(
+                    Path("template/evaluation/configs/evaluator.comparison.yml").resolve()
+                )
+            },
+            clear=False,
+        ):
+            self.assertEqual(CanonicalLauncher._comparison_cutoffs(), (100,))
 
 
 if __name__ == "__main__":

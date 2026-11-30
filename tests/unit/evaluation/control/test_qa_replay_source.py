@@ -168,7 +168,7 @@ class QAReplaySourceMigrationTests(unittest.TestCase):
             },
         )
 
-    def test_projects_legacy_retrieval_into_loadable_v2_source(self) -> None:
+    def test_projects_legacy_retrieval_into_loadable_v4_source(self) -> None:
         summary = prepare_qa_replay_source(
             source_result=self.source,
             output=self.output,

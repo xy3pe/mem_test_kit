@@ -18,6 +18,7 @@ from ..contracts.benchmark import HistoryCase, QueryCase, SelectedBenchmarkBundl
 from ..contracts.specs import canonical_sha256
 from ..model_access.task_protocols import DEFAULT_TASK_PROTOCOL_RESOLVER
 from ..sut.observer import snapshot_value
+from .canonical_launcher import retrieval_snapshot_path
 from .memory_store_reuse import MemoryStoreReuseError, persisted_unit_content
 
 
@@ -229,12 +230,12 @@ def _history_units(history: Mapping[str, Any], *, history_id: str) -> dict[str, 
                 f"history {history_id} unit id is missing or duplicated: {unit_id!r}"
             )
         try:
-            persisted_unit_content(unit)
+            content = persisted_unit_content(unit)
         except MemoryStoreReuseError as exc:
             raise QASourceMigrationError(
                 f"history {history_id} unit {unit_id} has no content: {exc}"
             ) from exc
-        result[unit_id] = unit_id
+        result[unit_id] = content
     return result
 
 
@@ -518,12 +519,64 @@ def prepare_qa_replay_source(
             )
 
             old_execution_path, old_execution = artifacts.executions[query_id]
-            projected_execution = dict(old_execution)
-            projected_execution["schema_version"] = QA_REPLAY_SOURCE_SCHEMA_VERSION
-            projected_execution["migration"] = {
-                "kind": "legacy-ranked-units-v1",
-                "source_schema_version": LEGACY_SOURCE_SCHEMA_VERSION,
-                "source_sha256": _sha256_file(old_execution_path),
+            _, history_payload = artifacts.histories[current_query.history_id]
+            units = units_by_history[current_query.history_id]
+            ranked_unit_ids = [
+                str(value) for value in old_execution.get("ranked_unit_ids", ())
+            ][:required_top_k]
+            inverse: dict[str, list[str]] = {}
+            for event_id, unit_ids in history_payload.get("key2ids", {}).items():
+                for unit_id in unit_ids:
+                    inverse.setdefault(str(unit_id), []).append(str(event_id))
+            sessions = old_execution.get("context_session_ids")
+            if not isinstance(sessions, list):
+                raise QASourceMigrationError(
+                    f"legacy query execution sessions are invalid: {old_execution_path}"
+                )
+            artifact_path = retrieval_snapshot_path(query_id, required_top_k)
+            retrieval_payload = {
+                "schema_version": 1,
+                "query_id": query_id,
+                "history_id": current_query.history_id,
+                "status": "succeeded",
+                "requested_top_n": required_top_k,
+                "returned_count": len(ranked_unit_ids),
+                "public_wall_ms": float(
+                    old_execution.get("memory_retrieval_e2e_wall_ms", 0.0)
+                ),
+                "storage_recall_wall_ms": float(
+                    old_execution.get("storage_recall_wall_ms", 0.0)
+                ),
+                "ranked_unit_ids": ranked_unit_ids,
+                "ranked_items": [],
+                "contents": [units[unit_id] for unit_id in ranked_unit_ids],
+                "events_by_item": [
+                    inverse.get(unit_id, []) for unit_id in ranked_unit_ids
+                ],
+                "context_session_ids": sessions[:required_top_k],
+                "native_result": {},
+            }
+            artifact = staging / "artifacts" / artifact_path
+            _write_json(artifact, retrieval_payload)
+            projected_execution = {
+                "schema_version": 4,
+                "query_id": query_id,
+                "history_id": current_query.history_id,
+                "cutoffs": {
+                    str(required_top_k): {
+                        "retrieval": {
+                            "status": "succeeded",
+                            "requested_top_n": required_top_k,
+                            "artifact_path": artifact_path,
+                            "artifact_sha256": _sha256_file(artifact),
+                        }
+                    }
+                },
+                "migration": {
+                    "kind": "legacy-ranked-units-v4",
+                    "source_schema_version": LEGACY_SOURCE_SCHEMA_VERSION,
+                    "source_sha256": _sha256_file(old_execution_path),
+                },
             }
             execution_relative = old_execution_path.relative_to(
                 source / "canonical-worker/query_eval"

@@ -93,6 +93,46 @@ def materialize_method_root(root: Path) -> None:
 
 
 class MethodIdentityTests(unittest.TestCase):
+    def test_jiuwen_protocol_uses_effective_retrieval_configuration(self):
+        import yaml
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            materialize_method_root(root)
+            path = root / "evaluation/configs/longmemeval_0804.yml"
+            config = yaml.safe_load(path.read_text())
+            config["globals"]["rerank_enabled"] = True
+            config["retriever"] = {"default": {"params": {"recall_max": 400}}}
+            path.write_text(yaml.safe_dump(config))
+            evaluator = root / "evaluator.yml"
+            evaluator.write_text(Path("template/evaluation/configs/evaluator.comparison.yml").read_text())
+            env = environment(CANONICAL_EVALUATOR_CONFIG=str(evaluator))
+            manifest = build_method_manifest(root, env, HASH, SAMPLE_HASH)
+            self.assertIs(manifest.protocol.parameters["rerank"], True)
+            self.assertEqual(manifest.protocol.parameters["recall_top_k"], 400)
+            self.assertEqual(manifest.protocol.parameters["reported_cutoffs"], [100])
+            self.assertEqual(manifest.protocol.parameters["answer_cutoffs"], [100])
+
+    def test_native_sut_semantics_change_identity_but_endpoint_does_not(self):
+        import yaml
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            materialize_method_root(root)
+            config = yaml.safe_load(Path("template/evaluation/configs/sut.mnemotree.yml").read_text())
+            path = root / "sut.yml"
+            path.write_text(yaml.safe_dump(config))
+            env = environment(CANONICAL_SUT_CONFIG=str(path))
+            baseline = build_method_manifest(root, env, HASH, SAMPLE_HASH)
+            config["runtime"]["base_url"] = "http://127.0.0.1:9999"
+            path.write_text(yaml.safe_dump(config))
+            moved = build_method_manifest(root, env, HASH, SAMPLE_HASH)
+            self.assertEqual(method_fingerprint(baseline), method_fingerprint(moved))
+            self.assertEqual(baseline.memory.memory_id, "mnemotree")
+            self.assertEqual(baseline.protocol.parameters["recall_top_k"], 100)
+            config["sut"]["semantic_config_sha256"] = "e" * 64
+            path.write_text(yaml.safe_dump(config))
+            changed = build_method_manifest(root, env, HASH, SAMPLE_HASH)
+            self.assertNotEqual(method_fingerprint(baseline), method_fingerprint(changed))
+
     def test_empty_reasoning_is_explicit_and_changes_fingerprint(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -326,6 +366,7 @@ class ProviderPolicyIdentityTests(unittest.TestCase):
             base = environment(
                 QA_CHAT_PORT="4100",
                 BGE_PORT="4101",
+                MEMORY_SUT_PORT="4102",
                 CHAT_CONCURRENCY="20",
                 CHAT_KEY_FILE=str(llm_keys),
                 BGE_CONCURRENCY="128",
@@ -403,6 +444,7 @@ class ProviderPolicyIdentityTests(unittest.TestCase):
             base = environment(
                 QA_CHAT_PORT="4100",
                 BGE_PORT="4101",
+                MEMORY_SUT_PORT="4102",
                 CHAT_CONCURRENCY="20",
                 CHAT_KEY_FILE=str(llm_keys),
                 BGE_CONCURRENCY="128",

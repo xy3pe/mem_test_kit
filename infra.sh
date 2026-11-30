@@ -12,6 +12,7 @@ data_root=${INFRA_DATA_ROOT:-"${BASE:-$ROOT/work}/infra-data"}
 export INFRA_DATA_ROOT="$data_root"
 export COMPOSE_PROJECT_NAME="${INFRA_PROJECT_NAME:-infra}"
 export INFRA_ES_PORT="${INFRA_ES_PORT:-19200}"
+export INFRA_REDIS_PORT="${INFRA_REDIS_PORT:-6379}"
 export INFRA_MILVUS_LOW_PORT="${INFRA_MILVUS_LOW_PORT:-19539}"
 export INFRA_MILVUS_HIGH_PORT="${INFRA_MILVUS_HIGH_PORT:-19540}"
 action=${1:-status}
@@ -33,6 +34,7 @@ case "$action" in
   up)
     mkdir -p \
       "$data_root/elasticsearch" \
+      "$data_root/redis" \
       "$data_root/etcd-low" "$data_root/minio-low" \
       "$data_root/etcd-high" "$data_root/minio-high"
     # Container images use different non-root UIDs. Services are loopback-only;
@@ -52,6 +54,13 @@ case "$action" in
     curl -fsS -X PUT "$es_url/_index_template/mem2-evaluation-no-replicas" \
       -H 'Content-Type: application/json' \
       --data-binary @"$ROOT/infra/elasticsearch-index-template.json" >/dev/null
+    simulated=$(curl -fsS -X POST \
+      "$es_url/_index_template/_simulate_index/mem2-index-template-probe") || exit 6
+    if [[ "$simulated" != *'"number_of_shards":"1"'* \
+      || "$simulated" != *'"number_of_replicas":"0"'* ]]; then
+      echo "Elasticsearch template must resolve to 1 primary shard and 0 replicas" >&2
+      exit 6
+    fi
     settings_status=$(curl -sS -o /dev/null -w '%{http_code}' \
       -X PUT "$es_url/_all/_settings?expand_wildcards=all&ignore_unavailable=true" \
       -H 'Content-Type: application/json' \
@@ -60,7 +69,15 @@ case "$action" in
       echo "failed to set Elasticsearch replicas: HTTP $settings_status" >&2
       exit 6
     }
-    echo "Started Elasticsearch :$INFRA_ES_PORT and Milvus :$INFRA_MILVUS_LOW_PORT/:$INFRA_MILVUS_HIGH_PORT."
+    invalid_layout=$(curl -fsS \
+      "$es_url/_cat/indices?h=index,pri,rep&expand_wildcards=all" \
+      | awk 'NF == 3 && ($2 != 1 || $3 != 0) {print}')
+    if [[ -n "$invalid_layout" ]]; then
+      echo "Elasticsearch indices must use 1 primary shard and 0 replicas:" >&2
+      printf '%s\n' "$invalid_layout" >&2
+      exit 6
+    fi
+    echo "Started Redis :$INFRA_REDIS_PORT, Elasticsearch :$INFRA_ES_PORT and Milvus :$INFRA_MILVUS_LOW_PORT/:$INFRA_MILVUS_HIGH_PORT."
     echo "Wait until './mem2-lme infra status' shows all containers running, then run setup/doctor."
     ;;
   down)

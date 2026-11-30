@@ -17,7 +17,24 @@ _TIME_QUESTION = re.compile(
 )
 
 
-def temporal_extensions(question: str, *, enabled: bool) -> dict[str, Any]:
+def temporal_extensions(
+    question: str, *, enabled: bool, force: bool = False,
+) -> dict[str, Any]:
+    if enabled and force:
+        from jiuwen_memory.retrieval.schema_temporal import SchemaTimeExtractor
+
+        window = SchemaTimeExtractor().extract(question)
+        value: dict[str, Any] = {"mode": "history", "include_undated": True}
+        if window.found:
+            value = {
+                "mode": "range", "event_precision": window.precision.value,
+                "include_undated": False,
+            }
+            if window.start is not None:
+                value["event_from"] = window.start.isoformat()
+            if window.end is not None:
+                value["event_to"] = window.end.isoformat()
+        return {"schema_temporal": value}
     if enabled and _TIME_QUESTION.search(question):
         return {"schema_temporal": {"mode": "history", "entity_limit": 200}}
     return {}
