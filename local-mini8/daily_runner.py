@@ -452,18 +452,19 @@ def run_preflight(
         "present" if api_key.strip() else "missing API_KEY / MINI8_PROVIDER_KEY",
     )
 
-    data_dir = Path(os.getenv("MINI8_DATA", ""))
+    data_raw = os.getenv("MINI8_DATA", "").strip()
+    data_dir = Path(data_raw) if data_raw else None
     _add(
         "datasets_dir",
-        data_dir.is_dir(),
-        str(data_dir) if str(data_dir) else "MINI8_DATA unset",
+        bool(data_dir and data_dir.is_dir()),
+        str(data_dir) if data_dir else "MINI8_DATA unset",
     )
 
-    cache_dir = Path(os.getenv("MINI8_CACHE_DIR", ""))
+    cache_raw = os.getenv("MINI8_CACHE_DIR", "").strip()
     _add(
         "cache_dir_configured",
-        bool(str(cache_dir)),
-        str(cache_dir) or "MINI8_CACHE_DIR unset",
+        bool(cache_raw),
+        cache_raw or "MINI8_CACHE_DIR unset",
     )
 
     for target in targets:
@@ -474,11 +475,12 @@ def run_preflight(
         )
 
     if any(t.subject_type == "agent_memory" for t in targets):
-        sut_dir = Path(os.getenv("MINI8_SUT", ""))
+        sut_raw = os.getenv("MINI8_SUT", "").strip()
+        sut_dir = Path(sut_raw) if sut_raw else None
         _add(
             "sut_dir",
-            sut_dir.is_dir(),
-            str(sut_dir) if str(sut_dir) else "MINI8_SUT unset",
+            bool(sut_dir and sut_dir.is_dir()),
+            str(sut_dir) if sut_dir else "MINI8_SUT unset",
         )
 
     ok = all(item["ok"] for item in checks)
