@@ -21,8 +21,15 @@ if str(_ROOT) not in sys.path:
 from evaluation.control.qa_cutoff_replay import (  # noqa: E402
     QACutoffReplayError,
     load_qa_cutoff_cases,
+    load_ranked_replay_source,
     run_qa_cutoff_replay,
 )
+from evaluation.benchmark.source import parse_sampling_config  # noqa: E402
+from evaluation.control.canonical_launcher import (  # noqa: E402
+    CanonicalSourcePaths,
+    build_daily_source_registry,
+)
+from evaluation.metrics.evaluation_report import CANONICAL_CUTOFFS  # noqa: E402
 from evaluation.model_access.qa_adapter_factory import build_qa_adapters  # noqa: E402
 
 
@@ -80,6 +87,11 @@ def _parse_args() -> argparse.Namespace:
         help="restrict replay to one or more query ids",
     )
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--ranked-snapshot", action="store_true")
+    parser.add_argument("--sampling-config", type=Path)
+    parser.add_argument("--selection-manifest", type=Path)
+    parser.add_argument("--locomo-questions", type=Path)
+    parser.add_argument("--locomo-conversations", type=Path)
     return parser.parse_args()
 
 
@@ -89,8 +101,40 @@ def main() -> int:
     output = Path(args.output).expanduser().resolve()
     memory_config = Path(args.memory_config).expanduser().resolve()
     cutoffs = _parse_cutoffs(args.cutoffs)
-    source_report = _read_json(source / "report.json")
-    cases = load_qa_cutoff_cases(source, cutoffs=cutoffs)
+    ranked_source = None
+    if args.ranked_snapshot:
+        if not all((args.sampling_config, args.selection_manifest,
+                    args.locomo_questions, args.locomo_conversations)):
+            raise ValueError("ranked snapshot requires source sampling, manifest and LoCoMo inputs")
+        if not set(cutoffs).issubset(CANONICAL_CUTOFFS):
+            raise ValueError("ranked snapshot cutoffs must be canonical")
+        frozen = _read_json(args.selection_manifest)
+        if _sha256_file(args.sampling_config) != frozen["config_sha256"]:
+            raise ValueError("source sampling config hash does not match")
+        selection = _read_json(source / "artifacts/canonical/selection.json")
+        for field in ("selection_digest", "query_manifest_sha256"):
+            if frozen[field] != selection[field]:
+                raise ValueError(f"source {field} does not match")
+        requests = parse_sampling_config(yaml.safe_load(args.sampling_config.read_text()))
+        registry = build_daily_source_registry(
+            CanonicalSourcePaths(
+                longmemeval_data=None,
+                locomo_questions=args.locomo_questions,
+                locomo_conversations=args.locomo_conversations,
+                personamem_root=None,
+                beam_parquet=None,
+            ),
+            frozen["raw_inputs"],
+        )
+        locomo = registry.create("locomo_refined").materialize(requests["locomo_refined"])
+        ranked_source = load_ranked_replay_source(
+            source, {query.query_id: query for query in locomo.queries}
+        )
+        cases = ranked_source.cases
+        source_report = {}
+    else:
+        source_report = _read_json(source / "report.json")
+        cases = load_qa_cutoff_cases(source, cutoffs=cutoffs)
     selected_ids = tuple(dict.fromkeys(args.query_id))
     if args.dry_run:
         print(
@@ -100,6 +144,14 @@ def main() -> int:
                     "source_query_count": len(cases),
                     "cutoffs": list(cutoffs),
                     "workers": args.workers,
+                    "eligible_by_source": {
+                        key: sum(case.source_id == key for case in cases)
+                        for key in sorted({case.source_id for case in cases})
+                    },
+                    "missing_by_source": (
+                        {key: len(value) for key, value in ranked_source.missing.items()}
+                        if ranked_source else {}
+                    ),
                 },
                 sort_keys=True,
             )
@@ -126,7 +178,7 @@ def main() -> int:
         "replay_kind": "qa_cutoff",
         "created_at": datetime.now(timezone.utc).isoformat(),
         "source_result": str(source),
-        "source_report_sha256": _sha256_file(source / "report.json"),
+        "source_report_sha256": None if ranked_source else _sha256_file(source / "report.json"),
         "source_report_content_sha256": source_report.get(
             "report_content_sha256"
         ),
@@ -157,6 +209,35 @@ def main() -> int:
             _ROOT / "evaluation" / "control" / "qa_cutoff_replay.py"
         ),
     }
+    if ranked_source:
+        manifest.update({
+            "replay_kind": "qa_ranked_snapshot",
+            "source_run_id": cases[0].source_run_id,
+            "source_evidence_sha256": ranked_source.evidence_sha256,
+            "missing_queries_by_source": dict(ranked_source.missing),
+            "source_selection_manifest_sha256": _sha256_file(args.selection_manifest),
+            "answer_max_tokens": os.getenv("ANSWER_MAX_TOKENS", "16384"),
+            "judge_max_tokens": os.getenv("JUDGE_MAX_TOKENS", "4096"),
+            "answer_judge_gateway": os.getenv("JUDGE_BASE_URL", ""),
+            "qa_code_sha256": {
+                str(path.relative_to(_ROOT)): _sha256_file(path)
+                for path in sorted((_ROOT / "evaluation" / "model_access").rglob("*.py"))
+            } | {
+                str(path.relative_to(_ROOT)): _sha256_file(path)
+                for path in (
+                    _ROOT / "evaluation/benchmark/locomo_refined_source.py",
+                    _ROOT / "evaluation/metrics/mem0_longmemeval_prompt.py",
+                )
+            },
+        })
+        manifest_path = output / "manifest.json"
+        if manifest_path.is_file():
+            previous = dict(_read_json(manifest_path))
+            manifest["created_at"] = previous.get("created_at")
+            if json.loads(json.dumps(manifest)) != previous:
+                raise ValueError("ranked replay identity changed; use a fresh output directory")
+        elif any(output.iterdir()):
+            raise ValueError("ranked replay output is nonempty and has no manifest")
     _write_json(output / "manifest.json", manifest)
     outcome = run_qa_cutoff_replay(
         cases,
@@ -167,6 +248,7 @@ def main() -> int:
         args.workers,
         args.task_attempts,
         selected_ids,
+        allow_partial_report=ranked_source is not None,
     )
     print(
         json.dumps(

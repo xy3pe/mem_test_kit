@@ -17,7 +17,9 @@ from statistics import fmean, median, quantiles
 from typing import Any, Mapping, Sequence
 
 from ..contracts.benchmark import QueryCase, TaskFamily
+from ..contracts.specs import canonical_sha256
 from ..metrics.evaluation_report import (
+    CANONICAL_CUTOFFS,
     QueryEvaluation,
     build_evaluation_report,
     summarize_primary_scores,
@@ -27,7 +29,7 @@ from ..model_access.llm_adapter import LLMAdapter
 from ..model_access.task_protocol_runner import ProtocolExecution, TaskProtocolRunner
 from ..model_access.task_protocols import DEFAULT_TASK_PROTOCOL_RESOLVER
 from ..sut.observer import snapshot_value
-from .canonical_launcher import query_from_mapping, query_result_path
+from .canonical_launcher import history_build_path, query_from_mapping, query_result_path
 from .memory_store_reuse import MemoryStoreReuseError, persisted_unit_content
 
 
@@ -50,6 +52,15 @@ class ReplayCase:
     source_history_build_sha256: str
     source_memory_retrieval_e2e_wall_ms: float
     source_storage_recall_wall_ms: float
+    events_by_item: tuple[tuple[str, ...], ...] | None = None
+    feature_arm: str = "baseline"
+
+
+@dataclass(frozen=True)
+class RankedReplaySource:
+    cases: tuple[ReplayCase, ...]
+    missing: Mapping[str, tuple[str, ...]]
+    evidence_sha256: str
 
 
 @dataclass(frozen=True)
@@ -355,6 +366,88 @@ def load_qa_cutoff_cases(
     return tuple(result)
 
 
+def load_ranked_replay_source(
+    source: Path,
+    locomo_queries: Mapping[str, QueryCase],
+) -> RankedReplaySource:
+    artifacts = source / "artifacts"
+    selection_path = artifacts / "canonical/selection.json"
+    selection = _read_json(selection_path)
+    frozen = selection["query_paths"]
+    executions = {}
+    for path in sorted((source / "canonical-worker/query_eval").glob("*/query_execution.json")):
+        execution = _read_json(path)
+        query_id = execution["query_id"]
+        if execution["schema_version"] != 3 or query_id not in frozen or query_id in executions:
+            raise QACutoffReplayError(f"invalid ranked snapshot identity: {path}")
+        executions[query_id] = path
+    cases = []
+    missing: dict[str, list[str]] = {}
+    history_digests: dict[str, str] = {}
+    evidence = {}
+    for query_id, relative_path in sorted(frozen.items()):
+        query_path = artifacts / relative_path
+        payload = _read_json(query_path)
+        query = query_from_mapping(payload["query"])
+        source_id = payload["source_id"]
+        if payload["schema_version"] != 2 or query.query_id != query_id:
+            raise QACutoffReplayError(f"invalid frozen query identity: {query_path}")
+        if source_id == "locomo_refined":
+            current = locomo_queries.get(query_id)
+            if current is None or replace(current, question_time=query.question_time) != query:
+                raise QACutoffReplayError(f"LoCoMo query no longer matches: {query_id}")
+            query = current
+        path = executions.get(query_id)
+        if path is None:
+            missing.setdefault(source_id, []).append(query_id)
+            continue
+        execution = _read_json(path)
+        items = execution["ranked_items"]
+        ids = tuple(execution["ranked_unit_ids"])
+        events = tuple(tuple(row) for row in execution["events_by_item"])
+        sessions = tuple(tuple(row) for row in execution["context_session_ids"])
+        if (
+            execution["history_id"] != query.history_id
+            or tuple(item["unit_id"] for item in items) != ids
+            or not len(ids) == len(events) == len(sessions)
+            or not all(isinstance(item["content"], str) for item in items)
+        ):
+            raise QACutoffReplayError(f"invalid ranked snapshot contents: {path}")
+        old = execution["cutoffs"][str(CANONICAL_CUTOFFS[-1])]["evaluation"]
+        if query.history_id not in history_digests:
+            history_digests[query.history_id] = _sha256_file(
+                artifacts / history_build_path(query.history_id)
+            )
+        execution_digest = _sha256_file(path)
+        evidence[query_id] = (
+            _sha256_file(query_path), execution_digest, history_digests[query.history_id]
+        )
+        cases.append(ReplayCase(
+            source_run_id=selection["run_id"],
+            query=query,
+            source_id=source_id,
+            context_profile_id=payload["context_profile_id"],
+            ranked_unit_ids=ids,
+            contents=tuple(item["content"] for item in items),
+            context_session_ids=sessions,
+            key2ids={},
+            key_sessions={},
+            source_query_execution_sha256=execution_digest,
+            source_history_build_sha256=history_digests[query.history_id],
+            source_memory_retrieval_e2e_wall_ms=old["metrics"]["memory_retrieval_e2e_wall_ms"],
+            source_storage_recall_wall_ms=old["metrics"]["storage_recall_wall_ms"],
+            events_by_item=events,
+            feature_arm=old["feature_arm"],
+        ))
+    if not cases:
+        raise QACutoffReplayError("no eligible ranked snapshots")
+    return RankedReplaySource(
+        tuple(cases),
+        {key: tuple(values) for key, values in missing.items()},
+        canonical_sha256([_sha256_file(selection_path), evidence, missing]),
+    )
+
+
 def _inverse_units(key2ids: Mapping[str, list[str]]) -> dict[str, list[str]]:
     inverse: dict[str, list[str]] = {}
     for event_id, unit_ids in key2ids.items():
@@ -459,11 +552,19 @@ def _execute_case(
         case.contents[:cutoff],
         context_session_ids=case.context_session_ids[:cutoff],
     )
-    ranked_event_ids, returned_session_ids = _ranked_event_sessions(
-        case.ranked_unit_ids[:cutoff],
-        _inverse_units(case.key2ids),
-        case.key_sessions,
-    )
+    events_by_item = None
+    sessions_by_item = None
+    if case.events_by_item is None:
+        ranked_event_ids, returned_session_ids = _ranked_event_sessions(
+            case.ranked_unit_ids[:cutoff],
+            _inverse_units(case.key2ids),
+            case.key_sessions,
+        )
+    else:
+        events_by_item = case.events_by_item[:cutoff]
+        sessions_by_item = case.context_session_ids[:cutoff]
+        ranked_event_ids = tuple(dict.fromkeys(event for row in events_by_item for event in row))
+        returned_session_ids = ()
     evaluation = QueryEvaluation(
         query_id=query.query_id,
         source_id=case.source_id,
@@ -472,12 +573,14 @@ def _execute_case(
         raw_family=query.raw_family,
         protocol_id=execution.protocol_id,
         context_profile_id=case.context_profile_id,
-        feature_arm="baseline",
+        feature_arm=case.feature_arm,
         top_k=cutoff,
         status="succeeded",
         ranked_event_ids=ranked_event_ids,
         relevant_event_ids=query.evidence_event_ids,
         returned_session_ids=returned_session_ids,
+        events_by_item=events_by_item,
+        sessions_by_item=sessions_by_item,
         gold_session_ids=query.answer_session_ids,
         judge_score=execution.judge.score,
         judge_passed=execution.judge.passed,
@@ -491,7 +594,7 @@ def _execute_case(
         metrics={
             "answer_latency_ms": execution.answer_latency_ms,
             "judge_latency_ms": execution.judge_latency_ms,
-            "retrieved_context_count": float(cutoff),
+            "retrieved_context_count": float(len(case.contents[:cutoff])),
             "judge_output_count": float(len(execution.judge_outputs)),
             "source_memory_retrieval_e2e_wall_ms": (
                 case.source_memory_retrieval_e2e_wall_ms
@@ -526,6 +629,12 @@ def _evaluation_from_result(payload: Mapping[str, Any]) -> QueryEvaluation:
         returned_session_ids=tuple(
             tuple(str(value) for value in row)
             for row in raw.get("returned_session_ids", ())
+        ),
+        events_by_item=(
+            tuple(map(tuple, raw["events_by_item"])) if raw.get("events_by_item") is not None else None
+        ),
+        sessions_by_item=(
+            tuple(map(tuple, raw["sessions_by_item"])) if raw.get("sessions_by_item") is not None else None
         ),
         gold_session_ids=tuple(
             str(item) for item in raw.get("gold_session_ids", ())
@@ -627,6 +736,8 @@ def run_qa_cutoff_replay(
     workers: int,
     task_attempts: int = 3,
     query_ids: Sequence[str] = (),
+    *,
+    allow_partial_report: bool = False,
 ) -> QACutoffReplayOutcome:
     if workers <= 0:
         raise QACutoffReplayError("workers must be positive")
@@ -825,7 +936,8 @@ def run_qa_cutoff_replay(
                 failed[cutoff],
                 len(selected_cases) - len(items),
             )
-            continue
+            if not allow_partial_report:
+                continue
         report = build_evaluation_report(
             items,
             campaign={
@@ -833,7 +945,7 @@ def run_qa_cutoff_replay(
                 "source_run_id": source_run_id,
                 "top_k": cutoff,
             },
-            extra={"query_count": len(items)},
+            extra={"query_count": len(items), "selected_query_count": len(selected_cases)},
         )
         write_evaluation_report(report, root / f"top{cutoff}")
         reports[cutoff] = report

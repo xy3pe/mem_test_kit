@@ -155,3 +155,27 @@ uv_test python -m unittest \
 - 真实运行：源 run `20261118_daily-v1_full_r3` 的 top10/20/50/100 各 390 题全部完成，共 1,560 个 answer+judge 组合；无 task failure，报告 hash 全部可复算。
 - 输出：`work/results/20261119_daily-v1_full_r3_qa10-20-50-100_r1`；源 report SHA256 在运行前后均为 `eb5591c192eed653e10a2619c00392b1624e8a668485c5d43bf277096ac821cf`。
 - 遗留项：无。
+
+## 11. Phase 36 排名快照的 Prompt Replay
+
+状态：implemented（2026-11-28）
+
+- 使用 `run_qa_cutoff_replay.py` 的显式 `--ranked-snapshot` 模式。读取冻结
+  `selection.json`、LoCoMo 原始输入和已经落盘的 schema v3 `query_execution.json`；
+  复用原始 `ranked_items[].content`、事件和会话映射。支持 Top 10/20/50/100/200，
+  不足 K 时使用全部候选。禁止用 `persisted_units` 重建 Schema Temporal 上下文。
+- 从同一冻结 LoCoMo 数据用当前 source adapter 取得 reference date；核对新旧 query
+  除日期外完全一致，LongMemEval 直接使用冻结 query。用当前 registry 和原用模型配置
+  重跑 Answer/Judge；通过 replay identity 固定源证据和运行代码。不同身份禁止续跑到同一目录。
+- 源 run 可以未完成。逐来源统计冻结、可回放和缺快照题数；逐题记录缺失 ID。
+  replay 报告的准确率分母仅含成功评分题，禁止把缺失或失败题当成答错或混入旧评分。
+  `REPLAY_COMPLETE` 只代表所选可回放任务执行完整。源 RunStore、旧结果、后端均只读。
+- 实现涉及 `control/qa_cutoff_replay.py`、`scripts/run_qa_cutoff_replay.py`、
+  对应用例和 `template/evaluation/README.md`。不增加运行配置或改动 formal worker。
+- 验证：定向测试一个冻结选择中同时存在快照和缺失题、保持原始排名和时间线文本、
+  Top 200 截断、回放身份变化拒绝恢复；真实 Gateway 每个数据集各跑一题再放量。
+- 回滚：停止独立 replay 进程，保留日志；源 run 和存储不受影响。未决事项：无。
+
+验证记录：17 项定向单测通过；远端 dry-run 核对冻结输入及 1,834 份排名快照；
+LoCoMo 和 LongMemEval 各一题的五档真实 Gateway 冒烟全部通过。用已完成的
+冒烟目录验证改变 query 选择时拒绝续跑，原有 manifest 和 audit 保持不变。
