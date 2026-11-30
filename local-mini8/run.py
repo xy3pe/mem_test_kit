@@ -100,7 +100,12 @@ def freeze_selection(
         raw["longmemeval"] = {
             "longmemeval_s_cleaned_sha256": sha(paths.longmemeval_data)
         }
-    if paths.locomo_questions and paths.locomo_conversations:
+    if (
+        paths.locomo_questions
+        and paths.locomo_questions.exists()
+        and paths.locomo_conversations
+        and paths.locomo_conversations.exists()
+    ):
         raw["locomo_refined"] = {
             "questions_sha256": sha(paths.locomo_questions),
             "conversations_sha256": sha(paths.locomo_conversations),
@@ -495,11 +500,29 @@ def main(argv=None) -> int:
     from evaluation.control.canonical_launcher import CanonicalSourcePaths
 
     paths = CanonicalSourcePaths(
-        longmemeval_data=data / "longmemeval_s_cleaned.json",
-        locomo_questions=data / "locomo/data/public/questions.jsonl",
-        locomo_conversations=data / "locomo/data/public/conversations.jsonl",
-        personamem_root=data / "personamem",
-        beam_parquet=data / "beam/data/100K-00000-of-00001.parquet",
+        longmemeval_data=(
+            data / "longmemeval_s_cleaned.json"
+            if (data / "longmemeval_s_cleaned.json").exists()
+            else None
+        ),
+        locomo_questions=(
+            data / "locomo/data/public/questions.jsonl"
+            if (data / "locomo/data/public/questions.jsonl").exists()
+            else None
+        ),
+        locomo_conversations=(
+            data / "locomo/data/public/conversations.jsonl"
+            if (data / "locomo/data/public/conversations.jsonl").exists()
+            else None
+        ),
+        personamem_root=(
+            data / "personamem" if (data / "personamem").exists() else None
+        ),
+        beam_parquet=(
+            data / "beam/data/100K-00000-of-00001.parquet"
+            if (data / "beam/data/100K-00000-of-00001.parquet").exists()
+            else None
+        ),
     )
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -628,17 +651,16 @@ def main(argv=None) -> int:
         str(memory_config),
         "--workers",
         str(target.workers),
-        "--longmemeval-data",
-        str(paths.longmemeval_data),
-        "--locomo-questions",
-        str(paths.locomo_questions),
-        "--locomo-conversations",
-        str(paths.locomo_conversations),
-        "--personamem-root",
-        str(paths.personamem_root),
-        "--beam-parquet",
-        str(paths.beam_parquet),
     ]
+    for flag, value in (
+        ("--longmemeval-data", paths.longmemeval_data),
+        ("--locomo-questions", paths.locomo_questions),
+        ("--locomo-conversations", paths.locomo_conversations),
+        ("--personamem-root", paths.personamem_root),
+        ("--beam-parquet", paths.beam_parquet),
+    ):
+        if value is not None:
+            cmd.extend([flag, str(value)])
     if args.mode == "prepare":
         write_immutable(out / "run-spec.json", run_spec_base)
         cmd.append("--prepare-only")
