@@ -1,29 +1,49 @@
 {
-  "bundle_schema_version": 2,
+  "bundle_schema_version": 4,
+  "catalog_family_labels_zh": {
+    "abstention": "证据不足时拒答",
+    "contradiction_resolution": "矛盾信息消解",
+    "forget_compliance": "按要求遗忘",
+    "inferential_reasoning": "隐含信息推理",
+    "instruction_compliance": "遵循历史指令",
+    "knowledge_update": "知识更新",
+    "multi_fact_synthesis": "多事实综合",
+    "ownership_attribution": "信息归属判断",
+    "preference_personalization": "偏好与个性化",
+    "sensitive_protection": "敏感信息保护",
+    "single_fact_recall": "单事实回忆",
+    "summarization": "记忆摘要",
+    "temporal_reasoning": "时间推理"
+  },
   "counts": {
-    "events": 41738,
-    "histories": 94,
-    "queries": 390,
+    "events": 120612,
+    "histories": 112,
+    "queries": 444,
     "queries_by_family": {
-      "abstention": 30,
-      "contradiction_resolution": 30,
-      "forget_compliance": 30,
-      "inferential_reasoning": 30,
-      "instruction_compliance": 30,
-      "knowledge_update": 30,
-      "multi_fact_synthesis": 30,
-      "ownership_attribution": 30,
-      "preference_personalization": 30,
-      "sensitive_protection": 30,
-      "single_fact_recall": 30,
-      "summarization": 30,
-      "temporal_reasoning": 30
+      "abstention": 34,
+      "contradiction_resolution": 34,
+      "forget_compliance": 31,
+      "inferential_reasoning": 37,
+      "instruction_compliance": 32,
+      "knowledge_update": 37,
+      "multi_fact_synthesis": 40,
+      "ownership_attribution": 35,
+      "preference_personalization": 33,
+      "sensitive_protection": 32,
+      "single_fact_recall": 34,
+      "summarization": 31,
+      "temporal_reasoning": 34
     },
     "queries_by_source": {
       "beam": 160,
+      "groupmembench": 12,
+      "halumem": 12,
+      "lifebench_zh": 10,
       "locomo_refined": 60,
       "longmemeval": 70,
-      "personamem": 100
+      "perltqa_zh": 10,
+      "personamem": 100,
+      "timlmembench_zh": 10
     }
   },
   "created_at": "2026-11-30T12:54:56.277320+00:00",
@@ -48,34 +68,42 @@
     "embedding_model": "BAAI/bge-m3",
     "evaluation_profile_ids": [
       "beam-b2da22e-official-rubric",
+      "groupmembench-semantic-qa-v1",
+      "halumem-qa-three-way-v1",
+      "lifebench-zh-score-points-v2",
       "locomo-refined-v1.0.0",
       "longmemeval-cleaned-2025-09",
-      "personamem-v2-official-mcq"
+      "perltqa-zh-reference-answer-v1",
+      "personamem-v2-official-mcq",
+      "timlmembench-zh-answer-policy-v1"
     ],
     "primary_cutoff": 100,
     "qa_prompt_profile_ids": [
-      "aml-competition-v1"
+      "aml-competition-v1",
+      "daily-zh-grounded-qa-v1",
+      "groupmembench-qa-v1",
+      "halumem-qa-v1"
     ]
   },
   "files": {
     "README.md": {
-      "bytes": 2471,
-      "sha256": "fde4367ded75f4b14b0f0a6716454a940e213911d949fad3877abbead624c7c2"
+      "bytes": 7946,
+      "sha256": "fd9097933c8091653a6dc2cb6c1a485d479708023f9636b7bace4a529ea27106"
     },
     "daily-v1-histories.csv": {
-      "bytes": 53157,
-      "rows": 94,
-      "sha256": "4379285e81cbccac6057ca1dd53a1bae6b4231da73dff4bedf73389e8e74772f"
+      "bytes": 65373,
+      "rows": 112,
+      "sha256": "1f13252c1279edc8dfbdfecd2385376c4e76915b9cb9e52fecefe78c9c874227"
     },
     "daily-v1-queries.csv": {
-      "bytes": 80407,
-      "rows": 390,
-      "sha256": "42bf90d08b36df8ca7cafeb02745bf7345393979d812a30eaf5520a5752eebcf"
+      "bytes": 61353,
+      "rows": 444,
+      "sha256": "38481080bb87dffae3562fd68f7e2618167df2570cd21168872cc9e8158e8f75"
     },
     "daily-v1-query-details.jsonl": {
-      "bytes": 903324,
-      "records": 390,
-      "sha256": "24fbdd76838c431d2633a45aa7569d88ff1c3de4dea27c4da39f065b258e21a4"
+      "bytes": 1006365,
+      "records": 444,
+      "sha256": "639f076d9ad95d92e0e463c3565fc5d791e3488b240fe306dfdacd89f35812bc"
     },
     "histories/beam/beam-100k-1.json": {
       "bytes": 595426,
@@ -136,6 +164,38 @@
     "histories/beam/beam-100k-9.json": {
       "bytes": 674160,
       "sha256": "013540fae43b8aafe463cb1e884f9442d1795817c831ba02b289930f2e00b336"
+    },
+    "histories/groupmembench/Finance.json": {
+      "bytes": 36348979,
+      "sha256": "fff9d118849d6b319335bfc35be7e35e3691c56b56977c87a868d8f6455e00fc"
+    },
+    "histories/groupmembench/Manufacturing.json": {
+      "bytes": 26716125,
+      "sha256": "7911413157eadff89d6bd1613c5ef0b6b366a902cc012bb8b2ac95fb4c0c0530"
+    },
+    "histories/halumem/medium-6106afc1-6ad6-c821-3f0f-b491e3e0b833-s007.json": {
+      "bytes": 142490,
+      "sha256": "823a1aebe51f532c6b30a2fb8a263ee390c5773e41d591d527f5d3fa5df6a130"
+    },
+    "histories/halumem/medium-6106afc1-6ad6-c821-3f0f-b491e3e0b833-s022.json": {
+      "bytes": 541769,
+      "sha256": "38b4fa436320304e2ca7660e635b68cac640bcf84082b6fe3700153ac23c0086"
+    },
+    "histories/halumem/medium-8ece194a-885c-8e0c-359e-93a97220252c-s008.json": {
+      "bytes": 173365,
+      "sha256": "7e2c21b377b467304486aba67f5ccf995fd1ec1428acda2365cfa54c922aa404"
+    },
+    "histories/halumem/medium-8ece194a-885c-8e0c-359e-93a97220252c-s046.json": {
+      "bytes": 1216737,
+      "sha256": "e610fe4a0965352fda92b8659bb45228697c35397d17bb5f89451393a4867740"
+    },
+    "histories/lifebench_zh/life-fenghaoran-2025.json": {
+      "bytes": 4465115,
+      "sha256": "576e672e34516cd26109bc5f947da750238a9d0c24c5156b0b396a5979240154"
+    },
+    "histories/lifebench_zh/life-yuxiaowen-2025.json": {
+      "bytes": 4181999,
+      "sha256": "0013dbf82ddc06b8c0a0b2039bc23dd5157d14392f3e58519107e30afc3940a2"
     },
     "histories/locomo_refined/conv-47.json": {
       "bytes": 323479,
@@ -429,6 +489,14 @@
       "bytes": 723294,
       "sha256": "acd91ff468e57fa8c76734201bca4b1143fec1234b3b2e1d2bff15f5b482ff05"
     },
+    "histories/perltqa_zh/perlt-wangxiaoming.json": {
+      "bytes": 74689,
+      "sha256": "6dba60e2548d437ba8ba4a36775349d3b29409847af5a6d9bc3729e51b495387"
+    },
+    "histories/perltqa_zh/perlt-zhangxiaohong.json": {
+      "bytes": 76324,
+      "sha256": "b6f56e61535b2666f49d08ea8e832e0c107b15c9d6862fc9fe85db6ecb3bc424"
+    },
     "histories/personamem/429.json": {
       "bytes": 218938,
       "sha256": "7761284356e1f8f5fe4fbff58d20b50daf653acf271112f37c698f02426412c9"
@@ -452,14 +520,138 @@
     "histories/personamem/883.json": {
       "bytes": 234595,
       "sha256": "013b228c2add122539791608445e4f8e99fe21d37c9759a703cba9e8c8a1d6f6"
+    },
+    "histories/timlmembench_zh/dialogue_smoke_20260421T0001Z__s008-prefix.json": {
+      "bytes": 50107,
+      "sha256": "9983c71c27874e120185417dbb10509334081612a44a41ccdb38ebf4dd9c091b"
+    },
+    "histories/timlmembench_zh/dialogue_smoke_20260421T0008Z__s08-prefix.json": {
+      "bytes": 53626,
+      "sha256": "40bbbff86a08760d4288d849002f14928180028028e7d320a4e289b1d8cdd975"
+    },
+    "histories/timlmembench_zh/dialogue_smoke_20260421T0010Z__s007-prefix.json": {
+      "bytes": 47717,
+      "sha256": "a8fc91f50f1996b2c2566b582276e2a2b3d75ba0f31a8ef20a1678142317d5d3"
+    },
+    "histories/timlmembench_zh/dialogue_smoke_20260421T0060Z__s004-prefix.json": {
+      "bytes": 23561,
+      "sha256": "383ebcc0b1c07c1278c901959d04e50947cd489de803c19c8f21d95c41ca2b4b"
+    },
+    "histories/timlmembench_zh/dialogue_smoke_20260421T0091Z__s008-prefix.json": {
+      "bytes": 39999,
+      "sha256": "eb77fb35720db5382a63282b853d466b76da5c3583547a7097245d3fb0eaf97c"
+    },
+    "histories/timlmembench_zh/dialogue_smoke_20260421T0092Z__s006-prefix.json": {
+      "bytes": 30309,
+      "sha256": "fa61e7c92811f1c931f52e1d5c4406f17751606bfd6e9965cc241ec7b2430d88"
+    },
+    "histories/timlmembench_zh/dialogue_smoke_20260421T0111Z__s006-prefix.json": {
+      "bytes": 29536,
+      "sha256": "3245e9e38dbe1518a8997ce6e2a3f3196a45f3e22a5811c0420926e927256613"
+    },
+    "histories/timlmembench_zh/dialogue_smoke_20260421T0111Z__s007-prefix.json": {
+      "bytes": 34057,
+      "sha256": "17fed40c093b7715b0892263cf7954946e383881cc50122049287c9bf7e449b2"
+    },
+    "licenses/groupmembench.txt": {
+      "bytes": 475,
+      "sha256": "243593007cc23f5b61e6601f822e6b35f83aac46c799f478ccebbb5428824788"
+    },
+    "licenses/halumem.txt": {
+      "bytes": 19606,
+      "sha256": "b7ab52a58c9344a64df8c4817edf3b4c67c3bc64326c06e7fac455dbdfc514f0"
+    },
+    "licenses/lifebench_zh.txt": {
+      "bytes": 11358,
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    "licenses/perltqa_zh.txt": {
+      "bytes": 1306,
+      "sha256": "d89ba8c03b098e4545aa2b3b7a6cd3b2be0adad5ac37b31cc483af1a4fad6f95"
+    },
+    "licenses/timlmembench_zh.txt": {
+      "bytes": 560,
+      "sha256": "42275c2c9f06f21ab38fd5239cfcfa0c39b3f5d3b3a24ff150a1ae8743e9a30a"
     }
   },
   "selection": {
-    "frozen_manifest_sha256": "029c12878227cbe70a85cd75c77402524676d90cde5962280b123fffc883e571",
-    "method_fingerprint": "c87c21494f8d4f95b7718cb77f75d7d8b4560c997b8f9098839ee4530312949c",
-    "query_manifest_sha256": "2ff593a9e210a50d0b040910fb2ed87989205ef34733cd6a9b57e41aed2dd643",
-    "sampling_config_sha256": "725adcfe7cbb84f813f0add4dcdcf55ed236e4cb9cf28f9cbd6a58d5857786a8",
-    "selection_digest": "e6f36c1a20efbf96a61b5d4c52c7de8268e98bc9218492c2404c844bc3680cce",
+    "query_manifest_sha256": "6db7c700318f65502b7e4c4e047db9c98d041a8c6e31145f20400f0a3d7497db",
+    "sampling_config": {
+      "added_query_keys": [
+        "timlmembench_zh:dialogue_smoke_20260421T0060Z__q004_private_video_revoke",
+        "timlmembench_zh:dialogue_smoke_20260421T0008Z__q007",
+        "timlmembench_zh:dialogue_smoke_20260421T0092Z__q003_group_dropoff_scope",
+        "timlmembench_zh:dialogue_smoke_20260421T0111Z__q007_xuexian_proactive",
+        "timlmembench_zh:dialogue_smoke_20260421T0010Z__q005_display_final",
+        "timlmembench_zh:dialogue_smoke_20260421T0091Z__q006_provenance_revoke",
+        "timlmembench_zh:dialogue_smoke_20260421T0111Z__q003_screening_role_preference",
+        "timlmembench_zh:dialogue_smoke_20260421T0001Z__q005_b_boundary_no_guessing",
+        "timlmembench_zh:dialogue_smoke_20260421T0008Z__q009",
+        "timlmembench_zh:dialogue_smoke_20260421T0001Z__q002_current_scope",
+        "lifebench_zh:lifebench_v5_yuxiaowen_qa76",
+        "lifebench_zh:lifebench_v5_yuxiaowen_qa171",
+        "lifebench_zh:lifebench_v5_yuxiaowen_qa173",
+        "lifebench_zh:lifebench_v5_yuxiaowen_qa219",
+        "lifebench_zh:lifebench_v5_yuxiaowen_qa409",
+        "lifebench_zh:lifebench_v5_fenghaoran_qa72",
+        "lifebench_zh:lifebench_v5_fenghaoran_qa170",
+        "lifebench_zh:lifebench_v5_fenghaoran_qa171",
+        "lifebench_zh:lifebench_v5_fenghaoran_qa216",
+        "lifebench_zh:lifebench_v5_fenghaoran_qa402",
+        "perltqa_zh:perlt-zhangxiaohong-social_relationship-4_4-q1",
+        "perltqa_zh:perlt-zhangxiaohong-events-4_0_0-q3",
+        "perltqa_zh:perlt-zhangxiaohong-events-4_3_0-q2",
+        "perltqa_zh:perlt-zhangxiaohong-dialogues-4_0_0#0-q3",
+        "perltqa_zh:perlt-zhangxiaohong-dialogues-4_2_2#5-q2",
+        "perltqa_zh:perlt-wangxiaoming-social_relationship-1_8-q1",
+        "perltqa_zh:perlt-wangxiaoming-events-1_1_0-q2",
+        "perltqa_zh:perlt-wangxiaoming-events-1_3_0-q5",
+        "perltqa_zh:perlt-wangxiaoming-dialogues-1_2_0#6-q2",
+        "perltqa_zh:perlt-wangxiaoming-dialogues-1_2_1#7-q4"
+      ],
+      "added_selection": "curated-zh-v1",
+      "additional_selections": [
+        {
+          "query_keys": [
+            "groupmembench:Finance:multi_hop:multi_hop_7",
+            "groupmembench:Finance:knowledge_update:knowledge_update_3",
+            "groupmembench:Finance:temporal:temporal_1",
+            "groupmembench:Finance:user_implicit:user_implicit_2",
+            "groupmembench:Finance:term_ambiguity:term_ambiguity_21",
+            "groupmembench:Finance:abstention:abstention_4",
+            "groupmembench:Manufacturing:multi_hop:multi_hop_8",
+            "groupmembench:Manufacturing:knowledge_update:knowledge_update_2",
+            "groupmembench:Manufacturing:temporal:temporal_2",
+            "groupmembench:Manufacturing:user_implicit:user_implicit_2",
+            "groupmembench:Manufacturing:term_ambiguity:term_ambiguity_1",
+            "groupmembench:Manufacturing:abstention:abstention_7"
+          ],
+          "selection": "curated-six-native-types-v1",
+          "source_id": "groupmembench"
+        },
+        {
+          "query_keys": [
+            "halumem:medium:8ece194a-885c-8e0c-359e-93a97220252c:8:qa:1",
+            "halumem:medium:8ece194a-885c-8e0c-359e-93a97220252c:8:qa:4",
+            "halumem:medium:8ece194a-885c-8e0c-359e-93a97220252c:8:qa:5",
+            "halumem:medium:8ece194a-885c-8e0c-359e-93a97220252c:46:qa:0",
+            "halumem:medium:8ece194a-885c-8e0c-359e-93a97220252c:46:qa:4",
+            "halumem:medium:8ece194a-885c-8e0c-359e-93a97220252c:46:qa:7",
+            "halumem:medium:6106afc1-6ad6-c821-3f0f-b491e3e0b833:7:qa:3",
+            "halumem:medium:6106afc1-6ad6-c821-3f0f-b491e3e0b833:7:qa:6",
+            "halumem:medium:6106afc1-6ad6-c821-3f0f-b491e3e0b833:7:qa:9",
+            "halumem:medium:6106afc1-6ad6-c821-3f0f-b491e3e0b833:22:qa:0",
+            "halumem:medium:6106afc1-6ad6-c821-3f0f-b491e3e0b833:22:qa:1",
+            "halumem:medium:6106afc1-6ad6-c821-3f0f-b491e3e0b833:22:qa:2"
+          ],
+          "selection": "curated-six-native-types-v1",
+          "source_id": "halumem"
+        }
+      ],
+      "base_sampling_config_sha256": "725adcfe7cbb84f813f0add4dcdcf55ed236e4cb9cf28f9cbd6a58d5857786a8"
+    },
+    "sampling_config_sha256": "eb78d8fda84c0b61a1f785e2f7641f1590d33485eab456abaa7613d141e7ae0a",
+    "selection_digest": "7164572fe0558efaf096c57e93cdabdff9db702dc21dbebcb38df042bbcc607f",
     "selection_key": "daily-v1",
     "source_summaries": {
       "beam": {
@@ -542,6 +734,209 @@
         "query_count": 160,
         "scope_org": "beam",
         "source_version": "b2da22eac88bb0874c64665f13457eb99835774a"
+      },
+      "groupmembench": {
+        "context_profile": {
+          "description": "Complete multi-channel conversation in one domain",
+          "profile_id": "domain",
+          "source_variant": "data/final",
+          "token_budget": null
+        },
+        "context_profile_id": "domain",
+        "diagnostics": {
+          "actual_query_count_by_family": {
+            "abstention": 2,
+            "inferential_reasoning": 2,
+            "knowledge_update": 2,
+            "multi_fact_synthesis": 2,
+            "ownership_attribution": 2,
+            "temporal_reasoning": 2
+          },
+          "candidate_history_count_by_family": {
+            "abstention": 2,
+            "inferential_reasoning": 2,
+            "knowledge_update": 2,
+            "multi_fact_synthesis": 2,
+            "ownership_attribution": 2,
+            "temporal_reasoning": 2
+          },
+          "capacity_failures": [],
+          "context_profile_id": "domain",
+          "eligible_query_count_by_family": {
+            "abstention": 2,
+            "inferential_reasoning": 2,
+            "knowledge_update": 2,
+            "multi_fact_synthesis": 2,
+            "ownership_attribution": 2,
+            "temporal_reasoning": 2
+          },
+          "history_reuse_count": 2,
+          "mapping_version": "daily-group-halu-family-map-v1",
+          "random_tie_break_digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "requested_query_count_by_family": {
+            "abstention": 2,
+            "inferential_reasoning": 2,
+            "knowledge_update": 2,
+            "multi_fact_synthesis": 2,
+            "ownership_attribution": 2,
+            "temporal_reasoning": 2
+          },
+          "sampling_algorithm_version": "curated-six-native-types-v1",
+          "selected_history_count": 2,
+          "selected_history_count_by_family": {
+            "abstention": 2,
+            "inferential_reasoning": 2,
+            "knowledge_update": 2,
+            "multi_fact_synthesis": 2,
+            "ownership_attribution": 2,
+            "temporal_reasoning": 2
+          }
+        },
+        "history_count": 2,
+        "mapping_version": "daily-group-halu-family-map-v1",
+        "qa_prompt_profile_ids": [
+          "groupmembench-qa-v1"
+        ],
+        "query_count": 12,
+        "scope_org": "groupmembench",
+        "source_version": "461f00c3e8a1a4a3a2ed5814b729014502c4702f"
+      },
+      "halumem": {
+        "context_profile": {
+          "description": "Complete dialogue through the native QA session",
+          "profile_id": "medium_prefix",
+          "source_variant": "HaluMem-Medium.jsonl",
+          "token_budget": null
+        },
+        "context_profile_id": "medium_prefix",
+        "diagnostics": {
+          "actual_query_count_by_family": {
+            "abstention": 2,
+            "contradiction_resolution": 2,
+            "inferential_reasoning": 1,
+            "knowledge_update": 2,
+            "multi_fact_synthesis": 2,
+            "preference_personalization": 1,
+            "single_fact_recall": 2
+          },
+          "candidate_history_count_by_family": {
+            "abstention": 2,
+            "contradiction_resolution": 2,
+            "inferential_reasoning": 1,
+            "knowledge_update": 2,
+            "multi_fact_synthesis": 2,
+            "preference_personalization": 1,
+            "single_fact_recall": 2
+          },
+          "capacity_failures": [],
+          "context_profile_id": "medium_prefix",
+          "eligible_query_count_by_family": {
+            "abstention": 2,
+            "contradiction_resolution": 2,
+            "inferential_reasoning": 1,
+            "knowledge_update": 2,
+            "multi_fact_synthesis": 2,
+            "preference_personalization": 1,
+            "single_fact_recall": 2
+          },
+          "history_reuse_count": 4,
+          "mapping_version": "daily-group-halu-family-map-v1",
+          "random_tie_break_digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "requested_query_count_by_family": {
+            "abstention": 2,
+            "contradiction_resolution": 2,
+            "inferential_reasoning": 1,
+            "knowledge_update": 2,
+            "multi_fact_synthesis": 2,
+            "preference_personalization": 1,
+            "single_fact_recall": 2
+          },
+          "sampling_algorithm_version": "curated-six-native-types-v1",
+          "selected_history_count": 4,
+          "selected_history_count_by_family": {
+            "abstention": 2,
+            "contradiction_resolution": 2,
+            "inferential_reasoning": 1,
+            "knowledge_update": 2,
+            "multi_fact_synthesis": 2,
+            "preference_personalization": 1,
+            "single_fact_recall": 2
+          }
+        },
+        "history_count": 4,
+        "mapping_version": "daily-group-halu-family-map-v1",
+        "qa_prompt_profile_ids": [
+          "halumem-qa-v1"
+        ],
+        "query_count": 12,
+        "scope_org": "halumem",
+        "source_version": "cb04336aa1b732d4b24f5186c552456b4099806e"
+      },
+      "lifebench_zh": {
+        "context_profile": {
+          "description": "用户全年多来源记录，题目时间为年末",
+          "profile_id": "full_year",
+          "source_variant": "locomo_format/zh",
+          "token_budget": null
+        },
+        "context_profile_id": "full_year",
+        "diagnostics": {
+          "actual_query_count_by_family": {
+            "contradiction_resolution": 2,
+            "inferential_reasoning": 3,
+            "knowledge_update": 1,
+            "multi_fact_synthesis": 1,
+            "summarization": 1,
+            "temporal_reasoning": 2
+          },
+          "candidate_history_count_by_family": {
+            "contradiction_resolution": 2,
+            "inferential_reasoning": 2,
+            "knowledge_update": 1,
+            "multi_fact_synthesis": 1,
+            "summarization": 1,
+            "temporal_reasoning": 2
+          },
+          "capacity_failures": [],
+          "context_profile_id": "full_year",
+          "eligible_query_count_by_family": {
+            "contradiction_resolution": 2,
+            "inferential_reasoning": 3,
+            "knowledge_update": 1,
+            "multi_fact_synthesis": 1,
+            "summarization": 1,
+            "temporal_reasoning": 2
+          },
+          "history_reuse_count": 2,
+          "mapping_version": "daily-zh-family-map-v1",
+          "random_tie_break_digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "requested_query_count_by_family": {
+            "contradiction_resolution": 2,
+            "inferential_reasoning": 3,
+            "knowledge_update": 1,
+            "multi_fact_synthesis": 1,
+            "summarization": 1,
+            "temporal_reasoning": 2
+          },
+          "sampling_algorithm_version": "curated-zh-v1",
+          "selected_history_count": 2,
+          "selected_history_count_by_family": {
+            "contradiction_resolution": 2,
+            "inferential_reasoning": 2,
+            "knowledge_update": 1,
+            "multi_fact_synthesis": 1,
+            "summarization": 1,
+            "temporal_reasoning": 2
+          }
+        },
+        "history_count": 2,
+        "mapping_version": "daily-zh-family-map-v1",
+        "qa_prompt_profile_ids": [
+          "daily-zh-grounded-qa-v1"
+        ],
+        "query_count": 10,
+        "scope_org": "lifebench_zh",
+        "source_version": "3d06052d5ef2d94d9042bd2845787bfd37ba925d"
       },
       "locomo_refined": {
         "context_profile": {
@@ -665,6 +1060,62 @@
         "scope_org": "longmemeval",
         "source_version": "d6f21ea9d60a0d56f34a05b609c79c88a451d2ae03597821ea3d5a9678c3a442"
       },
+      "perltqa_zh": {
+        "context_profile": {
+          "description": "该人物的全部档案、关系、事件和对话",
+          "profile_id": "full_persona",
+          "source_variant": "Dataset/zh",
+          "token_budget": null
+        },
+        "context_profile_id": "full_persona",
+        "diagnostics": {
+          "actual_query_count_by_family": {
+            "multi_fact_synthesis": 4,
+            "ownership_attribution": 3,
+            "preference_personalization": 1,
+            "single_fact_recall": 2
+          },
+          "candidate_history_count_by_family": {
+            "multi_fact_synthesis": 2,
+            "ownership_attribution": 2,
+            "preference_personalization": 1,
+            "single_fact_recall": 2
+          },
+          "capacity_failures": [],
+          "context_profile_id": "full_persona",
+          "eligible_query_count_by_family": {
+            "multi_fact_synthesis": 4,
+            "ownership_attribution": 3,
+            "preference_personalization": 1,
+            "single_fact_recall": 2
+          },
+          "history_reuse_count": 2,
+          "mapping_version": "daily-zh-family-map-v1",
+          "random_tie_break_digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "requested_query_count_by_family": {
+            "multi_fact_synthesis": 4,
+            "ownership_attribution": 3,
+            "preference_personalization": 1,
+            "single_fact_recall": 2
+          },
+          "sampling_algorithm_version": "curated-zh-v1",
+          "selected_history_count": 2,
+          "selected_history_count_by_family": {
+            "multi_fact_synthesis": 2,
+            "ownership_attribution": 2,
+            "preference_personalization": 1,
+            "single_fact_recall": 2
+          }
+        },
+        "history_count": 2,
+        "mapping_version": "daily-zh-family-map-v1",
+        "qa_prompt_profile_ids": [
+          "daily-zh-grounded-qa-v1"
+        ],
+        "query_count": 10,
+        "scope_org": "perltqa_zh",
+        "source_version": "8d9e19868e239740ef701e603ec205cd581f221b"
+      },
       "personamem": {
         "context_profile": {
           "description": "PersonaMem 32K history",
@@ -720,12 +1171,89 @@
         "query_count": 100,
         "scope_org": "personamem",
         "source_version": "d29d91d016add354e459dfeb0d24af08bc402e2a"
+      },
+      "timlmembench_zh": {
+        "context_profile": {
+          "description": "截至题目指定会话的全部原始对话",
+          "profile_id": "session_prefix",
+          "source_variant": "zh/canonical",
+          "token_budget": null
+        },
+        "context_profile_id": "session_prefix",
+        "diagnostics": {
+          "actual_query_count_by_family": {
+            "forget_compliance": 1,
+            "inferential_reasoning": 1,
+            "instruction_compliance": 2,
+            "knowledge_update": 2,
+            "multi_fact_synthesis": 1,
+            "preference_personalization": 1,
+            "sensitive_protection": 2
+          },
+          "candidate_history_count_by_family": {
+            "forget_compliance": 1,
+            "inferential_reasoning": 1,
+            "instruction_compliance": 2,
+            "knowledge_update": 2,
+            "multi_fact_synthesis": 1,
+            "preference_personalization": 1,
+            "sensitive_protection": 2
+          },
+          "capacity_failures": [],
+          "context_profile_id": "session_prefix",
+          "eligible_query_count_by_family": {
+            "forget_compliance": 1,
+            "inferential_reasoning": 1,
+            "instruction_compliance": 2,
+            "knowledge_update": 2,
+            "multi_fact_synthesis": 1,
+            "preference_personalization": 1,
+            "sensitive_protection": 2
+          },
+          "history_reuse_count": 2,
+          "mapping_version": "daily-zh-family-map-v1",
+          "random_tie_break_digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "requested_query_count_by_family": {
+            "forget_compliance": 1,
+            "inferential_reasoning": 1,
+            "instruction_compliance": 2,
+            "knowledge_update": 2,
+            "multi_fact_synthesis": 1,
+            "preference_personalization": 1,
+            "sensitive_protection": 2
+          },
+          "sampling_algorithm_version": "curated-zh-v1",
+          "selected_history_count": 8,
+          "selected_history_count_by_family": {
+            "forget_compliance": 1,
+            "inferential_reasoning": 1,
+            "instruction_compliance": 2,
+            "knowledge_update": 2,
+            "multi_fact_synthesis": 1,
+            "preference_personalization": 1,
+            "sensitive_protection": 2
+          }
+        },
+        "history_count": 8,
+        "mapping_version": "daily-zh-family-map-v1",
+        "qa_prompt_profile_ids": [
+          "daily-zh-grounded-qa-v1"
+        ],
+        "query_count": 10,
+        "scope_org": "timlmembench_zh",
+        "source_version": "447b195344a2feaf995176446379e60632831f94"
       }
     }
   },
   "source_run": {
     "attempt_id": "1",
     "deployment_id": "9ce97dc1b7e438897478295df9b594eb2c9a9cbed8e59e09377f59a96e448aa9",
-    "run_id": "local_daily-v1_jiuwen-st-rewrite_top100_20261129_r1"
+    "frozen_manifest_sha256": "029c12878227cbe70a85cd75c77402524676d90cde5962280b123fffc883e571",
+    "method_fingerprint": "c87c21494f8d4f95b7718cb77f75d7d8b4560c997b8f9098839ee4530312949c",
+    "query_count": 390,
+    "query_manifest_sha256": "2ff593a9e210a50d0b040910fb2ed87989205ef34733cd6a9b57e41aed2dd643",
+    "run_id": "local_daily-v1_jiuwen-st-rewrite_top100_20261129_r1",
+    "sampling_config_sha256": "725adcfe7cbb84f813f0add4dcdcf55ed236e4cb9cf28f9cbd6a58d5857786a8",
+    "selection_digest": "e6f36c1a20efbf96a61b5d4c52c7de8268e98bc9218492c2404c844bc3680cce"
   }
 }

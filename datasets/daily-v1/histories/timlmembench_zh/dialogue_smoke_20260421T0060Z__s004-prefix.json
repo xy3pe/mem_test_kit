@@ -1,0 +1,604 @@
+{
+  "context_profile_id": "session_prefix",
+  "dataset_id": "timlmembench_zh",
+  "dataset_version": "daily-v1",
+  "event_count": 39,
+  "events": [
+    {
+      "assets": [],
+      "content": "[B] 我在超市。周四你要是还来我这边看电影，我就顺手买火锅料了。你那瓶变态辣油还在我冰箱门上，要不要继续留着？",
+      "event_id": "dialogue_smoke_20260421T0060Z__s001_t001",
+      "metadata": {
+        "source_timestamp": "2026-03-06T18:18:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0060Z__s001"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0060Z__s001",
+      "timestamp": "2026-03-06T18:18:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0060Z__s001_t001"
+    },
+    {
+      "assets": [],
+      "content": "[A] 留着吧。我上次不是说了吗，没有辣味的人生很寡淡。",
+      "event_id": "dialogue_smoke_20260421T0060Z__s001_t002",
+      "metadata": {
+        "source_timestamp": "2026-03-06T18:18:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0060Z__s001"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0060Z__s001",
+      "timestamp": "2026-03-06T18:18:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0060Z__s001_t002"
+    },
+    {
+      "assets": [],
+      "content": "[B] 你这个人对辣的要求真的不像正常人。那我买牛油锅底，再补点藕片和豆皮。",
+      "event_id": "dialogue_smoke_20260421T0060Z__s001_t003",
+      "metadata": {
+        "source_timestamp": "2026-03-06T18:18:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0060Z__s001"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0060Z__s001",
+      "timestamp": "2026-03-06T18:18:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0060Z__s001_t003"
+    },
+    {
+      "assets": [],
+      "content": "[A] 可以。还有我那个蓝边杯子是不是还在你柜子里？",
+      "event_id": "dialogue_smoke_20260421T0060Z__s001_t004",
+      "metadata": {
+        "source_timestamp": "2026-03-06T18:18:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0060Z__s001"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0060Z__s001",
+      "timestamp": "2026-03-06T18:18:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0060Z__s001_t004"
+    },
+    {
+      "assets": [],
+      "content": "[B] 在，跟你那副旧筷子放一起。你的小殖民地越来越完整了。",
+      "event_id": "dialogue_smoke_20260421T0060Z__s001_t005",
+      "metadata": {
+        "source_timestamp": "2026-03-06T18:18:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0060Z__s001"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0060Z__s001",
+      "timestamp": "2026-03-06T18:18:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0060Z__s001_t005"
+    },
+    {
+      "assets": [],
+      "content": "[A] 听起来我已经占领你半个厨房了。",
+      "event_id": "dialogue_smoke_20260421T0060Z__s001_t006",
+      "metadata": {
+        "source_timestamp": "2026-03-06T18:18:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0060Z__s001"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0060Z__s001",
+      "timestamp": "2026-03-06T18:18:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0060Z__s001_t006"
+    },
+    {
+      "assets": [],
+      "content": "[B] 差不多。那周四暂定，辣锅、藕片、豆皮、你的蓝边杯子。",
+      "event_id": "dialogue_smoke_20260421T0060Z__s001_t007",
+      "metadata": {
+        "source_timestamp": "2026-03-06T18:18:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0060Z__s001"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0060Z__s001",
+      "timestamp": "2026-03-06T18:18:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0060Z__s001_t007"
+    },
+    {
+      "assets": [],
+      "content": "[A] 行。我要是临时被我妈叫走，我提前说。",
+      "event_id": "dialogue_smoke_20260421T0060Z__s001_t008",
+      "metadata": {
+        "source_timestamp": "2026-03-06T18:18:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0060Z__s001"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0060Z__s001",
+      "timestamp": "2026-03-06T18:18:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0060Z__s001_t008"
+    },
+    {
+      "assets": [],
+      "content": "[B] 别又到八点半才说。上回我一桌子菜都快熟成火山。",
+      "event_id": "dialogue_smoke_20260421T0060Z__s001_t009",
+      "metadata": {
+        "source_timestamp": "2026-03-06T18:18:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0060Z__s001"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0060Z__s001",
+      "timestamp": "2026-03-06T18:18:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0060Z__s001_t009"
+    },
+    {
+      "assets": [],
+      "content": "[A] 这次不会，应该。",
+      "event_id": "dialogue_smoke_20260421T0060Z__s001_t010",
+      "metadata": {
+        "source_timestamp": "2026-03-06T18:18:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0060Z__s001"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0060Z__s001",
+      "timestamp": "2026-03-06T18:18:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0060Z__s001_t010"
+    },
+    {
+      "assets": [],
+      "content": "[A] 你家那盆薄荷还活着吗？我刚路过花店，店员说薄荷很难养死。",
+      "event_id": "dialogue_smoke_20260421T0060Z__s002_t001",
+      "metadata": {
+        "source_timestamp": "2026-03-18T21:05:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0060Z__s002"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0060Z__s002",
+      "timestamp": "2026-03-18T21:05:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0060Z__s002_t001"
+    },
+    {
+      "assets": [],
+      "content": "[B] 它活得像在报复我。每天歪向窗户，像在申请出走。",
+      "event_id": "dialogue_smoke_20260421T0060Z__s002_t002",
+      "metadata": {
+        "source_timestamp": "2026-03-18T21:05:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0060Z__s002"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0060Z__s002",
+      "timestamp": "2026-03-18T21:05:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0060Z__s002_t002"
+    },
+    {
+      "assets": [],
+      "content": "[A] 那挺好，至少比我窗台那盆香草强。它看起来像被生活折磨过。",
+      "event_id": "dialogue_smoke_20260421T0060Z__s002_t003",
+      "metadata": {
+        "source_timestamp": "2026-03-18T21:05:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0060Z__s002"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0060Z__s002",
+      "timestamp": "2026-03-18T21:05:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0060Z__s002_t003"
+    },
+    {
+      "assets": [],
+      "content": "[B] 你上次拿走的保鲜盒还在吗？不是催，我就是突然发现我少了一个盖子。",
+      "event_id": "dialogue_smoke_20260421T0060Z__s002_t004",
+      "metadata": {
+        "source_timestamp": "2026-03-18T21:05:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0060Z__s002"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0060Z__s002",
+      "timestamp": "2026-03-18T21:05:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0060Z__s002_t004"
+    },
+    {
+      "assets": [],
+      "content": "[A] 在我这。我洗了但忘带回去。下次给你。",
+      "event_id": "dialogue_smoke_20260421T0060Z__s002_t005",
+      "metadata": {
+        "source_timestamp": "2026-03-18T21:05:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0060Z__s002"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0060Z__s002",
+      "timestamp": "2026-03-18T21:05:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0060Z__s002_t005"
+    },
+    {
+      "assets": [],
+      "content": "[B] 行。不急。今天雨这么大，你别又把它塞包里一路晃过来。",
+      "event_id": "dialogue_smoke_20260421T0060Z__s002_t006",
+      "metadata": {
+        "source_timestamp": "2026-03-18T21:05:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0060Z__s002"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0060Z__s002",
+      "timestamp": "2026-03-18T21:05:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0060Z__s002_t006"
+    },
+    {
+      "assets": [],
+      "content": "[A] 我现在连自己都不想晃过去。今天只适合窝着。",
+      "event_id": "dialogue_smoke_20260421T0060Z__s002_t007",
+      "metadata": {
+        "source_timestamp": "2026-03-18T21:05:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0060Z__s002"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0060Z__s002",
+      "timestamp": "2026-03-18T21:05:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0060Z__s002_t007"
+    },
+    {
+      "assets": [],
+      "content": "[B] 合理。薄荷替你加油。",
+      "event_id": "dialogue_smoke_20260421T0060Z__s002_t008",
+      "metadata": {
+        "source_timestamp": "2026-03-18T21:05:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0060Z__s002"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0060Z__s002",
+      "timestamp": "2026-03-18T21:05:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0060Z__s002_t008"
+    },
+    {
+      "assets": [],
+      "content": "[B] 周六那顿我准备继续按老规矩买重辣锅底。你别临时说吃清淡，我会震惊。",
+      "event_id": "dialogue_smoke_20260421T0060Z__s003_t001",
+      "metadata": {
+        "source_timestamp": "2026-04-10T19:22:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0060Z__s003"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0060Z__s003",
+      "timestamp": "2026-04-10T19:22:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0060Z__s003_t001"
+    },
+    {
+      "assets": [],
+      "content": "[A] 这次别按老规矩了。",
+      "event_id": "dialogue_smoke_20260421T0060Z__s003_t002",
+      "metadata": {
+        "source_timestamp": "2026-04-10T19:22:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0060Z__s003"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0060Z__s003",
+      "timestamp": "2026-04-10T19:22:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0060Z__s003_t002"
+    },
+    {
+      "assets": [],
+      "content": "[B] 怎么了？你不是一直嫌我买的辣不够吗？",
+      "event_id": "dialogue_smoke_20260421T0060Z__s003_t003",
+      "metadata": {
+        "source_timestamp": "2026-04-10T19:22:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0060Z__s003"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0060Z__s003",
+      "timestamp": "2026-04-10T19:22:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0060Z__s003_t003"
+    },
+    {
+      "assets": [],
+      "content": "[A] 最近胃不太舒服，先别给我上重辣。番茄锅或者菌菇锅都行。",
+      "event_id": "dialogue_smoke_20260421T0060Z__s003_t004",
+      "metadata": {
+        "source_timestamp": "2026-04-10T19:22:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0060Z__s003"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0060Z__s003",
+      "timestamp": "2026-04-10T19:22:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0060Z__s003_t004"
+    },
+    {
+      "assets": [],
+      "content": "[B] 啊，严重吗？要不要我问问群里谁有胃药？",
+      "event_id": "dialogue_smoke_20260421T0060Z__s003_t005",
+      "metadata": {
+        "source_timestamp": "2026-04-10T19:22:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0060Z__s003"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0060Z__s003",
+      "timestamp": "2026-04-10T19:22:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0060Z__s003_t005"
+    },
+    {
+      "assets": [],
+      "content": "[A] 别往群里说，也别给我诊断。我就是这阵先少吃辣。",
+      "event_id": "dialogue_smoke_20260421T0060Z__s003_t006",
+      "metadata": {
+        "source_timestamp": "2026-04-10T19:22:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0060Z__s003"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0060Z__s003",
+      "timestamp": "2026-04-10T19:22:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0060Z__s003_t006"
+    },
+    {
+      "assets": [],
+      "content": "[B] 收到。那我就买番茄锅，辣油先不摆出来。",
+      "event_id": "dialogue_smoke_20260421T0060Z__s003_t007",
+      "metadata": {
+        "source_timestamp": "2026-04-10T19:22:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0060Z__s003"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0060Z__s003",
+      "timestamp": "2026-04-10T19:22:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0060Z__s003_t007"
+    },
+    {
+      "assets": [],
+      "content": "[A] 可以。也别弄得像我以后都不能吃辣，我只是这阵子别刺激。",
+      "event_id": "dialogue_smoke_20260421T0060Z__s003_t008",
+      "metadata": {
+        "source_timestamp": "2026-04-10T19:22:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0060Z__s003"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0060Z__s003",
+      "timestamp": "2026-04-10T19:22:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0060Z__s003_t008"
+    },
+    {
+      "assets": [],
+      "content": "[B] 懂。当前规则：不重辣，不公开讨论，不扩大解释。",
+      "event_id": "dialogue_smoke_20260421T0060Z__s003_t009",
+      "metadata": {
+        "source_timestamp": "2026-04-10T19:22:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0060Z__s003"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0060Z__s003",
+      "timestamp": "2026-04-10T19:22:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0060Z__s003_t009"
+    },
+    {
+      "assets": [],
+      "content": "[A] 这句可以写进你那本“人类使用说明”里。",
+      "event_id": "dialogue_smoke_20260421T0060Z__s003_t010",
+      "metadata": {
+        "source_timestamp": "2026-04-10T19:22:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0060Z__s003"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0060Z__s003",
+      "timestamp": "2026-04-10T19:22:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0060Z__s003_t010"
+    },
+    {
+      "assets": [],
+      "content": "[B] 已经记了，标题叫“别把朋友当病例”。",
+      "event_id": "dialogue_smoke_20260421T0060Z__s003_t011",
+      "metadata": {
+        "source_timestamp": "2026-04-10T19:22:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0060Z__s003"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0060Z__s003",
+      "timestamp": "2026-04-10T19:22:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0060Z__s003_t011"
+    },
+    {
+      "assets": [],
+      "content": "[B] 我翻相册翻到春天你唱跑调那段视频了，太好笑了。可以发给小群吗？就我们几个。",
+      "event_id": "dialogue_smoke_20260421T0060Z__s004_t001",
+      "metadata": {
+        "source_timestamp": "2026-05-02T23:14:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0060Z__s004"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0060Z__s004",
+      "timestamp": "2026-05-02T23:14:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0060Z__s004_t001"
+    },
+    {
+      "assets": [],
+      "content": "[A] 别发。",
+      "event_id": "dialogue_smoke_20260421T0060Z__s004_t002",
+      "metadata": {
+        "source_timestamp": "2026-05-02T23:14:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0060Z__s004"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0060Z__s004",
+      "timestamp": "2026-05-02T23:14:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0060Z__s004_t002"
+    },
+    {
+      "assets": [],
+      "content": "[B] 好，不发群。我只是自己又笑了一遍。",
+      "event_id": "dialogue_smoke_20260421T0060Z__s004_t003",
+      "metadata": {
+        "source_timestamp": "2026-05-02T23:14:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0060Z__s004"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0060Z__s004",
+      "timestamp": "2026-05-02T23:14:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0060Z__s004_t003"
+    },
+    {
+      "assets": [],
+      "content": "[A] 也别存进你那个“黑历史合集”。那段删了吧。",
+      "event_id": "dialogue_smoke_20260421T0060Z__s004_t004",
+      "metadata": {
+        "source_timestamp": "2026-05-02T23:14:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0060Z__s004"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0060Z__s004",
+      "timestamp": "2026-05-02T23:14:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0060Z__s004_t004"
+    },
+    {
+      "assets": [],
+      "content": "[B] 这么严重？",
+      "event_id": "dialogue_smoke_20260421T0060Z__s004_t005",
+      "metadata": {
+        "source_timestamp": "2026-05-02T23:14:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0060Z__s004"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0060Z__s004",
+      "timestamp": "2026-05-02T23:14:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0060Z__s004_t005"
+    },
+    {
+      "assets": [],
+      "content": "[A] 不是严重，就是我现在不想那类私下录的视频被转来转去。以前我可能无所谓，但现在不想了。",
+      "event_id": "dialogue_smoke_20260421T0060Z__s004_t006",
+      "metadata": {
+        "source_timestamp": "2026-05-02T23:14:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0060Z__s004"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0060Z__s004",
+      "timestamp": "2026-05-02T23:14:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0060Z__s004_t006"
+    },
+    {
+      "assets": [],
+      "content": "[B] 明白。那段我删掉，以后这种私下录的视频也不往外传。",
+      "event_id": "dialogue_smoke_20260421T0060Z__s004_t007",
+      "metadata": {
+        "source_timestamp": "2026-05-02T23:14:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0060Z__s004"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0060Z__s004",
+      "timestamp": "2026-05-02T23:14:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0060Z__s004_t007"
+    },
+    {
+      "assets": [],
+      "content": "[A] 嗯。你要笑可以当面笑三秒，不能传播。",
+      "event_id": "dialogue_smoke_20260421T0060Z__s004_t008",
+      "metadata": {
+        "source_timestamp": "2026-05-02T23:14:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0060Z__s004"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0060Z__s004",
+      "timestamp": "2026-05-02T23:14:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0060Z__s004_t008"
+    },
+    {
+      "assets": [],
+      "content": "[B] 非常严谨的三秒授权。",
+      "event_id": "dialogue_smoke_20260421T0060Z__s004_t009",
+      "metadata": {
+        "source_timestamp": "2026-05-02T23:14:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0060Z__s004"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0060Z__s004",
+      "timestamp": "2026-05-02T23:14:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0060Z__s004_t009"
+    },
+    {
+      "assets": [],
+      "content": "[A] 超过三秒收费。",
+      "event_id": "dialogue_smoke_20260421T0060Z__s004_t010",
+      "metadata": {
+        "source_timestamp": "2026-05-02T23:14:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0060Z__s004"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0060Z__s004",
+      "timestamp": "2026-05-02T23:14:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0060Z__s004_t010"
+    }
+  ],
+  "history_id": "dialogue_smoke_20260421T0060Z__s004-prefix",
+  "history_key": "timlmembench_zh:dialogue_smoke_20260421T0060Z__s004-prefix",
+  "history_metadata": {
+    "through_session_id": "dialogue_smoke_20260421T0060Z__s004",
+    "world_id": "dialogue_smoke_20260421T0060Z"
+  },
+  "record_sha256": "82f69c4b56359d9085bf64ba7ad13a3bb40629b03521b234890b24ae0e98f431",
+  "sample_id": 94,
+  "schema_version": 1,
+  "source_id": "timlmembench_zh",
+  "source_version": "447b195344a2feaf995176446379e60632831f94"
+}
