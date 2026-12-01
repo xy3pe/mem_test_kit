@@ -21,6 +21,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from contextlib import ExitStack, nullcontext
 from datetime import datetime
 from pathlib import Path
@@ -59,15 +60,24 @@ def _env_flag(environ: Mapping[str, str], name: str, default: bool) -> bool:
 
 
 def _default_run_cmd(
-    cmd: Sequence[str], *, cwd: Path | None = None
+    cmd: Sequence[str], *, cwd: Path | None = None, timeout: float = 180.0
 ) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        list(cmd),
-        cwd=str(cwd) if cwd is not None else None,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        return subprocess.run(
+            list(cmd),
+            cwd=str(cwd) if cwd is not None else None,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as exc:
+        return subprocess.CompletedProcess(
+            list(cmd),
+            124,
+            stdout=(exc.stdout or "") if isinstance(exc.stdout, str) else "",
+            stderr=f"Command timed out after {timeout:.0f}s: {' '.join(cmd)}",
+        )
 
 
 def _git(
@@ -76,6 +86,36 @@ def _git(
     run_cmd: Callable[..., subprocess.CompletedProcess[str]],
 ) -> subprocess.CompletedProcess[str]:
     return run_cmd(["git", "-C", str(repo), *args])
+
+
+def _git_fetch_with_retry(
+    repo: Path,
+    *fetch_args: str,
+    run_cmd: Callable[..., subprocess.CompletedProcess[str]],
+    attempts: int = 3,
+) -> subprocess.CompletedProcess[str]:
+    last: subprocess.CompletedProcess[str] | None = None
+    for idx in range(1, max(1, attempts) + 1):
+        proc = run_cmd(
+            [
+                "git",
+                "-C",
+                str(repo),
+                "-c",
+                "http.lowSpeedLimit=1000",
+                "-c",
+                "http.lowSpeedTime=25",
+                "fetch",
+                *fetch_args,
+            ]
+        )
+        if proc.returncode == 0:
+            return proc
+        last = proc
+        if idx < attempts:
+            time.sleep(min(5, idx * 2))
+    assert last is not None
+    return last
 
 
 def _require_ok(proc: subprocess.CompletedProcess[str], label: str) -> str:
@@ -120,7 +160,7 @@ def _resolve_remote_default_ref(
     if explicit_branch:
         ref = f"origin/{explicit_branch}"
         _require_ok(
-            _git(repo, "fetch", "origin", explicit_branch, run_cmd=run_cmd),
+            _git_fetch_with_retry(repo, "origin", explicit_branch, run_cmd=run_cmd),
             f"git fetch origin {explicit_branch}",
         )
         _require_ok(
@@ -129,7 +169,9 @@ def _resolve_remote_default_ref(
         )
         return explicit_branch, ref
 
-    _require_ok(_git(repo, "fetch", "origin", run_cmd=run_cmd), "git fetch origin")
+    _require_ok(
+        _git_fetch_with_retry(repo, "origin", run_cmd=run_cmd), "git fetch origin"
+    )
     sym = _git(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD", run_cmd=run_cmd)
     if sym.returncode == 0 and (sym.stdout or "").strip():
         ref = sym.stdout.strip()
@@ -192,10 +234,18 @@ def _update_kit_repo(
         return info
 
     if current_branch and current_branch == resolved_branch:
-        _require_ok(
-            _git(kit_dir, "merge", "--ff-only", target_ref, run_cmd=run_cmd),
-            f"mem_test_kit merge --ff-only {target_ref}",
-        )
+        merge_proc = _git(kit_dir, "merge", "--ff-only", target_ref, run_cmd=run_cmd)
+        if merge_proc.returncode != 0:
+            shallow = _git(
+                kit_dir, "rev-parse", "--is-shallow-repository", run_cmd=run_cmd
+            )
+            if shallow.returncode == 0 and (shallow.stdout or "").strip() == "true":
+                _require_ok(
+                    _git(kit_dir, "reset", "--hard", target_ref, run_cmd=run_cmd),
+                    f"mem_test_kit reset --hard {target_ref}",
+                )
+            else:
+                _require_ok(merge_proc, f"mem_test_kit merge --ff-only {target_ref}")
     else:
         _require_ok(
             _git(kit_dir, "checkout", "--detach", target_ref, run_cmd=run_cmd),
