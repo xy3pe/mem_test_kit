@@ -686,6 +686,11 @@ class CachedEmbeddingProxy:
                     self.end_headers()
                     self.wfile.write(body)
                     return
+                send_dims = os.getenv(
+                    "MINI8_EMBED_SEND_DIMENSIONS", "false"
+                ).strip().lower() in {"1", "true", "yes", "on"}
+                if not send_dims and "dimensions" in payload:
+                    payload = {k: v for k, v in payload.items() if k != "dimensions"}
                 scope = outer.scope_provider() or {}
                 headers = {
                     "X-Mem2-Stage": "embedding",
