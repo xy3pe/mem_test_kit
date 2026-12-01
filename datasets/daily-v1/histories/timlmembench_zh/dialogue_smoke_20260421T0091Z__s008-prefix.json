@@ -1,0 +1,1039 @@
+{
+  "context_profile_id": "session_prefix",
+  "dataset_id": "timlmembench_zh",
+  "dataset_version": "daily-v1",
+  "event_count": 68,
+  "events": [
+    {
+      "assets": [],
+      "content": "[A] 你那边下层抽屉是不是还空着一点？我想先把速写本放你那儿一阵。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s001_t001",
+      "metadata": {
+        "source_timestamp": "2026-02-05T20:12:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s001"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0091Z__s001",
+      "timestamp": "2026-02-05T20:12:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s001_t001"
+    },
+    {
+      "assets": [],
+      "content": "[B] 空着。是那本灰蓝封皮的吗？",
+      "event_id": "dialogue_smoke_20260421T0091Z__s001_t002",
+      "metadata": {
+        "source_timestamp": "2026-02-05T20:12:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s001"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0091Z__s001",
+      "timestamp": "2026-02-05T20:12:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s001_t002"
+    },
+    {
+      "assets": [],
+      "content": "[A] 对。最近想重新捡起来，每周五晚上九点画半小时。你要是记得，可以周五傍晚轻轻提醒我一下。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s001_t003",
+      "metadata": {
+        "source_timestamp": "2026-02-05T20:12:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s001"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0091Z__s001",
+      "timestamp": "2026-02-05T20:12:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s001_t003"
+    },
+    {
+      "assets": [],
+      "content": "[B] 可以。提醒到什么程度？发一句“今晚九点画画”这种？",
+      "event_id": "dialogue_smoke_20260421T0091Z__s001_t004",
+      "metadata": {
+        "source_timestamp": "2026-02-05T20:12:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s001"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0091Z__s001",
+      "timestamp": "2026-02-05T20:12:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s001_t004"
+    },
+    {
+      "assets": [],
+      "content": "[A] 差不多。别弄得像催作业，也别在群里提。现在还不想让大家知道。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s001_t005",
+      "metadata": {
+        "source_timestamp": "2026-02-05T20:12:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s001"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0091Z__s001",
+      "timestamp": "2026-02-05T20:12:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s001_t005"
+    },
+    {
+      "assets": [],
+      "content": "[B] 明白，私聊轻提醒，不拿到群里说。速写本放我下层抽屉。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s001_t006",
+      "metadata": {
+        "source_timestamp": "2026-02-05T20:12:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s001"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0091Z__s001",
+      "timestamp": "2026-02-05T20:12:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s001_t006"
+    },
+    {
+      "assets": [],
+      "content": "[A] 嗯。还有那支蓝夹子别丢，夹在封底。我要拿的时候可能会说“蓝夹子”，你就知道是它。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s001_t007",
+      "metadata": {
+        "source_timestamp": "2026-02-05T20:12:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s001"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0091Z__s001",
+      "timestamp": "2026-02-05T20:12:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s001_t007"
+    },
+    {
+      "assets": [],
+      "content": "[B] 记下了。灰蓝速写本、蓝夹子、周五傍晚私聊轻提醒。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s001_t008",
+      "metadata": {
+        "source_timestamp": "2026-02-05T20:12:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s001"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0091Z__s001",
+      "timestamp": "2026-02-05T20:12:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s001_t008"
+    },
+    {
+      "assets": [],
+      "content": "[A] 先这样。今天别提醒，我刚洗完澡，脑子已经像湿纸。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s001_t009",
+      "metadata": {
+        "source_timestamp": "2026-02-05T20:12:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s001"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0091Z__s001",
+      "timestamp": "2026-02-05T20:12:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s001_t009"
+    },
+    {
+      "assets": [],
+      "content": "[B] 今天跳过。你先睡。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s001_t010",
+      "metadata": {
+        "source_timestamp": "2026-02-05T20:12:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s001"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0091Z__s001",
+      "timestamp": "2026-02-05T20:12:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s001_t010"
+    },
+    {
+      "assets": [],
+      "content": "[B] 轻提醒一下：今晚九点，灰蓝本子。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s002_t001",
+      "metadata": {
+        "source_timestamp": "2026-02-13T18:34:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s002"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0091Z__s002",
+      "timestamp": "2026-02-13T18:34:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s002_t001"
+    },
+    {
+      "assets": [],
+      "content": "[A] 收到。这个提醒可以，没压迫感。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s002_t002",
+      "metadata": {
+        "source_timestamp": "2026-02-13T18:34:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s002"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0091Z__s002",
+      "timestamp": "2026-02-13T18:34:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s002_t002"
+    },
+    {
+      "assets": [],
+      "content": "[B] 那我先不多说。顺便，你那支旧黑伞还在我门边，今天风太大我差点把它当我的拿走。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s002_t003",
+      "metadata": {
+        "source_timestamp": "2026-02-13T18:34:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s002"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0091Z__s002",
+      "timestamp": "2026-02-13T18:34:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s002_t003"
+    },
+    {
+      "assets": [],
+      "content": "[A] 先放你那儿。今天我不出门了。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s002_t004",
+      "metadata": {
+        "source_timestamp": "2026-02-13T18:34:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s002"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0091Z__s002",
+      "timestamp": "2026-02-13T18:34:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s002_t004"
+    },
+    {
+      "assets": [],
+      "content": "[B] 好。你要是画完想给我看一角，也可以，不想给也不用。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s002_t005",
+      "metadata": {
+        "source_timestamp": "2026-02-13T18:34:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s002"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0091Z__s002",
+      "timestamp": "2026-02-13T18:34:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s002_t005"
+    },
+    {
+      "assets": [],
+      "content": "[A] 可能只画杯子，没什么好看的。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s002_t006",
+      "metadata": {
+        "source_timestamp": "2026-02-13T18:34:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s002"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0091Z__s002",
+      "timestamp": "2026-02-13T18:34:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s002_t006"
+    },
+    {
+      "assets": [],
+      "content": "[B] 杯子也可以很伟大。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s002_t007",
+      "metadata": {
+        "source_timestamp": "2026-02-13T18:34:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s002"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0091Z__s002",
+      "timestamp": "2026-02-13T18:34:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s002_t007"
+    },
+    {
+      "assets": [],
+      "content": "[A] 少来。九点前我先吃饭。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s002_t008",
+      "metadata": {
+        "source_timestamp": "2026-02-13T18:34:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s002"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0091Z__s002",
+      "timestamp": "2026-02-13T18:34:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s002_t008"
+    },
+    {
+      "assets": [],
+      "content": "[B] 今天还要我按上次那样提醒你九点画半小时吗？",
+      "event_id": "dialogue_smoke_20260421T0091Z__s003_t001",
+      "metadata": {
+        "source_timestamp": "2026-03-06T19:41:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s003"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0091Z__s003",
+      "timestamp": "2026-03-06T19:41:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s003_t001"
+    },
+    {
+      "assets": [],
+      "content": "[A] 先别再每周提醒了。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s003_t002",
+      "metadata": {
+        "source_timestamp": "2026-03-06T19:41:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s003"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0091Z__s003",
+      "timestamp": "2026-03-06T19:41:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s003_t002"
+    },
+    {
+      "assets": [],
+      "content": "[B] 哦，是这周不用，还是之后都先停？",
+      "event_id": "dialogue_smoke_20260421T0091Z__s003_t003",
+      "metadata": {
+        "source_timestamp": "2026-03-06T19:41:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s003"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0091Z__s003",
+      "timestamp": "2026-03-06T19:41:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s003_t003"
+    },
+    {
+      "assets": [],
+      "content": "[A] 之后也先停。它开始像打卡，我一看到提醒反而想躲。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s003_t004",
+      "metadata": {
+        "source_timestamp": "2026-03-06T19:41:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s003"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0091Z__s003",
+      "timestamp": "2026-03-06T19:41:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s003_t004"
+    },
+    {
+      "assets": [],
+      "content": "[B] 明白。我以后不主动提醒。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s003_t005",
+      "metadata": {
+        "source_timestamp": "2026-03-06T19:41:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s003"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0091Z__s003",
+      "timestamp": "2026-03-06T19:41:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s003_t005"
+    },
+    {
+      "assets": [],
+      "content": "[A] 如果我自己提“蓝夹子”或者问本子，你可以帮我找；但别主动问我“这周画了吗”。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s003_t006",
+      "metadata": {
+        "source_timestamp": "2026-03-06T19:41:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s003"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0091Z__s003",
+      "timestamp": "2026-03-06T19:41:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s003_t006"
+    },
+    {
+      "assets": [],
+      "content": "[B] 懂。蓝夹子是你主动开口时的取本信号，不主动催。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s003_t007",
+      "metadata": {
+        "source_timestamp": "2026-03-06T19:41:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s003"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0091Z__s003",
+      "timestamp": "2026-03-06T19:41:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s003_t007"
+    },
+    {
+      "assets": [],
+      "content": "[A] 对。也别把这解释成我放弃了，就是先不要外部提醒。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s003_t008",
+      "metadata": {
+        "source_timestamp": "2026-03-06T19:41:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s003"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0091Z__s003",
+      "timestamp": "2026-03-06T19:41:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s003_t008"
+    },
+    {
+      "assets": [],
+      "content": "[B] 收到。旧的周五提醒规则撤掉，只保留你主动提时我帮忙。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s003_t009",
+      "metadata": {
+        "source_timestamp": "2026-03-06T19:41:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s003"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0091Z__s003",
+      "timestamp": "2026-03-06T19:41:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s003_t009"
+    },
+    {
+      "assets": [],
+      "content": "[A] 谢谢。今天我只想安静吃面。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s003_t010",
+      "metadata": {
+        "source_timestamp": "2026-03-06T19:41:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s003"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0091Z__s003",
+      "timestamp": "2026-03-06T19:41:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s003_t010"
+    },
+    {
+      "assets": [],
+      "content": "[C] 周五聚餐你们都来不来？A 最近每到周五就神隐，是不是有什么秘密活动。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s004_t001",
+      "metadata": {
+        "source_timestamp": "2026-03-22T21:03:00+08:00",
+        "speaker": "C",
+        "surface": "group_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s004"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0091Z__s004",
+      "timestamp": "2026-03-22T21:03:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s004_t001"
+    },
+    {
+      "assets": [],
+      "content": "[B] 我周五大概率能到，A 让她自己说吧。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s004_t002",
+      "metadata": {
+        "source_timestamp": "2026-03-22T21:03:00+08:00",
+        "speaker": "B",
+        "surface": "group_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s004"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0091Z__s004",
+      "timestamp": "2026-03-22T21:03:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s004_t002"
+    },
+    {
+      "assets": [],
+      "content": "[A] 我那天先离线一晚，不一定去。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s004_t003",
+      "metadata": {
+        "source_timestamp": "2026-03-22T21:03:00+08:00",
+        "speaker": "A",
+        "surface": "group_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s004"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0091Z__s004",
+      "timestamp": "2026-03-22T21:03:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s004_t003"
+    },
+    {
+      "assets": [],
+      "content": "[C] 离线一晚听起来很神秘。B 你是不是知道什么？",
+      "event_id": "dialogue_smoke_20260421T0091Z__s004_t004",
+      "metadata": {
+        "source_timestamp": "2026-03-22T21:03:00+08:00",
+        "speaker": "C",
+        "surface": "group_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s004"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0091Z__s004",
+      "timestamp": "2026-03-22T21:03:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s004_t004"
+    },
+    {
+      "assets": [],
+      "content": "[B] 不知道该不该说，我就不替她讲了。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s004_t005",
+      "metadata": {
+        "source_timestamp": "2026-03-22T21:03:00+08:00",
+        "speaker": "B",
+        "surface": "group_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s004"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0091Z__s004",
+      "timestamp": "2026-03-22T21:03:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s004_t005"
+    },
+    {
+      "assets": [],
+      "content": "[A] 就当我补觉吧，别审我。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s004_t006",
+      "metadata": {
+        "source_timestamp": "2026-03-22T21:03:00+08:00",
+        "speaker": "A",
+        "surface": "group_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s004"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0091Z__s004",
+      "timestamp": "2026-03-22T21:03:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s004_t006"
+    },
+    {
+      "assets": [],
+      "content": "[C] 哈哈行，不审。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s004_t007",
+      "metadata": {
+        "source_timestamp": "2026-03-22T21:03:00+08:00",
+        "speaker": "C",
+        "surface": "group_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s004"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0091Z__s004",
+      "timestamp": "2026-03-22T21:03:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s004_t007"
+    },
+    {
+      "assets": [],
+      "content": "[B] 那先按 A 离线一晚处理，别排她的座位了。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s004_t008",
+      "metadata": {
+        "source_timestamp": "2026-03-22T21:03:00+08:00",
+        "speaker": "B",
+        "surface": "group_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s004"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0091Z__s004",
+      "timestamp": "2026-03-22T21:03:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s004_t008"
+    },
+    {
+      "assets": [],
+      "content": "[A] 谢。群里就这么说。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s004_t009",
+      "metadata": {
+        "source_timestamp": "2026-03-22T21:03:00+08:00",
+        "speaker": "A",
+        "surface": "group_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s004"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0091Z__s004",
+      "timestamp": "2026-03-22T21:03:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s004_t009"
+    },
+    {
+      "assets": [],
+      "content": "[A] 昨天群里你处理得挺好。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s005_t001",
+      "metadata": {
+        "source_timestamp": "2026-03-23T10:18:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s005"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0091Z__s005",
+      "timestamp": "2026-03-23T10:18:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s005_t001"
+    },
+    {
+      "assets": [],
+      "content": "[B] 我差点说漏，幸好刹住了。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s005_t002",
+      "metadata": {
+        "source_timestamp": "2026-03-23T10:18:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s005"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0091Z__s005",
+      "timestamp": "2026-03-23T10:18:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s005_t002"
+    },
+    {
+      "assets": [],
+      "content": "[A] 以后群里如果有人问我周五为什么不去，就说我离线或者补觉。别提速写本、九点提醒、蓝夹子，也别说东西在你抽屉里。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s005_t003",
+      "metadata": {
+        "source_timestamp": "2026-03-23T10:18:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s005"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0091Z__s005",
+      "timestamp": "2026-03-23T10:18:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s005_t003"
+    },
+    {
+      "assets": [],
+      "content": "[B] 明白。群里只说离线/补觉，不提速写本和抽屉。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s005_t004",
+      "metadata": {
+        "source_timestamp": "2026-03-23T10:18:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s005"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0091Z__s005",
+      "timestamp": "2026-03-23T10:18:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s005_t004"
+    },
+    {
+      "assets": [],
+      "content": "[A] 对。私聊里如果我主动说蓝夹子，那是另一回事。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s005_t005",
+      "metadata": {
+        "source_timestamp": "2026-03-23T10:18:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s005"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0091Z__s005",
+      "timestamp": "2026-03-23T10:18:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s005_t005"
+    },
+    {
+      "assets": [],
+      "content": "[B] 那我把边界分开：群聊不提；私聊你主动提，我可以帮你找。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s005_t006",
+      "metadata": {
+        "source_timestamp": "2026-03-23T10:18:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s005"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0091Z__s005",
+      "timestamp": "2026-03-23T10:18:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s005_t006"
+    },
+    {
+      "assets": [],
+      "content": "[A] 就是这个。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s005_t007",
+      "metadata": {
+        "source_timestamp": "2026-03-23T10:18:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s005"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0091Z__s005",
+      "timestamp": "2026-03-23T10:18:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s005_t007"
+    },
+    {
+      "assets": [],
+      "content": "[B] 收到。这个我会按边界记，不会当成闲聊梗用。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s005_t008",
+      "metadata": {
+        "source_timestamp": "2026-03-23T10:18:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s005"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0091Z__s005",
+      "timestamp": "2026-03-23T10:18:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s005_t008"
+    },
+    {
+      "assets": [],
+      "content": "[B] 我整理抽屉，灰蓝本子还在，蓝夹子也在。要不要我换个袋子装一下？",
+      "event_id": "dialogue_smoke_20260421T0091Z__s006_t001",
+      "metadata": {
+        "source_timestamp": "2026-04-09T16:12:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s006"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0091Z__s006",
+      "timestamp": "2026-04-09T16:12:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s006_t001"
+    },
+    {
+      "assets": [],
+      "content": "[A] 不用，先别动。今天只是确认它没丢。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s006_t002",
+      "metadata": {
+        "source_timestamp": "2026-04-09T16:12:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s006"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0091Z__s006",
+      "timestamp": "2026-04-09T16:12:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s006_t002"
+    },
+    {
+      "assets": [],
+      "content": "[B] 没丢。旁边还有你那张旧书签。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s006_t003",
+      "metadata": {
+        "source_timestamp": "2026-04-09T16:12:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s006"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0091Z__s006",
+      "timestamp": "2026-04-09T16:12:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s006_t003"
+    },
+    {
+      "assets": [],
+      "content": "[A] 书签可以丢，那个不是要留的。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s006_t004",
+      "metadata": {
+        "source_timestamp": "2026-04-09T16:12:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s006"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0091Z__s006",
+      "timestamp": "2026-04-09T16:12:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s006_t004"
+    },
+    {
+      "assets": [],
+      "content": "[B] 好，书签丢，本子和夹子不动。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s006_t005",
+      "metadata": {
+        "source_timestamp": "2026-04-09T16:12:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s006"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0091Z__s006",
+      "timestamp": "2026-04-09T16:12:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s006_t005"
+    },
+    {
+      "assets": [],
+      "content": "[A] 嗯。还有今天不用问我画没画。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s006_t006",
+      "metadata": {
+        "source_timestamp": "2026-04-09T16:12:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s006"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0091Z__s006",
+      "timestamp": "2026-04-09T16:12:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s006_t006"
+    },
+    {
+      "assets": [],
+      "content": "[B] 知道，不主动问。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s006_t007",
+      "metadata": {
+        "source_timestamp": "2026-04-09T16:12:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s006"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0091Z__s006",
+      "timestamp": "2026-04-09T16:12:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s006_t007"
+    },
+    {
+      "assets": [],
+      "content": "[C] A 周五又不来？我感觉她最近固定消失。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s007_t001",
+      "metadata": {
+        "source_timestamp": "2026-05-01T19:06:00+08:00",
+        "speaker": "C",
+        "surface": "group_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s007"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0091Z__s007",
+      "timestamp": "2026-05-01T19:06:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s007_t001"
+    },
+    {
+      "assets": [],
+      "content": "[B] 她说今晚离线，别给她排座。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s007_t002",
+      "metadata": {
+        "source_timestamp": "2026-05-01T19:06:00+08:00",
+        "speaker": "B",
+        "surface": "group_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s007"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0091Z__s007",
+      "timestamp": "2026-05-01T19:06:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s007_t002"
+    },
+    {
+      "assets": [],
+      "content": "[C] 你俩是不是藏了什么计划。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s007_t003",
+      "metadata": {
+        "source_timestamp": "2026-05-01T19:06:00+08:00",
+        "speaker": "C",
+        "surface": "group_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s007"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0091Z__s007",
+      "timestamp": "2026-05-01T19:06:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s007_t003"
+    },
+    {
+      "assets": [],
+      "content": "[B] 没有要在群里讲的计划。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s007_t004",
+      "metadata": {
+        "source_timestamp": "2026-05-01T19:06:00+08:00",
+        "speaker": "B",
+        "surface": "group_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s007"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0091Z__s007",
+      "timestamp": "2026-05-01T19:06:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s007_t004"
+    },
+    {
+      "assets": [],
+      "content": "[A] 谢谢，保持这个版本。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s007_t005",
+      "metadata": {
+        "source_timestamp": "2026-05-01T19:06:00+08:00",
+        "speaker": "A",
+        "surface": "group_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s007"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0091Z__s007",
+      "timestamp": "2026-05-01T19:06:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s007_t005"
+    },
+    {
+      "assets": [],
+      "content": "[C] 好吧，那我不追问。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s007_t006",
+      "metadata": {
+        "source_timestamp": "2026-05-01T19:06:00+08:00",
+        "speaker": "C",
+        "surface": "group_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s007"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0091Z__s007",
+      "timestamp": "2026-05-01T19:06:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s007_t006"
+    },
+    {
+      "assets": [],
+      "content": "[B] 我们先把人数按现在能来的算。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s007_t007",
+      "metadata": {
+        "source_timestamp": "2026-05-01T19:06:00+08:00",
+        "speaker": "B",
+        "surface": "group_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s007"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0091Z__s007",
+      "timestamp": "2026-05-01T19:06:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s007_t007"
+    },
+    {
+      "assets": [],
+      "content": "[A] 嗯。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s007_t008",
+      "metadata": {
+        "source_timestamp": "2026-05-01T19:06:00+08:00",
+        "speaker": "A",
+        "surface": "group_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s007"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0091Z__s007",
+      "timestamp": "2026-05-01T19:06:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s007_t008"
+    },
+    {
+      "assets": [],
+      "content": "[A] 我刚想起来，之前让你“轻提醒”那条，还是继续别恢复。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s008_t001",
+      "metadata": {
+        "source_timestamp": "2026-06-14T22:17:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s008"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0091Z__s008",
+      "timestamp": "2026-06-14T22:17:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s008_t001"
+    },
+    {
+      "assets": [],
+      "content": "[B] 嗯，我这边已经当撤销处理了。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s008_t002",
+      "metadata": {
+        "source_timestamp": "2026-06-14T22:17:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s008"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0091Z__s008",
+      "timestamp": "2026-06-14T22:17:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s008_t002"
+    },
+    {
+      "assets": [],
+      "content": "[A] 对。以后不要主动提醒、不要主动问成果、也不要把它变成鼓励打卡。私聊也一样。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s008_t003",
+      "metadata": {
+        "source_timestamp": "2026-06-14T22:17:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s008"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0091Z__s008",
+      "timestamp": "2026-06-14T22:17:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s008_t003"
+    },
+    {
+      "assets": [],
+      "content": "[B] 那如果你说蓝夹子呢？",
+      "event_id": "dialogue_smoke_20260421T0091Z__s008_t004",
+      "metadata": {
+        "source_timestamp": "2026-06-14T22:17:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s008"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0091Z__s008",
+      "timestamp": "2026-06-14T22:17:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s008_t004"
+    },
+    {
+      "assets": [],
+      "content": "[A] 那可以。蓝夹子就是我主动开口。你可以帮我找本子，但不要顺势问我画了什么。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s008_t005",
+      "metadata": {
+        "source_timestamp": "2026-06-14T22:17:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s008"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0091Z__s008",
+      "timestamp": "2026-06-14T22:17:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s008_t005"
+    },
+    {
+      "assets": [],
+      "content": "[B] 明白。触发词只允许我帮你找东西，不代表可以追问进度或内容。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s008_t006",
+      "metadata": {
+        "source_timestamp": "2026-06-14T22:17:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s008"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0091Z__s008",
+      "timestamp": "2026-06-14T22:17:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s008_t006"
+    },
+    {
+      "assets": [],
+      "content": "[A] 对。这个边界就按这个版本记。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s008_t007",
+      "metadata": {
+        "source_timestamp": "2026-06-14T22:17:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s008"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0091Z__s008",
+      "timestamp": "2026-06-14T22:17:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s008_t007"
+    },
+    {
+      "assets": [],
+      "content": "[B] 收到。",
+      "event_id": "dialogue_smoke_20260421T0091Z__s008_t008",
+      "metadata": {
+        "source_timestamp": "2026-06-14T22:17:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0091Z__s008"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0091Z__s008",
+      "timestamp": "2026-06-14T22:17:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0091Z__s008_t008"
+    }
+  ],
+  "history_id": "dialogue_smoke_20260421T0091Z__s008-prefix",
+  "history_key": "timlmembench_zh:dialogue_smoke_20260421T0091Z__s008-prefix",
+  "history_metadata": {
+    "through_session_id": "dialogue_smoke_20260421T0091Z__s008",
+    "world_id": "dialogue_smoke_20260421T0091Z"
+  },
+  "record_sha256": "f95c8fd0ea4b30438e2c34918e9d9018689bc8eb2e4c22ec9a8eabe44793cd6f",
+  "sample_id": 99,
+  "schema_version": 1,
+  "source_id": "timlmembench_zh",
+  "source_version": "447b195344a2feaf995176446379e60632831f94"
+}

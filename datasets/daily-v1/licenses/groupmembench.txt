@@ -1,0 +1,5 @@
+GroupMemBench conversation data and question sets
+Jingbo Yang, Kwei-Herng Lai, Xiaowen Wang, Shiyu Chang, Yaar Harari, and Evgeniy Gabrilovich (2026).
+Source: https://github.com/UCSB-NLP-Chang/GroupMemBench/tree/461f00c3e8a1a4a3a2ed5814b729014502c4702f
+License: Creative Commons Attribution 4.0 International, https://creativecommons.org/licenses/by/4.0/
+This selection includes the asking user with each question and formats released messages as dated, attributed passages.

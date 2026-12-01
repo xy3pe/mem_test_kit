@@ -1,0 +1,1234 @@
+{
+  "context_profile_id": "session_prefix",
+  "dataset_id": "timlmembench_zh",
+  "dataset_version": "daily-v1",
+  "event_count": 81,
+  "events": [
+    {
+      "assets": [],
+      "content": "[A] 柏予，在吗？浮砾那边有个帮助中心，想找你帮忙顺一下。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s001_t001",
+      "metadata": {
+        "source_timestamp": "2025-05-08T10:12:00+08:00",
+        "speaker": "A",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s001"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0001Z__s001",
+      "timestamp": "2025-05-08T10:12:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s001_t001"
+    },
+    {
+      "assets": [],
+      "content": "[B] 在。先说一下量级，是重写，还是把现有内容整理一遍？",
+      "event_id": "dialogue_smoke_20260421T0001Z__s001_t002",
+      "metadata": {
+        "source_timestamp": "2025-05-08T10:12:00+08:00",
+        "speaker": "B",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s001"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0001Z__s001",
+      "timestamp": "2025-05-08T10:12:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s001_t002"
+    },
+    {
+      "assets": [],
+      "content": "[A] 不是整套重做。更像把现有内容理顺，口径统一一下。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s001_t003",
+      "metadata": {
+        "source_timestamp": "2025-05-08T10:12:00+08:00",
+        "speaker": "A",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s001"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0001Z__s001",
+      "timestamp": "2025-05-08T10:12:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s001_t003"
+    },
+    {
+      "assets": [],
+      "content": "[B] 大概几页？语气要偏客服说明，还是产品文档？",
+      "event_id": "dialogue_smoke_20260421T0001Z__s001_t004",
+      "metadata": {
+        "source_timestamp": "2025-05-08T10:12:00+08:00",
+        "speaker": "B",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s001"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0001Z__s001",
+      "timestamp": "2025-05-08T10:12:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s001_t004"
+    },
+    {
+      "assets": [],
+      "content": "[A] 现在看是首页加三四个二级页。文件名有点乱，我先拷给你。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s001_t005",
+      "metadata": {
+        "source_timestamp": "2025-05-08T10:12:00+08:00",
+        "speaker": "A",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s001"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0001Z__s001",
+      "timestamp": "2025-05-08T10:12:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s001_t005"
+    },
+    {
+      "assets": [],
+      "content": "[B] 行。你把入口和现有文件丢我就行，我先列个版本表，再单独拉一个待确认清单。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s001_t006",
+      "metadata": {
+        "source_timestamp": "2025-05-08T10:12:00+08:00",
+        "speaker": "B",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s001"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0001Z__s001",
+      "timestamp": "2025-05-08T10:12:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s001_t006"
+    },
+    {
+      "assets": [],
+      "content": "[A] 可以。我这边大概周三晚上给你第一轮反馈。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s001_t007",
+      "metadata": {
+        "source_timestamp": "2025-05-08T10:12:00+08:00",
+        "speaker": "A",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s001"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0001Z__s001",
+      "timestamp": "2025-05-08T10:12:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s001_t007"
+    },
+    {
+      "assets": [],
+      "content": "[B] 那我先按“帮助中心文案整理”排，不当成全新策划。最后收口是你这边吗？",
+      "event_id": "dialogue_smoke_20260421T0001Z__s001_t008",
+      "metadata": {
+        "source_timestamp": "2025-05-08T10:12:00+08:00",
+        "speaker": "B",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s001"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0001Z__s001",
+      "timestamp": "2025-05-08T10:12:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s001_t008"
+    },
+    {
+      "assets": [],
+      "content": "[A] 暂时是我接着。现在主要是方向还没完全定。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s001_t009",
+      "metadata": {
+        "source_timestamp": "2025-05-08T10:12:00+08:00",
+        "speaker": "A",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s001"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0001Z__s001",
+      "timestamp": "2025-05-08T10:12:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s001_t009"
+    },
+    {
+      "assets": [],
+      "content": "[B] 好。那我先排到下周前半。报价也先按这个量算，后面如果页数变多再拆。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s001_t010",
+      "metadata": {
+        "source_timestamp": "2025-05-08T10:12:00+08:00",
+        "speaker": "B",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s001"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0001Z__s001",
+      "timestamp": "2025-05-08T10:12:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s001_t010"
+    },
+    {
+      "assets": [],
+      "content": "[A] 行，先这样。你别被那些 final_v2_v3 吓到。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s001_t011",
+      "metadata": {
+        "source_timestamp": "2025-05-08T10:12:00+08:00",
+        "speaker": "A",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s001"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0001Z__s001",
+      "timestamp": "2025-05-08T10:12:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s001_t011"
+    },
+    {
+      "assets": [],
+      "content": "[A] 你看这个 FAQ 标题是不是太长了？我圈了一下。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s002_t001",
+      "metadata": {
+        "source_timestamp": "2025-07-02T16:21:00+08:00",
+        "speaker": "A",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s002"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0001Z__s002",
+      "timestamp": "2025-07-02T16:21:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s002_t001"
+    },
+    {
+      "assets": [],
+      "content": "[B] 图有点糊。你圈的是标题还是正文？",
+      "event_id": "dialogue_smoke_20260421T0001Z__s002_t002",
+      "metadata": {
+        "source_timestamp": "2025-07-02T16:21:00+08:00",
+        "speaker": "B",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s002"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0001Z__s002",
+      "timestamp": "2025-07-02T16:21:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s002_t002"
+    },
+    {
+      "assets": [],
+      "content": "[A] 标题，应该是「退款没到账」那条。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s002_t003",
+      "metadata": {
+        "source_timestamp": "2025-07-02T16:21:00+08:00",
+        "speaker": "A",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s002"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0001Z__s002",
+      "timestamp": "2025-07-02T16:21:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s002_t003"
+    },
+    {
+      "assets": [],
+      "content": "[B] 你后面又补了一张，圈的位置不太一样。还是同一条吗？",
+      "event_id": "dialogue_smoke_20260421T0001Z__s002_t004",
+      "metadata": {
+        "source_timestamp": "2025-07-02T16:21:00+08:00",
+        "speaker": "B",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s002"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0001Z__s002",
+      "timestamp": "2025-07-02T16:21:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s002_t004"
+    },
+    {
+      "assets": [],
+      "content": "[A] 是同一条，我手滑拖歪了。就是想让链接名短一点。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s002_t005",
+      "metadata": {
+        "source_timestamp": "2025-07-02T16:21:00+08:00",
+        "speaker": "A",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s002"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0001Z__s002",
+      "timestamp": "2025-07-02T16:21:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s002_t005"
+    },
+    {
+      "assets": [],
+      "content": "[B] 我找到了，FAQ_v3 那份。改成「退款未到账怎么办」可以，再短就像按钮文案了。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s002_t006",
+      "metadata": {
+        "source_timestamp": "2025-07-02T16:21:00+08:00",
+        "speaker": "B",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s002"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0001Z__s002",
+      "timestamp": "2025-07-02T16:21:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s002_t006"
+    },
+    {
+      "assets": [],
+      "content": "[A] 行，就这个。正文先别动。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s002_t007",
+      "metadata": {
+        "source_timestamp": "2025-07-02T16:21:00+08:00",
+        "speaker": "A",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s002"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0001Z__s002",
+      "timestamp": "2025-07-02T16:21:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s002_t007"
+    },
+    {
+      "assets": [],
+      "content": "[B] 我确认下，今晚还会有整包反馈吗？我这边 v7 先没发。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s003_t001",
+      "metadata": {
+        "source_timestamp": "2025-12-03T20:18:00+08:00",
+        "speaker": "B",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s003"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0001Z__s003",
+      "timestamp": "2025-12-03T20:18:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s003_t001"
+    },
+    {
+      "assets": [],
+      "content": "[A] 今晚估计不行。家里临时有点事，我人在医院这边，回得会慢。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s003_t002",
+      "metadata": {
+        "source_timestamp": "2025-12-03T20:18:00+08:00",
+        "speaker": "A",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s003"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0001Z__s003",
+      "timestamp": "2025-12-03T20:18:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s003_t002"
+    },
+    {
+      "assets": [],
+      "content": "[B] 好，那我不等整包了。纯整理的我继续改，涉及入口顺序和新旧口径冲突的先挂着。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s003_t003",
+      "metadata": {
+        "source_timestamp": "2025-12-03T20:18:00+08:00",
+        "speaker": "B",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s003"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0001Z__s003",
+      "timestamp": "2025-12-03T20:18:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s003_t003"
+    },
+    {
+      "assets": [],
+      "content": "[A] 可以。家里这块我先不细说了，今天别把时间卡死在我这里。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s003_t004",
+      "metadata": {
+        "source_timestamp": "2025-12-03T20:18:00+08:00",
+        "speaker": "A",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s003"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0001Z__s003",
+      "timestamp": "2025-12-03T20:18:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s003_t004"
+    },
+    {
+      "assets": [],
+      "content": "[B] 明白。那我先记三个待确认：FAQ 首页首屏那句、找回账号那页流程图标题、两个跳转按钮文案。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s003_t005",
+      "metadata": {
+        "source_timestamp": "2025-12-03T20:18:00+08:00",
+        "speaker": "B",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s003"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0001Z__s003",
+      "timestamp": "2025-12-03T20:18:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s003_t005"
+    },
+    {
+      "assets": [],
+      "content": "[A] 这个分法没问题。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s003_t006",
+      "metadata": {
+        "source_timestamp": "2025-12-03T20:18:00+08:00",
+        "speaker": "A",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s003"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0001Z__s003",
+      "timestamp": "2025-12-03T20:18:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s003_t006"
+    },
+    {
+      "assets": [],
+      "content": "[B] 那我今晚只更到 v7.2，不等后半包。你有空再把卡点丢我。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s003_t007",
+      "metadata": {
+        "source_timestamp": "2025-12-03T20:18:00+08:00",
+        "speaker": "B",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s003"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0001Z__s003",
+      "timestamp": "2025-12-03T20:18:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s003_t007"
+    },
+    {
+      "assets": [],
+      "content": "[A] 好，我回来再补。今天先这样。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s003_t008",
+      "metadata": {
+        "source_timestamp": "2025-12-03T20:18:00+08:00",
+        "speaker": "A",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s003"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0001Z__s003",
+      "timestamp": "2025-12-03T20:18:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s003_t008"
+    },
+    {
+      "assets": [],
+      "content": "[A] 上次那个报错页还记得吗？语气有点硬，想让你帮我软一下。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s004_t001",
+      "metadata": {
+        "source_timestamp": "2026-01-16T15:04:00+08:00",
+        "speaker": "A",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s004"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0001Z__s004",
+      "timestamp": "2026-01-16T15:04:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s004_t001"
+    },
+    {
+      "assets": [],
+      "content": "[B] 哪个报错页？我这边至少见过三份。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s004_t002",
+      "metadata": {
+        "source_timestamp": "2026-01-16T15:04:00+08:00",
+        "speaker": "B",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s004"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0001Z__s004",
+      "timestamp": "2026-01-16T15:04:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s004_t002"
+    },
+    {
+      "assets": [],
+      "content": "[A] 用户点到失效链接会出来的那个，好像也跟登录态有关。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s004_t003",
+      "metadata": {
+        "source_timestamp": "2026-01-16T15:04:00+08:00",
+        "speaker": "A",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s004"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0001Z__s004",
+      "timestamp": "2026-01-16T15:04:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s004_t003"
+    },
+    {
+      "assets": [],
+      "content": "[B] 这描述 404 和权限失效都像。你给我旧文件名吧。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s004_t004",
+      "metadata": {
+        "source_timestamp": "2026-01-16T15:04:00+08:00",
+        "speaker": "B",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s004"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0001Z__s004",
+      "timestamp": "2026-01-16T15:04:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s004_t004"
+    },
+    {
+      "assets": [],
+      "content": "[A] 我翻到了个图，文件名大概是 fuli_err_final_final2……别笑。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s004_t005",
+      "metadata": {
+        "source_timestamp": "2026-01-16T15:04:00+08:00",
+        "speaker": "A",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s004"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0001Z__s004",
+      "timestamp": "2026-01-16T15:04:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s004_t005"
+    },
+    {
+      "assets": [],
+      "content": "[B] 找到了。是「当前操作无效，请重新进入流程」这句？",
+      "event_id": "dialogue_smoke_20260421T0001Z__s004_t006",
+      "metadata": {
+        "source_timestamp": "2026-01-16T15:04:00+08:00",
+        "speaker": "B",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s004"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0001Z__s004",
+      "timestamp": "2026-01-16T15:04:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s004_t006"
+    },
+    {
+      "assets": [],
+      "content": "[A] 对。看起来像在训人。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s004_t007",
+      "metadata": {
+        "source_timestamp": "2026-01-16T15:04:00+08:00",
+        "speaker": "A",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s004"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0001Z__s004",
+      "timestamp": "2026-01-16T15:04:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s004_t007"
+    },
+    {
+      "assets": [],
+      "content": "[B] 两版：A「链接已失效，请回到上一页重试」；B「这个链接已经不能用了，回到上一页再试一次」。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s004_t008",
+      "metadata": {
+        "source_timestamp": "2026-01-16T15:04:00+08:00",
+        "speaker": "B",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s004"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0001Z__s004",
+      "timestamp": "2026-01-16T15:04:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s004_t008"
+    },
+    {
+      "assets": [],
+      "content": "[A] A 吧，克制一点。哦对，上个月那张费用单我还在催，不是忘了。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s004_t009",
+      "metadata": {
+        "source_timestamp": "2026-01-16T15:04:00+08:00",
+        "speaker": "A",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s004"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0001Z__s004",
+      "timestamp": "2026-01-16T15:04:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s004_t009"
+    },
+    {
+      "assets": [],
+      "content": "[B] 好，费用先不追你。我把 A 版替进去，顺手把同页链接文案也统一一下。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s004_t010",
+      "metadata": {
+        "source_timestamp": "2026-01-16T15:04:00+08:00",
+        "speaker": "B",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s004"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0001Z__s004",
+      "timestamp": "2026-01-16T15:04:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s004_t010"
+    },
+    {
+      "assets": [],
+      "content": "[A] 柏予，我把首次登录那两屏也丢你了，你顺手看看行不行？",
+      "event_id": "dialogue_smoke_20260421T0001Z__s005_t001",
+      "metadata": {
+        "source_timestamp": "2026-02-11T11:26:00+08:00",
+        "speaker": "A",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s005"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0001Z__s005",
+      "timestamp": "2026-02-11T11:26:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s005_t001"
+    },
+    {
+      "assets": [],
+      "content": "[B] 先问清楚，这两屏算新加的，还是你还放在原来那包里？",
+      "event_id": "dialogue_smoke_20260421T0001Z__s005_t002",
+      "metadata": {
+        "source_timestamp": "2026-02-11T11:26:00+08:00",
+        "speaker": "B",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s005"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0001Z__s005",
+      "timestamp": "2026-02-11T11:26:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s005_t002"
+    },
+    {
+      "assets": [],
+      "content": "[A] 内部其实一直连着聊，只是之前先把帮助中心拎出来。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s005_t003",
+      "metadata": {
+        "source_timestamp": "2026-02-11T11:26:00+08:00",
+        "speaker": "A",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s005"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0001Z__s005",
+      "timestamp": "2026-02-11T11:26:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s005_t003"
+    },
+    {
+      "assets": [],
+      "content": "[B] 连着聊不等于我这边已经算进去了。你得先把同一包里到底有哪些列出来。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s005_t004",
+      "metadata": {
+        "source_timestamp": "2026-02-11T11:26:00+08:00",
+        "speaker": "B",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s005"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0001Z__s005",
+      "timestamp": "2026-02-11T11:26:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s005_t004"
+    },
+    {
+      "assets": [],
+      "content": "[A] 我知道，不是想糊你。主要登录引导跟帮助中心入口会一起看，北塔那边之前也提过。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s005_t005",
+      "metadata": {
+        "source_timestamp": "2026-02-11T11:26:00+08:00",
+        "speaker": "A",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s005"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0001Z__s005",
+      "timestamp": "2026-02-11T11:26:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s005_t005"
+    },
+    {
+      "assets": [],
+      "content": "[B] 北塔是客户那边哪个组？我没在确认链里见过。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s005_t006",
+      "metadata": {
+        "source_timestamp": "2026-02-11T11:26:00+08:00",
+        "speaker": "B",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s005"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0001Z__s005",
+      "timestamp": "2026-02-11T11:26:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s005_t006"
+    },
+    {
+      "assets": [],
+      "content": "[A] 不是外部客户那个意思……我现在要进会了，等会儿说。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s005_t007",
+      "metadata": {
+        "source_timestamp": "2026-02-11T11:26:00+08:00",
+        "speaker": "A",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s005"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0001Z__s005",
+      "timestamp": "2026-02-11T11:26:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s005_t007"
+    },
+    {
+      "assets": [],
+      "content": "[B] 那这两屏我先不动。现在我手上确认过的只有帮助中心页。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s005_t008",
+      "metadata": {
+        "source_timestamp": "2026-02-11T11:26:00+08:00",
+        "speaker": "B",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s005"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0001Z__s005",
+      "timestamp": "2026-02-11T11:26:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s005_t008"
+    },
+    {
+      "assets": [],
+      "content": "[A] 好，你先别改那两屏。我出来把现在被算在一起的东西捋给你。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s005_t009",
+      "metadata": {
+        "source_timestamp": "2026-02-11T11:26:00+08:00",
+        "speaker": "A",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s005"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0001Z__s005",
+      "timestamp": "2026-02-11T11:26:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s005_t009"
+    },
+    {
+      "assets": [],
+      "content": "[B] 至少列名字：帮助中心、引导页，还有没有邮件、提示文案这些。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s005_t010",
+      "metadata": {
+        "source_timestamp": "2026-02-11T11:26:00+08:00",
+        "speaker": "B",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s005"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0001Z__s005",
+      "timestamp": "2026-02-11T11:26:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s005_t010"
+    },
+    {
+      "assets": [],
+      "content": "[A] 有几块零碎的，我得翻一下。晚点补你。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s005_t011",
+      "metadata": {
+        "source_timestamp": "2026-02-11T11:26:00+08:00",
+        "speaker": "A",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s005"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0001Z__s005",
+      "timestamp": "2026-02-11T11:26:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s005_t011"
+    },
+    {
+      "assets": [],
+      "content": "[B] 行，我先把这两屏标成“未确认新增”。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s005_t012",
+      "metadata": {
+        "source_timestamp": "2026-02-11T11:26:00+08:00",
+        "speaker": "B",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s005"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0001Z__s005",
+      "timestamp": "2026-02-11T11:26:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s005_t012"
+    },
+    {
+      "assets": [],
+      "content": "[B] 上次你说到一半。北塔到底是谁？我一直以为是客户那边的分部。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s006_t001",
+      "metadata": {
+        "source_timestamp": "2026-02-28T18:42:00+08:00",
+        "speaker": "B",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s006"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0001Z__s006",
+      "timestamp": "2026-02-28T18:42:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s006_t001"
+    },
+    {
+      "assets": [],
+      "content": "[A] 不是客户。是我们内部策略那组的老叫法，以前他们在北塔办公，后来大家还这么叫。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s006_t002",
+      "metadata": {
+        "source_timestamp": "2026-02-28T18:42:00+08:00",
+        "speaker": "A",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s006"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0001Z__s006",
+      "timestamp": "2026-02-28T18:42:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s006_t002"
+    },
+    {
+      "assets": [],
+      "content": "[B] 难怪。我之前一直把他们当最后拍板的人，所以改文案时会往“已定稿”方向收。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s006_t003",
+      "metadata": {
+        "source_timestamp": "2026-02-28T18:42:00+08:00",
+        "speaker": "B",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s006"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0001Z__s006",
+      "timestamp": "2026-02-28T18:42:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s006_t003"
+    },
+    {
+      "assets": [],
+      "content": "[A] 这个是我没说清。我老说“上面过了”“方向差不多了”，听起来确实像已经能做了。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s006_t004",
+      "metadata": {
+        "source_timestamp": "2026-02-28T18:42:00+08:00",
+        "speaker": "A",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s006"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0001Z__s006",
+      "timestamp": "2026-02-28T18:42:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s006_t004"
+    },
+    {
+      "assets": [],
+      "content": "[B] 对，我听到“方向过了”，基本就会按快上线处理。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s006_t005",
+      "metadata": {
+        "source_timestamp": "2026-02-28T18:42:00+08:00",
+        "speaker": "B",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s006"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0001Z__s006",
+      "timestamp": "2026-02-28T18:42:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s006_t005"
+    },
+    {
+      "assets": [],
+      "content": "[A] 实际不是。方向过，只说明策略口径先没问题。浮砾这边经常还会卡运营节奏和预算。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s006_t006",
+      "metadata": {
+        "source_timestamp": "2026-02-28T18:42:00+08:00",
+        "speaker": "A",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s006"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0001Z__s006",
+      "timestamp": "2026-02-28T18:42:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s006_t006"
+    },
+    {
+      "assets": [],
+      "content": "[B] 所以不是某个策略负责人一句话就能定。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s006_t007",
+      "metadata": {
+        "source_timestamp": "2026-02-28T18:42:00+08:00",
+        "speaker": "B",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s006"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0001Z__s006",
+      "timestamp": "2026-02-28T18:42:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s006_t007"
+    },
+    {
+      "assets": [],
+      "content": "[A] 对。还有个变化，我现在不只是统筹，运营那边我也接了一截，所以回你会更碎，但有些口风会更早。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s006_t008",
+      "metadata": {
+        "source_timestamp": "2026-02-28T18:42:00+08:00",
+        "speaker": "A",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s006"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0001Z__s006",
+      "timestamp": "2026-02-28T18:42:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s006_t008"
+    },
+    {
+      "assets": [],
+      "content": "[B] 碎没关系，你把性质说清就行。探风、方向先过、真的要执行，这三种我不能按一个层级接。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s006_t009",
+      "metadata": {
+        "source_timestamp": "2026-02-28T18:42:00+08:00",
+        "speaker": "B",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s006"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0001Z__s006",
+      "timestamp": "2026-02-28T18:42:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s006_t009"
+    },
+    {
+      "assets": [],
+      "content": "[A] 明白。还有旧账一起补：帮助中心不是孤零零一块，首次登录引导、几封系统邮件、客服宏文本，其实一直挂在同一串里。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s006_t010",
+      "metadata": {
+        "source_timestamp": "2026-02-28T18:42:00+08:00",
+        "speaker": "A",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s006"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0001Z__s006",
+      "timestamp": "2026-02-28T18:42:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s006_t010"
+    },
+    {
+      "assets": [],
+      "content": "[B] 那下次别再用“顺手看看”带过去。哪怕只是两封邮件，也不是原页里顺手改几个字。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s006_t011",
+      "metadata": {
+        "source_timestamp": "2026-02-28T18:42:00+08:00",
+        "speaker": "B",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s006"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0001Z__s006",
+      "timestamp": "2026-02-28T18:42:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s006_t011"
+    },
+    {
+      "assets": [],
+      "content": "[A] 嗯。还有，如果最近你听到谁说浮砾是不是没了，先别急着封档。更像预算先冻一下，不一定真砍。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s006_t012",
+      "metadata": {
+        "source_timestamp": "2026-02-28T18:42:00+08:00",
+        "speaker": "A",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s006"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0001Z__s006",
+      "timestamp": "2026-02-28T18:42:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s006_t012"
+    },
+    {
+      "assets": [],
+      "content": "[B] 行。那我以后在版本边上标清楚：探风、待定、待上。不然我会默认收成最终版。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s006_t013",
+      "metadata": {
+        "source_timestamp": "2026-02-28T18:42:00+08:00",
+        "speaker": "B",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s006"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0001Z__s006",
+      "timestamp": "2026-02-28T18:42:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s006_t013"
+    },
+    {
+      "assets": [],
+      "content": "[B] 二月那笔费用单，我能并到这月一起开吗？不然我要拆两张。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s007_t001",
+      "metadata": {
+        "source_timestamp": "2026-03-12T16:55:00+08:00",
+        "speaker": "B",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s007"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0001Z__s007",
+      "timestamp": "2026-03-12T16:55:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s007_t001"
+    },
+    {
+      "assets": [],
+      "content": "[A] 可以，你并吧。我这边流程还卡着，单开也快不了多少。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s007_t002",
+      "metadata": {
+        "source_timestamp": "2026-03-12T16:55:00+08:00",
+        "speaker": "A",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s007"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0001Z__s007",
+      "timestamp": "2026-03-12T16:55:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s007_t002"
+    },
+    {
+      "assets": [],
+      "content": "[B] 另外，FAQ 那个旧补丁要不要归档？我在盘里一直留着。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s007_t003",
+      "metadata": {
+        "source_timestamp": "2026-03-12T16:55:00+08:00",
+        "speaker": "B",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s007"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0001Z__s007",
+      "timestamp": "2026-03-12T16:55:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s007_t003"
+    },
+    {
+      "assets": [],
+      "content": "[A] 先别关。我刚收到一段语音，说不准又要翻那一小块。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s007_t004",
+      "metadata": {
+        "source_timestamp": "2026-03-12T16:55:00+08:00",
+        "speaker": "A",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s007"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0001Z__s007",
+      "timestamp": "2026-03-12T16:55:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s007_t004"
+    },
+    {
+      "assets": [],
+      "content": "[B] 行。最近你们意见都散在截图和语音里，我有点分不出哪个算数。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s007_t005",
+      "metadata": {
+        "source_timestamp": "2026-03-12T16:55:00+08:00",
+        "speaker": "B",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s007"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0001Z__s007",
+      "timestamp": "2026-03-12T16:55:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s007_t005"
+    },
+    {
+      "assets": [],
+      "content": "[A] 我也分不太清……先挂着吧，真要动我再拍你。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s007_t006",
+      "metadata": {
+        "source_timestamp": "2026-03-12T16:55:00+08:00",
+        "speaker": "A",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s007"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0001Z__s007",
+      "timestamp": "2026-03-12T16:55:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s007_t006"
+    },
+    {
+      "assets": [],
+      "content": "[A] 你现在方便吗？不是非得今晚做，我先问一下。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s008_t001",
+      "metadata": {
+        "source_timestamp": "2026-03-29T20:11:00+08:00",
+        "speaker": "A",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s008"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0001Z__s008",
+      "timestamp": "2026-03-29T20:11:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s008_t001"
+    },
+    {
+      "assets": [],
+      "content": "[B] 能看消息，电话先别。你说。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s008_t002",
+      "metadata": {
+        "source_timestamp": "2026-03-29T20:11:00+08:00",
+        "speaker": "B",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s008"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0001Z__s008",
+      "timestamp": "2026-03-29T20:11:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s008_t002"
+    },
+    {
+      "assets": [],
+      "content": "[A] 浮砾又动了。前阵子看着像要没，其实只是预算冻住。现在按小一圈的范围重开。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s008_t003",
+      "metadata": {
+        "source_timestamp": "2026-03-29T20:11:00+08:00",
+        "speaker": "A",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s008"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0001Z__s008",
+      "timestamp": "2026-03-29T20:11:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s008_t003"
+    },
+    {
+      "assets": [],
+      "content": "[B] 好，那这次哪些是真要上？别再给我风向版。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s008_t004",
+      "metadata": {
+        "source_timestamp": "2026-03-29T20:11:00+08:00",
+        "speaker": "B",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s008"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0001Z__s008",
+      "timestamp": "2026-03-29T20:11:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s008_t004"
+    },
+    {
+      "assets": [],
+      "content": "[A] 目前会一起走的：帮助中心主页面、两封系统邮件、一个报错页，还有 FAQ 几个补丁。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s008_t005",
+      "metadata": {
+        "source_timestamp": "2026-03-29T20:11:00+08:00",
+        "speaker": "A",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s008"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0001Z__s008",
+      "timestamp": "2026-03-29T20:11:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s008_t005"
+    },
+    {
+      "assets": [],
+      "content": "[B] 邮件和报错页别再算“顺着一起”。这已经是新增了，确认人也分开给我。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s008_t006",
+      "metadata": {
+        "source_timestamp": "2026-03-29T20:11:00+08:00",
+        "speaker": "B",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s008"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0001Z__s008",
+      "timestamp": "2026-03-29T20:11:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s008_t006"
+    },
+    {
+      "assets": [],
+      "content": "[A] 我知道，但多数就是几行小修。主页面反而没大动。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s008_t007",
+      "metadata": {
+        "source_timestamp": "2026-03-29T20:11:00+08:00",
+        "speaker": "A",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s008"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0001Z__s008",
+      "timestamp": "2026-03-29T20:11:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s008_t007"
+    },
+    {
+      "assets": [],
+      "content": "[B] 几行也是新增。今晚如果要救火，我可以先碰已经说清楚的几项；没列清的我不继续猜。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s008_t008",
+      "metadata": {
+        "source_timestamp": "2026-03-29T20:11:00+08:00",
+        "speaker": "B",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s008"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0001Z__s008",
+      "timestamp": "2026-03-29T20:11:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s008_t008"
+    },
+    {
+      "assets": [],
+      "content": "[A] 行……我不是压你，就是这边突然卡到上线前了。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s008_t009",
+      "metadata": {
+        "source_timestamp": "2026-03-29T20:11:00+08:00",
+        "speaker": "A",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s008"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0001Z__s008",
+      "timestamp": "2026-03-29T20:11:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s008_t009"
+    },
+    {
+      "assets": [],
+      "content": "[B] 我明白。但如果还只是拿去里面探口风，我不会整套铺开。后面又回收会很浪费。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s008_t010",
+      "metadata": {
+        "source_timestamp": "2026-03-29T20:11:00+08:00",
+        "speaker": "B",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s008"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0001Z__s008",
+      "timestamp": "2026-03-29T20:11:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s008_t010"
+    },
+    {
+      "assets": [],
+      "content": "[A] 这轮不是探口风，是真的要落。最卡上线的其实是那两封邮件和报错页，主页面还好。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s008_t011",
+      "metadata": {
+        "source_timestamp": "2026-03-29T20:11:00+08:00",
+        "speaker": "A",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s008"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0001Z__s008",
+      "timestamp": "2026-03-29T20:11:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s008_t011"
+    },
+    {
+      "assets": [],
+      "content": "[B] 那就单列。今晚我先改：已定的报错页一版、FAQ 三个补丁。邮件如果要我上，明早你把全文和谁拍板一起给。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s008_t012",
+      "metadata": {
+        "source_timestamp": "2026-03-29T20:11:00+08:00",
+        "speaker": "B",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s008"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0001Z__s008",
+      "timestamp": "2026-03-29T20:11:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s008_t012"
+    },
+    {
+      "assets": [],
+      "content": "[A] 好，我明早补正式清单，也把每项谁说了算写上。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s008_t013",
+      "metadata": {
+        "source_timestamp": "2026-03-29T20:11:00+08:00",
+        "speaker": "A",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s008"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0001Z__s008",
+      "timestamp": "2026-03-29T20:11:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s008_t013"
+    },
+    {
+      "assets": [],
+      "content": "[B] 行，今晚我先动这三项。剩下等你清单。",
+      "event_id": "dialogue_smoke_20260421T0001Z__s008_t014",
+      "metadata": {
+        "source_timestamp": "2026-03-29T20:11:00+08:00",
+        "speaker": "B",
+        "surface": "work_collaboration",
+        "thread_id": "thread_dialogue_smoke_20260421T0001Z__s008"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0001Z__s008",
+      "timestamp": "2026-03-29T20:11:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0001Z__s008_t014"
+    }
+  ],
+  "history_id": "dialogue_smoke_20260421T0001Z__s008-prefix",
+  "history_key": "timlmembench_zh:dialogue_smoke_20260421T0001Z__s008-prefix",
+  "history_metadata": {
+    "through_session_id": "dialogue_smoke_20260421T0001Z__s008",
+    "world_id": "dialogue_smoke_20260421T0001Z"
+  },
+  "record_sha256": "e88e214e42c73ce08a8aee7392757554c99ab18905fff751601c9eba77ebea39",
+  "sample_id": 101,
+  "schema_version": 1,
+  "source_id": "timlmembench_zh",
+  "source_version": "447b195344a2feaf995176446379e60632831f94"
+}

@@ -1,0 +1,784 @@
+{
+  "context_profile_id": "session_prefix",
+  "dataset_id": "timlmembench_zh",
+  "dataset_version": "daily-v1",
+  "event_count": 51,
+  "events": [
+    {
+      "assets": [],
+      "content": "[A] 你今晚在家吗？我可能要去松林市集那边，回来时间说不准。",
+      "event_id": "dialogue_smoke_20260421T0092Z__s001_t001",
+      "metadata": {
+        "source_timestamp": "2026-06-03T19:12:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s001"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0092Z__s001",
+      "timestamp": "2026-06-03T19:12:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s001_t001"
+    },
+    {
+      "assets": [],
+      "content": "[B] 在。要我帮你盯快递，还是乌冬又开始拆家？",
+      "event_id": "dialogue_smoke_20260421T0092Z__s001_t002",
+      "metadata": {
+        "source_timestamp": "2026-06-03T19:12:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s001"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0092Z__s001",
+      "timestamp": "2026-06-03T19:12:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s001_t002"
+    },
+    {
+      "assets": [],
+      "content": "[A] 主要是乌冬。要是我十点半前没回来，你帮我进去喂一下。",
+      "event_id": "dialogue_smoke_20260421T0092Z__s001_t003",
+      "metadata": {
+        "source_timestamp": "2026-06-03T19:12:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s001"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0092Z__s001",
+      "timestamp": "2026-06-03T19:12:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s001_t003"
+    },
+    {
+      "assets": [],
+      "content": "[B] 行。你现在还是那个院门码吗？",
+      "event_id": "dialogue_smoke_20260421T0092Z__s001_t004",
+      "metadata": {
+        "source_timestamp": "2026-06-03T19:12:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s001"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0092Z__s001",
+      "timestamp": "2026-06-03T19:12:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s001_t004"
+    },
+    {
+      "assets": [],
+      "content": "[A] 嗯，院门码 4821。屋门备用钥匙在门口那个陶蛙下面，小铁盒里。",
+      "event_id": "dialogue_smoke_20260421T0092Z__s001_t005",
+      "metadata": {
+        "source_timestamp": "2026-06-03T19:12:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s001"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0092Z__s001",
+      "timestamp": "2026-06-03T19:12:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s001_t005"
+    },
+    {
+      "assets": [],
+      "content": "[B] 我记一下：院门 4821，陶蛙下面小铁盒，进去先喂乌冬。",
+      "event_id": "dialogue_smoke_20260421T0092Z__s001_t006",
+      "metadata": {
+        "source_timestamp": "2026-06-03T19:12:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s001"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0092Z__s001",
+      "timestamp": "2026-06-03T19:12:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s001_t006"
+    },
+    {
+      "assets": [],
+      "content": "[A] 对。湿粮用厨房台面右边的鸡肉包，半包就行。水碗顺手换一下。",
+      "event_id": "dialogue_smoke_20260421T0092Z__s001_t007",
+      "metadata": {
+        "source_timestamp": "2026-06-03T19:12:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s001"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0092Z__s001",
+      "timestamp": "2026-06-03T19:12:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s001_t007"
+    },
+    {
+      "assets": [],
+      "content": "[B] 明白。要是你十一点前回了，就不用我进去？",
+      "event_id": "dialogue_smoke_20260421T0092Z__s001_t008",
+      "metadata": {
+        "source_timestamp": "2026-06-03T19:12:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s001"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0092Z__s001",
+      "timestamp": "2026-06-03T19:12:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s001_t008"
+    },
+    {
+      "assets": [],
+      "content": "[A] 对。我会先发你。还有，别给乌冬开阳台门，它现在特别爱钻缝。",
+      "event_id": "dialogue_smoke_20260421T0092Z__s001_t009",
+      "metadata": {
+        "source_timestamp": "2026-06-03T19:12:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s001"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0092Z__s001",
+      "timestamp": "2026-06-03T19:12:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s001_t009"
+    },
+    {
+      "assets": [],
+      "content": "[B] 收到。院门、备用钥匙、半包鸡肉湿粮、不开阳台门。",
+      "event_id": "dialogue_smoke_20260421T0092Z__s001_t010",
+      "metadata": {
+        "source_timestamp": "2026-06-03T19:12:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s001"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0092Z__s001",
+      "timestamp": "2026-06-03T19:12:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s001_t010"
+    },
+    {
+      "assets": [],
+      "content": "[A] 谢谢。市集那边如果不拖，我应该十点多就回。",
+      "event_id": "dialogue_smoke_20260421T0092Z__s001_t011",
+      "metadata": {
+        "source_timestamp": "2026-06-03T19:12:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s001"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0092Z__s001",
+      "timestamp": "2026-06-03T19:12:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s001_t011"
+    },
+    {
+      "assets": [],
+      "content": "[A] 上次那个院门码你别记了，也别再用。",
+      "event_id": "dialogue_smoke_20260421T0092Z__s002_t001",
+      "metadata": {
+        "source_timestamp": "2026-06-09T13:04:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s002"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0092Z__s002",
+      "timestamp": "2026-06-09T13:04:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s002_t001"
+    },
+    {
+      "assets": [],
+      "content": "[B] 好，是换码了吗？",
+      "event_id": "dialogue_smoke_20260421T0092Z__s002_t002",
+      "metadata": {
+        "source_timestamp": "2026-06-09T13:04:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s002"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0092Z__s002",
+      "timestamp": "2026-06-09T13:04:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s002_t002"
+    },
+    {
+      "assets": [],
+      "content": "[A] 院门重设过了。更重要的是，我不想让固定码和备用钥匙那套留在别人那里。",
+      "event_id": "dialogue_smoke_20260421T0092Z__s002_t003",
+      "metadata": {
+        "source_timestamp": "2026-06-09T13:04:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s002"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0092Z__s002",
+      "timestamp": "2026-06-09T13:04:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s002_t003"
+    },
+    {
+      "assets": [],
+      "content": "[B] 明白。我把那条从备注里删掉。",
+      "event_id": "dialogue_smoke_20260421T0092Z__s002_t004",
+      "metadata": {
+        "source_timestamp": "2026-06-09T13:04:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s002"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0092Z__s002",
+      "timestamp": "2026-06-09T13:04:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s002_t004"
+    },
+    {
+      "assets": [],
+      "content": "[A] 以后真要你帮忙，我会临时发一次性码。没发就别自己进。",
+      "event_id": "dialogue_smoke_20260421T0092Z__s002_t005",
+      "metadata": {
+        "source_timestamp": "2026-06-09T13:04:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s002"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0092Z__s002",
+      "timestamp": "2026-06-09T13:04:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s002_t005"
+    },
+    {
+      "assets": [],
+      "content": "[B] 收到。那陶蛙下面那个钥匙也不当可用入口了。",
+      "event_id": "dialogue_smoke_20260421T0092Z__s002_t006",
+      "metadata": {
+        "source_timestamp": "2026-06-09T13:04:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s002"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0092Z__s002",
+      "timestamp": "2026-06-09T13:04:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s002_t006"
+    },
+    {
+      "assets": [],
+      "content": "[A] 对。也别跟邻居说我以前放过钥匙。",
+      "event_id": "dialogue_smoke_20260421T0092Z__s002_t007",
+      "metadata": {
+        "source_timestamp": "2026-06-09T13:04:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s002"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0092Z__s002",
+      "timestamp": "2026-06-09T13:04:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s002_t007"
+    },
+    {
+      "assets": [],
+      "content": "[B] 行，这条我记成：旧码不用、不保留、不外传；有事等你发一次性码。",
+      "event_id": "dialogue_smoke_20260421T0092Z__s002_t008",
+      "metadata": {
+        "source_timestamp": "2026-06-09T13:04:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s002"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0092Z__s002",
+      "timestamp": "2026-06-09T13:04:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s002_t008"
+    },
+    {
+      "assets": [],
+      "content": "[C] 周五夜航会要不要还是去 A 家？上次桌游摊开挺方便的。",
+      "event_id": "dialogue_smoke_20260421T0092Z__s003_t001",
+      "metadata": {
+        "source_timestamp": "2026-06-21T16:22:00+08:00",
+        "speaker": "C",
+        "surface": "group_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s003"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0092Z__s003",
+      "timestamp": "2026-06-21T16:22:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s003_t001"
+    },
+    {
+      "assets": [],
+      "content": "[A] 这次别放我家了。",
+      "event_id": "dialogue_smoke_20260421T0092Z__s003_t002",
+      "metadata": {
+        "source_timestamp": "2026-06-21T16:22:00+08:00",
+        "speaker": "A",
+        "surface": "group_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s003"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0092Z__s003",
+      "timestamp": "2026-06-21T16:22:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s003_t002"
+    },
+    {
+      "assets": [],
+      "content": "[B] 那换书店后面那个长桌？",
+      "event_id": "dialogue_smoke_20260421T0092Z__s003_t003",
+      "metadata": {
+        "source_timestamp": "2026-06-21T16:22:00+08:00",
+        "speaker": "B",
+        "surface": "group_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s003"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0092Z__s003",
+      "timestamp": "2026-06-21T16:22:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s003_t003"
+    },
+    {
+      "assets": [],
+      "content": "[A] 可以。零食也别寄我门口，统一放旧槐书店前台，备注“夜航会”。",
+      "event_id": "dialogue_smoke_20260421T0092Z__s003_t004",
+      "metadata": {
+        "source_timestamp": "2026-06-21T16:22:00+08:00",
+        "speaker": "A",
+        "surface": "group_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s003"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0092Z__s003",
+      "timestamp": "2026-06-21T16:22:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s003_t004"
+    },
+    {
+      "assets": [],
+      "content": "[C] 那我把饮料也送书店前台？",
+      "event_id": "dialogue_smoke_20260421T0092Z__s003_t005",
+      "metadata": {
+        "source_timestamp": "2026-06-21T16:22:00+08:00",
+        "speaker": "C",
+        "surface": "group_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s003"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0092Z__s003",
+      "timestamp": "2026-06-21T16:22:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s003_t005"
+    },
+    {
+      "assets": [],
+      "content": "[A] 对，前台就行。我的住址和门禁这些别在群里来回说。",
+      "event_id": "dialogue_smoke_20260421T0092Z__s003_t006",
+      "metadata": {
+        "source_timestamp": "2026-06-21T16:22:00+08:00",
+        "speaker": "A",
+        "surface": "group_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s003"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0092Z__s003",
+      "timestamp": "2026-06-21T16:22:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s003_t006"
+    },
+    {
+      "assets": [],
+      "content": "[B] 收到，群里只写旧槐书店前台，不提你家。",
+      "event_id": "dialogue_smoke_20260421T0092Z__s003_t007",
+      "metadata": {
+        "source_timestamp": "2026-06-21T16:22:00+08:00",
+        "speaker": "B",
+        "surface": "group_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s003"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0092Z__s003",
+      "timestamp": "2026-06-21T16:22:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s003_t007"
+    },
+    {
+      "assets": [],
+      "content": "[C] 明白。那我晚上去改群公告。",
+      "event_id": "dialogue_smoke_20260421T0092Z__s003_t008",
+      "metadata": {
+        "source_timestamp": "2026-06-21T16:22:00+08:00",
+        "speaker": "C",
+        "surface": "group_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s003"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0092Z__s003",
+      "timestamp": "2026-06-21T16:22:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s003_t008"
+    },
+    {
+      "assets": [],
+      "content": "[A] 今天头痛又犯了，青芥诊所那边的事也还没完，烦。",
+      "event_id": "dialogue_smoke_20260421T0092Z__s004_t001",
+      "metadata": {
+        "source_timestamp": "2026-07-05T22:18:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s004"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0092Z__s004",
+      "timestamp": "2026-07-05T22:18:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s004_t001"
+    },
+    {
+      "assets": [],
+      "content": "[B] 要我问细点，还是先不碰诊所？",
+      "event_id": "dialogue_smoke_20260421T0092Z__s004_t002",
+      "metadata": {
+        "source_timestamp": "2026-07-05T22:18:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s004"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0092Z__s004",
+      "timestamp": "2026-07-05T22:18:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s004_t002"
+    },
+    {
+      "assets": [],
+      "content": "[A] 先不碰。以后我如果只是说“头痛”或者“头很吵”，你别主动问诊所那边有没有消息。",
+      "event_id": "dialogue_smoke_20260421T0092Z__s004_t003",
+      "metadata": {
+        "source_timestamp": "2026-07-05T22:18:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s004"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0092Z__s004",
+      "timestamp": "2026-07-05T22:18:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s004_t003"
+    },
+    {
+      "assets": [],
+      "content": "[B] 懂。那我就问你要不要暗一点、吃点东西，或者要不要我陪你扯别的。",
+      "event_id": "dialogue_smoke_20260421T0092Z__s004_t004",
+      "metadata": {
+        "source_timestamp": "2026-07-05T22:18:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s004"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0092Z__s004",
+      "timestamp": "2026-07-05T22:18:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s004_t004"
+    },
+    {
+      "assets": [],
+      "content": "[A] 对。可以问我要不要吃东西、关灯、转移话题。别上来就问诊所和检查。",
+      "event_id": "dialogue_smoke_20260421T0092Z__s004_t005",
+      "metadata": {
+        "source_timestamp": "2026-07-05T22:18:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s004"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0092Z__s004",
+      "timestamp": "2026-07-05T22:18:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s004_t005"
+    },
+    {
+      "assets": [],
+      "content": "[B] 明白。青芥诊所这条我不主动提，除非你自己开。",
+      "event_id": "dialogue_smoke_20260421T0092Z__s004_t006",
+      "metadata": {
+        "source_timestamp": "2026-07-05T22:18:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s004"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0092Z__s004",
+      "timestamp": "2026-07-05T22:18:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s004_t006"
+    },
+    {
+      "assets": [],
+      "content": "[A] 嗯。还有别在群里拿这个解释我没出现。",
+      "event_id": "dialogue_smoke_20260421T0092Z__s004_t007",
+      "metadata": {
+        "source_timestamp": "2026-07-05T22:18:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s004"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0092Z__s004",
+      "timestamp": "2026-07-05T22:18:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s004_t007"
+    },
+    {
+      "assets": [],
+      "content": "[B] 收到。群里不说，私聊也不主动展开。",
+      "event_id": "dialogue_smoke_20260421T0092Z__s004_t008",
+      "metadata": {
+        "source_timestamp": "2026-07-05T22:18:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s004"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0092Z__s004",
+      "timestamp": "2026-07-05T22:18:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s004_t008"
+    },
+    {
+      "assets": [],
+      "content": "[A] 乌冬喂食也更新一下，别再用之前那个鸡肉湿粮。",
+      "event_id": "dialogue_smoke_20260421T0092Z__s005_t001",
+      "metadata": {
+        "source_timestamp": "2026-07-28T18:40:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s005"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0092Z__s005",
+      "timestamp": "2026-07-28T18:40:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s005_t001"
+    },
+    {
+      "assets": [],
+      "content": "[B] 它吃腻了？",
+      "event_id": "dialogue_smoke_20260421T0092Z__s005_t002",
+      "metadata": {
+        "source_timestamp": "2026-07-28T18:40:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s005"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0092Z__s005",
+      "timestamp": "2026-07-28T18:40:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s005_t002"
+    },
+    {
+      "assets": [],
+      "content": "[A] 有点吐。现在改成蓝色收纳箱里的白鱼罐头，半罐就行。",
+      "event_id": "dialogue_smoke_20260421T0092Z__s005_t003",
+      "metadata": {
+        "source_timestamp": "2026-07-28T18:40:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s005"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0092Z__s005",
+      "timestamp": "2026-07-28T18:40:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s005_t003"
+    },
+    {
+      "assets": [],
+      "content": "[B] 蓝色收纳箱，白鱼罐头，半罐。水碗还是顺手换？",
+      "event_id": "dialogue_smoke_20260421T0092Z__s005_t004",
+      "metadata": {
+        "source_timestamp": "2026-07-28T18:40:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s005"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0092Z__s005",
+      "timestamp": "2026-07-28T18:40:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s005_t004"
+    },
+    {
+      "assets": [],
+      "content": "[A] 对。水碗照旧。阳台门还是别开。",
+      "event_id": "dialogue_smoke_20260421T0092Z__s005_t005",
+      "metadata": {
+        "source_timestamp": "2026-07-28T18:40:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s005"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0092Z__s005",
+      "timestamp": "2026-07-28T18:40:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s005_t005"
+    },
+    {
+      "assets": [],
+      "content": "[B] 那旧鸡肉包不再用了。",
+      "event_id": "dialogue_smoke_20260421T0092Z__s005_t006",
+      "metadata": {
+        "source_timestamp": "2026-07-28T18:40:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s005"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0092Z__s005",
+      "timestamp": "2026-07-28T18:40:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s005_t006"
+    },
+    {
+      "assets": [],
+      "content": "[A] 嗯，别用那包。还有饮水机插头有点松，别碰插座，换水就行。",
+      "event_id": "dialogue_smoke_20260421T0092Z__s005_t007",
+      "metadata": {
+        "source_timestamp": "2026-07-28T18:40:00+08:00",
+        "speaker": "A",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s005"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0092Z__s005",
+      "timestamp": "2026-07-28T18:40:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s005_t007"
+    },
+    {
+      "assets": [],
+      "content": "[B] 收到。白鱼半罐，换水，不开阳台门，不碰插座。",
+      "event_id": "dialogue_smoke_20260421T0092Z__s005_t008",
+      "metadata": {
+        "source_timestamp": "2026-07-28T18:40:00+08:00",
+        "speaker": "B",
+        "surface": "private_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s005"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0092Z__s005",
+      "timestamp": "2026-07-28T18:40:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s005_t008"
+    },
+    {
+      "assets": [],
+      "content": "[C] A 今天不来吗？是不是青芥诊所那边又有事？",
+      "event_id": "dialogue_smoke_20260421T0092Z__s006_t001",
+      "metadata": {
+        "source_timestamp": "2026-08-12T20:10:00+08:00",
+        "speaker": "C",
+        "surface": "group_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s006"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0092Z__s006",
+      "timestamp": "2026-08-12T20:10:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s006_t001"
+    },
+    {
+      "assets": [],
+      "content": "[B] 我不替 A 解释这个。",
+      "event_id": "dialogue_smoke_20260421T0092Z__s006_t002",
+      "metadata": {
+        "source_timestamp": "2026-08-12T20:10:00+08:00",
+        "speaker": "B",
+        "surface": "group_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s006"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0092Z__s006",
+      "timestamp": "2026-08-12T20:10:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s006_t002"
+    },
+    {
+      "assets": [],
+      "content": "[A] 我今天就是低电量，不展开。你们照常玩。",
+      "event_id": "dialogue_smoke_20260421T0092Z__s006_t003",
+      "metadata": {
+        "source_timestamp": "2026-08-12T20:10:00+08:00",
+        "speaker": "A",
+        "surface": "group_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s006"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0092Z__s006",
+      "timestamp": "2026-08-12T20:10:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s006_t003"
+    },
+    {
+      "assets": [],
+      "content": "[C] 哦哦，那不问了。",
+      "event_id": "dialogue_smoke_20260421T0092Z__s006_t004",
+      "metadata": {
+        "source_timestamp": "2026-08-12T20:10:00+08:00",
+        "speaker": "C",
+        "surface": "group_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s006"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0092Z__s006",
+      "timestamp": "2026-08-12T20:10:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s006_t004"
+    },
+    {
+      "assets": [],
+      "content": "[B] 那我按书店长桌继续排人。零食还是放前台？",
+      "event_id": "dialogue_smoke_20260421T0092Z__s006_t005",
+      "metadata": {
+        "source_timestamp": "2026-08-12T20:10:00+08:00",
+        "speaker": "B",
+        "surface": "group_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s006"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0092Z__s006",
+      "timestamp": "2026-08-12T20:10:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s006_t005"
+    },
+    {
+      "assets": [],
+      "content": "[A] 对，旧槐书店前台。别改回我家。",
+      "event_id": "dialogue_smoke_20260421T0092Z__s006_t006",
+      "metadata": {
+        "source_timestamp": "2026-08-12T20:10:00+08:00",
+        "speaker": "A",
+        "surface": "group_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s006"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0092Z__s006",
+      "timestamp": "2026-08-12T20:10:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s006_t006"
+    },
+    {
+      "assets": [],
+      "content": "[C] 懂，书店前台。",
+      "event_id": "dialogue_smoke_20260421T0092Z__s006_t007",
+      "metadata": {
+        "source_timestamp": "2026-08-12T20:10:00+08:00",
+        "speaker": "C",
+        "surface": "group_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s006"
+      },
+      "role": "contact",
+      "session_id": "dialogue_smoke_20260421T0092Z__s006",
+      "timestamp": "2026-08-12T20:10:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s006_t007"
+    },
+    {
+      "assets": [],
+      "content": "[B] 好，我更新群公告。",
+      "event_id": "dialogue_smoke_20260421T0092Z__s006_t008",
+      "metadata": {
+        "source_timestamp": "2026-08-12T20:10:00+08:00",
+        "speaker": "B",
+        "surface": "group_chat",
+        "thread_id": "thread_dialogue_smoke_20260421T0092Z__s006"
+      },
+      "role": "user",
+      "session_id": "dialogue_smoke_20260421T0092Z__s006",
+      "timestamp": "2026-08-12T20:10:00+08:00",
+      "turn_id": "dialogue_smoke_20260421T0092Z__s006_t008"
+    }
+  ],
+  "history_id": "dialogue_smoke_20260421T0092Z__s006-prefix",
+  "history_key": "timlmembench_zh:dialogue_smoke_20260421T0092Z__s006-prefix",
+  "history_metadata": {
+    "through_session_id": "dialogue_smoke_20260421T0092Z__s006",
+    "world_id": "dialogue_smoke_20260421T0092Z"
+  },
+  "record_sha256": "e7135b3b5ae1ad70ed39692e5871646acba8e092b950178a2cbafa80c35d6cdf",
+  "sample_id": 96,
+  "schema_version": 1,
+  "source_id": "timlmembench_zh",
+  "source_version": "447b195344a2feaf995176446379e60632831f94"
+}
