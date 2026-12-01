@@ -44,11 +44,12 @@ class SuiteConfigTests(unittest.TestCase):
 
         smoke_suite = load_suite_config(
             MINI8_DIR / "daily_suite.yml",
-            env={"MINI8_SAMPLING_CONFIG": "sampling.yml"},
+            env={"MINI8_SAMPLING_CONFIG": "sampling.yml", "MINI8_WORKERS": "16"},
         )
         self.assertEqual(
             smoke_suite.select_targets()[0].sampling_config.name, "sampling.yml"
         )
+        self.assertEqual(smoke_suite.select_targets()[0].workers, 16)
 
         explicit_disabled = suite.select_targets(
             target_ids=("agent_memory__baseline_5cutoffs",)
