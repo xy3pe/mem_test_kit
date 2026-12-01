@@ -14,6 +14,7 @@ MINI8_DIR = REPO_ROOT / "local-mini8"
 if str(MINI8_DIR) not in sys.path:
     sys.path.insert(0, str(MINI8_DIR))
 
+from daily_runner import main as runner_main  # noqa: E402
 from daily_update import update_repositories  # noqa: E402
 from suite_config import load_suite_config  # noqa: E402
 
@@ -302,6 +303,20 @@ targets:
                         env={},
                     )
                 self.assertIn("already active", str(ctx.exception))
+
+            # CLI `update --dry-run` works when --suite-config is omitted (uses default)
+            rc = runner_main(
+                [
+                    "update",
+                    "--dry-run",
+                    "--skip-kit",
+                    "--skip-sut",
+                    "--skip-competitors",
+                    "--reports-root",
+                    str(reports_root),
+                ]
+            )
+            self.assertEqual(rc, 0)
 
 
 if __name__ == "__main__":

@@ -1506,7 +1506,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         "update",
         help="Fetch latest mem_test_kit, agent-memory SUT (default mem2.0), and enabled competitor repos",
     )
-    p_update.add_argument("--suite-config", type=Path, default=None)
+    p_update.add_argument(
+        "--suite-config",
+        type=Path,
+        default=Path(os.getenv("MINI8_SUITE_CONFIG", str(DEFAULT_SUITE))),
+    )
     p_update.add_argument("--reports-root", type=Path, default=None)
     p_update.add_argument(
         "--dry-run",
