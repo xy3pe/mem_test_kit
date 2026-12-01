@@ -36,7 +36,8 @@
 | --- | --- |
 | `daily_suite.yml` | 声明式每日测试矩阵（所有测试对象与配置组、模型/深度/缓存策略，默认 390 题 daily 采样） |
 | `suite_config.py` | 配置解析与强校验（fail-closed） |
-| `daily_runner.py` | 每日编排 CLI（`plan` / `preflight` / `run` / `report` / `summary` / `trend`），全局跨天互斥锁、共享冻结样本、隔离单对象失败、永久留存并聚合当日汇总与跨天趋势 |
+| `daily_runner.py` | 每日编排 CLI（`plan` / `preflight` / `run` / `report` / `summary` / `trend` / `prune`），全局跨天互斥锁、共享冻结样本、隔离单对象失败、永久留存并聚合当日汇总与跨天趋势 |
+| `daily_prune.py` | 存储与后端自动清理引擎（默认 dry-run，基于 `MemoryStoreLifecycle.delete` 安全清理超期 Redis/ES/Milvus 集合与重型中间产物，永久保留精简报告） |
 | `daily_report.py` | 固定 6 段单对象报告引擎（兼容 Agent Memory 与竞品，支持错题根因下钻与离线重建） |
 | `failure_diagnosis.py` | 确定性标准证据匹配（含 provenance 合并链溯源）、金标召回率统计与 7 类错因自动归类引擎 |
 | `daily_summary.py` | 当日多对象横向汇总对比报告引擎（消费各对象 `daily_eval_report.json`，输出 `daily-summary.{json,md,html}` 与差异题根因并排对照） |
@@ -95,6 +96,12 @@ bash local-mini8/daily.sh summary --date-dir /path/to/reports/2026-11-30
 
 # 单独刷新所有保留报告的跨天趋势汇总
 bash local-mini8/daily.sh trend
+
+# 预览超期（如超过 7 天）的后端索引与重型中间产物清理计划（默认 dry-run，只读不删）
+bash local-mini8/daily.sh prune --keep-days 7
+
+# 实际执行清理（安全删除超期 Redis/ES/Milvus 集合及 runtime/canonical-worker，永久保留 daily_eval_report.* / daily-summary.* / daily-trend.*）
+bash local-mini8/daily.sh prune --keep-days 7 --apply
 ```
 
 6. 配置每日定时运行（支持本机 macOS `launchd` 与 Linux `cron`）：

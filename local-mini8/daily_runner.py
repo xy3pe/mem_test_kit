@@ -27,6 +27,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
+from daily_prune import prune_reports_root
 from daily_report import REPORT_FILENAMES, generate_report_for_run
 from daily_summary import generate_daily_summary
 from suite_config import DailySuiteConfig, TargetConfig, load_suite_config
@@ -1519,7 +1520,62 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Include all same-day historical/incomplete runs in main tables instead of folding them",
     )
 
+    p_prune = sub.add_parser(
+        "prune",
+        help="Inspect or reclaim expired backend stores (Redis/ES/Milvus) and heavy runtime intermediates while preserving reports",
+    )
+    p_prune.add_argument(
+        "--keep-days",
+        type=int,
+        default=7,
+        help="Keep full runtime & backend stores for the most recent N days (default: 7)",
+    )
+    p_prune.add_argument(
+        "--apply",
+        action="store_true",
+        help="Apply cleanup (without --apply, runs in read-only dry-run mode)",
+    )
+    p_prune.add_argument("--reports-root", type=Path, default=None)
+    p_prune.add_argument(
+        "--as-of",
+        default=None,
+        help="Override reference date YYYY-MM-DD (defaults to Asia/Shanghai today)",
+    )
+    p_prune.add_argument(
+        "--skip-backend",
+        action="store_true",
+        help="Only prune heavy disk intermediates (preserves run_store.sqlite3 when backend stores exist)",
+    )
+    p_prune.add_argument(
+        "--backend-only",
+        action="store_true",
+        help="Only delete expired Redis/ES/Milvus memory stores without deleting disk intermediates",
+    )
+    p_prune.add_argument(
+        "--include-unreported",
+        action="store_true",
+        help="Also prune expired run directories that lack a valid daily_eval_report.json",
+    )
+
     args = parser.parse_args(argv)
+
+    if args.command == "prune":
+        reports_root = (args.reports_root or _default_reports_root()).resolve()
+        try:
+            result = prune_reports_root(
+                reports_root,
+                keep_days=args.keep_days,
+                apply=args.apply,
+                as_of=args.as_of,
+                skip_backend=args.skip_backend,
+                backend_only=args.backend_only,
+                include_unreported=args.include_unreported,
+            )
+        except ValueError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 1 if result["errors"] else 0
 
     if args.command == "summary":
         if args.date_dir:
@@ -1630,6 +1686,20 @@ def main(argv: Sequence[str] | None = None) -> int:
             retry_failed=args.retry_failed,
             frozen_dir_override=args.frozen_dir,
         )
+        raw_keep = os.getenv("DAILY_PRUNE_KEEP_DAYS", "").strip()
+        if raw_keep:
+            try:
+                keep_days = int(raw_keep)
+                summary["retention_prune"] = prune_reports_root(
+                    reports_root,
+                    keep_days=keep_days,
+                    apply=True,
+                    as_of=args.date,
+                )
+            except Exception as exc:
+                summary["retention_prune"] = {
+                    "error": f"{type(exc).__name__}: {exc}",
+                }
         print(json.dumps(summary, ensure_ascii=False, indent=2))
         return code
 
