@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import argparse
+import hashlib
 import json
 import os
 import sys
+from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 
@@ -19,17 +22,48 @@ from evaluation.control.canonical_launcher import (
     materialize_daily_selection,
 )
 from evaluation.metrics import evaluation_report
-from evaluation.scripts.run_canonical_eval import _parse_args, _sha256_file
 from evaluation.storage.artifact_store import ArtifactStore
 from evaluation.storage.run_store import RunStore
 
 
-def main() -> int:
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Local daily canonical launcher")
+    parser.add_argument("--exp", required=True)
+    parser.add_argument("--run-store", required=True)
+    parser.add_argument("--artifact-root", required=True)
+    parser.add_argument("--run-id", required=True)
+    parser.add_argument("--attempt-id", required=True)
+    parser.add_argument("--method-fingerprint", required=True)
+    parser.add_argument("--deployment-id", required=True)
+    parser.add_argument("--sampling-config", required=True)
+    parser.add_argument("--selection-manifest", required=True)
+    parser.add_argument("--longmemeval-data", type=Path)
+    parser.add_argument("--locomo-questions", type=Path)
+    parser.add_argument("--locomo-conversations", type=Path)
+    parser.add_argument("--personamem-root", type=Path)
+    parser.add_argument("--beam-parquet", type=Path)
+    parser.add_argument("--memory-config", required=True)
+    parser.add_argument("--workers", type=int, default=40)
+    parser.add_argument("--lease-seconds", type=float, default=43200)
+    parser.add_argument("--poll-seconds", type=float, default=1.0)
+    parser.add_argument("--prepare-only", action="store_true")
+    return parser.parse_args(argv)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
     cutoffs = configured_cutoffs()
     evaluation_report.CANONICAL_CUTOFFS = cutoffs
     canonical_launcher.CANONICAL_CUTOFFS = cutoffs
 
-    args = _parse_args()
+    args = _parse_args(argv)
     root = Path(args.exp).resolve()
     manifest_path = Path(args.selection_manifest)
     manifest = json.loads(manifest_path.read_bytes())

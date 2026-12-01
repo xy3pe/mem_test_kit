@@ -2168,6 +2168,41 @@ class DailyPipelineIntegrationTests(unittest.TestCase):
         self.assertIs(applied["memory_api"]["globals"]["schema_enabled"], True)
         self.assertIs(applied["memory_api"]["globals"]["add_infer"], True)
 
+        # 5. launch._parse_args accepts run.py's --method-fingerprint / --deployment-id CLI without --identity-file
+        import launch as launch_mod
+
+        parsed = launch_mod._parse_args(
+            [
+                "--exp",
+                "/tmp/exp",
+                "--run-store",
+                "/tmp/exp/runtime/run_store.sqlite3",
+                "--artifact-root",
+                "/tmp/exp/artifacts",
+                "--run-id",
+                "daily-run-1",
+                "--attempt-id",
+                "1",
+                "--method-fingerprint",
+                "a" * 64,
+                "--deployment-id",
+                "b" * 64,
+                "--sampling-config",
+                "/tmp/sampling.yml",
+                "--selection-manifest",
+                "/tmp/manifest.json",
+                "--memory-config",
+                "/tmp/memory.json",
+                "--workers",
+                "2",
+                "--prepare-only",
+            ]
+        )
+        self.assertEqual(parsed.method_fingerprint, "a" * 64)
+        self.assertEqual(parsed.deployment_id, "b" * 64)
+        self.assertTrue(parsed.prepare_only)
+        self.assertEqual(parsed.workers, 2)
+
 
 if __name__ == "__main__":
     unittest.main()
