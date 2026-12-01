@@ -483,6 +483,32 @@ def _apply_target_memory_config(
     return config
 
 
+def _load_provider_keys() -> tuple[str, ...]:
+    keys: list[str] = []
+    seen: set[str] = set()
+
+    def _add(raw: str) -> None:
+        token = raw.strip()
+        if not token or token.startswith("#") or token in seen:
+            return
+        seen.add(token)
+        keys.append(token)
+
+    keys_file = os.getenv("MINI8_PROVIDER_KEYS_FILE", "").strip()
+    if keys_file:
+        path = Path(keys_file)
+        if path.is_file():
+            for line in path.read_text(encoding="utf-8").splitlines():
+                _add(line)
+    raw_multi = os.getenv("MINI8_PROVIDER_KEYS", "").strip()
+    if raw_multi:
+        for chunk in raw_multi.replace("\n", ",").split(","):
+            _add(chunk)
+    for var in ("API_KEY", "MINI8_PROVIDER_KEY", "JUDGE_API_KEY"):
+        _add(os.getenv(var, ""))
+    return tuple(keys)
+
+
 def _apply_target_env(target: TargetConfig) -> None:
     os.environ["MODEL_NAME"] = target.llm.model
     os.environ["ANSWER_JUDGE_MODEL"] = target.llm.model
@@ -524,9 +550,7 @@ def _apply_target_env(target: TargetConfig) -> None:
     os.environ["CANONICAL_FEATURE_ARM"] = str(
         target.system_params.get("feature_arm", target.config_group)
     )
-    from response_transport import load_llm_api_keys
-
-    provider_keys = load_llm_api_keys()
+    provider_keys = _load_provider_keys()
     provider_key = provider_keys[0] if provider_keys else ""
     if provider_key:
         os.environ["API_KEY"] = provider_key
@@ -596,9 +620,7 @@ def run_with_report(
             ensure_embedding(out, expected_dimensions=target.embedding.dimensions)
             state["steps"].append(f"Embedding ({target.embedding.model}) 探测通过。")
             record()
-            from response_transport import load_llm_api_keys
-
-            if not load_llm_api_keys():
+            if not _load_provider_keys():
                 raise ValueError(
                     "Missing API_KEY / MINI8_PROVIDER_KEY / MINI8_PROVIDER_KEYS_FILE"
                 )
