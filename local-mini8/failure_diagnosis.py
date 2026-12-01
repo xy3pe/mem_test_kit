@@ -512,7 +512,7 @@ def normalize_agent_memory_contexts(
     for idx, item in enumerate(ranked_items[:limit], start=1):
         if not isinstance(item, Mapping):
             continue
-        uid = str(item.get("unit_id") or item.get("id") or "")
+        uid = str(item.get("unit_id") or item.get("native_id") or item.get("id") or "")
         sys_meta = (
             item.get("system_metadata")
             if isinstance(item.get("system_metadata"), Mapping)
@@ -527,24 +527,24 @@ def normalize_agent_memory_contexts(
             or unit_info.get("timestamp")
             or ""
         )
-        ev_ids = (
-            _as_str_list(item.get("event_ids"))
-            if "event_ids" in item
-            else (
-                _as_str_list(events_by_item[idx - 1])
-                if idx - 1 < len(events_by_item)
-                else []
-            )
-        )
-        sess_ids = (
-            _as_str_list(item.get("session_ids"))
-            if "session_ids" in item
-            else (
-                _as_str_list(sessions_by_item[idx - 1])
-                if idx - 1 < len(sessions_by_item)
-                else []
-            )
-        )
+        if "event_ids" in item:
+            ev_ids = _as_str_list(item.get("event_ids"))
+        elif idx - 1 < len(events_by_item) and _as_str_list(events_by_item[idx - 1]):
+            ev_ids = _as_str_list(events_by_item[idx - 1])
+        elif "source_event_ids" in item:
+            ev_ids = _as_str_list(item.get("source_event_ids"))
+        else:
+            ev_ids = []
+        if "session_ids" in item:
+            sess_ids = _as_str_list(item.get("session_ids"))
+        elif idx - 1 < len(sessions_by_item) and _as_str_list(
+            sessions_by_item[idx - 1]
+        ):
+            sess_ids = _as_str_list(sessions_by_item[idx - 1])
+        elif "source_session_ids" in item:
+            sess_ids = _as_str_list(item.get("source_session_ids"))
+        else:
+            sess_ids = []
         score = item.get("score")
         raw_content = sanitize(str(item.get("content") or "").strip())
         rec: dict[str, Any] = {

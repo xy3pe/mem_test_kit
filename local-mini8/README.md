@@ -85,7 +85,7 @@ bash local-mini8/daily.sh run --target resurface__default_top50
 5. 离线重建评测报告与跨天趋势（无需 API Key 或网络）：
 
 ```bash
-# 重建单个测试对象的报告
+# 重建单个测试对象的报告（同时兼容 local-mini8 与 master 原生 run_canonical_eval.py 产出的 jiuwen / resurface / mnemotree / starwing 运行目录）
 bash local-mini8/daily.sh report --run-dir /path/to/reports/2026-11-30/agent_memory__baseline_top50
 
 # 批量重建某一天所有测试对象的报告、当日索引、横向汇总对比报告及跨天趋势

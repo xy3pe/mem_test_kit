@@ -3109,13 +3109,365 @@ def _questions_from_docs(
     return tuple(items)
 
 
+_NATIVE_SUT_DISPLAY_NAMES = {
+    "resurface": "Resurface",
+    "mnemotree": "mnemotree",
+    "starwing": "Starwing",
+    "mem0": "Mem0",
+    "zep": "Zep",
+}
+
+
+def _is_jiuwen_sut_name(name: str) -> bool:
+    norm = name.strip().lower()
+    return (
+        not norm
+        or norm in {"jiuwen", "agent_memory", "baseline"}
+        or norm.startswith("jiuwen-")
+        or norm.startswith("jiuwen_")
+    )
+
+
+def _load_master_native_identity(root: Path) -> dict[str, Any]:
+    """Load optional master run_canonical_eval identity payload if present."""
+    for candidate in (
+        root / "method-identity.json",
+        root / "identity.json",
+        root / "runtime" / "identity.json",
+        root / "runtime" / "method-identity.json",
+    ):
+        if not candidate.is_file():
+            continue
+        try:
+            doc = _read_json(candidate)
+        except (OSError, ValueError, TypeError):
+            continue
+        if isinstance(doc, Mapping) and (
+            isinstance(doc.get("method_manifest"), Mapping)
+            or isinstance(doc.get("release_identity"), Mapping)
+        ):
+            return dict(doc)
+    return {}
+
+
+def _contexts_from_retrieval_record(
+    retrieval: Mapping[str, Any],
+    *,
+    base: Path,
+    units_by_id: Mapping[str, Mapping[str, Any]] | None,
+    top_k: int,
+) -> tuple[dict[str, Any], ...]:
+    """Extract normalized contexts from master canonical schema v4 row['retrieval']."""
+    source: Mapping[str, Any] = retrieval
+    ranked_items = source.get("ranked_items")
+    contents = source.get("contents")
+    if not (isinstance(ranked_items, list) and ranked_items) and not (
+        isinstance(contents, list) and contents
+    ):
+        artifact_rel = source.get("artifact_path")
+        if isinstance(artifact_rel, str) and artifact_rel.strip():
+            snap_path = base / "artifacts" / artifact_rel
+            if snap_path.is_file():
+                try:
+                    snap_doc = _read_json(snap_path)
+                    if isinstance(snap_doc, Mapping):
+                        source = snap_doc
+                        ranked_items = source.get("ranked_items")
+                        contents = source.get("contents")
+                except (OSError, ValueError, TypeError):
+                    pass
+
+    events_by_item = source.get("events_by_item") or ()
+    sessions_by_item = source.get("context_session_ids") or ()
+
+    if isinstance(ranked_items, list) and ranked_items:
+        dict_items = [item for item in ranked_items if isinstance(item, Mapping)]
+        if dict_items:
+            return normalize_agent_memory_contexts(
+                dict_items,
+                events_by_item=events_by_item,
+                sessions_by_item=sessions_by_item,
+                units_by_id=units_by_id,
+                top_k=top_k,
+                sanitize=_redact_public_text,
+                keep_full_content=True,
+            )
+
+    if isinstance(contents, list) and contents:
+        ranked_ids = source.get("ranked_unit_ids")
+        id_list = ranked_ids if isinstance(ranked_ids, list) else []
+        synth_items = [
+            {
+                "unit_id": str(id_list[i]) if i < len(id_list) else "",
+                "content": str(text),
+            }
+            for i, text in enumerate(contents)
+        ]
+        return normalize_agent_memory_contexts(
+            synth_items,
+            events_by_item=events_by_item,
+            sessions_by_item=sessions_by_item,
+            units_by_id=units_by_id,
+            top_k=top_k,
+            sanitize=_redact_public_text,
+            keep_full_content=True,
+        )
+    return ()
+
+
+def _telemetry_events_from_api_audit(
+    audit_path: Path,
+    *,
+    kind: str,
+    src: str,
+    hid: str,
+    qid: str | None,
+    cutoffs: tuple[int, ...],
+) -> list[TelemetryEvent]:
+    """Adapt master model_access api_audit.jsonl records into TelemetryEvent rows."""
+    events: list[TelemetryEvent] = []
+    for row in _iter_jsonl(audit_path):
+        if row.get("event") != "model_call_attempt":
+            continue
+        stage = str(row.get("stage") or row.get("category") or "").strip()
+        if not stage:
+            continue
+        if kind == "history_build":
+            phase = "history_build"
+        elif stage == "embedding":
+            phase = "retrieval"
+        elif stage in ("answer", "judge"):
+            phase = stage
+        else:
+            phase = STAGE_TO_PHASE.get(stage, "retrieval")
+
+        cache_status = str(row.get("cache_status") or "bypass").strip().lower()
+        status_ok = str(row.get("status") or "").strip().lower() in {
+            "success",
+            "succeeded",
+            "completed",
+            "ok",
+        }
+        raw_http = row.get("http_status")
+        http_status = (
+            int(raw_http)
+            if isinstance(raw_http, int) and not isinstance(raw_http, bool)
+            else (200 if status_ok else 500)
+        )
+        usage = row.get("usage") if isinstance(row.get("usage"), Mapping) else {}
+        wall_ms = row.get("elapsed_ms")
+        if not isinstance(wall_ms, (int, float)):
+            wall_ms = row.get("wall_ms")
+
+        if stage == "embedding":
+            input_count = max(1, int(row.get("input_count") or 1))
+            if cache_status == "hit":
+                lookups, hits, misses, bypass = input_count, input_count, 0, 0
+                upstream, upstream_items = 0, 0
+                eff_usage: dict[str, Any] = {}
+                cached_usage: dict[str, Any] = dict(usage)
+            elif cache_status == "miss":
+                lookups, hits, misses, bypass = input_count, 0, input_count, 0
+                upstream, upstream_items = 1, input_count
+                eff_usage = dict(usage)
+                cached_usage = {}
+            else:
+                lookups, hits, misses, bypass = 0, 0, 0, input_count
+                upstream, upstream_items = 1, input_count
+                eff_usage = dict(usage)
+                cached_usage = {}
+            adapted: dict[str, Any] = {
+                "stage": stage,
+                "phase": phase,
+                "status": http_status,
+                "lookups": lookups,
+                "hits": hits,
+                "misses": misses,
+                "bypass": bypass,
+                "upstream": upstream,
+                "upstream_items": upstream_items,
+                "usage": eff_usage,
+                "cached_usage": cached_usage,
+            }
+        else:
+            if cache_status == "hit":
+                lookups, hits, misses, bypass, upstream = 1, 1, 0, 0, 0
+                eff_usage = {}
+                cached_usage = dict(usage)
+            elif cache_status == "miss":
+                lookups, hits, misses, bypass, upstream = 1, 0, 1, 0, 1
+                eff_usage = dict(usage)
+                cached_usage = {}
+            else:
+                lookups, hits, misses, bypass, upstream = 0, 0, 0, 1, 1
+                eff_usage = dict(usage)
+                cached_usage = {}
+            adapted = {
+                "stage": stage,
+                "phase": phase,
+                "status": http_status,
+                "lookups": lookups,
+                "hits": hits,
+                "misses": misses,
+                "bypass": bypass,
+                "upstream": upstream,
+                "usage": eff_usage,
+                "cached_usage": cached_usage,
+            }
+        if isinstance(wall_ms, (int, float)):
+            adapted["wall_ms"] = float(wall_ms)
+
+        top_k_val = row.get("top_k")
+        if top_k_val is None and phase in ("answer", "judge") and len(cutoffs) == 1:
+            top_k_val = cutoffs[0]
+        row_qid = row.get("query_id") or qid
+        events.append(
+            TelemetryEvent(
+                stage=stage,
+                phase=phase,
+                source_id=str(row.get("source_id") or src),
+                history_id=str(row.get("history_id") or hid),
+                query_id=str(row_qid) if row_qid else None,
+                top_k=int(top_k_val) if top_k_val is not None else None,
+                raw=adapted,
+            )
+        )
+    return events
+
+
+def _telemetry_events_from_sut_observations(
+    observations: Any,
+    *,
+    phase: str,
+    src: str,
+    hid: str,
+    qid: str | None = None,
+) -> list[TelemetryEvent]:
+    """Adapt HTTP SUT observation usage rows when neither cache-events nor api_audit exists."""
+    if not isinstance(observations, list):
+        return []
+    events: list[TelemetryEvent] = []
+    for obs in observations:
+        if not isinstance(obs, Mapping):
+            continue
+        usage_status = str(obs.get("usage_status") or "").strip().lower()
+        if usage_status == "not_applicable":
+            continue
+        usage = obs.get("usage")
+        if not isinstance(usage, Mapping) or not usage:
+            continue
+        work_kind = str(obs.get("work_kind") or "").strip().lower()
+        if "embed" in work_kind:
+            stage = "embedding"
+        elif work_kind in STAGE_TO_PHASE:
+            stage = work_kind
+        else:
+            stage = "extract" if phase == "history_build" else "query_rewrite"
+        obs_meta = obs.get("metadata") if isinstance(obs.get("metadata"), Mapping) else {}
+        meta_cache = str(obs_meta.get("cache_status") or "").strip().lower()
+        is_hit = usage_status == "cache" or meta_cache == "hit"
+        is_miss = (not is_hit) and meta_cache == "miss"
+        state_ok = str(obs.get("state") or "succeeded").strip().lower() in {
+            "success",
+            "succeeded",
+            "completed",
+            "ok",
+        }
+        adapted: dict[str, Any] = {
+            "stage": stage,
+            "phase": phase,
+            "status": 200 if state_ok else 500,
+            "lookups": 1 if (is_hit or is_miss) else 0,
+            "hits": 1 if is_hit else 0,
+            "misses": 1 if is_miss else 0,
+            "bypass": 0 if (is_hit or is_miss) else 1,
+            "upstream": 0 if is_hit else 1,
+            "usage": {} if is_hit else dict(usage),
+            "cached_usage": dict(usage) if is_hit else {},
+        }
+        if stage == "embedding":
+            adapted["upstream_items"] = 0 if is_hit else 1
+        if isinstance(obs.get("duration_ms"), (int, float)):
+            adapted["wall_ms"] = float(obs["duration_ms"])
+        events.append(
+            TelemetryEvent(
+                stage=stage,
+                phase=phase,
+                source_id=src,
+                history_id=hid,
+                query_id=qid,
+                top_k=None,
+                raw=adapted,
+            )
+        )
+    return events
+
+
+def _discover_worker_job_rows(
+    run: Path,
+) -> list[tuple[str, str, str, str | None, str, str | None]]:
+    """Fallback job discovery directly from canonical-worker/ when run_store is absent."""
+    rows: list[tuple[str, str, str, str | None, str, str | None]] = []
+    cw_root = run / "canonical-worker"
+    if not cw_root.is_dir():
+        return rows
+    for kind in ("history_build", "query_eval"):
+        kind_dir = cw_root / kind
+        if not kind_dir.is_dir():
+            continue
+        for job_dir in sorted(p for p in kind_dir.iterdir() if p.is_dir()):
+            job_id = job_dir.name
+            hid = ""
+            qid: str | None = None
+            status = "unknown"
+            if kind == "history_build" and (job_dir / "add_metrics.json").is_file():
+                try:
+                    am = _read_json(job_dir / "add_metrics.json")
+                    hid = str(am.get("history_id") or "")
+                    st = str(am.get("status") or "").strip().lower()
+                    if st in {"completed", "succeeded"}:
+                        status = "succeeded"
+                    elif st:
+                        status = st
+                except (OSError, ValueError, TypeError):
+                    pass
+            elif kind == "query_eval":
+                for fname in ("query_execution.json", "outcome.json"):
+                    fpath = job_dir / fname
+                    if not fpath.is_file():
+                        continue
+                    try:
+                        doc = _read_json(fpath)
+                        hid = hid or str(doc.get("history_id") or "")
+                        if qid is None and doc.get("query_id"):
+                            qid = str(doc["query_id"])
+                        if status == "unknown" and doc.get("status"):
+                            status = str(doc["status"])
+                    except (OSError, ValueError, TypeError):
+                        continue
+                if not hid or qid is None:
+                    for audit_row in _iter_jsonl(job_dir / "api_audit.jsonl"):
+                        hid = hid or str(audit_row.get("history_id") or "")
+                        if qid is None and audit_row.get("query_id"):
+                            qid = str(audit_row["query_id"])
+                        if hid and qid is not None:
+                            break
+            rows.append((job_id, kind, hid, qid, status, None))
+    return rows
+
+
 def collect_agent_memory_run(
     run_dir: str | Path,
     *,
     include: Sequence[str | Path] = (),
     run_spec_override: Mapping[str, Any] | None = None,
 ) -> SubjectRunData:
-    """Collect canonical metrics and per-question telemetry from an Agent Memory run directory."""
+    """Collect canonical metrics and per-question telemetry from a canonical evaluation run.
+
+    Supports both local-mini8 runs (with run-spec.json / mini8-run.json / cache-events.jsonl)
+    and master native multi-SUT runs produced by run_canonical_eval.py (jiuwen arms as well as
+    third-party HTTP SUTs such as resurface, mnemotree, and starwing).
+    """
     root = Path(run_dir).resolve()
     attempts = [root, *[Path(item).resolve() for item in include]]
     spec = dict(run_spec_override or {})
@@ -3126,6 +3478,7 @@ def collect_agent_memory_run(
         if (root / "mini8-run.json").is_file()
         else {}
     )
+    native_identity = _load_master_native_identity(root)
     cache_dep = (
         _read_json(root / "cache-deployment.json")
         if (root / "cache-deployment.json").is_file()
@@ -3138,6 +3491,16 @@ def collect_agent_memory_run(
     )
 
     canonical_dir = root / "artifacts" / "canonical"
+    selection_doc = (
+        _read_json(canonical_dir / "selection.json")
+        if (canonical_dir / "selection.json").is_file()
+        else {}
+    )
+    launcher_doc = (
+        _read_json(root / "runtime" / "canonical-launcher.json")
+        if (root / "runtime" / "canonical-launcher.json").is_file()
+        else {}
+    )
     history_docs, query_docs = _load_canonical_fixtures(canonical_dir)
     questions = _questions_from_docs(query_docs, history_docs)
     source_by_history = {
@@ -3146,6 +3509,7 @@ def collect_agent_memory_run(
 
     # Load history-builds provenance & persisted units (for extraction_loss & timestamp inspection)
     history_build_indexes: dict[str, dict[str, Any]] = {}
+    observed_sut_spec: dict[str, Any] = {}
     for attempt in attempts:
         hb_dir = attempt / "artifacts" / "canonical" / "history-builds"
         if not hb_dir.is_dir():
@@ -3154,6 +3518,12 @@ def collect_agent_memory_run(
             try:
                 hb_doc = _read_json(hb_path)
                 hid = str(hb_doc.get("history_id") or "")
+                if (
+                    not observed_sut_spec
+                    and isinstance(hb_doc.get("sut_spec"), Mapping)
+                    and hb_doc["sut_spec"]
+                ):
+                    observed_sut_spec = dict(hb_doc["sut_spec"])
                 if hid and hid not in history_build_indexes:
                     history_build_indexes[hid] = extract_history_build_index(
                         hb_doc, sanitize=_redact_public_text
@@ -3217,6 +3587,7 @@ def collect_agent_memory_run(
     )
     raw_cutoffs = spec_cg.get("cutoffs") or spec.get("scored_cutoffs")
     observed_cutoffs: set[int] = set()
+    observed_feature_arms: list[str] = []
 
     # Read outcomes from query-results (and qa-recovery/artifacts if present)
     outcomes_by_key: dict[tuple[str, int], CutoffOutcome] = {}
@@ -3239,6 +3610,9 @@ def collect_agent_memory_run(
                 qid = str(ev.get("query_id", ""))
                 if not qid:
                     continue
+                ev_arm = str(ev.get("feature_arm") or "").strip()
+                if ev_arm and ev_arm not in observed_feature_arms:
+                    observed_feature_arms.append(ev_arm)
                 key = (qid, k)
                 if (
                     key in outcomes_by_key
@@ -3251,19 +3625,28 @@ def collect_agent_memory_run(
                 ret_ms = metrics.get("memory_retrieval_e2e_wall_ms")
                 if ret_ms is None:
                     ret_ms = metrics.get("storage_recall_wall_ms")
+                if ret_ms is None and isinstance(row.get("retrieval"), Mapping):
+                    ret_ms = row["retrieval"].get("public_wall_ms")
                 ans_ms = metrics.get("answer_latency_ms")
                 jdg_ms = metrics.get("judge_latency_ms")
                 actual_k = metrics.get("retrieved_context_count")
                 hid_ev = str(ev.get("history_id", ""))
+                units_by_id = (history_build_indexes.get(hid_ev) or {}).get(
+                    "units_by_id"
+                )
                 worker_ctxs = worker_contexts_by_qid.get(qid)
                 if worker_ctxs:
                     ctx_tuple = tuple(worker_ctxs[:k])
+                elif isinstance(row.get("retrieval"), Mapping):
+                    ctx_tuple = _contexts_from_retrieval_record(
+                        row["retrieval"],
+                        base=base,
+                        units_by_id=units_by_id,
+                        top_k=k,
+                    )
                 else:
                     raw_ctxs = payload.get("retrieved_contexts")
                     if isinstance(raw_ctxs, list) and raw_ctxs:
-                        units_by_id = (history_build_indexes.get(hid_ev) or {}).get(
-                            "units_by_id"
-                        )
                         ctx_tuple = normalize_agent_memory_contexts(
                             raw_ctxs,
                             units_by_id=units_by_id,
@@ -3313,7 +3696,7 @@ def collect_agent_memory_run(
         spec_cg.get("primary_cutoff") or (50 if 50 in cutoffs else cutoffs[-1])
     )
 
-    # Scan run_store + worker folders for history build durations and cache events
+    # Scan run_store + worker folders for history build durations and cache/audit events
     history_build_seconds: dict[str, float] = {}
     history_status: dict[str, str] = {}
     all_events: list[TelemetryEvent] = []
@@ -3333,7 +3716,7 @@ def collect_agent_memory_run(
                         "FROM evaluation_jobs ORDER BY kind,history_id,query_id"
                     )
                 )
-        else:
+        elif (run / "runtime" / "jobs").is_dir():
             # Fallback: discover from runtime/jobs/*.json
             for jf in sorted((run / "runtime" / "jobs").glob("*.json")):
                 j = _read_json(jf).get("job") or {}
@@ -3347,6 +3730,8 @@ def collect_agent_memory_run(
                         j.get("updated_at"),
                     )
                 )
+        else:
+            job_rows = _discover_worker_job_rows(run)
 
         for job_id, kind, hid, qid, status, updated_at in job_rows:
             src = source_by_history.get(hid, "")
@@ -3368,12 +3753,16 @@ def collect_agent_memory_run(
             if ended_dt:
                 ended_dts.append(ended_dt)
 
+            add_metrics_doc: dict[str, Any] = {}
             if kind == "history_build":
                 history_status[hid] = status
                 wall_sec: float | None = None
                 add_metrics = folder / "add_metrics.json"
                 if add_metrics.is_file():
-                    wm = _read_json(add_metrics).get("wall_ms")
+                    raw_am = _read_json(add_metrics)
+                    if isinstance(raw_am, Mapping):
+                        add_metrics_doc = dict(raw_am)
+                    wm = add_metrics_doc.get("wall_ms")
                     if isinstance(wm, (int, float)):
                         wall_sec = float(wm) / 1000.0
                 if wall_sec is None and (folder / "history-events.jsonl").is_file():
@@ -3392,44 +3781,75 @@ def collect_agent_memory_run(
                         history_build_seconds.get(hid, 0.0) + wall_sec
                     )
 
-            # Collect cache-events from worker folder (and optional qa-recovery/<job_id>)
+            # Collect cache-events from worker folder (and optional qa-recovery/<job_id>);
+            # fall back to master api_audit.jsonl (or HTTP SUT observations) when absent.
             receipt_dirs = [folder]
             rec_folder = run / "qa-recovery" / job_id
             if kind == "query_eval" and rec_folder.is_dir():
                 receipt_dirs.append(rec_folder)
+            collected_for_job = 0
             for receipt_dir in receipt_dirs:
-                for row in _iter_jsonl(receipt_dir / "cache-events.jsonl"):
-                    stage = str(row.get("stage", ""))
-                    if kind == "history_build":
-                        phase = "history_build"
-                    elif stage == "embedding":
-                        phase = "retrieval"
-                    elif stage in ("answer", "judge"):
-                        phase = stage
-                    else:
-                        phase = str(
-                            row.get("phase") or STAGE_TO_PHASE.get(stage, "retrieval")
+                cache_ledger = receipt_dir / "cache-events.jsonl"
+                if cache_ledger.is_file():
+                    for row in _iter_jsonl(cache_ledger):
+                        stage = str(row.get("stage", ""))
+                        if kind == "history_build":
+                            phase = "history_build"
+                        elif stage == "embedding":
+                            phase = "retrieval"
+                        elif stage in ("answer", "judge"):
+                            phase = stage
+                        else:
+                            phase = str(
+                                row.get("phase")
+                                or STAGE_TO_PHASE.get(stage, "retrieval")
+                            )
+                        top_k_val = row.get("top_k")
+                        if (
+                            top_k_val is None
+                            and phase in ("answer", "judge")
+                            and len(cutoffs) == 1
+                        ):
+                            top_k_val = cutoffs[0]
+                        all_events.append(
+                            TelemetryEvent(
+                                stage=stage,
+                                phase=phase,
+                                source_id=str(row.get("source_id") or src),
+                                history_id=str(row.get("history_id") or hid),
+                                query_id=str(row.get("query_id") or qid)
+                                if (row.get("query_id") or qid)
+                                else None,
+                                top_k=int(top_k_val) if top_k_val is not None else None,
+                                raw=row,
+                            )
                         )
-                    top_k_val = row.get("top_k")
-                    if (
-                        top_k_val is None
-                        and phase in ("answer", "judge")
-                        and len(cutoffs) == 1
-                    ):
-                        top_k_val = cutoffs[0]
-                    all_events.append(
-                        TelemetryEvent(
-                            stage=stage,
-                            phase=phase,
-                            source_id=str(row.get("source_id") or src),
-                            history_id=str(row.get("history_id") or hid),
-                            query_id=str(row.get("query_id") or qid)
-                            if (row.get("query_id") or qid)
-                            else None,
-                            top_k=int(top_k_val) if top_k_val is not None else None,
-                            raw=row,
-                        )
+                        collected_for_job += 1
+                elif (receipt_dir / "api_audit.jsonl").is_file():
+                    audit_events = _telemetry_events_from_api_audit(
+                        receipt_dir / "api_audit.jsonl",
+                        kind=kind,
+                        src=src,
+                        hid=hid,
+                        qid=qid,
+                        cutoffs=cutoffs,
                     )
+                    all_events.extend(audit_events)
+                    collected_for_job += len(audit_events)
+
+            if (
+                collected_for_job == 0
+                and kind == "history_build"
+                and add_metrics_doc.get("observations")
+            ):
+                all_events.extend(
+                    _telemetry_events_from_sut_observations(
+                        add_metrics_doc["observations"],
+                        phase="history_build",
+                        src=src,
+                        hid=hid,
+                    )
+                )
 
             # Record failed/blocked query jobs without query-result artifact
             if kind == "query_eval" and qid and (folder / "outcome.json").is_file():
@@ -3456,6 +3876,15 @@ def collect_agent_memory_run(
         for hid, doc in sorted(history_docs.items())
     )
 
+    if not started_dts and isinstance(launcher_doc.get("started_at"), str):
+        parsed_start = _parse_iso_dt(launcher_doc["started_at"])
+        if parsed_start:
+            started_dts.append(parsed_start)
+    if not ended_dts and isinstance(launcher_doc.get("finished_at"), str):
+        parsed_end = _parse_iso_dt(launcher_doc["finished_at"])
+        if parsed_end:
+            ended_dts.append(parsed_end)
+
     started_iso = (
         min(started_dts).astimezone(SHANGHAI_TZ).isoformat(timespec="seconds")
         if started_dts
@@ -3472,31 +3901,118 @@ def collect_agent_memory_run(
         else None
     )
 
-    # Assemble subject & config_group metadata
+    # Assemble subject & config_group metadata (supporting both local-mini8 and master native runs)
     spec_subject = (
         spec.get("subject") if isinstance(spec.get("subject"), Mapping) else {}
     )
-    subject_meta = {
-        "subject_id": spec_subject.get("subject_id", "agent_memory"),
-        "subject_name": spec_subject.get("subject_name", "Agent Memory"),
-        "subject_type": spec_subject.get("subject_type", "agent_memory"),
-        "repository": spec_subject.get(
-            "repository", "https://gitcode.com/openJiuwen/agent-memory.git"
-        ),
-        "commit": spec_subject.get("commit") or spec.get("sut") or "",
-        "kit_commit": spec_subject.get("kit_commit") or spec.get("kit") or "",
-    }
+    release_identity = (
+        native_identity.get("release_identity")
+        if isinstance(native_identity.get("release_identity"), Mapping)
+        else {}
+    )
+    method_manifest = (
+        native_identity.get("method_manifest")
+        if isinstance(native_identity.get("method_manifest"), Mapping)
+        else {}
+    )
+    manifest_memory = (
+        method_manifest.get("memory")
+        if isinstance(method_manifest.get("memory"), Mapping)
+        else {}
+    )
+    manifest_protocol = (
+        method_manifest.get("protocol")
+        if isinstance(method_manifest.get("protocol"), Mapping)
+        else {}
+    )
+    manifest_params = (
+        manifest_protocol.get("parameters")
+        if isinstance(manifest_protocol.get("parameters"), Mapping)
+        else {}
+    )
+    sut_spec: Mapping[str, Any] = (
+        observed_sut_spec
+        if observed_sut_spec
+        else (
+            manifest_params.get("memory_sut")
+            if isinstance(manifest_params.get("memory_sut"), Mapping)
+            else {}
+        )
+    )
+    inferred_arm = next(
+        (arm for arm in observed_feature_arms if arm != "baseline"),
+        observed_feature_arms[0] if observed_feature_arms else "",
+    )
+    inferred_sut_kind = str(
+        sut_spec.get("kind") or manifest_memory.get("memory_id") or inferred_arm or ""
+    ).strip()
+    is_native_competitor = bool(
+        not spec_subject
+        and inferred_sut_kind
+        and not _is_jiuwen_sut_name(inferred_sut_kind)
+    )
+
+    if is_native_competitor:
+        sut_slug = inferred_sut_kind.lower()
+        sut_display = _NATIVE_SUT_DISPLAY_NAMES.get(sut_slug) or str(
+            sut_spec.get("name") or inferred_sut_kind
+        )
+        subject_meta = {
+            "subject_id": sut_slug,
+            "subject_name": sut_display,
+            "subject_type": "competitor",
+            "repository": str(sut_spec.get("repository") or ""),
+            "commit": str(
+                sut_spec.get("commit")
+                or manifest_memory.get("version")
+                or release_identity.get("sut_commit_sha")
+                or ""
+            ),
+            "kit_commit": str(release_identity.get("kit_commit_sha") or ""),
+        }
+    else:
+        subject_meta = {
+            "subject_id": spec_subject.get("subject_id", "agent_memory"),
+            "subject_name": spec_subject.get("subject_name", "Agent Memory"),
+            "subject_type": spec_subject.get("subject_type", "agent_memory"),
+            "repository": spec_subject.get(
+                "repository", "https://gitcode.com/openJiuwen/agent-memory.git"
+            ),
+            "commit": spec_subject.get("commit")
+            or spec.get("sut")
+            or release_identity.get("sut_commit_sha")
+            or manifest_memory.get("version")
+            or "",
+            "kit_commit": spec_subject.get("kit_commit")
+            or spec.get("kit")
+            or release_identity.get("kit_commit_sha")
+            or "",
+        }
 
     if spec_cg:
         config_group_meta = dict(spec_cg)
     else:
+        inferred_cg_name = (
+            spec.get("feature_arm")
+            or inferred_arm
+            or (
+                f"{subject_meta['subject_id']}_native"
+                if is_native_competitor
+                else "baseline"
+            )
+        )
         config_group_meta = {
-            "name": spec.get("feature_arm") or "baseline",
+            "name": inferred_cg_name,
             "description": "",
             "method_fingerprint": identity.get("method_fingerprint")
+            or selection_doc.get("method_fingerprint")
+            or native_identity.get("method_fingerprint")
             or spec.get("method")
             or "",
-            "deployment_id": identity.get("deployment_id") or "",
+            "deployment_id": identity.get("deployment_id")
+            or selection_doc.get("deployment_id")
+            or native_identity.get("runtime_deployment_id")
+            or "",
             "cutoffs": list(cutoffs),
             "primary_cutoff": primary_cutoff,
             "workers": spec.get("workers"),
@@ -3514,7 +4030,7 @@ def collect_agent_memory_run(
             "system_params": {
                 "infer": spec.get("infer", True),
                 "classifier": spec.get("classifier", "llm"),
-                "feature_arm": spec.get("feature_arm", "baseline"),
+                "feature_arm": inferred_cg_name,
             },
             "cache_policy": {
                 "llm_cache_mode": "read-write",
@@ -3531,16 +4047,31 @@ def collect_agent_memory_run(
             else datetime.now(SHANGHAI_TZ).strftime("%Y-%m-%d")
         )
     )
+    selection_digest = str(
+        manifest.get("selection_digest")
+        or spec.get("selection", {}).get("selection_digest")
+        or selection_doc.get("selection_digest")
+        or ""
+    )
+    selection_key = str(
+        manifest.get("selection_key")
+        or spec.get("selection", {}).get("selection_key")
+        or (f"canonical-{selection_digest[:12]}" if selection_digest else "")
+    )
     return SubjectRunData(
         subject=subject_meta,
         config_group=config_group_meta,
         selection={
-            "selection_key": manifest.get("selection_key")
-            or spec.get("selection", {}).get("selection_key", ""),
-            "selection_digest": manifest.get("selection_digest")
-            or spec.get("selection", {}).get("selection_digest", ""),
+            "selection_key": selection_key,
+            "selection_digest": selection_digest,
         },
-        run_id=str(spec.get("run_id") or identity.get("run_id") or root.name),
+        run_id=str(
+            spec.get("run_id")
+            or identity.get("run_id")
+            or selection_doc.get("run_id")
+            or launcher_doc.get("run_id")
+            or root.name
+        ),
         run_date=run_date,
         started_at=started_iso,
         finished_at=finished_iso,
@@ -3867,6 +4398,17 @@ def collect_competitor_run(
     )
 
 
+def _is_canonical_run_dir(run_dir: Path) -> bool:
+    canonical = run_dir / "artifacts" / "canonical"
+    if (canonical / "query-results").is_dir():
+        return True
+    return (
+        (canonical / "selection.json").is_file()
+        and (canonical / "histories").is_dir()
+        and not (run_dir / "scores").is_dir()
+    )
+
+
 def detect_subject_type(run_dir: Path) -> str:
     spec_path = run_dir / "run-spec.json"
     if spec_path.is_file():
@@ -3877,6 +4419,35 @@ def detect_subject_type(run_dir: Path) -> str:
             "competitor",
         }:
             return str(subj["subject_type"])
+    if _is_canonical_run_dir(run_dir):
+        native_id = _load_master_native_identity(run_dir)
+        mm = (
+            native_id.get("method_manifest")
+            if isinstance(native_id.get("method_manifest"), Mapping)
+            else {}
+        )
+        mem_id = str(
+            (mm.get("memory") or {}).get("memory_id", "")
+            if isinstance(mm.get("memory"), Mapping)
+            else ""
+        ).strip()
+        if mem_id and not _is_jiuwen_sut_name(mem_id):
+            return "competitor"
+        hb_dir = run_dir / "artifacts" / "canonical" / "history-builds"
+        if hb_dir.is_dir():
+            for hb_path in sorted(hb_dir.glob("*.json")):
+                try:
+                    hb_doc = _read_json(hb_path)
+                    sut_kind = str(
+                        (hb_doc.get("sut_spec") or {}).get("kind", "")
+                        if isinstance(hb_doc.get("sut_spec"), Mapping)
+                        else ""
+                    ).strip()
+                    if sut_kind and not _is_jiuwen_sut_name(sut_kind):
+                        return "competitor"
+                except (OSError, ValueError, TypeError):
+                    continue
+        return "agent_memory"
     if (run_dir / "identity.json").is_file() or (run_dir / "scores").is_dir():
         return "competitor"
     return "agent_memory"
@@ -3891,8 +4462,12 @@ def generate_report_for_run(
 ) -> tuple[dict[str, Any], dict[str, str]]:
     """Collect run artifacts, build fixed-format report, and atomically write JSON/MD/HTML."""
     root = Path(run_dir).resolve()
+    is_canonical = _is_canonical_run_dir(root)
+    has_legacy_scores = (root / "scores").is_dir()
     kind = subject_type or detect_subject_type(root)
-    if kind == "competitor":
+    if is_canonical and not has_legacy_scores:
+        data = collect_agent_memory_run(root, include=include)
+    elif kind == "competitor":
         data = collect_competitor_run(root, frozen_dir=frozen_dir)
     else:
         data = collect_agent_memory_run(root, include=include)
