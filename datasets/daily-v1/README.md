@@ -1,31 +1,37 @@
-# daily-v1 evaluation bundle
+# daily-v1 题目查阅指南
 
-This directory freezes the daily-v1 sample used by the evaluation kit: 390 queries,
-94 histories and 41,738 input events across LoCoMo Refined, LongMemEval,
-PersonaMem-v2 and BEAM 100K.
+从[题目总表](daily-v1-queries.csv)开始。每行是一道题，可以按 `source_id`（来源）、
+`canonical_family`（能力分类）筛选，或搜索 `question`（题干）。选中一行后，
+用 `query_key` 找这道题的答案和评分信息，用 `history_key` 找它对应的对话。多道题可以共用同一段对话。
 
-## Files
+## 查题目、答案和评分规则
 
-- `daily-v1-queries.csv`: one row per query; identity, gold evidence and source metadata.
-- `daily-v1-histories.csv`: one row per history; event counts, time range, query links.
-- `daily-v1-histories.jsonl.gz`: full event content, one history record per JSON line.
-- `daily-v1-manifest.json`: selection hashes, run identity, model/prompt alignment and file hashes.
-- `README.md`: this usage contract.
+在[题目详情](daily-v1-query-details.jsonl)中搜索完整的 `query_key`。文件每行是一条 JSON 记录，
+匹配行的 `query` 对象包含以下字段。
 
-The CSV files use UTF-8 and RFC 4180 quoting. Multi-value fields are compact JSON
-arrays; source-specific structures are compact JSON objects.
+| 想找什么 | 在 `query` 中查看 |
+| --- | --- |
+| 提问的参考时间、原始题型、期望的回答形式 | `question_time`、`raw_family`、`response_contract` |
+| 参考答案、选择题选项、逐项评分细则 | `evaluation.reference_answers`、`evaluation.answer_options`、`evaluation.rubric_items` |
+| 使用的评分规则、提示词版本、来源专用评分信息 | `evaluation.profile_id`、`evaluation.qa_prompt_profile_id`、`evaluation.metadata` |
+| 支撑答案的消息或会话 | `evidence_event_ids`（消息 ID）、`answer_session_ids`（会话 ID） |
 
-## Alignment contract
+数组为 `[]` 表示这道题没有提供该类标注。
 
-1. Add only `daily-v1-histories.jsonl.gz` events to the memory engine.
-2. Send only `question`, `question_time` and source-specific query metadata to the SUT.
-3. Treat `reference_answers_json`, `answer_options_json`, `rubric_items_json`,
-   `evidence_event_ids_json` and `answer_session_ids_json` as evaluator-only data.
-4. Compare at the cutoffs declared in the manifest. The primary cutoff used by the
-   published comparison is Top 100.
-5. Verify file hashes and `selection_digest` before claiming an aligned experiment.
+## 查对话原文和证据
 
-Do not feed gold answers or evidence IDs into memory construction, query rewriting or
-Answer generation. These fields exist for judging and recall computation only.
+1. 在[历史索引](daily-v1-histories.csv)的 `history_key` 列精确匹配总表里的同名值。
+2. 打开同一行的 `history_artifact_path`。这是相对于本目录的 JSON 文件路径。文件中的 `events` 数组保存对话原文，每条事件都有 `content`、`role` 和 `timestamp` 字段。
+3. 查某条证据时，在 `events` 中按 `event_id` 匹配题目给出的消息 ID。查整个证据会话时，按 `session_id` 筛选该会话的所有事件。
 
-The source datasets remain subject to their upstream licenses and terms of use.
+以总表中的 **Did James have a girlfriend during April 2022?** 为例。
+
+| 总表中的键 | 查到的内容 |
+| --- | --- |
+| `query_key` = `locomo_refined:conv-47#q0007` | 题目详情中的参考答案为 `Presumably not`，消息证据为 `D6:6`。 |
+| `history_key` = `locomo_refined:conv-47` | 历史索引指向 [conv-47.json](histories/locomo_refined/conv-47.json)。在文件内搜索 `"event_id": "D6:6"`，同一事件的 `content` 就是 James 的原话。 |
+
+查整个数据包的题量分布、来源版本、评测模型或检索截点，见[数据包清单](daily-v1-manifest.json)中的
+`counts`、`selection.source_summaries` 和 `evaluation_alignment`。
+
+各来源数据适用其上游许可及使用条款。
