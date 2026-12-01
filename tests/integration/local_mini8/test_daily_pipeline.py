@@ -2203,6 +2203,203 @@ class DailyPipelineIntegrationTests(unittest.TestCase):
         self.assertTrue(parsed.prepare_only)
         self.assertEqual(parsed.workers, 2)
 
+        # 6. daily_query.query_job writes schema_version=4 results accepted by CanonicalLauncher._collect_evaluations()
+        from types import SimpleNamespace
+
+        import daily_query as dq_mod
+        from evaluation.contracts.benchmark import (
+            ContextProfile,
+            EvaluationSpec,
+            HistoryCase,
+            HistoryEvent,
+            QueryCase,
+            ResponseContract,
+            SelectedBenchmarkBundle,
+            SelectionDiagnostics,
+            TaskFamily,
+        )
+        from evaluation.control.canonical_launcher import (
+            CanonicalLauncher,
+            CanonicalRunIdentity,
+            history_build_path,
+            query_result_path,
+        )
+        from evaluation.storage.artifact_store import ArtifactStore
+        from evaluation.storage.run_store import RunStore
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            art_root = root / "artifacts"
+            out_dir = root / "out"
+            out_dir.mkdir(parents=True)
+            hist_case = HistoryCase(
+                history_id="h-v4",
+                dataset_id="locomo_refined",
+                source_version="source-v1",
+                context_profile_id="full",
+                scope_org="locomo_refined",
+                scope_user="h-v4",
+                events=(
+                    HistoryEvent(
+                        event_id="D1:1",
+                        turn_id="1",
+                        session_id="D1",
+                        role="user",
+                        content="I baked a chocolate tart.",
+                        timestamp="2022-10-05T14:00:00",
+                    ),
+                ),
+            )
+            q_case = QueryCase(
+                query_id="q-v4",
+                history_id="h-v4",
+                question="What did Joanna bake?",
+                canonical_family=TaskFamily.SINGLE_FACT_RECALL,
+                raw_family="single_fact",
+                response_contract=ResponseContract.OPEN_ENDED,
+                question_time="2022-10-06",
+                evaluation=EvaluationSpec(
+                    profile_id="locomo-refined-v1.0.0",
+                    qa_prompt_profile_id="daily-native-v1",
+                    reference_answers=("chocolate tart",),
+                ),
+                evidence_event_ids=("D1:1",),
+            )
+            counts = {"single_fact_recall": 1}
+            bundle = SelectedBenchmarkBundle(
+                source_id="locomo_refined",
+                source_version="source-v1",
+                mapping_version="mapping-v1",
+                context_profile=ContextProfile("full", "full", None),
+                sampling_algorithm_version="query-first-balanced-v2",
+                histories=(hist_case,),
+                queries=(q_case,),
+                diagnostics=SelectionDiagnostics(
+                    requested_query_count_by_family=counts,
+                    eligible_query_count_by_family=counts,
+                    actual_query_count_by_family=counts,
+                    candidate_history_count_by_family=counts,
+                    selected_history_count_by_family=counts,
+                    selected_history_count=1,
+                    history_reuse_count=0,
+                    sampling_algorithm_version="query-first-balanced-v2",
+                    mapping_version="mapping-v1",
+                    context_profile_id="full",
+                    random_tie_break_digest="0" * 64,
+                ),
+            )
+            run_store = RunStore(root / "runtime/run_store.sqlite3")
+            artifact_store = ArtifactStore(art_root)
+            launcher = CanonicalLauncher(
+                identity=CanonicalRunIdentity("run-v4", "1", "c" * 64, "d" * 64),
+                run_store=run_store,
+                artifact_store=artifact_store,
+                experiment_root=root,
+                selections={"locomo_refined": bundle},
+                frozen_manifest_sha256="e" * 64,
+                job_worker_command=("python", "worker.py"),
+                workers=1,
+                lease_seconds=30,
+            )
+            prep = launcher.prepare()
+            history_art = art_root / prep.artifacts.history_paths["h-v4"]
+            query_art = art_root / prep.artifacts.query_paths["q-v4"]
+            _write_json(
+                art_root / history_build_path("h-v4"),
+                {
+                    "key_sessions": {"D1:1": ["D1"]},
+                    "key2ids": {"D1:1": ["u1"]},
+                    "persisted_units": [
+                        {"id": "u1", "content": "I baked a chocolate tart."}
+                    ],
+                },
+            )
+            job_file = out_dir / "job.json"
+            _write_json(
+                job_file,
+                {
+                    "job": {
+                        "kind": "query_eval",
+                        "history_id": "h-v4",
+                        "query_id": "q-v4",
+                    }
+                },
+            )
+            fake_item = SimpleNamespace(
+                unit_id="u1", content="I baked a chocolate tart.", score=0.9
+            )
+
+            class _FakeHarness:
+                def __init__(self, **kwargs):
+                    self.sut = SimpleNamespace(
+                        search=lambda *a, **kw: SimpleNamespace(
+                            result=SimpleNamespace(items=[fake_item]),
+                            public_wall_ms=10.0,
+                            storage_recall_wall_ms=5.0,
+                        )
+                    )
+
+            fake_exec = SimpleNamespace(
+                protocol_id="locomo-refined-v1.0.0",
+                binding={"protocol": "locomo-refined-v1.0.0"},
+                answer={"answer": "chocolate tart"},
+                answer_raw="chocolate tart",
+                judge=SimpleNamespace(
+                    score=1.0,
+                    passed=True,
+                    primary_metric_name="locomo_refined_judge_pass_rate",
+                    primary_metric_value=1.0,
+                    metadata={},
+                ),
+                judge_outputs=[],
+                cache_status="miss",
+                prompt_tokens=10,
+                completion_tokens=5,
+                upstream_requests=1,
+                answer_latency_ms=12.0,
+                judge_latency_ms=8.0,
+            )
+            fake_args = SimpleNamespace(
+                history_artifact=str(history_art),
+                query_artifact=str(query_art),
+                artifact_root=str(art_root),
+                output_dir=str(out_dir),
+                job_file=str(job_file),
+                memory_config=str(root / "mem.json"),
+                run_id="run-v4",
+                method_fingerprint="c" * 64,
+            )
+            with (
+                patch.dict(os.environ, {"MINI8_CUTOFFS": "50"}, clear=False),
+                patch.object(dq_mod, "_load_memory_config", lambda _p: ({}, {})),
+                patch.object(dq_mod, "EvalHarness", _FakeHarness),
+                patch.object(dq_mod, "ranked_provenance_units", lambda _r: [["u1"]]),
+                patch.object(dq_mod, "_build_adapters", lambda *a, **kw: (None, None)),
+                patch.object(
+                    dq_mod,
+                    "TaskProtocolRunner",
+                    lambda **kw: SimpleNamespace(execute=lambda *a, **k: fake_exec),
+                ),
+                patch(
+                    "evaluation.control.canonical_launcher.CANONICAL_CUTOFFS",
+                    (50,),
+                ),
+            ):
+                rc = dq_mod.query_job(fake_args)
+                self.assertEqual(rc, 0)
+                written = json.loads(
+                    (art_root / query_result_path("q-v4")).read_text(encoding="utf-8")
+                )
+                self.assertEqual(written["schema_version"], 4)
+                self.assertEqual(written["query_id"], "q-v4")
+                self.assertEqual(written["history_id"], "h-v4")
+                evals = launcher._collect_evaluations()
+                self.assertEqual(len(evals), 1)
+                self.assertEqual(evals[0].status, "succeeded")
+                self.assertEqual(evals[0].retrieval_status, "succeeded")
+                self.assertEqual(evals[0].qa_status, "succeeded")
+                self.assertEqual(evals[0].protocol_id, "locomo-refined-v1.0.0")
+
 
 if __name__ == "__main__":
     unittest.main()

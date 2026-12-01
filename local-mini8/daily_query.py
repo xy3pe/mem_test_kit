@@ -191,6 +191,8 @@ def query_job(args) -> int:
                 **identity,
                 protocol_id=protocol.protocol_id,
                 status="failed",
+                retrieval_status="succeeded",
+                qa_status="failed",
                 relevant_event_ids=query.evidence_event_ids,
                 gold_session_ids=query.answer_session_ids,
             )
@@ -211,6 +213,8 @@ def query_job(args) -> int:
             **identity,
             protocol_id=execution.protocol_id,
             status="succeeded",
+            retrieval_status="succeeded",
+            qa_status="succeeded",
             ranked_event_ids=ranked_events,
             relevant_event_ids=query.evidence_event_ids,
             events_by_item=tuple(events_by_item[:top_k]),
@@ -265,7 +269,10 @@ def query_job(args) -> int:
     _write_json(
         Path(args.artifact_root) / query_result_path(query.query_id),
         {
-            "schema_version": 3,
+            "schema_version": 4,
+            "query_id": query.query_id,
+            "history_id": history.history_id,
+            "extensions": snapshot_value(extensions),
             "cutoffs": rows,
             "retrieved_contexts": retrieved_contexts,
         },
@@ -273,10 +280,10 @@ def query_job(args) -> int:
     _write_json(
         Path(args.output_dir) / "query_execution.json",
         {
-            "schema_version": 3,
+            "schema_version": 4,
             "query_id": query.query_id,
             "history_id": history.history_id,
-            "extensions": extensions,
+            "extensions": snapshot_value(extensions),
             "ranked_unit_ids": [item.unit_id for item in items],
             "ranked_items": ranked_snapshot,
             "events_by_item": events_by_item,
