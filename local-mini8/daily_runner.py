@@ -69,6 +69,7 @@ def _atomic_write(path: Path, text: str) -> None:
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
+        os.chmod(tmp_path, 0o644)
         os.replace(tmp_path, path)
     except Exception:
         tmp_path.unlink(missing_ok=True)
