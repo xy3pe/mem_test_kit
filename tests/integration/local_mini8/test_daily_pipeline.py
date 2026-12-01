@@ -2400,6 +2400,41 @@ class DailyPipelineIntegrationTests(unittest.TestCase):
                 self.assertEqual(evals[0].qa_status, "succeeded")
                 self.assertEqual(evals[0].protocol_id, "locomo-refined-v1.0.0")
 
+    def test_multi_key_pool_pacing_and_per_key_cooldown_isolation(self) -> None:
+        import response_transport as rt
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            keys_file = root / "chat_keys.txt"
+            keys_file.write_text(
+                "# comment\nsk-key-one\n\nsk-key-two\nsk-key-one\n",
+                encoding="utf-8",
+            )
+            env_patch = {
+                "MINI8_CACHE_DIR": str(root / "cache"),
+                "API_BASE": "http://127.0.0.1:9999/v1",
+                "MINI8_PROVIDER_KEYS_FILE": str(keys_file),
+                "MINI8_PROVIDER_KEYS": "",
+                "API_KEY": "",
+                "MINI8_PROVIDER_KEY": "",
+                "JUDGE_API_KEY": "",
+                "MINI8_LLM_RPM": "6000",
+            }
+            with patch.dict(os.environ, env_patch, clear=False):
+                keys = rt.load_llm_api_keys()
+                self.assertEqual(keys, ("sk-key-one", "sk-key-two"))
+
+                k1, s1 = rt.acquire_llm_key_slot()
+                k2, s2 = rt.acquire_llm_key_slot()
+                self.assertEqual({k1, k2}, {"sk-key-one", "sk-key-two"})
+                self.assertNotEqual(s1, s2)
+
+                # Cooldown slot s1 for 60s -> next acquisition must pick key 2 immediately
+                rt.admission(delay=60.0, slot_key=s1)
+                k3, s3 = rt.acquire_llm_key_slot()
+                self.assertEqual(k3, k2)
+                self.assertEqual(s3, s2)
+
 
 if __name__ == "__main__":
     unittest.main()

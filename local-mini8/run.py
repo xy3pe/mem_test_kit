@@ -172,6 +172,18 @@ def freeze_selection(
         raw["beam"] = {"100k_parquet_sha256": sha(paths.beam_parquet)}
     if paths.personamem_root and paths.personamem_root.exists():
         raw["personamem"] = persona_hashes(paths.personamem_root)
+    if paths.daily_v1_catalog_root and paths.daily_v1_catalog_root.is_dir():
+        cat = paths.daily_v1_catalog_root
+        manifest_file = cat / "daily-v1-manifest.json"
+        details_file = cat / "daily-v1-query-details.jsonl"
+        if manifest_file.is_file() and details_file.is_file():
+            cat_hash = {
+                "manifest_sha256": sha(manifest_file),
+                "query_details_sha256": sha(details_file),
+            }
+            for src in parse_sampling_config(cfg):
+                if src not in raw:
+                    raw[src] = dict(cat_hash)
 
     registry = build_daily_source_registry(
         paths, raw, longmemeval_granularity=granularity
@@ -483,6 +495,32 @@ def _apply_target_memory_config(
     return config
 
 
+def _load_provider_keys() -> tuple[str, ...]:
+    keys: list[str] = []
+    seen: set[str] = set()
+
+    def _add(raw: str) -> None:
+        token = raw.strip()
+        if not token or token.startswith("#") or token in seen:
+            return
+        seen.add(token)
+        keys.append(token)
+
+    keys_file = os.getenv("MINI8_PROVIDER_KEYS_FILE", "").strip()
+    if keys_file:
+        path = Path(keys_file)
+        if path.is_file():
+            for line in path.read_text(encoding="utf-8").splitlines():
+                _add(line)
+    raw_multi = os.getenv("MINI8_PROVIDER_KEYS", "").strip()
+    if raw_multi:
+        for chunk in raw_multi.replace("\n", ",").split(","):
+            _add(chunk)
+    for var in ("API_KEY", "MINI8_PROVIDER_KEY", "JUDGE_API_KEY"):
+        _add(os.getenv(var, ""))
+    return tuple(keys)
+
+
 def _apply_target_env(target: TargetConfig) -> None:
     os.environ["MODEL_NAME"] = target.llm.model
     os.environ["ANSWER_JUDGE_MODEL"] = target.llm.model
@@ -524,7 +562,8 @@ def _apply_target_env(target: TargetConfig) -> None:
     os.environ["CANONICAL_FEATURE_ARM"] = str(
         target.system_params.get("feature_arm", target.config_group)
     )
-    provider_key = os.getenv("API_KEY") or os.getenv("MINI8_PROVIDER_KEY") or ""
+    provider_keys = _load_provider_keys()
+    provider_key = provider_keys[0] if provider_keys else ""
     if provider_key:
         os.environ["API_KEY"] = provider_key
         os.environ["JUDGE_API_KEY"] = os.getenv("JUDGE_API_KEY") or provider_key
@@ -593,8 +632,10 @@ def run_with_report(
             ensure_embedding(out, expected_dimensions=target.embedding.dimensions)
             state["steps"].append(f"Embedding ({target.embedding.model}) 探测通过。")
             record()
-            if not (os.environ.get("API_KEY") or os.environ.get("MINI8_PROVIDER_KEY")):
-                raise ValueError("Missing API_KEY / MINI8_PROVIDER_KEY")
+            if not _load_provider_keys():
+                raise ValueError(
+                    "Missing API_KEY / MINI8_PROVIDER_KEY / MINI8_PROVIDER_KEYS_FILE"
+                )
             embed_digest = configure_cache()
             state["steps"].append("LLM 与 Embedding SQLite 缓存已就绪。")
             cache_dep = {
@@ -717,6 +758,12 @@ def main(argv=None) -> int:
     from evaluation.contracts.specs import canonical_sha256
     from evaluation.control.canonical_launcher import CanonicalSourcePaths
 
+    catalog_override = os.getenv("MINI8_DAILY_V1_CATALOG", "").strip()
+    catalog_candidate = (
+        Path(catalog_override).resolve()
+        if catalog_override
+        else (kit / "datasets" / "daily-v1")
+    )
     paths = CanonicalSourcePaths(
         longmemeval_data=(
             data / "longmemeval_s_cleaned.json"
@@ -740,6 +787,9 @@ def main(argv=None) -> int:
             data / "beam/data/100K-00000-of-00001.parquet"
             if (data / "beam/data/100K-00000-of-00001.parquet").exists()
             else None
+        ),
+        daily_v1_catalog_root=(
+            catalog_candidate if catalog_candidate.is_dir() else None
         ),
     )
     out = args.out.resolve()
@@ -876,6 +926,7 @@ def main(argv=None) -> int:
         ("--locomo-conversations", paths.locomo_conversations),
         ("--personamem-root", paths.personamem_root),
         ("--beam-parquet", paths.beam_parquet),
+        ("--daily-v1-catalog", paths.daily_v1_catalog_root),
     ):
         if value is not None:
             cmd.extend([flag, str(value)])

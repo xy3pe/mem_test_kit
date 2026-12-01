@@ -295,6 +295,9 @@ def run_competitor_memory(
             app = resurface.make_app(settings)
             prefix = ""
         elif adapter_name.lower() == "mnemotree":
+            for cand in (adapter_repo / "src", adapter_repo):
+                if cand.is_dir() and str(cand) not in sys.path:
+                    sys.path.insert(0, str(cand))
             setup_mnemotree_tokenizer(env_dir, out_dir / "tokenizer")
             from mnemotree.engine import EvidenceEngine
             from mnemotree.providers.embeddings import OpenAIEmbedder

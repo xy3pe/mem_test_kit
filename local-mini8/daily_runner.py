@@ -27,8 +27,10 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
+from daily_prune import prune_reports_root
 from daily_report import REPORT_FILENAMES, generate_report_for_run
 from daily_summary import generate_daily_summary
+from daily_update import update_repositories
 from suite_config import DailySuiteConfig, TargetConfig, load_suite_config
 
 SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
@@ -67,6 +69,7 @@ def _atomic_write(path: Path, text: str) -> None:
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
+        os.chmod(tmp_path, 0o644)
         os.replace(tmp_path, path)
     except Exception:
         tmp_path.unlink(missing_ok=True)
@@ -1246,11 +1249,30 @@ def run_preflight(
     def _add(name: str, ok: bool, detail: str) -> None:
         checks.append({"check": name, "ok": ok, "detail": detail})
 
-    api_key = os.getenv("API_KEY") or os.getenv("MINI8_PROVIDER_KEY") or ""
+    key_count = 0
+    keys_file = os.getenv("MINI8_PROVIDER_KEYS_FILE", "").strip()
+    if keys_file and Path(keys_file).is_file():
+        key_count += sum(
+            1
+            for line in Path(keys_file).read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        )
+    raw_multi = os.getenv("MINI8_PROVIDER_KEYS", "").strip()
+    if raw_multi:
+        key_count += sum(
+            1
+            for chunk in raw_multi.replace("\n", ",").split(",")
+            if chunk.strip() and not chunk.strip().startswith("#")
+        )
+    api_key = (os.getenv("API_KEY") or os.getenv("MINI8_PROVIDER_KEY") or "").strip()
+    if api_key and key_count == 0:
+        key_count = 1
     _add(
         "provider_key",
-        bool(api_key.strip()),
-        "present" if api_key.strip() else "missing API_KEY / MINI8_PROVIDER_KEY",
+        key_count > 0,
+        f"present ({key_count} key{'s' if key_count != 1 else ''})"
+        if key_count > 0
+        else "missing API_KEY / MINI8_PROVIDER_KEY / MINI8_PROVIDER_KEYS_FILE",
     )
 
     data_raw = os.getenv("MINI8_DATA", "").strip()
@@ -1291,6 +1313,42 @@ def run_preflight(
         for src, rel in required_files:
             full = data_dir / rel
             _add(f"dataset_file:{src}:{rel.name}", full.is_file(), str(full))
+
+    catalog_sources_present = False
+    _extended_srcs = {
+        "groupmembench",
+        "halumem",
+        "lifebench_zh",
+        "perltqa_zh",
+        "timlmembench_zh",
+    }
+    for target in targets:
+        if not target.sampling_config.is_file():
+            continue
+        try:
+            doc = yaml.safe_load(target.sampling_config.read_text(encoding="utf-8"))
+            srcs = (doc or {}).get("sampling", {}).get("sources", {})
+            if isinstance(srcs, dict) and any(s in _extended_srcs for s in srcs):
+                catalog_sources_present = True
+                break
+        except Exception:
+            continue
+    if catalog_sources_present:
+        kit_dir = Path(os.getenv("MINI8_KIT", str(HERE.parent))).resolve()
+        cat_override = os.getenv("MINI8_DAILY_V1_CATALOG", "").strip()
+        cat_dir = (
+            Path(cat_override).resolve()
+            if cat_override
+            else (kit_dir / "datasets" / "daily-v1")
+        )
+        for fname in (
+            "daily-v1-manifest.json",
+            "daily-v1-queries.csv",
+            "daily-v1-query-details.jsonl",
+            "daily-v1-histories.csv",
+        ):
+            fpath = cat_dir / fname
+            _add(f"dataset_file:daily_v1_catalog:{fname}", fpath.is_file(), str(fpath))
 
     if any(t.subject_type == "agent_memory" for t in targets):
         sut_raw = os.getenv("MINI8_SUT", "").strip()
@@ -1475,6 +1533,51 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Competitor targets only: reuse target dir to retry failed/unscored questions (pass --run-tag <HHMMSS> to target a timestamped append-only dir; agent_memory requires canonical_retry.py or a fresh rerun)",
     )
     p_run.add_argument("--frozen-dir", type=Path, default=None)
+    p_run.add_argument(
+        "--no-auto-update",
+        action="store_true",
+        help="Skip pre-run repository update even when DAILY_AUTO_UPDATE=true (handled by daily.sh)",
+    )
+
+    p_update = sub.add_parser(
+        "update",
+        help="Fetch latest mem_test_kit, agent-memory SUT (default mem2.0), and enabled competitor repos",
+    )
+    p_update.add_argument(
+        "--suite-config",
+        type=Path,
+        default=Path(os.getenv("MINI8_SUITE_CONFIG", str(DEFAULT_SUITE))),
+    )
+    p_update.add_argument("--reports-root", type=Path, default=None)
+    p_update.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Inspect remote commits without modifying working trees or reinstalling venv",
+    )
+    p_update.add_argument(
+        "--skip-kit", action="store_true", help="Skip updating mem_test_kit"
+    )
+    p_update.add_argument(
+        "--skip-sut", action="store_true", help="Skip updating agent-memory SUT"
+    )
+    p_update.add_argument(
+        "--skip-competitors",
+        action="store_true",
+        help="Skip updating enabled competitor repos",
+    )
+    p_update.add_argument(
+        "--kit-branch", default=None, help="Override mem_test_kit branch"
+    )
+    p_update.add_argument(
+        "--sut-branch",
+        default=None,
+        help="Override agent-memory branch (default: MINI8_SUT_BRANCH or mem2.0)",
+    )
+    p_update.add_argument(
+        "--force-reinstall",
+        action="store_true",
+        help="Reinstall JiuwenMemory into venv even when the SUT commit SHA is unchanged",
+    )
 
     p_rep = sub.add_parser(
         "report", help="Offline rebuild of fixed-format daily report(s)"
@@ -1519,7 +1622,95 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Include all same-day historical/incomplete runs in main tables instead of folding them",
     )
 
+    p_prune = sub.add_parser(
+        "prune",
+        help="Inspect or reclaim expired backend stores (Redis/ES/Milvus) and heavy runtime intermediates while preserving reports",
+    )
+    p_prune.add_argument(
+        "--keep-days",
+        type=int,
+        default=7,
+        help="Keep full runtime & backend stores for the most recent N days (default: 7)",
+    )
+    p_prune.add_argument(
+        "--apply",
+        action="store_true",
+        help="Apply cleanup (without --apply, runs in read-only dry-run mode)",
+    )
+    p_prune.add_argument("--reports-root", type=Path, default=None)
+    p_prune.add_argument(
+        "--as-of",
+        default=None,
+        help="Override reference date YYYY-MM-DD (defaults to Asia/Shanghai today)",
+    )
+    p_prune.add_argument(
+        "--skip-backend",
+        action="store_true",
+        help="Only prune heavy disk intermediates (preserves run_store.sqlite3 when backend stores exist)",
+    )
+    p_prune.add_argument(
+        "--backend-only",
+        action="store_true",
+        help="Only delete expired Redis/ES/Milvus memory stores without deleting disk intermediates",
+    )
+    p_prune.add_argument(
+        "--include-unreported",
+        action="store_true",
+        help="Also prune expired run directories that lack a complete valid daily_eval_report.{json,md,html} bundle",
+    )
+
     args = parser.parse_args(argv)
+
+    if args.command == "update":
+        suite = load_suite_config(args.suite_config)
+        reports_root = (args.reports_root or _default_reports_root()).resolve()
+        try:
+            result = update_repositories(
+                suite=suite,
+                reports_root=reports_root,
+                apply=not args.dry_run,
+                update_kit=False if args.skip_kit else None,
+                update_sut=False if args.skip_sut else None,
+                update_competitors=False if args.skip_competitors else None,
+                kit_branch=args.kit_branch,
+                sut_branch=args.sut_branch,
+                force_reinstall=args.force_reinstall,
+            )
+        except ValueError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
+        if not result["ok"]:
+            webhook_url = os.getenv("DAILY_NOTIFY_WEBHOOK_URL", "").strip()
+            if webhook_url:
+                result["notification"] = _notify_webhook(
+                    webhook_url,
+                    payload={
+                        "event": "daily_update_failed",
+                        "status": "failed",
+                        "updated_at": result["updated_at"],
+                        "errors": result["errors"],
+                    },
+                )
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0 if result["ok"] else 1
+
+    if args.command == "prune":
+        reports_root = (args.reports_root or _default_reports_root()).resolve()
+        try:
+            result = prune_reports_root(
+                reports_root,
+                keep_days=args.keep_days,
+                apply=args.apply,
+                as_of=args.as_of,
+                skip_backend=args.skip_backend,
+                backend_only=args.backend_only,
+                include_unreported=args.include_unreported,
+            )
+        except ValueError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 1 if result["errors"] else 0
 
     if args.command == "summary":
         if args.date_dir:
@@ -1630,6 +1821,20 @@ def main(argv: Sequence[str] | None = None) -> int:
             retry_failed=args.retry_failed,
             frozen_dir_override=args.frozen_dir,
         )
+        raw_keep = os.getenv("DAILY_PRUNE_KEEP_DAYS", "").strip()
+        if raw_keep:
+            try:
+                keep_days = int(raw_keep)
+                summary["retention_prune"] = prune_reports_root(
+                    reports_root,
+                    keep_days=keep_days,
+                    apply=True,
+                    as_of=args.date,
+                )
+            except Exception as exc:
+                summary["retention_prune"] = {
+                    "error": f"{type(exc).__name__}: {exc}",
+                }
         print(json.dumps(summary, ensure_ascii=False, indent=2))
         return code
 

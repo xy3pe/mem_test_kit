@@ -55,7 +55,14 @@ def _require_non_empty_str(value: Any, field_name: str) -> str:
 
 
 def _require_positive_int(value: Any, field_name: str) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+    if isinstance(value, bool):
+        raise SuiteConfigError(f"{field_name} must be a positive integer")
+    if isinstance(value, str):
+        text = value.strip()
+        if not text.isdigit():
+            raise SuiteConfigError(f"{field_name} must be a positive integer")
+        value = int(text)
+    if not isinstance(value, int) or value <= 0:
         raise SuiteConfigError(f"{field_name} must be a positive integer")
     return value
 

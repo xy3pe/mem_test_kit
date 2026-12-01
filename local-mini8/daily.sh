@@ -40,4 +40,17 @@ if [[ "${DAILY_LOG_TO_FILE:-false}" == "true" ]]; then
   echo "=== [$(date '+%F %T %Z')] daily.sh $* ==="
 fi
 
+if [[ "${1:-}" == "run" && "${DAILY_AUTO_UPDATE:-false}" == "true" ]]; then
+  _skip_auto_update=false
+  for _arg in "$@"; do
+    if [[ "$_arg" == "--no-auto-update" ]]; then
+      _skip_auto_update=true
+      break
+    fi
+  done
+  if [[ "$_skip_auto_update" == "false" ]]; then
+    "$python_bin" -B "$here/daily_runner.py" update
+  fi
+fi
+
 exec "$python_bin" -B "$here/daily_runner.py" "$@"
