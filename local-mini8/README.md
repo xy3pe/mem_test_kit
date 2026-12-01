@@ -36,7 +36,8 @@
 | --- | --- |
 | `daily_suite.yml` | 声明式每日测试矩阵（所有测试对象与配置组、模型/深度/缓存策略，默认 390 题 daily 采样） |
 | `suite_config.py` | 配置解析与强校验（fail-closed） |
-| `daily_runner.py` | 每日编排 CLI（`plan` / `preflight` / `run` / `report` / `summary` / `trend` / `prune`），全局跨天互斥锁、共享冻结样本、隔离单对象失败、永久留存并聚合当日汇总与跨天趋势 |
+| `daily_runner.py` | 每日编排 CLI（`plan` / `preflight` / `update` / `run` / `report` / `summary` / `trend` / `prune`），全局跨天互斥锁、共享冻结样本、隔离单对象失败、永久留存并聚合当日汇总与跨天趋势 |
+| `daily_update.py` | 每日自动拉新引擎（`daily.sh update` 或 `DAILY_AUTO_UPDATE=true` 时在 `run` 前自动拉取最新 `mem_test_kit`、`agent-memory` `mem2.0` 及已启用竞品仓库并增量重装 venv，fail-closed） |
 | `daily_prune.py` | 存储与后端自动清理引擎（默认 dry-run，基于 `MemoryStoreLifecycle.delete` 安全清理超期 Redis/ES/Milvus 集合与重型中间产物，永久保留精简报告） |
 | `daily_report.py` | 固定 6 段单对象报告引擎（兼容 Agent Memory 与竞品，支持错题根因下钻与离线重建） |
 | `failure_diagnosis.py` | 确定性标准证据匹配（含 provenance 合并链溯源）、金标召回率统计与 7 类错因自动归类引擎 |
@@ -96,6 +97,10 @@ bash local-mini8/daily.sh summary --date-dir /path/to/reports/2026-11-30
 
 # 单独刷新所有保留报告的跨天趋势汇总
 bash local-mini8/daily.sh trend
+
+# 手动拉取最新 mem_test_kit、agent-memory (mem2.0) 及竞品仓库（加 --dry-run 只预览不改代码）
+bash local-mini8/daily.sh update --dry-run
+bash local-mini8/daily.sh update
 
 # 预览超期（如超过 7 天）的后端索引与重型中间产物清理计划（默认 dry-run，只读不删）
 bash local-mini8/daily.sh prune --keep-days 7

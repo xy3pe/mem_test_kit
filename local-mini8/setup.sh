@@ -45,7 +45,7 @@ case "${1:-}" in
     if [[ ! "$example_dir" -ef "$MINI8_WORK" ]]; then
       mkdir -p "$MINI8_WORK/competitors"
       for file in daily.sh schedule_daily.sh local.env.example sampling.yml daily_suite.yml \
-                  suite_config.py failure_diagnosis.py daily_report.py daily_summary.py daily_prune.py daily_runner.py run.py launch.py backend-up.sh \
+                  suite_config.py failure_diagnosis.py daily_report.py daily_summary.py daily_prune.py daily_update.py daily_runner.py run.py launch.py backend-up.sh \
                   deepseek_worker.py response_transport.py daily_query.py daily_metrics.py finish_campaign.py; do
         cp -p "$example_dir/$file" "$MINI8_WORK/$file"
       done

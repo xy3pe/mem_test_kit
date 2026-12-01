@@ -30,6 +30,7 @@ if str(HERE) not in sys.path:
 from daily_prune import prune_reports_root
 from daily_report import REPORT_FILENAMES, generate_report_for_run
 from daily_summary import generate_daily_summary
+from daily_update import update_repositories
 from suite_config import DailySuiteConfig, TargetConfig, load_suite_config
 
 SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
@@ -1476,6 +1477,47 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Competitor targets only: reuse target dir to retry failed/unscored questions (pass --run-tag <HHMMSS> to target a timestamped append-only dir; agent_memory requires canonical_retry.py or a fresh rerun)",
     )
     p_run.add_argument("--frozen-dir", type=Path, default=None)
+    p_run.add_argument(
+        "--no-auto-update",
+        action="store_true",
+        help="Skip pre-run repository update even when DAILY_AUTO_UPDATE=true (handled by daily.sh)",
+    )
+
+    p_update = sub.add_parser(
+        "update",
+        help="Fetch latest mem_test_kit, agent-memory SUT (default mem2.0), and enabled competitor repos",
+    )
+    p_update.add_argument("--suite-config", type=Path, default=None)
+    p_update.add_argument("--reports-root", type=Path, default=None)
+    p_update.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Inspect remote commits without modifying working trees or reinstalling venv",
+    )
+    p_update.add_argument(
+        "--skip-kit", action="store_true", help="Skip updating mem_test_kit"
+    )
+    p_update.add_argument(
+        "--skip-sut", action="store_true", help="Skip updating agent-memory SUT"
+    )
+    p_update.add_argument(
+        "--skip-competitors",
+        action="store_true",
+        help="Skip updating enabled competitor repos",
+    )
+    p_update.add_argument(
+        "--kit-branch", default=None, help="Override mem_test_kit branch"
+    )
+    p_update.add_argument(
+        "--sut-branch",
+        default=None,
+        help="Override agent-memory branch (default: MINI8_SUT_BRANCH or mem2.0)",
+    )
+    p_update.add_argument(
+        "--force-reinstall",
+        action="store_true",
+        help="Reinstall JiuwenMemory into venv even when the SUT commit SHA is unchanged",
+    )
 
     p_rep = sub.add_parser(
         "report", help="Offline rebuild of fixed-format daily report(s)"
@@ -1558,6 +1600,39 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
 
     args = parser.parse_args(argv)
+
+    if args.command == "update":
+        suite = load_suite_config(args.suite_config)
+        reports_root = (args.reports_root or _default_reports_root()).resolve()
+        try:
+            result = update_repositories(
+                suite=suite,
+                reports_root=reports_root,
+                apply=not args.dry_run,
+                update_kit=False if args.skip_kit else None,
+                update_sut=False if args.skip_sut else None,
+                update_competitors=False if args.skip_competitors else None,
+                kit_branch=args.kit_branch,
+                sut_branch=args.sut_branch,
+                force_reinstall=args.force_reinstall,
+            )
+        except ValueError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
+        if not result["ok"]:
+            webhook_url = os.getenv("DAILY_NOTIFY_WEBHOOK_URL", "").strip()
+            if webhook_url:
+                result["notification"] = _notify_webhook(
+                    webhook_url,
+                    payload={
+                        "event": "daily_update_failed",
+                        "status": "failed",
+                        "updated_at": result["updated_at"],
+                        "errors": result["errors"],
+                    },
+                )
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0 if result["ok"] else 1
 
     if args.command == "prune":
         reports_root = (args.reports_root or _default_reports_root()).resolve()
