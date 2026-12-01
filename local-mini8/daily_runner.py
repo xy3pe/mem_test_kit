@@ -1554,7 +1554,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_prune.add_argument(
         "--include-unreported",
         action="store_true",
-        help="Also prune expired run directories that lack a valid daily_eval_report.json",
+        help="Also prune expired run directories that lack a complete valid daily_eval_report.{json,md,html} bundle",
     )
 
     args = parser.parse_args(argv)

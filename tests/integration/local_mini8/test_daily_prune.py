@@ -306,6 +306,14 @@ class DailyPruneTests(unittest.TestCase):
             (old_unreported / "canonical-worker" / "a.log").write_text(
                 "keep", encoding="utf-8"
             )
+            # Case B2: expired run with valid JSON/MD but missing HTML -> must also be skipped!
+            old_partial_report = old_day / "agent_memory__missing_html"
+            _write_valid_report(old_partial_report)
+            (old_partial_report / "daily_eval_report.html").unlink()
+            (old_partial_report / "canonical-worker").mkdir(parents=True)
+            (old_partial_report / "canonical-worker" / "b.log").write_text(
+                "keep", encoding="utf-8"
+            )
             old_frozen = old_day / "_frozen_selection_12345678_turn"
             old_frozen.mkdir(parents=True)
             (old_frozen / "m.json").write_text("{}", encoding="utf-8")
@@ -329,10 +337,13 @@ class DailyPruneTests(unittest.TestCase):
             )
             self.assertEqual(res["totals"]["stores_skipped_active"], 1)
             self.assertEqual(res["totals"]["stores_failed"], 1)
-            self.assertEqual(res["totals"]["runs_skipped"], 1)
+            self.assertEqual(res["totals"]["runs_skipped"], 2)
             self.assertTrue((old_shared / "runtime" / "run_store.sqlite3").is_file())
             self.assertTrue((old_err / "runtime" / "run_store.sqlite3").is_file())
             self.assertTrue((old_unreported / "canonical-worker" / "a.log").is_file())
+            self.assertTrue(
+                (old_partial_report / "canonical-worker" / "b.log").is_file()
+            )
             self.assertTrue(old_frozen.is_dir())
 
             # Case D: --skip-backend keeps runtime/run_store.sqlite3 when DB exists

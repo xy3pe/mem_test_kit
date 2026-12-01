@@ -117,9 +117,13 @@ def _dir_size_bytes(path: Path) -> int:
 
 def _has_valid_report(run_dir: Path) -> bool:
     json_path = run_dir / REPORT_JSON_NAME
-    if not json_path.is_file():
+    md_path = run_dir / REPORT_MD_NAME
+    html_path = run_dir / REPORT_HTML_NAME
+    if not (json_path.is_file() and md_path.is_file() and html_path.is_file()):
         return False
     try:
+        if md_path.stat().st_size == 0 or html_path.stat().st_size == 0:
+            return False
         doc = json.loads(json_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
