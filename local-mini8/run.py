@@ -437,9 +437,17 @@ def _apply_target_memory_config(
     )
     globals_cfg["llm_token_limit_enabled"] = True
     globals_cfg["llm_max_tokens"] = target.llm.max_tokens
-    globals_cfg["schema_temporal_enabled"] = _parse_bool_param(
+    schema_temporal_enabled = _parse_bool_param(
         target.system_params.get("schema_temporal_enabled"), default=False
     )
+    globals_cfg["schema_temporal_enabled"] = schema_temporal_enabled
+    if "schema_enabled" in target.system_params:
+        globals_cfg["schema_enabled"] = _parse_bool_param(
+            target.system_params.get("schema_enabled"),
+            default=schema_temporal_enabled,
+        )
+    elif schema_temporal_enabled:
+        globals_cfg["schema_enabled"] = True
     for group in ("construction_llm", "qa_llm"):
         globals_cfg[group + "_max_attempts"] = target.llm.max_attempts
         globals_cfg[group + "_attempt_timeout_seconds"] = (

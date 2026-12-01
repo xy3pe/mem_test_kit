@@ -54,8 +54,8 @@ def worker():
                 append_audit({"blocked_stage":str(request.stage)}, audit_path().with_name("history-llm-guard.jsonl"))
                 raise RuntimeError("Unexpected history LLM call with keyword classification")
             return super().execute(request, context)
-    def direct_seeds(payload, scope):
-        return [replace(seed, metadata={**seed.metadata, "infer": False}) for seed in native_seeds(payload, scope)]
+    def direct_seeds(payload, scope, *, infer: bool = False):
+        return native_seeds(payload, scope, infer=False)
     def checked_add(harness, content, scope, *, tags, occurred_at, metadata):
         assert metadata["infer"] is False
         classifier = type(harness.api._engine._classifier).__name__

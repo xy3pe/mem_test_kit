@@ -2084,6 +2084,90 @@ class DailyPipelineIntegrationTests(unittest.TestCase):
                 True,
             )
 
+    def test_master_worker_and_protocol_signatures_compatible(self) -> None:
+        import inspect
+        from dataclasses import replace
+
+        import deepseek_worker
+        import run as run_mod
+        from evaluation.model_access.task_protocol_runner import TaskProtocolRunner
+
+        # 1. configured_seeds accepts keyword-only infer and forwards strict bool to _native_seeds
+        seen_infer: list[bool] = []
+
+        def fake_native_seeds(history_payload, scope, *, infer: bool):
+            self.assertIs(type(infer), bool)
+            seen_infer.append(infer)
+            return []
+
+        with (
+            patch.object(deepseek_worker, "_native_seeds", fake_native_seeds),
+            patch.dict(os.environ, {"MINI8_INFER_ENABLED": "true"}, clear=False),
+        ):
+            deepseek_worker.configured_seeds({}, object(), infer=True)
+            deepseek_worker.configured_seeds({}, object(), infer=False)
+        with (
+            patch.object(deepseek_worker, "_native_seeds", fake_native_seeds),
+            patch.dict(os.environ, {"MINI8_INFER_ENABLED": "false"}, clear=False),
+        ):
+            deepseek_worker.configured_seeds({}, object(), infer=True)
+        self.assertEqual(seen_infer, [True, False, False])
+
+        # 2. recorded_ingest accepts and forwards on_turn keyword arg (canonical_job_worker.py:611)
+        forwarded_kwargs: dict[str, object] = {}
+
+        def fake_native_ingest(harness, seeds, *args, **kwargs):
+            forwarded_kwargs.update(kwargs)
+            return {}
+
+        class _FakeHarness:
+            class _Sut:
+                def add(self, *args, **kwargs):
+                    return []
+
+            sut = _Sut()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_audit = Path(tmp) / "api_audit.jsonl"
+            cb = lambda _seed, _ms: None  # noqa: E731
+            with (
+                patch.object(deepseek_worker, "_native_ingest", fake_native_ingest),
+                patch.object(deepseek_worker, "audit_path", lambda: fake_audit),
+            ):
+                deepseek_worker.recorded_ingest(_FakeHarness(), [], on_turn=cb)
+        self.assertIs(forwarded_kwargs.get("on_turn"), cb)
+
+        # 3. Both daily_query.py and competitors/score.py pass observe_answer_input required by TaskProtocolRunner.execute
+        exec_params = inspect.signature(TaskProtocolRunner.execute).parameters
+        self.assertIn("observe_answer_input", exec_params)
+        self.assertIn(
+            "observe_answer_input=",
+            (MINI8_DIR / "daily_query.py").read_text(encoding="utf-8"),
+        )
+        self.assertIn(
+            "observe_answer_input=",
+            (MINI8_DIR / "competitors/score.py").read_text(encoding="utf-8"),
+        )
+
+        # 4. schema_temporal_enabled=True auto-enables schema_enabled=True for jiuwen_config.py
+        suite = load_suite_config(MINI8_DIR / "daily_suite.yml", env={})
+        base_target = suite.select_targets(
+            target_ids=("agent_memory__baseline_top50",)
+        )[0]
+        temporal_target = replace(
+            base_target,
+            system_params={
+                **base_target.system_params,
+                "schema_temporal_enabled": True,
+            },
+        )
+        applied = run_mod._apply_target_memory_config(
+            {"memory_api": {"globals": {}}}, temporal_target
+        )
+        self.assertIs(applied["memory_api"]["globals"]["schema_temporal_enabled"], True)
+        self.assertIs(applied["memory_api"]["globals"]["schema_enabled"], True)
+        self.assertIs(applied["memory_api"]["globals"]["add_infer"], True)
+
 
 if __name__ == "__main__":
     unittest.main()

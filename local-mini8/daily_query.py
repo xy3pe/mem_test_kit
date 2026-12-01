@@ -184,6 +184,7 @@ def query_job(args) -> int:
                     protocol_query,
                     [item.content for item in items[:top_k]],
                     context_session_ids=sessions_by_item[:top_k],
+                    observe_answer_input=lambda _answer_input: None,
                 )
         except Exception as exc:
             failed = QueryEvaluation(

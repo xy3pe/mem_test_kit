@@ -268,7 +268,11 @@ def score_competitor(
                         query_id=q.query_id,
                         top_k=k,
                     ):
-                        result = runner.execute(q, contexts)
+                        result = runner.execute(
+                            q,
+                            contexts,
+                            observe_answer_input=lambda _answer_input: None,
+                        )
                     row.update(
                         status="succeeded",
                         answer=result.answer.answer,

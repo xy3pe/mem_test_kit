@@ -81,14 +81,14 @@ _native_seeds = canonical_job_worker._seeds_from_history
 _native_sut_add = SUTAdapter.add
 
 
-def configured_seeds(history_payload, scope):
-    seeds = _native_seeds(history_payload, scope)
-    if _infer_enabled():
-        return seeds
-    return [replace(seed, metadata={**seed.metadata, "infer": False}) for seed in seeds]
+def configured_seeds(history_payload, scope, *, infer: bool | None = None):
+    effective_infer = (
+        _infer_enabled() if infer is None else (bool(infer) and _infer_enabled())
+    )
+    return _native_seeds(history_payload, scope, infer=effective_infer)
 
 
-def recorded_ingest(harness, seeds):
+def recorded_ingest(harness, seeds, *args, **kwargs):
     # A killed writer may have updated only one backend. Never replay that event
     # into this same allocation. Native job failure isolates dependent queries.
     path = audit_path().with_name("history-events.jsonl")
@@ -145,7 +145,7 @@ def recorded_ingest(harness, seeds):
 
     harness.sut.add = recorded_add
     try:
-        return _native_ingest(harness, seeds)
+        return _native_ingest(harness, seeds, *args, **kwargs)
     finally:
         harness.sut.add = add
 
