@@ -172,6 +172,18 @@ def freeze_selection(
         raw["beam"] = {"100k_parquet_sha256": sha(paths.beam_parquet)}
     if paths.personamem_root and paths.personamem_root.exists():
         raw["personamem"] = persona_hashes(paths.personamem_root)
+    if paths.daily_v1_catalog_root and paths.daily_v1_catalog_root.is_dir():
+        cat = paths.daily_v1_catalog_root
+        manifest_file = cat / "daily-v1-manifest.json"
+        details_file = cat / "daily-v1-query-details.jsonl"
+        if manifest_file.is_file() and details_file.is_file():
+            cat_hash = {
+                "manifest_sha256": sha(manifest_file),
+                "query_details_sha256": sha(details_file),
+            }
+            for src in parse_sampling_config(cfg):
+                if src not in raw:
+                    raw[src] = dict(cat_hash)
 
     registry = build_daily_source_registry(
         paths, raw, longmemeval_granularity=granularity
@@ -746,6 +758,12 @@ def main(argv=None) -> int:
     from evaluation.contracts.specs import canonical_sha256
     from evaluation.control.canonical_launcher import CanonicalSourcePaths
 
+    catalog_override = os.getenv("MINI8_DAILY_V1_CATALOG", "").strip()
+    catalog_candidate = (
+        Path(catalog_override).resolve()
+        if catalog_override
+        else (kit / "datasets" / "daily-v1")
+    )
     paths = CanonicalSourcePaths(
         longmemeval_data=(
             data / "longmemeval_s_cleaned.json"
@@ -769,6 +787,9 @@ def main(argv=None) -> int:
             data / "beam/data/100K-00000-of-00001.parquet"
             if (data / "beam/data/100K-00000-of-00001.parquet").exists()
             else None
+        ),
+        daily_v1_catalog_root=(
+            catalog_candidate if catalog_candidate.is_dir() else None
         ),
     )
     out = args.out.resolve()
@@ -905,6 +926,7 @@ def main(argv=None) -> int:
         ("--locomo-conversations", paths.locomo_conversations),
         ("--personamem-root", paths.personamem_root),
         ("--beam-parquet", paths.beam_parquet),
+        ("--daily-v1-catalog", paths.daily_v1_catalog_root),
     ):
         if value is not None:
             cmd.extend([flag, str(value)])

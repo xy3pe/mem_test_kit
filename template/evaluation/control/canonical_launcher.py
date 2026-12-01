@@ -122,6 +122,7 @@ class CanonicalSourcePaths:
     locomo_conversations: Path | None
     personamem_root: Path | None
     beam_parquet: Path | None
+    daily_v1_catalog_root: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -566,6 +567,10 @@ def build_daily_source_registry(
     longmemeval_granularity: str = "turn",
 ) -> SourceRegistry:
     from ..benchmark.beam_source import BEAMSource
+    from ..benchmark.daily_v1_catalog_source import (
+        CATALOG_EXTENDED_SOURCES,
+        DailyV1CatalogSource,
+    )
     from ..benchmark.locomo_refined_source import LoCoMoRefinedSource
     from ..benchmark.longmemeval_adapter import LongMemEvalDataset
     from ..benchmark.longmemeval_source import LongMemEvalSource
@@ -640,6 +645,44 @@ def build_daily_source_registry(
     registry.register("personamem", personamem)
     registry.register("beam", beam)
     beam_hash = DAILY_V1_SOURCE_VERSIONS["beam"]
+
+    for _ext_src in sorted(CATALOG_EXTENDED_SOURCES):
+
+        def _make_catalog_source(src_id: str = _ext_src) -> DatasetSource:
+            cat_root = paths.daily_v1_catalog_root
+            if cat_root is None:
+                raise CanonicalLauncherError(
+                    f"{src_id} source requires --daily-v1-catalog"
+                )
+            raw_entry = raw_inputs.get(src_id)
+            if isinstance(raw_entry, Mapping):
+                expected_manifest = raw_entry.get("manifest_sha256")
+                if expected_manifest:
+                    _require_equal(
+                        _sha256_file(cat_root / "daily-v1-manifest.json"),
+                        str(expected_manifest),
+                        f"{src_id} daily-v1 manifest hash",
+                    )
+                expected_details = raw_entry.get("query_details_sha256")
+                if expected_details:
+                    _require_equal(
+                        _sha256_file(cat_root / "daily-v1-query-details.jsonl"),
+                        str(expected_details),
+                        f"{src_id} daily-v1 query details hash",
+                    )
+                src_version = str(
+                    expected_details or expected_manifest or f"{src_id}-daily-v1"
+                )
+            else:
+                src_version = f"{src_id}-daily-v1"
+            return DailyV1CatalogSource(
+                source_id=src_id,
+                catalog_root=cat_root,
+                source_version=src_version,
+            )
+
+        registry.register(_ext_src, _make_catalog_source)
+
     return registry
 
 

@@ -50,6 +50,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--locomo-conversations", type=Path)
     parser.add_argument("--personamem-root", type=Path)
     parser.add_argument("--beam-parquet", type=Path)
+    parser.add_argument("--daily-v1-catalog", type=Path)
     parser.add_argument("--memory-config", required=True)
     parser.add_argument("--workers", type=int, default=40)
     parser.add_argument("--lease-seconds", type=float, default=43200)
@@ -76,6 +77,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         locomo_conversations=args.locomo_conversations,
         personamem_root=args.personamem_root,
         beam_parquet=args.beam_parquet,
+        daily_v1_catalog_root=args.daily_v1_catalog,
     )
     registry = build_daily_source_registry(
         paths,

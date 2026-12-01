@@ -48,6 +48,11 @@ DATASET_LABELS = {
     "locomo_refined": "LoCoMo Refined",
     "longmemeval": "LongMemEval",
     "personamem": "PersonaMem",
+    "halumem": "HaluMem",
+    "perltqa_zh": "PerLTQA 中文",
+    "timlmembench_zh": "TimlMemBench 中文",
+    "lifebench_zh": "LifeBench 中文",
+    "groupmembench": "GroupMemBench",
 }
 
 STAGE_TO_PHASE = {
@@ -1142,6 +1147,11 @@ _METRIC_NAME_LABELS = {
     "beam_rubric_score": "BEAM 要点得分",
     "personamem_mcq_accuracy": "PersonaMem 选择题准确率",
     "personamem_open_ended_narrow_score": "PersonaMem 开放题得分",
+    "groupmembench_accuracy": "GroupMemBench 准确率",
+    "halumem_accuracy": "HaluMem 准确率",
+    "lifebench_zh_score_points_ratio": "LifeBench 中文要点得分",
+    "perltqa_zh_accuracy": "PerLTQA 中文准确率",
+    "timlmembench_zh_accuracy": "TimlMemBench 中文准确率",
     "accuracy": "准确率",
     "llm_judge_accuracy": "大模型判分准确率",
 }

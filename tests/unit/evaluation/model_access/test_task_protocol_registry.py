@@ -69,7 +69,7 @@ class DatasetProtocolResolverTests(unittest.TestCase):
     def test_personamem_registers_both_evaluation_profiles_for_both_prompt_profiles(self):
         self.assertEqual(
             len(DEFAULT_DATASET_PROTOCOL_RESOLVER.profiles()),
-            10,
+            15,
         )
         self.assertEqual(
             len(
@@ -81,6 +81,24 @@ class DatasetProtocolResolverTests(unittest.TestCase):
             ),
             4,
         )
+
+    def test_resolves_five_extended_daily_v1_profiles(self):
+        cases = (
+            ("groupmembench", "groupmembench-semantic-qa-v1", "groupmembench-qa-v1", "groupmembench.semantic-qa.v1"),
+            ("halumem", "halumem-qa-three-way-v1", "halumem-qa-v1", "halumem.qa-three-way.v1"),
+            ("lifebench_zh", "lifebench-zh-score-points-v2", "daily-zh-grounded-qa-v1", "lifebench_zh.score-points.v2"),
+            ("perltqa_zh", "perltqa-zh-reference-answer-v1", "daily-zh-grounded-qa-v1", "perltqa_zh.reference-answer.v1"),
+            ("timlmembench_zh", "timlmembench-zh-answer-policy-v1", "daily-zh-grounded-qa-v1", "timlmembench_zh.answer-policy.v1"),
+        )
+        for source_id, profile_id, qa_prompt_profile_id, expected_protocol in cases:
+            protocol, binding = DEFAULT_DATASET_PROTOCOL_RESOLVER.resolve(
+                _query(profile_id, qa_prompt_profile_id),
+                source_id=source_id,
+            )
+            self.assertEqual(protocol.protocol_id, expected_protocol)
+            self.assertEqual(binding.resolved_protocol, expected_protocol)
+            self.assertEqual(binding.qa_prompt_profile_id, qa_prompt_profile_id)
+            self.assertIsNone(binding.fallback_reason)
 
     def test_unknown_profile_fails_without_generic_fallback(self):
         with self.assertRaises(DatasetProtocolResolutionError):

@@ -5,6 +5,21 @@ from __future__ import annotations
 from ...contracts.benchmark import QueryCase
 from ...contracts.task_protocol import TaskBinding, TaskProtocol
 from .beam import BEAMProtocol, PROFILE_ID as BEAM_PROFILE
+from .daily_v1_extended import (
+    DAILY_ZH_QA_PROFILE,
+    GROUPMEMBENCH_EVAL_PROFILE,
+    GROUPMEMBENCH_QA_PROFILE,
+    GroupMemBenchProtocol,
+    HALUMEM_EVAL_PROFILE,
+    HALUMEM_QA_PROFILE,
+    HaluMemProtocol,
+    LIFEBENCH_ZH_EVAL_PROFILE,
+    LifeBenchZhProtocol,
+    PERLTQA_ZH_EVAL_PROFILE,
+    PerLTQAZhProtocol,
+    TIMLMEMBENCH_ZH_EVAL_PROFILE,
+    TimlMemBenchZhProtocol,
+)
 from .locomo_refined import LoCoMoRefinedProtocol, PROFILE_ID as LOCOMO_PROFILE
 from .longmemeval import LongMemEvalProtocol, PROFILE_ID as LONGMEMEVAL_PROFILE
 from .personamem import (
@@ -67,6 +82,36 @@ class DatasetProtocolResolver:
                     get_qa_prompt_profile("beam", prompt_profile_id)
                 ),
             )
+        self.register(
+            "groupmembench",
+            GROUPMEMBENCH_EVAL_PROFILE,
+            GROUPMEMBENCH_QA_PROFILE,
+            GroupMemBenchProtocol(),
+        )
+        self.register(
+            "halumem",
+            HALUMEM_EVAL_PROFILE,
+            HALUMEM_QA_PROFILE,
+            HaluMemProtocol(),
+        )
+        self.register(
+            "lifebench_zh",
+            LIFEBENCH_ZH_EVAL_PROFILE,
+            DAILY_ZH_QA_PROFILE,
+            LifeBenchZhProtocol(),
+        )
+        self.register(
+            "perltqa_zh",
+            PERLTQA_ZH_EVAL_PROFILE,
+            DAILY_ZH_QA_PROFILE,
+            PerLTQAZhProtocol(),
+        )
+        self.register(
+            "timlmembench_zh",
+            TIMLMEMBENCH_ZH_EVAL_PROFILE,
+            DAILY_ZH_QA_PROFILE,
+            TimlMemBenchZhProtocol(),
+        )
 
     def register(
         self,

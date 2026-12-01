@@ -1314,6 +1314,42 @@ def run_preflight(
             full = data_dir / rel
             _add(f"dataset_file:{src}:{rel.name}", full.is_file(), str(full))
 
+    catalog_sources_present = False
+    _extended_srcs = {
+        "groupmembench",
+        "halumem",
+        "lifebench_zh",
+        "perltqa_zh",
+        "timlmembench_zh",
+    }
+    for target in targets:
+        if not target.sampling_config.is_file():
+            continue
+        try:
+            doc = yaml.safe_load(target.sampling_config.read_text(encoding="utf-8"))
+            srcs = (doc or {}).get("sampling", {}).get("sources", {})
+            if isinstance(srcs, dict) and any(s in _extended_srcs for s in srcs):
+                catalog_sources_present = True
+                break
+        except Exception:
+            continue
+    if catalog_sources_present:
+        kit_dir = Path(os.getenv("MINI8_KIT", str(HERE.parent))).resolve()
+        cat_override = os.getenv("MINI8_DAILY_V1_CATALOG", "").strip()
+        cat_dir = (
+            Path(cat_override).resolve()
+            if cat_override
+            else (kit_dir / "datasets" / "daily-v1")
+        )
+        for fname in (
+            "daily-v1-manifest.json",
+            "daily-v1-queries.csv",
+            "daily-v1-query-details.jsonl",
+            "daily-v1-histories.csv",
+        ):
+            fpath = cat_dir / fname
+            _add(f"dataset_file:daily_v1_catalog:{fname}", fpath.is_file(), str(fpath))
+
     if any(t.subject_type == "agent_memory" for t in targets):
         sut_raw = os.getenv("MINI8_SUT", "").strip()
         sut_dir = Path(sut_raw) if sut_raw else None
