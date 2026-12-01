@@ -118,7 +118,48 @@ def init_vectors() -> Path:
     return path
 
 
-def admission(delay: float = 0.0, *, deadline: float | None = None) -> None:
+def load_llm_api_keys(env: Mapping[str, str] | None = None) -> tuple[str, ...]:
+    """Load deduplicated LLM API keys from MINI8_PROVIDER_KEYS_FILE, MINI8_PROVIDER_KEYS, or single key vars."""
+    source = env if env is not None else os.environ
+    keys: list[str] = []
+    seen: set[str] = set()
+
+    def _add(raw: str) -> None:
+        token = raw.strip()
+        if not token or token.startswith("#") or token in seen:
+            return
+        seen.add(token)
+        keys.append(token)
+
+    keys_file = str(source.get("MINI8_PROVIDER_KEYS_FILE") or "").strip()
+    if keys_file:
+        path = Path(keys_file)
+        if path.is_file():
+            for line in path.read_text(encoding="utf-8").splitlines():
+                _add(line)
+
+    raw_multi = str(source.get("MINI8_PROVIDER_KEYS") or "").strip()
+    if raw_multi:
+        for chunk in raw_multi.replace("\n", ",").split(","):
+            _add(chunk)
+
+    for var in ("API_KEY", "MINI8_PROVIDER_KEY", "JUDGE_API_KEY"):
+        _add(str(source.get(var) or ""))
+
+    return tuple(keys)
+
+
+def _key_slot_id(route: str, api_key: str) -> str:
+    digest = hashlib.sha256(api_key.encode("utf-8")).hexdigest()[:12]
+    return f"{route}|k:{digest}"
+
+
+def admission(
+    delay: float = 0.0,
+    *,
+    deadline: float | None = None,
+    slot_key: str | None = None,
+) -> None:
     """Share one next-send time across the workers, including provider cooldowns."""
     interval = 60 / float(os.getenv("MINI8_LLM_RPM", "45"))
     with closing(
@@ -127,7 +168,7 @@ def admission(delay: float = 0.0, *, deadline: float | None = None) -> None:
         db.execute(
             "CREATE TABLE IF NOT EXISTS provider_admission (provider TEXT PRIMARY KEY,next_send REAL)"
         )
-        route = os.environ["API_BASE"]
+        route = slot_key or os.environ["API_BASE"]
         while True:
             db.execute("BEGIN IMMEDIATE")
             now = time.time()
@@ -144,6 +185,53 @@ def admission(delay: float = 0.0, *, deadline: float | None = None) -> None:
                 return
             db.rollback()
             wait = min(next_send - now, 5.0)
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TransportFailure("Shared upstream admission timed out")
+                wait = min(wait, remaining)
+            time.sleep(wait)
+
+
+def acquire_llm_key_slot(*, deadline: float | None = None) -> tuple[str, str]:
+    """Acquire the earliest available key slot across workers; returns ``(api_key, slot_id)``."""
+    route = os.environ["API_BASE"]
+    keys = load_llm_api_keys()
+    if len(keys) <= 1:
+        admission(deadline=deadline, slot_key=route)
+        return (keys[0] if keys else ""), route
+
+    interval = 60 / float(os.getenv("MINI8_LLM_RPM", "45"))
+    slots = [(k, _key_slot_id(route, k)) for k in keys]
+    with closing(
+        sqlite3.connect(cache_dir() / "llm-responses.sqlite3", timeout=15)
+    ) as db:
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS provider_admission (provider TEXT PRIMARY KEY,next_send REAL)"
+        )
+        while True:
+            db.execute("BEGIN IMMEDIATE")
+            now = time.time()
+            placeholders = ",".join("?" for _ in slots)
+            rows = dict(
+                db.execute(
+                    f"SELECT provider, next_send FROM provider_admission WHERE provider IN ({placeholders})",
+                    [sid for _, sid in slots],
+                ).fetchall()
+            )
+            best_key, best_slot, best_next = min(
+                ((k, sid, float(rows.get(sid, 0.0))) for k, sid in slots),
+                key=lambda item: item[2],
+            )
+            if best_next <= now:
+                db.execute(
+                    "INSERT OR REPLACE INTO provider_admission VALUES (?,?)",
+                    (best_slot, max(best_next, now + interval)),
+                )
+                db.commit()
+                return best_key, best_slot
+            db.rollback()
+            wait = min(best_next - now, 5.0)
             if deadline is not None:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
@@ -303,9 +391,11 @@ class LocalTransport:
         timeout: float,
         row: dict[str, Any],
     ) -> HttpResponse:
+        selected_key = ""
+        slot_id: str | None = None
         if row["stage"] != "embedding":
             deadline = time.monotonic() + timeout
-            admission(deadline=deadline)
+            selected_key, slot_id = acquire_llm_key_slot(deadline=deadline)
             timeout = deadline - time.monotonic()
             if timeout <= 0:
                 raise TransportFailure(
@@ -315,6 +405,8 @@ class LocalTransport:
         clean = {
             k: v for k, v in headers.items() if k in {"Authorization", "Content-Type"}
         }
+        if selected_key and row["stage"] != "embedding":
+            clean["Authorization"] = f"Bearer {selected_key}"
         response = self.upstream.post_json(
             url, headers=clean, payload=payload, timeout=timeout
         )
@@ -323,7 +415,7 @@ class LocalTransport:
                 delay = float(response.header("retry-after", "60"))
             except ValueError:
                 delay = 60
-            admission(delay=max(2, min(120, delay)))
+            admission(delay=max(2, min(120, delay)), slot_key=slot_id)
         try:
             usage = response.json().get("usage")
             if isinstance(usage, dict):

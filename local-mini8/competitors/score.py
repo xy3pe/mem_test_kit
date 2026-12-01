@@ -63,19 +63,17 @@ def _resolve_target(args: argparse.Namespace) -> TargetConfig:
 
 
 def _resolve_api_key() -> str:
-    key = (
-        os.getenv("API_KEY")
-        or os.getenv("MINI8_PROVIDER_KEY")
-        or os.getenv("JUDGE_API_KEY")
-        or ""
-    ).strip()
+    from response_transport import load_llm_api_keys
+
+    keys = load_llm_api_keys()
+    key = keys[0] if keys else ""
     if key:
         return key
     if sys.stdin.isatty():
         key = getpass.getpass("Inference credential (hidden): ").strip()
     if not key:
         raise ValueError(
-            "Missing inference credential: set API_KEY or MINI8_PROVIDER_KEY in environment"
+            "Missing inference credential: set API_KEY, MINI8_PROVIDER_KEY, or MINI8_PROVIDER_KEYS_FILE in environment"
         )
     return key
 

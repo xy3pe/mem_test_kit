@@ -524,7 +524,10 @@ def _apply_target_env(target: TargetConfig) -> None:
     os.environ["CANONICAL_FEATURE_ARM"] = str(
         target.system_params.get("feature_arm", target.config_group)
     )
-    provider_key = os.getenv("API_KEY") or os.getenv("MINI8_PROVIDER_KEY") or ""
+    from response_transport import load_llm_api_keys
+
+    provider_keys = load_llm_api_keys()
+    provider_key = provider_keys[0] if provider_keys else ""
     if provider_key:
         os.environ["API_KEY"] = provider_key
         os.environ["JUDGE_API_KEY"] = os.getenv("JUDGE_API_KEY") or provider_key
@@ -593,8 +596,12 @@ def run_with_report(
             ensure_embedding(out, expected_dimensions=target.embedding.dimensions)
             state["steps"].append(f"Embedding ({target.embedding.model}) 探测通过。")
             record()
-            if not (os.environ.get("API_KEY") or os.environ.get("MINI8_PROVIDER_KEY")):
-                raise ValueError("Missing API_KEY / MINI8_PROVIDER_KEY")
+            from response_transport import load_llm_api_keys
+
+            if not load_llm_api_keys():
+                raise ValueError(
+                    "Missing API_KEY / MINI8_PROVIDER_KEY / MINI8_PROVIDER_KEYS_FILE"
+                )
             embed_digest = configure_cache()
             state["steps"].append("LLM 与 Embedding SQLite 缓存已就绪。")
             cache_dep = {

@@ -1248,11 +1248,30 @@ def run_preflight(
     def _add(name: str, ok: bool, detail: str) -> None:
         checks.append({"check": name, "ok": ok, "detail": detail})
 
-    api_key = os.getenv("API_KEY") or os.getenv("MINI8_PROVIDER_KEY") or ""
+    key_count = 0
+    keys_file = os.getenv("MINI8_PROVIDER_KEYS_FILE", "").strip()
+    if keys_file and Path(keys_file).is_file():
+        key_count += sum(
+            1
+            for line in Path(keys_file).read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        )
+    raw_multi = os.getenv("MINI8_PROVIDER_KEYS", "").strip()
+    if raw_multi:
+        key_count += sum(
+            1
+            for chunk in raw_multi.replace("\n", ",").split(",")
+            if chunk.strip() and not chunk.strip().startswith("#")
+        )
+    api_key = (os.getenv("API_KEY") or os.getenv("MINI8_PROVIDER_KEY") or "").strip()
+    if api_key and key_count == 0:
+        key_count = 1
     _add(
         "provider_key",
-        bool(api_key.strip()),
-        "present" if api_key.strip() else "missing API_KEY / MINI8_PROVIDER_KEY",
+        key_count > 0,
+        f"present ({key_count} key{'s' if key_count != 1 else ''})"
+        if key_count > 0
+        else "missing API_KEY / MINI8_PROVIDER_KEY / MINI8_PROVIDER_KEYS_FILE",
     )
 
     data_raw = os.getenv("MINI8_DATA", "").strip()
