@@ -522,7 +522,8 @@ def build_daily_trend(reports_root: Path) -> dict[str, Any]:
                     html_path = run_dir / REPORT_FILENAMES[2]
                     rows.append(
                         {
-                            "run_date": str(s1.get("run_date") or date_dir.name),
+                            "run_date": str(s1.get("run_date") or date_dir.name)[:10],
+                            "batch_id": date_dir.name,
                             "date_dir": date_dir.name,
                             "run_dir": os.path.relpath(run_dir, root),
                             "subject_id": str(s1.get("subject_id", "")),
@@ -886,8 +887,10 @@ def run_daily_suite(
     retry_failed: bool = False,
     frozen_dir_override: Path | None = None,
     max_wall_hours: float | None = None,
+    target_max_wall_hours: float | None = None,
     timebox_grace_seconds: float | None = None,
     keep_backend_data: bool | None = None,
+    prune_keep_days: int | None = None,
     executor: Callable[
         [Sequence[str], Path, dict[str, str]], int
     ] = _default_subprocess_exec,
@@ -930,6 +933,11 @@ def run_daily_suite(
             if max_wall_hours is not None
             else float(os.getenv("DAILY_MAX_WALL_HOURS", "0") or "0")
         )
+        effective_target_max_hours = (
+            float(target_max_wall_hours)
+            if target_max_wall_hours is not None
+            else float(os.getenv("DAILY_TARGET_MAX_WALL_HOURS", "0") or "0")
+        )
         effective_grace = (
             float(timebox_grace_seconds)
             if timebox_grace_seconds is not None
@@ -937,6 +945,11 @@ def run_daily_suite(
         )
         time_limit_seconds: float | None = (
             effective_max_hours * 3600.0 if effective_max_hours > 0 else None
+        )
+        target_time_limit_seconds: float | None = (
+            effective_target_max_hours * 3600.0
+            if effective_target_max_hours > 0
+            else None
         )
         suite_started_epoch = time.time()
         hard_deadline: float | None = (
@@ -952,6 +965,7 @@ def run_daily_suite(
             if hard_deadline is not None and time_limit_seconds is not None
             else None
         )
+        logical_run_date = run_date[:10]
 
         def _contract_key(t: TargetConfig) -> tuple[str, str]:
             return (_file_sha256(t.sampling_config), t.longmemeval_granularity)
@@ -1060,6 +1074,26 @@ def run_daily_suite(
                 continue
 
             started = time.perf_counter()
+            target_started_epoch = time.time()
+            effective_target_hard: float | None = hard_deadline
+            effective_target_limit: float | None = time_limit_seconds
+            if target_time_limit_seconds is not None:
+                per_target_hard = target_started_epoch + target_time_limit_seconds
+                if effective_target_hard is None or per_target_hard < effective_target_hard:
+                    effective_target_hard = per_target_hard
+                    effective_target_limit = target_time_limit_seconds
+            effective_target_soft: float | None = (
+                max(
+                    target_started_epoch,
+                    effective_target_hard
+                    - min(
+                        max(0.0, effective_grace),
+                        max(0.0, effective_target_hard - target_started_epoch) * 0.5,
+                    ),
+                )
+                if effective_target_hard is not None
+                else None
+            )
             rc = 1
             err_msg: str | None = None
             target_env = dict(env)
@@ -1108,7 +1142,7 @@ def run_daily_suite(
                             "--target",
                             target.id,
                             "--run-date",
-                            run_date,
+                            logical_run_date,
                         ]
                         rc = executor(prep_cmd, HERE, target_env)
                         if rc == 0:
@@ -1126,30 +1160,51 @@ def run_daily_suite(
                                 "--target",
                                 target.id,
                                 "--run-date",
-                                run_date,
+                                logical_run_date,
                             ]
-                            if soft_deadline is not None and hard_deadline is not None:
+                            if (
+                                effective_target_soft is not None
+                                and effective_target_hard is not None
+                            ):
                                 run_cmd.extend(
                                     [
                                         "--deadline-epoch",
-                                        str(soft_deadline),
+                                        str(effective_target_soft),
                                         "--hard-deadline-epoch",
-                                        str(hard_deadline),
+                                        str(effective_target_hard),
                                         "--time-limit-seconds",
-                                        str(time_limit_seconds),
+                                        str(effective_target_limit),
                                     ]
                                 )
                                 # Allow run.py's own hard deadline + report generation to complete.
                                 target_env["_MINI8_SUBPROCESS_HARD_DEADLINE"] = str(
-                                    hard_deadline + 180.0
+                                    effective_target_hard + 180.0
                                 )
                             rc = executor(run_cmd, HERE, target_env)
+                    if use_ephemeral and not effective_keep_data:
+                        spec_path = out_dir / "run-spec.json"
+                        if spec_path.is_file():
+                            try:
+                                spec_doc = json.loads(
+                                    spec_path.read_text(encoding="utf-8")
+                                )
+                                if isinstance(spec_doc, dict):
+                                    spec_doc["ephemeral_backend_destroyed"] = True
+                                    spec_path.write_text(
+                                        json.dumps(
+                                            spec_doc, ensure_ascii=False, indent=2
+                                        )
+                                        + "\n",
+                                        encoding="utf-8",
+                                    )
+                            except (OSError, ValueError):
+                                pass
                 else:
                     out_dir.mkdir(parents=True, exist_ok=True)
                     active_frozen_dir = _ensure_competitor_frozen_dir(target)
-                    if hard_deadline is not None:
+                    if effective_target_hard is not None:
                         target_env["_MINI8_SUBPROCESS_HARD_DEADLINE"] = str(
-                            hard_deadline
+                            effective_target_hard + 120.0
                         )
                     mem_cmd = [
                         py,
@@ -1164,10 +1219,19 @@ def run_daily_suite(
                         "--out",
                         str(out_dir),
                         "--run-date",
-                        run_date,
+                        logical_run_date,
                     ]
-                    rc = executor(mem_cmd, HERE, target_env)
-                    if rc == 0:
+                    if effective_target_soft is not None:
+                        mem_cmd.extend(
+                            [
+                                "--deadline-epoch",
+                                str(effective_target_soft),
+                                "--time-limit-seconds",
+                                str(effective_target_limit),
+                            ]
+                        )
+                    mem_rc = executor(mem_cmd, HERE, target_env)
+                    if mem_rc in (0, 3):
                         score_cmd = [
                             py,
                             "-B",
@@ -1183,7 +1247,19 @@ def run_daily_suite(
                         ]
                         if retry_failed:
                             score_cmd.append("--retry-failed")
-                        rc = executor(score_cmd, HERE, target_env)
+                        if effective_target_soft is not None:
+                            score_cmd.extend(
+                                [
+                                    "--deadline-epoch",
+                                    str(effective_target_soft),
+                                    "--time-limit-seconds",
+                                    str(effective_target_limit),
+                                ]
+                            )
+                        score_rc = executor(score_cmd, HERE, target_env)
+                        rc = 3 if (mem_rc == 3 or score_rc == 3) else score_rc
+                    else:
+                        rc = mem_rc
             except Exception as exc:
                 rc = 1
                 err_msg = f"{type(exc).__name__}: {exc}"
@@ -1280,6 +1356,19 @@ def run_daily_suite(
                 },
             )
         final_code = 1 if any_failed else (3 if any_time_boxed else 0)
+        if prune_keep_days is not None and prune_keep_days >= 1:
+            try:
+                result_summary["retention_prune"] = prune_reports_root(
+                    reports_root,
+                    keep_days=prune_keep_days,
+                    apply=True,
+                    as_of=logical_run_date,
+                    acquire_lock=False,
+                )
+            except (Exception, SystemExit) as exc:
+                result_summary["retention_prune"] = {
+                    "error": f"{type(exc).__name__}: {exc}",
+                }
         return final_code, result_summary
 
 
@@ -1733,6 +1822,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Soft suite wall-clock limit in hours (0 = unlimited; defaults to DAILY_MAX_WALL_HOURS)",
     )
     p_run.add_argument(
+        "--target-max-hours",
+        type=float,
+        default=None,
+        help="Optional per-target soft wall-clock limit in hours (0 = unlimited; defaults to DAILY_TARGET_MAX_WALL_HOURS)",
+    )
+    p_run.add_argument(
         "--keep-backend-data",
         action="store_true",
         default=None,
@@ -1861,6 +1956,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
 
+    def _handle_sigterm(_signum: int, _frame: Any) -> None:
+        raise KeyboardInterrupt()
+
+    signal.signal(signal.SIGTERM, _handle_sigterm)
+
     if args.command == "update":
         suite = load_suite_config(args.suite_config)
         reports_root = (args.reports_root or _default_reports_root()).resolve()
@@ -1918,8 +2018,22 @@ def main(argv: Sequence[str] | None = None) -> int:
             resolved_date = target_date_dir.name
         else:
             reports_root = (args.reports_root or _default_reports_root()).resolve()
-            target_date_dir = (reports_root / args.date).resolve()
-            resolved_date = args.date
+            exact_dir = (reports_root / args.date).resolve()
+            if exact_dir.is_dir():
+                target_date_dir = exact_dir
+                resolved_date = args.date
+            else:
+                matches = sorted(
+                    d
+                    for d in (reports_root.iterdir() if reports_root.is_dir() else [])
+                    if d.is_dir() and d.name.startswith(f"{args.date}_")
+                )
+                if matches:
+                    target_date_dir = matches[-1].resolve()
+                    resolved_date = target_date_dir.name
+                else:
+                    target_date_dir = exact_dir
+                    resolved_date = args.date
         if not target_date_dir.is_dir():
             print(
                 f"Error: date directory does not exist: {target_date_dir}",
@@ -2008,6 +2122,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0 if result["ok"] else 1
 
     if args.command == "run":
+        raw_keep = os.getenv("DAILY_PRUNE_KEEP_DAYS", "").strip()
+        prune_keep_days: int | None = None
+        if raw_keep:
+            try:
+                prune_keep_days = int(raw_keep)
+            except ValueError:
+                prune_keep_days = None
         code, summary = run_daily_suite(
             suite,
             run_date=args.date,
@@ -2021,22 +2142,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             retry_failed=args.retry_failed,
             frozen_dir_override=args.frozen_dir,
             max_wall_hours=args.max_hours,
+            target_max_wall_hours=args.target_max_hours,
             keep_backend_data=args.keep_backend_data,
+            prune_keep_days=prune_keep_days,
         )
-        raw_keep = os.getenv("DAILY_PRUNE_KEEP_DAYS", "").strip()
-        if raw_keep:
-            try:
-                keep_days = int(raw_keep)
-                summary["retention_prune"] = prune_reports_root(
-                    reports_root,
-                    keep_days=keep_days,
-                    apply=True,
-                    as_of=args.date,
-                )
-            except Exception as exc:
-                summary["retention_prune"] = {
-                    "error": f"{type(exc).__name__}: {exc}",
-                }
         print(json.dumps(summary, ensure_ascii=False, indent=2))
         return code
 

@@ -276,7 +276,7 @@ class ExtractCacheFallbackAndAdmissionTest(unittest.TestCase):
         )
         fake_store = mock.MagicMock()
         fake_store.lookup.return_value = None
-        fake_store.enqueue.return_value = False
+        fake_store.put_sync.return_value = False
         with mock.patch.object(response_transport, "llm_store", return_value=fake_store):
             resp = transport.post_json(
                 "http://127.0.0.1:9999/v1/chat/completions",
@@ -322,6 +322,150 @@ class ExtractCacheFallbackAndAdmissionTest(unittest.TestCase):
         for t in cfg.targets:
             self.assertEqual(t.workers, 32)
             self.assertEqual(t.llm.rpm, 60.0)
+
+    def test_cached_response_with_reasoning_is_rejected_when_thinking_disabled(self) -> None:
+        """If a cached entry contains reasoning_content, a non-thinking caller must reject it."""
+        payload = {
+            "model": "DeepSeek-V4.1-Flash-1017",
+            "temperature": 0.0,
+            "messages": [{"role": "user", "content": "reasoning check"}],
+        }
+        headers = {
+            "Authorization": "Bearer sk-test",
+            "Content-Type": "application/json",
+            "X-Mem2-Stage": "answer",
+            "X-Mem2-Cache-Profile": "exact-chat-v1",
+        }
+        # First seed the cache with a thinking-enabled response.
+        with mock.patch.dict(os.environ, {"MINI8_ALLOW_THINKING": "true"}, clear=False):
+            upstream_seed = _CountingUpstream(
+                lambda _n, _p: json.dumps(
+                    {
+                        "id": "chatcmpl-think",
+                        "choices": [
+                            {
+                                "message": {
+                                    "role": "assistant",
+                                    "content": "42",
+                                    "reasoning_content": "step by step",
+                                },
+                                "finish_reason": "stop",
+                            }
+                        ],
+                        "usage": {"prompt_tokens": 5, "completion_tokens": 5, "total_tokens": 10},
+                    }
+                )
+            )
+            t_seed = response_transport.LocalTransport(
+                upstream=upstream_seed,
+                event_log_path=self.tmp_dir / "seed-think.jsonl",
+                llm_cache_mode="read-write",
+            )
+            r_seed = t_seed.post_json(
+                "http://127.0.0.1:9999/v1/chat/completions",
+                headers=headers,
+                payload=payload,
+                timeout=30,
+            )
+            self.assertEqual(r_seed.status_code, 200)
+
+        # Now call with thinking disabled; must reject the reasoning cache entry with thinking_mode_active.
+        upstream_no_think = _CountingUpstream(lambda _n, _p: "{}")
+        no_think_log = self.tmp_dir / "no-think.jsonl"
+        t_no_think = response_transport.LocalTransport(
+            upstream=upstream_no_think,
+            event_log_path=no_think_log,
+            llm_cache_mode="read-write",
+        )
+        r_reject = t_no_think.post_json(
+            "http://127.0.0.1:9999/v1/chat/completions",
+            headers=headers,
+            payload=payload,
+            timeout=30,
+        )
+        self.assertEqual(r_reject.status_code, 422)
+        self.assertEqual(r_reject.json()["error"]["code"], "thinking_mode_active")
+        self.assertEqual(upstream_no_think.calls, 0)
+        rows = [json.loads(line) for line in no_think_log.read_text(encoding="utf-8").splitlines()]
+        self.assertTrue(rows[-1].get("reasoning_violation"))
+
+    def test_cache_model_id_env_override_shares_cache_across_urls(self) -> None:
+        upstream = _CountingUpstream(
+            lambda _n, _p: json.dumps(
+                {
+                    "id": "chatcmpl-ns",
+                    "choices": [{"message": {"role": "assistant", "content": "shared"}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7},
+                }
+            )
+        )
+        headers = {
+            "Authorization": "Bearer sk-test",
+            "Content-Type": "application/json",
+            "X-Mem2-Stage": "answer",
+            "X-Mem2-Cache-Profile": "exact-chat-v1",
+        }
+        payload = {"model": "DeepSeek-V4.1-Flash-1017", "messages": [{"role": "user", "content": "ns test"}]}
+        with mock.patch.dict(os.environ, {"MINI8_CACHE_MODEL_ID": "deepseek-v4.1-canonical"}, clear=False):
+            transport = response_transport.LocalTransport(
+                upstream=upstream,
+                event_log_path=self.tmp_dir / "ns-override.jsonl",
+                llm_cache_mode="read-write",
+            )
+            r1 = transport.post_json("http://host-a:8000/v1/chat/completions", headers=headers, payload=payload, timeout=30)
+            r2 = transport.post_json("http://host-b:9000/v1/chat/completions", headers=headers, payload=payload, timeout=30)
+        self.assertEqual(r1.header("X-Mem2-Cache-Status"), "miss")
+        self.assertEqual(r2.header("X-Mem2-Cache-Status"), "hit")
+        self.assertEqual(upstream.calls, 1)
+
+    def test_embedding_batch_closes_sqlite_before_upstream_and_self_heals_corrupt_row(self) -> None:
+        upstream = _CountingUpstream(
+            lambda _n, p: json.dumps(
+                {
+                    "object": "list",
+                    "model": p["model"],
+                    "data": [
+                        {"object": "embedding", "index": idx, "embedding": [float(idx + 1), 0.5]}
+                        for idx, _text in enumerate(p["input"])
+                    ],
+                    "usage": {"prompt_tokens": 6, "total_tokens": 6},
+                }
+            )
+        )
+        transport = response_transport.LocalTransport(
+            upstream=upstream,
+            event_log_path=self.tmp_dir / "embed-events.jsonl",
+            embedding_cache_mode="read-write",
+            embedding_dimensions=2,
+        )
+        url = "http://127.0.0.1:11434/v1/embeddings"
+        headers = {
+            "Authorization": "Bearer ollama",
+            "Content-Type": "application/json",
+            "X-Mem2-Stage": "embedding",
+        }
+        payload = {"model": "bge-m3:567m", "input": ["alpha", "beta"]}
+
+        with mock.patch.dict(os.environ, {"MINI8_EMBED_DIGEST": "test-digest"}, clear=False):
+            r1 = transport.post_json(url, headers=headers, payload=payload, timeout=30)
+            self.assertEqual(r1.status_code, 200)
+            self.assertEqual(upstream.calls, 1)
+
+            # Corrupt one cached vector in SQLite; next call must self-heal and only re-fetch the corrupt item.
+            vec_db = self.cache_dir / "embedding-vectors.sqlite3"
+            conn = sqlite3.connect(str(vec_db))
+            first_key = conn.execute("SELECT key FROM vectors ORDER BY key LIMIT 1").fetchone()[0]
+            conn.execute("UPDATE vectors SET value = ? WHERE key = ?", (b"corrupt-zlib", first_key))
+            conn.commit()
+            conn.close()
+
+            r2 = transport.post_json(url, headers=headers, payload=payload, timeout=30)
+            self.assertEqual(r2.status_code, 200)
+            self.assertEqual(upstream.calls, 2)
+            # Third call must be a 100% cache hit (both rows healed).
+            r3 = transport.post_json(url, headers=headers, payload=payload, timeout=30)
+            self.assertEqual(r3.status_code, 200)
+            self.assertEqual(upstream.calls, 2)
 
 
 if __name__ == "__main__":

@@ -63,15 +63,25 @@ class BackendContainerTests(unittest.TestCase):
                         self.assertEqual(overrides["MILVUS_LOW"], "http://127.0.0.1:41003")
                         self.assertEqual(overrides["MILVUS_HIGH"], "http://127.0.0.1:41003")
                         self.assertEqual(overrides["MINI8_BACKEND_MODE"], "external")
-                        self.assertTrue((run_dir / ".backend-tmp").is_dir())
+                        self.assertIsNone(ep.data_dir)
+                        self.assertIsNotNone(ep.volume_name)
+                        assert ep.volume_name is not None
+                        self.assertTrue(ep.volume_name.startswith("mem2-vol-"))
+                        self.assertFalse((run_dir / ".backend-tmp").exists())
                         raise RuntimeError("boom during eval")
 
-            self.assertFalse(
-                (run_dir / ".backend-tmp").exists(),
-                "Temporary backend dir must be deleted after exit",
+            run_calls = [c for c in calls if len(c) >= 2 and c[1] == "run"]
+            self.assertEqual(len(run_calls), 1)
+            self.assertTrue(
+                any("type=volume,source=mem2-vol-" in arg for arg in run_calls[0]),
+                f"Expected Docker named volume mount in {run_calls[0]}",
             )
             rm_calls = [c for c in calls if len(c) >= 3 and c[1] == "rm" and "-fv" in c]
             self.assertEqual(len(rm_calls), 1)
+            vol_rm_calls = [
+                c for c in calls if len(c) >= 4 and c[1] == "volume" and c[2] == "rm"
+            ]
+            self.assertEqual(len(vol_rm_calls), 1)
             self.assertFalse(any(c[1] == "exec" for c in calls))
 
     def test_ephemeral_backend_keep_data_flushes_and_preserves_dir(self) -> None:
@@ -122,6 +132,7 @@ class BackendContainerTests(unittest.TestCase):
             live_tmp = Path(tmp) / "live" / ".backend-tmp"
             live_tmp.mkdir(parents=True)
             removed_cids: list[str] = []
+            removed_vols: list[str] = []
 
             def fake_run(cmd, *, capture_output, text, check, timeout):
                 sub = cmd[1]
@@ -131,13 +142,16 @@ class BackendContainerTests(unittest.TestCase):
                     cid = cmd[-1]
                     if cid == "cid-dead":
                         return subprocess.CompletedProcess(
-                            cmd, 0, f"99999999|{orphan_tmp}|false\n", ""
+                            cmd, 0, f"99999999|{orphan_tmp}|false|mem2-vol-dead\n", ""
                         )
                     return subprocess.CompletedProcess(
-                        cmd, 0, f"{os.getpid()}|{live_tmp}|false\n", ""
+                        cmd, 0, f"{os.getpid()}|{live_tmp}|false|mem2-vol-live\n", ""
                     )
                 if sub == "rm":
                     removed_cids.append(cmd[-1])
+                    return subprocess.CompletedProcess(cmd, 0, "", "")
+                if sub == "volume" and len(cmd) >= 4 and cmd[2] == "rm":
+                    removed_vols.append(cmd[-1])
                     return subprocess.CompletedProcess(cmd, 0, "", "")
                 return subprocess.CompletedProcess(cmd, 0, "", "")
 
@@ -146,6 +160,7 @@ class BackendContainerTests(unittest.TestCase):
 
             self.assertEqual(removed, ["cid-dead"])
             self.assertEqual(removed_cids, ["cid-dead"])
+            self.assertEqual(removed_vols, ["mem2-vol-dead"])
             self.assertFalse(orphan_tmp.exists())
             self.assertTrue(live_tmp.is_dir())
 

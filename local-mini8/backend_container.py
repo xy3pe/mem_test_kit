@@ -28,7 +28,8 @@ class EphemeralBackendEndpoints:
     redis_port: int
     es_port: int
     milvus_port: int
-    data_dir: Path
+    data_dir: Path | None = None
+    volume_name: str | None = None
 
     def env_overrides(self) -> dict[str, str]:
         return {
@@ -105,7 +106,7 @@ def cleanup_orphan_containers(*, docker_bin: str = "docker") -> list[str]:
             [
                 "inspect",
                 "-f",
-                "{{index .Config.Labels \"mem2.owner_pid\"}}|{{index .Config.Labels \"mem2.data_dir\"}}|{{index .Config.Labels \"mem2.keep_data\"}}",
+                "{{index .Config.Labels \"mem2.owner_pid\"}}|{{index .Config.Labels \"mem2.data_dir\"}}|{{index .Config.Labels \"mem2.keep_data\"}}|{{index .Config.Labels \"mem2.volume_name\"}}",
                 cid,
             ],
             check=False,
@@ -116,6 +117,7 @@ def cleanup_orphan_containers(*, docker_bin: str = "docker") -> list[str]:
         owner_raw = parts[0] if len(parts) > 0 else ""
         data_raw = parts[1] if len(parts) > 1 else ""
         keep_raw = parts[2] if len(parts) > 2 else ""
+        vol_raw = parts[3] if len(parts) > 3 else ""
         try:
             owner_pid = int(owner_raw)
         except ValueError:
@@ -124,6 +126,8 @@ def cleanup_orphan_containers(*, docker_bin: str = "docker") -> list[str]:
             continue
         _run_docker(docker_bin, ["rm", "-fv", cid], check=False)
         removed.append(cid)
+        if vol_raw and keep_raw.lower() != "true":
+            _run_docker(docker_bin, ["volume", "rm", "-f", vol_raw], check=False)
         if data_raw and keep_raw.lower() != "true":
             data_path = Path(data_raw)
             if data_path.name == ".backend-tmp" and data_path.is_dir():
@@ -182,12 +186,19 @@ def ephemeral_backend(
     cleanup_orphan_containers(docker_bin=docker_bin)
 
     run_root = Path(run_dir).resolve()
-    data_dir = run_root / ("backend-data" if keep_data else ".backend-tmp")
-    for sub in ("redis", "elasticsearch", "milvus"):
-        (data_dir / sub).mkdir(parents=True, exist_ok=True)
-
     slug = _SAFE_SLUG_RE.sub("-", target_id).strip("-")[:32] or "run"
-    container_name = f"mem2-run-{slug}-{uuid.uuid4().hex[:8]}"
+    suffix = uuid.uuid4().hex[:8]
+    container_name = f"mem2-run-{slug}-{suffix}"
+    data_dir: Path | None = None
+    volume_name: str | None = None
+    if keep_data:
+        data_dir = run_root / "backend-data"
+        for sub in ("redis", "elasticsearch", "milvus"):
+            (data_dir / sub).mkdir(parents=True, exist_ok=True)
+        mount_spec = f"type=bind,source={data_dir},target=/bench-data"
+    else:
+        volume_name = f"mem2-vol-{slug}-{suffix}"
+        mount_spec = f"type=volume,source={volume_name},target=/bench-data"
 
     docker_args = [
         "run",
@@ -215,13 +226,15 @@ def ephemeral_backend(
         "--label",
         f"mem2.run_dir={run_root}",
         "--label",
-        f"mem2.data_dir={data_dir}",
+        f"mem2.data_dir={data_dir or ''}",
+        "--label",
+        f"mem2.volume_name={volume_name or ''}",
         "--label",
         f"mem2.keep_data={'true' if keep_data else 'false'}",
         "-e",
         f"ES_JAVA_OPTS={resolved_es_opts}",
         "--mount",
-        f"type=bind,source={data_dir},target=/bench-data",
+        mount_spec,
         "-p",
         "127.0.0.1:0:6379",
         "-p",
@@ -290,6 +303,7 @@ def ephemeral_backend(
             es_port=es_port,
             milvus_port=milvus_port,
             data_dir=data_dir,
+            volume_name=volume_name,
         )
     finally:
         if started:
@@ -319,5 +333,12 @@ def ephemeral_backend(
                     check=False,
                     timeout=45.0,
                 )
-        if not keep_data and data_dir.exists():
+        if not keep_data and volume_name:
+            _run_docker(
+                docker_bin,
+                ["volume", "rm", "-f", volume_name],
+                check=False,
+                timeout=30.0,
+            )
+        if not keep_data and data_dir is not None and data_dir.exists():
             shutil.rmtree(data_dir, ignore_errors=True)

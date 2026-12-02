@@ -78,6 +78,7 @@ def _atomic_write_json(path: Path, payload: Mapping[str, Any]) -> None:
             handle.write(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
             handle.flush()
             os.fsync(handle.fileno())
+        os.chmod(tmp_path, 0o644)
         os.replace(tmp_path, path)
     except Exception:
         tmp_path.unlink(missing_ok=True)
@@ -207,6 +208,18 @@ def _inspect_and_prune_backend(
     if not db_path.is_file():
         return result
 
+    run_spec_path = run_dir / "run-spec.json"
+    if run_spec_path.is_file():
+        try:
+            spec_doc = json.loads(run_spec_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            spec_doc = {}
+        if isinstance(spec_doc, Mapping) and spec_doc.get(
+            "ephemeral_backend_destroyed"
+        ) is True:
+            result["ephemeral_backend_already_destroyed"] = True
+            return result
+
     _ensure_template_on_path()
     from evaluation.control.memory_store_lifecycle import (
         MemoryStoreLifecycle,
@@ -315,6 +328,7 @@ def prune_reports_root(
     skip_backend: bool = False,
     backend_only: bool = False,
     include_unreported: bool = False,
+    acquire_lock: bool = True,
     backend_factory: Callable[[Any], Any] | None = None,
 ) -> dict[str, Any]:
     """Plan or execute retention cleanup across dated directories under ``reports_root``."""
@@ -362,7 +376,7 @@ def prune_reports_root(
         return summary
 
     with ExitStack() as stack:
-        if apply:
+        if apply and acquire_lock:
             lock_path = root / ".daily-suite.lock"
             lock_handle = stack.enter_context(lock_path.open("a"))
             try:

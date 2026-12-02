@@ -2095,7 +2095,12 @@ def _status_badge_html(status: Any) -> str:
     return f'<span class="badge {cls}">{escape(label)}</span>'
 
 
-def _result_badge_html(label: Any) -> str:
+def _result_badge_html(
+    label: Any,
+    *,
+    score: Any = None,
+    status: Any = None,
+) -> str:
     text = str(label or "—").strip()
     if text == "对":
         return '<span class="badge pass">对</span>'
@@ -2103,6 +2108,49 @@ def _result_badge_html(label: Any) -> str:
         return '<span class="badge fail">错</span>'
     if text in {"—", ""}:
         return "—"
+    raw_status = str(status or "").strip()
+    if text.startswith("未完成(") or (raw_status and raw_status != "succeeded"):
+        cls = (
+            "fail"
+            if (
+                raw_status in {"failed", "blocked"}
+                or "(failed)" in text
+                or "(blocked)" in text
+            )
+            else "warn"
+        )
+        return f'<span class="badge {cls}">{escape(text)}</span>'
+    num: float | None = None
+    if isinstance(score, (int, float)) and not isinstance(score, bool):
+        num = float(score)
+    else:
+        try:
+            num = float(text)
+        except ValueError:
+            num = None
+    if num is not None:
+        if not math.isfinite(num):
+            return f'<span class="badge fail" title="异常分值">{escape(text)}</span>'
+        formatted = f"{num:.3f}"
+        if num >= 1.0 - 1e-6:
+            return (
+                f'<span class="badge pass" title="连续评分满分（{escape(formatted)}）">'
+                f"满分 {escape(formatted)}</span>"
+            )
+        if num > 1e-6:
+            return (
+                f'<span class="badge warn" title="连续评分部分得分（{escape(formatted)}）">'
+                f"部分 {escape(formatted)}</span>"
+            )
+        if num < -1e-6:
+            return (
+                f'<span class="badge fail" title="连续评分负相关/未通过（{escape(formatted)}）">'
+                f"负分 {escape(formatted)}</span>"
+            )
+        return (
+            f'<span class="badge fail" title="连续评分零分（{escape(formatted)}）">'
+            f"零分 {escape(formatted)}</span>"
+        )
     return f'<span class="badge neutral">{escape(text)}</span>'
 
 
@@ -2221,26 +2269,43 @@ def _render_question_detail_body_html(q: Mapping[str, Any]) -> str:
     ctx_html = ""
     ctxs = q.get("retrieved_contexts") or []
     if ctxs:
+        try:
+            max_html_ctx_chars = int(
+                os.getenv("MINI8_HTML_MAX_CONTEXT_CHARS", "4000") or "4000"
+            )
+        except ValueError:
+            max_html_ctx_chars = 4000
         ctx_trs = []
         for c in ctxs:
-            row_cls = ' class="gold-hit"' if c.get("is_gold") else ""
+            is_gold = bool(c.get("is_gold"))
+            row_cls = ' class="gold-hit"' if is_gold else ""
             gold_tag = (
-                '<span class="badge pass">★ 金标</span>' if c.get("is_gold") else "—"
+                '<span class="badge pass">★ 金标</span>' if is_gold else "—"
             )
+            raw_content = str(c.get("content") or "—")
+            if (
+                not is_gold
+                and max_html_ctx_chars > 0
+                and len(raw_content) > max_html_ctx_chars
+            ):
+                raw_content = (
+                    raw_content[:max_html_ctx_chars]
+                    + f" ... [已截断，原文共 {len(raw_content)} 字符，完整文本见 daily_eval_report.json]"
+                )
             ctx_trs.append(
                 f"<tr{row_cls}>"
-                f"<td>{escape(str(c.get('rank', '—')))}</td>"
-                f"<td>{gold_tag}</td>"
-                f"<td>{escape(_fmt_num(c.get('score'), digits=4))}</td>"
-                f"<td><code>{escape(str(c.get('timestamp') or '—'))}</code></td>"
-                f"<td>{escape(str(c.get('content') or '—'))}</td>"
+                f'<td class="num">{escape(str(c.get("rank", "—")))}</td>'
+                f'<td class="col-nowrap">{gold_tag}</td>'
+                f'<td class="num">{escape(_fmt_num(c.get("score"), digits=4))}</td>'
+                f'<td class="col-nowrap"><code>{escape(str(c.get("timestamp") or "—"))}</code></td>'
+                f"<td>{escape(raw_content)}</td>"
                 f"</tr>"
             )
         ctx_html = (
             f"<details class='sub-details'>"
             f"<summary>展开查看实际召回片段（共保留 {len(ctxs)} 条 / 实际召回 {escape(_fmt_num(q.get('actual_k')))} 条，绿色高亮为金标命中）</summary>"
             f"<div class='scroll'><table><thead><tr>"
-            f"<th>排名</th><th>金标</th><th>分数</th><th>元数据时间</th><th>送入作答模型的实际文本</th>"
+            f'<th class="num">排名</th><th class="col-nowrap">金标</th><th class="num">分数</th><th class="col-nowrap">元数据时间</th><th>送入作答模型的实际文本</th>'
             f"</tr></thead><tbody>{''.join(ctx_trs)}</tbody></table></div>"
             f"</details>"
         )
@@ -2459,15 +2524,15 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
                 )
                 cat_trs.append(
                     f'<tr class="diag-sum-row" data-jump-diag="{escape(str(cat["code"]))}" title="点击筛选该类错题">'
-                    f"<td>{_diagnosis_badge_html(cat)}</td>"
-                    f"<td>{escape(str(cat['count']))}</td>"
-                    f"<td>{escape(_fmt_pct(cat['share_percent']))}</td>"
+                    f'<td class="col-nowrap">{_diagnosis_badge_html(cat)}</td>'
+                    f'<td class="num">{escape(str(cat["count"]))}</td>'
+                    f'<td class="num">{escape(_fmt_pct(cat["share_percent"]))}</td>'
                     f"<td>{qids_html}</td>"
                     f"</tr>"
                 )
             diag_table = (
                 "<div class='scroll'><table><thead><tr>"
-                "<th>错因类别（点击筛选）</th><th>题数</th><th>占错题比例</th><th>涉及题目 ID</th>"
+                '<th class="col-nowrap">错因类别（点击筛选）</th><th class="num">题数</th><th class="num">占错题比例</th><th>涉及题目 ID</th>'
                 f"</tr></thead><tbody>{''.join(cat_trs)}</tbody></table></div>"
             )
         sec3_diag_sum_html = (
@@ -2546,7 +2611,7 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
         ("错因定位", "col-nowrap"),
     ]
     if has_any_error:
-        q_headers_spec.append(("错误", ""))
+        q_headers_spec.append(("错误", "col-err"))
     q_thead = "".join(
         f"<th{f' class={chr(34)}{cls}{chr(34)}' if cls else ''}>"
         + "<br>".join(escape(p) for p in h.split("\n"))
@@ -2582,7 +2647,12 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
                 f'data-ds="{escape(str(row["source_id"]))}" '
                 f'data-search="{escape(q_search_blob)}" data-failed="0"'
             )
-        err_td = f"<td>{escape(str(row['error'] or '—'))}</td>" if has_any_error else ""
+        err_raw = str(row["error"] or "").strip()
+        err_td = (
+            f'<td class="col-err"><span class="err-clip" title="{escape(err_raw)}">{escape(err_raw or "—")}</span></td>'
+            if has_any_error
+            else ""
+        )
         q_tbody_parts.append(
             f"<tr{tr_attrs}>"
             f'<td class="num">{escape(str(row["index"]))}</td>'
@@ -2592,7 +2662,7 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
             f'<td class="num">{escape(str(row["top_k"]))}</td>'
             f'<td class="col-nowrap">{_status_badge_html(row["status"])}</td>'
             f'<td class="num" title="评分指标：{escape(metric_tip)}">{escape(_fmt_num(row["score"], digits=4))}</td>'
-            f'<td class="col-nowrap">{_result_badge_html(row["result_label"])}</td>'
+            f'<td class="col-nowrap">{_result_badge_html(row["result_label"], score=row.get("score"), status=row.get("status"))}</td>'
             f'<td class="num">{escape(_fmt_num(row["actual_k"]))}</td>'
             f'<td class="col-nowrap">{escape(_fmt_evidence_hit(row.get("evidence_check")))}</td>'
             f'<td class="col-nowrap">{diag_cell}</td>'
@@ -2882,12 +2952,14 @@ p.note{{color:var(--muted);font-size:13.5px;margin:6px 0 12px}}
 .scroll{{overflow-x:auto;margin:8px 0 16px}}
 table{{border-collapse:collapse;width:100%;font-size:13.5px;font-variant-numeric:tabular-nums}}
 th,td{{border-bottom:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:middle}}
-th{{background:#eaf3f0;white-space:nowrap;font-weight:600;line-height:1.3}}
+th{{background:#eaf3f0;white-space:nowrap;font-weight:600;line-height:1.35}}
 th.num,td.num{{text-align:right;white-space:nowrap}}
 th.col-nowrap,td.col-nowrap{{white-space:nowrap}}
+th.col-err,td.col-err{{white-space:nowrap}}
+.err-clip{{display:inline-block;max-width:260px;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom;white-space:nowrap}}
 table.kv-table th:first-child,table.kv-table td:first-child{{width:210px;white-space:nowrap}}
 table.kv-table td:first-child{{color:var(--muted);font-weight:500}}
-table.wide-table th{{white-space:normal}}
+table.wide-table th{{white-space:nowrap}}
 table.wide-table th.col-sticky,table.wide-table td.col-sticky{{position:sticky;left:0;z-index:2;white-space:nowrap;box-shadow:1px 0 0 var(--line)}}
 table.wide-table th.col-sticky{{background:#eaf3f0;z-index:3}}
 table.wide-table tbody tr td.col-sticky{{background:#fff}}
@@ -3647,9 +3719,19 @@ def collect_agent_memory_run(
         if not qr_dir.is_dir():
             continue
         for path in sorted(qr_dir.glob("*.json")):
-            payload = _read_json(path)
+            try:
+                payload = _read_json(path)
+                if not isinstance(payload, Mapping):
+                    raise ValueError("query-result payload is not a JSON object")
+            except (OSError, ValueError):
+                continue
             for depth_str, row in (payload.get("cutoffs") or {}).items():
-                k = int(depth_str)
+                if not isinstance(row, Mapping):
+                    continue
+                try:
+                    k = int(depth_str)
+                except (TypeError, ValueError):
+                    continue
                 observed_cutoffs.add(k)
                 ev = row.get("evaluation") or {}
                 qid = str(ev.get("query_id", ""))
@@ -3752,19 +3834,31 @@ def collect_agent_memory_run(
         db_path = run / "runtime" / "run_store.sqlite3"
         job_rows: list[tuple[str, str, str, str | None, str, str | None]] = []
         if db_path.is_file():
-            with closing(
-                sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)
-            ) as db:
-                job_rows = list(
-                    db.execute(
-                        "SELECT job_id,kind,history_id,query_id,status,updated_at "
-                        "FROM evaluation_jobs ORDER BY kind,history_id,query_id"
+            try:
+                with closing(
+                    sqlite3.connect(
+                        db_path.resolve().as_uri() + "?mode=ro",
+                        uri=True,
+                        timeout=15.0,
                     )
-                )
-        elif (run / "runtime" / "jobs").is_dir():
+                ) as db:
+                    job_rows = list(
+                        db.execute(
+                            "SELECT job_id,kind,history_id,query_id,status,updated_at "
+                            "FROM evaluation_jobs ORDER BY kind,history_id,query_id"
+                        )
+                    )
+            except sqlite3.Error:
+                job_rows = []
+        if not job_rows and (run / "runtime" / "jobs").is_dir():
             # Fallback: discover from runtime/jobs/*.json
             for jf in sorted((run / "runtime" / "jobs").glob("*.json")):
-                j = _read_json(jf).get("job") or {}
+                try:
+                    raw_job = _read_json(jf)
+                    j = raw_job.get("job") if isinstance(raw_job, Mapping) else {}
+                    j = j if isinstance(j, Mapping) else {}
+                except (OSError, ValueError):
+                    continue
                 job_rows.append(
                     (
                         str(j.get("job_id", jf.stem)),
@@ -3775,7 +3869,7 @@ def collect_agent_memory_run(
                         j.get("updated_at"),
                     )
                 )
-        else:
+        if not job_rows:
             job_rows = _discover_worker_job_rows(run)
 
         for job_id, kind, hid, qid, status, updated_at in job_rows:
@@ -4277,11 +4371,16 @@ def collect_competitor_run(
 
     # Per-(query, cutoff) score results & LLM cache-events
     for result_path in sorted(root.glob("scores/*/*/result.json")):
-        row = _read_json(result_path)
-        qid = str(row["query"])
-        hid = str(row["history"])
-        src = str(row["source"])
-        k = int(row["depth"])
+        try:
+            row = _read_json(result_path)
+            if not isinstance(row, Mapping):
+                raise ValueError("competitor score result is not a JSON object")
+            qid = str(row["query"])
+            hid = str(row["history"])
+            src = str(row["source"])
+            k = int(row["depth"])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
         observed_cutoffs.add(k)
         judge = row.get("judge") or {}
         ans_sec = (

@@ -43,6 +43,11 @@ Mnemotree 全局操作锁的并发改造见
 `uuid_normalization.py` 与 `source_id_normalization.py`、全阶段统一精确缓存并补齐主干 Gateway 与
 `local-mini8` 的 `cache_write_rejected` 审计（`implemented`）。
 
+缓存并发可靠性、临时容器回收与 8h 超时/时间戳报告链路加固见
+[Phase 46](phase-46-runtime-cache-and-report-hardening.md)：修复 `ResponseCacheStore` 写线程 `_STOP` 死锁与
+多进程丢写、Embedding/Admission 锁优化、命名 volume + `daily_prune` 临时容器联动、竞品 8h Timebox 优雅出报告、
+`batch_id`/`run_date` 分离、单题损坏报告容错及 HTML 报告排版/连续分语义色徽章（`implemented`）。
+
 ## 流程
 
 1. 开始架构 Phase 前，复制 [phase-template.md](phase-template.md) 为 `phase-N-<slug>.md`。

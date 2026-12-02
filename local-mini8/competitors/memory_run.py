@@ -8,6 +8,7 @@ import inspect
 import itertools
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -175,7 +176,9 @@ def run_competitor_memory(
     kit_dir: Path,
     run_date: str,
     cache_dir: Path,
-) -> None:
+    deadline_epoch: float | None = None,
+    time_limit_seconds: float | None = None,
+) -> int:
     from unittest.mock import patch
 
     from fastapi.testclient import TestClient
@@ -348,157 +351,202 @@ def run_competitor_memory(
                 f"Frozen canonical fixtures missing under {frozen_dir}: "
                 f"found {len(history_files)} histories and {len(questions)} queries"
             )
-        for file_path in history_files:
-            doc = read(file_path)
-            h = doc["history"]
-            src = doc["source_id"]
-            hid = h["history_id"]
-            uid = src + "-" + slug(hid)
-            events = h["events"]
-            state = out_dir / f"history-{slug(hid)}.json"
-            try:
-                if not state.exists() or read(state).get("status") != "complete":
-                    current_scope.clear()
-                    current_scope.update(
-                        source_id=src,
-                        history_id=hid,
-                        phase="history_build",
-                        query_id=None,
-                    )
-                    tick = time.perf_counter()
-                    total = 0
-                    for sid, group in itertools.groupby(
-                        events, key=lambda x: x["session_id"]
-                    ):
-                        block = list(group)
-                        for pos in range(0, len(block), batch_size):
-                            batch = block[pos : pos + batch_size]
-                            request = {
-                                "user_id": uid,
-                                "session_id": sid,
-                                "request_id": f"{uid}-{total}",
-                                "messages": [message(evt) for evt in batch],
-                            }
-                            cli.post(prefix + "/add", json=request).raise_for_status()
-                            total += len(batch)
-                            log_jsonl(
-                                out_dir / "progress.jsonl",
+        time_boxed = False
+        try:
+            for file_path in history_files:
+                if deadline_epoch is not None and time.time() >= deadline_epoch:
+                    time_boxed = True
+                    break
+                doc = read(file_path)
+                h = doc["history"]
+                src = doc["source_id"]
+                hid = h["history_id"]
+                uid = src + "-" + slug(hid)
+                events = h["events"]
+                state = out_dir / f"history-{slug(hid)}.json"
+                try:
+                    if not state.exists() or read(state).get("status") != "complete":
+                        current_scope.clear()
+                        current_scope.update(
+                            source_id=src,
+                            history_id=hid,
+                            phase="history_build",
+                            query_id=None,
+                        )
+                        tick = time.perf_counter()
+                        total = 0
+                        for sid, group in itertools.groupby(
+                            events, key=lambda x: x["session_id"]
+                        ):
+                            block = list(group)
+                            for pos in range(0, len(block), batch_size):
+                                if (
+                                    deadline_epoch is not None
+                                    and time.time() >= deadline_epoch
+                                ):
+                                    time_boxed = True
+                                    break
+                                batch = block[pos : pos + batch_size]
+                                request = {
+                                    "user_id": uid,
+                                    "session_id": sid,
+                                    "request_id": f"{uid}-{total}",
+                                    "messages": [message(evt) for evt in batch],
+                                }
+                                cli.post(prefix + "/add", json=request).raise_for_status()
+                                total += len(batch)
+                                log_jsonl(
+                                    out_dir / "progress.jsonl",
+                                    {
+                                        "source_id": src,
+                                        "history_id": hid,
+                                        "phase": "history_build",
+                                        "written": total,
+                                        "expected": len(events),
+                                    },
+                                )
+                            if time_boxed:
+                                break
+                        if time_boxed:
+                            break
+                        elapsed_s = time.perf_counter() - tick
+                        save(
+                            state,
+                            {
+                                "source": src,
+                                "history": hid,
+                                "status": "complete",
+                                "events": total,
+                                "seconds": round(elapsed_s, 4),
+                                "wall_ms": round(elapsed_s * 1000.0, 3),
+                            },
+                        )
+                    for raw in questions:
+                        if (
+                            deadline_epoch is not None
+                            and time.time() >= deadline_epoch
+                        ):
+                            time_boxed = True
+                            break
+                        q = raw["query"]
+                        qid = q["query_id"]
+                        if raw["source_id"] != src or q["history_id"] != hid:
+                            continue
+                        target_file = out_dir / f"evidence-{slug(qid)}.json"
+                        if (
+                            target_file.exists()
+                            and read(target_file).get("status") == "complete"
+                        ):
+                            continue
+                        current_scope.clear()
+                        current_scope.update(
+                            phase="retrieval", source_id=src, history_id=hid, query_id=qid
+                        )
+                        recall_tick = time.perf_counter()
+                        try:
+                            hits = (
+                                cli.post(
+                                    prefix + "/search",
+                                    json={
+                                        "user_id": uid,
+                                        "query": q["question"],
+                                        "top_k": max_k,
+                                    },
+                                )
+                                .raise_for_status()
+                                .json()["data"]
+                            )
+                            recall_s = time.perf_counter() - recall_tick
+                            if not hits or any(not hit.get("content") for hit in hits):
+                                raise ValueError("Empty evidence")
+                            save(
+                                target_file,
                                 {
-                                    "source_id": src,
-                                    "history_id": hid,
-                                    "phase": "history_build",
-                                    "written": total,
-                                    "expected": len(events),
+                                    "source": src,
+                                    "history": hid,
+                                    "query": qid,
+                                    "status": "complete",
+                                    "hits": hits,
+                                    "seconds": round(recall_s, 4),
+                                    "wall_ms": round(recall_s * 1000.0, 3),
                                 },
                             )
-                    elapsed_s = time.perf_counter() - tick
+                            print(
+                                target.subject_name,
+                                src,
+                                qid,
+                                "evidence",
+                                len(hits),
+                                flush=True,
+                            )
+                        except Exception as exc:
+                            recall_s = time.perf_counter() - recall_tick
+                            save(
+                                target_file,
+                                {
+                                    "source": src,
+                                    "history": hid,
+                                    "query": qid,
+                                    "status": "failed",
+                                    "error": str(exc)[:400],
+                                    "seconds": round(recall_s, 4),
+                                    "wall_ms": round(recall_s * 1000.0, 3),
+                                },
+                            )
+                    if time_boxed:
+                        break
+                except Exception as exc:
                     save(
                         state,
                         {
                             "source": src,
                             "history": hid,
-                            "status": "complete",
-                            "events": total,
-                            "seconds": round(elapsed_s, 4),
-                            "wall_ms": round(elapsed_s * 1000.0, 3),
+                            "status": "failed",
+                            "error": str(exc)[:400],
                         },
                     )
-                for raw in questions:
-                    q = raw["query"]
-                    qid = q["query_id"]
-                    if raw["source_id"] != src or q["history_id"] != hid:
-                        continue
-                    target_file = out_dir / f"evidence-{slug(qid)}.json"
-                    if (
-                        target_file.exists()
-                        and read(target_file).get("status") == "complete"
-                    ):
-                        continue
-                    current_scope.clear()
-                    current_scope.update(
-                        phase="retrieval", source_id=src, history_id=hid, query_id=qid
+                    print(
+                        target.subject_name,
+                        src,
+                        hid,
+                        type(exc).__name__,
+                        str(exc)[:150],
+                        flush=True,
                     )
-                    recall_tick = time.perf_counter()
-                    try:
-                        hits = (
-                            cli.post(
-                                prefix + "/search",
-                                json={
-                                    "user_id": uid,
-                                    "query": q["question"],
-                                    "top_k": max_k,
-                                },
-                            )
-                            .raise_for_status()
-                            .json()["data"]
-                        )
-                        recall_s = time.perf_counter() - recall_tick
-                        if not hits or any(not hit.get("content") for hit in hits):
-                            raise ValueError("Empty evidence")
-                        save(
-                            target_file,
-                            {
-                                "source": src,
-                                "history": hid,
-                                "query": qid,
-                                "status": "complete",
-                                "hits": hits,
-                                "seconds": round(recall_s, 4),
-                                "wall_ms": round(recall_s * 1000.0, 3),
-                            },
-                        )
-                        print(
-                            target.subject_name,
-                            src,
-                            qid,
-                            "evidence",
-                            len(hits),
-                            flush=True,
-                        )
-                    except Exception as exc:
-                        recall_s = time.perf_counter() - recall_tick
-                        save(
-                            target_file,
-                            {
-                                "source": src,
-                                "history": hid,
-                                "query": qid,
-                                "status": "failed",
-                                "error": str(exc)[:400],
-                                "seconds": round(recall_s, 4),
-                                "wall_ms": round(recall_s * 1000.0, 3),
-                            },
-                        )
-            except Exception as exc:
+        except KeyboardInterrupt:
+            time_boxed = True
+        finally:
+            save(
+                out_dir / "timing.json",
+                {
+                    "started_at": started_at,
+                    "retrieval_finished_at": datetime.now(SHANGHAI_TZ).isoformat(
+                        timespec="seconds"
+                    ),
+                    "retrieval_phase_seconds": round(
+                        time.perf_counter() - started_mono, 4
+                    ),
+                },
+            )
+            if time_boxed:
                 save(
-                    state,
+                    out_dir / "run-status.json",
                     {
-                        "source": src,
-                        "history": hid,
-                        "status": "failed",
-                        "error": str(exc)[:400],
+                        "schema_version": 1,
+                        "completion_reason": "time_boxed",
+                        "phase": "retrieval",
+                        "time_limit_seconds": time_limit_seconds,
+                        "finished_at": datetime.now(SHANGHAI_TZ).isoformat(
+                            timespec="seconds"
+                        ),
                     },
                 )
-                print(
-                    target.subject_name,
-                    src,
-                    hid,
-                    type(exc).__name__,
-                    str(exc)[:150],
-                    flush=True,
-                )
-
-    save(
-        out_dir / "timing.json",
-        {
-            "started_at": started_at,
-            "retrieval_finished_at": datetime.now(SHANGHAI_TZ).isoformat(
-                timespec="seconds"
-            ),
-            "retrieval_phase_seconds": round(time.perf_counter() - started_mono, 4),
-        },
+    print(
+        target.subject_name,
+        "retrieval time_boxed" if time_boxed else "retrieval finished",
+        flush=True,
     )
-    print(target.subject_name, "retrieval finished", flush=True)
+    return 3 if time_boxed else 0
 
 
 def main(argv=None) -> int:
@@ -533,7 +581,14 @@ def main(argv=None) -> int:
         "--cache-dir", type=Path, default=None, help="Shared SQLite cache directory"
     )
     parser.add_argument("--run-date", default=None, help="YYYY-MM-DD")
+    parser.add_argument("--deadline-epoch", type=float, default=None)
+    parser.add_argument("--time-limit-seconds", type=float, default=None)
     args = parser.parse_args(argv)
+
+    def _handle_sigterm(_signum, _frame):
+        raise KeyboardInterrupt()
+
+    signal.signal(signal.SIGTERM, _handle_sigterm)
 
     target = _resolve_target(args)
     bench_root = Path(
@@ -553,7 +608,7 @@ def main(argv=None) -> int:
     ordered_paths = [str(MINI8_DIR), str(template_dir), str(sut_dir)]
     sys.path[:] = ordered_paths + [p for p in sys.path if p not in ordered_paths]
 
-    run_competitor_memory(
+    return run_competitor_memory(
         target,
         out_dir=args.out,
         frozen_dir=args.frozen_dir,
@@ -561,8 +616,9 @@ def main(argv=None) -> int:
         kit_dir=kit_dir,
         run_date=run_date,
         cache_dir=cache_dir,
+        deadline_epoch=args.deadline_epoch,
+        time_limit_seconds=args.time_limit_seconds,
     )
-    return 0
 
 
 if __name__ == "__main__":

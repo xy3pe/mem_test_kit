@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 import queue
+import random
 import sqlite3
 import threading
 import time
@@ -55,6 +56,12 @@ INSERT OR IGNORE INTO llm_responses(
 """
 
 _STOP = object()
+_SQLITE_BUSY_RETRIES = 5
+
+
+def _is_busy_error(exc: sqlite3.Error) -> bool:
+    msg = str(exc).lower()
+    return "locked" in msg or "busy" in msg
 
 
 @dataclass(frozen=True)
@@ -87,7 +94,7 @@ class ResponseCacheStore:
         reader_connections: int = 2,
         writer_queue_size: int = 2048,
         zlib_level: int = 3,
-        busy_timeout_ms: int = 5000,
+        busy_timeout_ms: int = 30000,
         write_wait_seconds: float = 5.0,
         metrics: CacheMetrics | None = None,
         now: Callable[[], float] = time.time,
@@ -144,25 +151,64 @@ class ResponseCacheStore:
         return connection
 
     def _initialize_database(self) -> None:
-        connection = self._open_connection(read_only=False)
-        try:
-            connection.execute("PRAGMA journal_mode=WAL")
-            connection.execute("PRAGMA synchronous=NORMAL")
-            version = int(connection.execute("PRAGMA user_version").fetchone()[0])
-            if version not in {0, CACHE_DB_SCHEMA_VERSION}:
-                raise RuntimeError(
-                    f"unsupported response cache schema version: {version}"
+        last_error: sqlite3.Error | None = None
+        for attempt in range(_SQLITE_BUSY_RETRIES):
+            connection = self._open_connection(read_only=False)
+            try:
+                version = int(
+                    connection.execute("PRAGMA user_version").fetchone()[0]
                 )
-            connection.executescript(_SCHEMA)
-            if version == 0:
-                connection.execute(
-                    f"PRAGMA user_version={CACHE_DB_SCHEMA_VERSION}"
+                if version not in {0, CACHE_DB_SCHEMA_VERSION}:
+                    raise RuntimeError(
+                        f"unsupported response cache schema version: {version}"
+                    )
+                table_exists = (
+                    connection.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='llm_responses'"
+                    ).fetchone()
+                    is not None
                 )
-        finally:
-            connection.close()
+                if version == 0 or not table_exists:
+                    connection.execute("PRAGMA journal_mode=WAL")
+                    connection.execute("PRAGMA synchronous=NORMAL")
+                    connection.executescript(_SCHEMA)
+                    if version == 0:
+                        connection.execute(
+                            f"PRAGMA user_version={CACHE_DB_SCHEMA_VERSION}"
+                        )
+                break
+            except sqlite3.Error as exc:
+                last_error = exc
+                if not _is_busy_error(exc) or attempt + 1 >= _SQLITE_BUSY_RETRIES:
+                    raise
+                time.sleep(0.05 * (2**attempt) + random.uniform(0.0, 0.05))
+            finally:
+                connection.close()
+        else:
+            if last_error is not None:
+                raise last_error
         try:
             os.chmod(self.path, 0o600)
         except FileNotFoundError:
+            pass
+
+    def _delete_corrupt_row(self, cache_key: bytes) -> None:
+        try:
+            connection = self._open_connection(read_only=False)
+            try:
+                connection.execute("BEGIN IMMEDIATE")
+                connection.execute(
+                    "DELETE FROM llm_responses WHERE cache_key = ?", (cache_key,)
+                )
+                connection.commit()
+            except sqlite3.Error:
+                try:
+                    connection.rollback()
+                except sqlite3.Error:
+                    pass
+            finally:
+                connection.close()
+        except sqlite3.Error:
             pass
 
     @property
@@ -208,7 +254,11 @@ class ResponseCacheStore:
         except queue.Empty:
             self.metrics.read_error()
             return None
-        except (OSError, ValueError, sqlite3.Error, zlib.error):
+        except (ValueError, zlib.error):
+            self.metrics.read_error()
+            self._delete_corrupt_row(cache_key)
+            return None
+        except (OSError, sqlite3.Error):
             self.metrics.read_error()
             return None
         finally:
@@ -219,18 +269,18 @@ class ResponseCacheStore:
                 elapsed_ms=(time.monotonic() - started) * 1000.0,
             )
 
-    def enqueue(
+    def _build_write_item(
         self,
         identity: CacheRequestIdentity,
         normalized_body: bytes,
-    ) -> bool:
+    ) -> _CacheWrite | None:
         self.metrics.write_candidate()
         try:
             response_blob = zlib.compress(normalized_body, level=self.zlib_level)
         except zlib.error:
             self.metrics.write_error()
-            return False
-        item = _CacheWrite(
+            return None
+        return _CacheWrite(
             cache_key=identity.cache_key,
             profile_id=identity.profile.profile_id,
             system_context_sha256=identity.system_context_sha256,
@@ -242,6 +292,43 @@ class ResponseCacheStore:
             source_count=identity.source_count,
             created_at=int(self._now()),
         )
+
+    def put_sync(
+        self,
+        identity: CacheRequestIdentity,
+        normalized_body: bytes,
+    ) -> bool:
+        """Persist one cache row synchronously using a short busy-retried transaction."""
+        item = self._build_write_item(identity, normalized_body)
+        if item is None:
+            return False
+        with self._lifecycle:
+            if self._closed:
+                self.metrics.drop_write()
+                return False
+        for attempt in range(_SQLITE_BUSY_RETRIES):
+            try:
+                connection = self._open_connection(read_only=False)
+                try:
+                    return self._write_batch(connection, [item])
+                finally:
+                    connection.close()
+            except sqlite3.Error as exc:
+                if _is_busy_error(exc) and attempt + 1 < _SQLITE_BUSY_RETRIES:
+                    time.sleep(0.05 * (2**attempt) + random.uniform(0.0, 0.05))
+                    continue
+                self.metrics.write_error()
+                return False
+        return False
+
+    def enqueue(
+        self,
+        identity: CacheRequestIdentity,
+        normalized_body: bytes,
+    ) -> bool:
+        item = self._build_write_item(identity, normalized_body)
+        if item is None:
+            return False
         with self._lifecycle:
             if self._closed:
                 self.metrics.drop_write()
@@ -265,15 +352,22 @@ class ResponseCacheStore:
                     self._writer_queue.task_done()
                     return
                 batch = [first]
+                stopping = False
                 while len(batch) < 64:
                     try:
                         item = self._writer_queue.get_nowait()
                     except queue.Empty:
                         break
+                    if item is _STOP:
+                        stopping = True
+                        break
                     batch.append(item)
                 self._write_batch(connection, batch)
                 for _ in batch:
                     self._writer_queue.task_done()
+                if stopping:
+                    self._writer_queue.task_done()
+                    return
         finally:
             connection.close()
 
@@ -281,7 +375,7 @@ class ResponseCacheStore:
         self,
         connection: sqlite3.Connection,
         batch: list[_CacheWrite],
-    ) -> None:
+    ) -> bool:
         rows = [
             (
                 item.cache_key,
@@ -299,33 +393,40 @@ class ResponseCacheStore:
             )
             for item in batch
         ]
-        try:
-            connection.execute("BEGIN IMMEDIATE")
-            before_changes = connection.total_changes
-            connection.executemany(_INSERT, rows)
-            connection.commit()
-            inserted = max(0, connection.total_changes - before_changes)
-            existing = len(batch) - inserted
-            for _ in range(inserted):
-                self.metrics.write_result("inserted")
-            for _ in range(existing):
-                self.metrics.write_result("existing")
-        except sqlite3.Error:
+        for attempt in range(_SQLITE_BUSY_RETRIES):
             try:
-                connection.rollback()
-            except sqlite3.Error:
-                pass
-            for _ in batch:
-                self.metrics.write_error()
+                connection.execute("BEGIN IMMEDIATE")
+                before_changes = connection.total_changes
+                connection.executemany(_INSERT, rows)
+                connection.commit()
+                inserted = max(0, connection.total_changes - before_changes)
+                existing = len(batch) - inserted
+                for _ in range(inserted):
+                    self.metrics.write_result("inserted")
+                for _ in range(existing):
+                    self.metrics.write_result("existing")
+                return True
+            except sqlite3.Error as exc:
+                try:
+                    connection.rollback()
+                except sqlite3.Error:
+                    pass
+                if _is_busy_error(exc) and attempt + 1 < _SQLITE_BUSY_RETRIES:
+                    time.sleep(0.05 * (2**attempt) + random.uniform(0.0, 0.05))
+                    continue
+                for _ in batch:
+                    self.metrics.write_error()
+                return False
+        return False
 
     def close(self) -> None:
         with self._lifecycle:
             if self._closed:
                 return
             self._closed = True
-        self._writer_queue.join()
-        self._writer_queue.put(_STOP)
-        self._writer_thread.join(timeout=10)
+        if self._writer_thread.is_alive():
+            self._writer_queue.put(_STOP)
+            self._writer_thread.join(timeout=15)
         while True:
             try:
                 connection = self._readers.get_nowait()

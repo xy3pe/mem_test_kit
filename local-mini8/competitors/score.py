@@ -8,6 +8,7 @@ import getpass
 import hashlib
 import json
 import os
+import signal
 import sys
 import time
 from dataclasses import replace
@@ -108,6 +109,8 @@ def score_competitor(
     cache_dir: Path,
     memory_config: Path | None = None,
     retry_failed: bool = False,
+    deadline_epoch: float | None = None,
+    time_limit_seconds: float | None = None,
 ) -> int:
     from daily_metrics import public_error
     from deepseek_worker import DailyLLMCall
@@ -178,8 +181,12 @@ def score_competitor(
             f"No canonical query fixtures found under {frozen_dir / 'artifacts/canonical/queries'}"
         )
     failed_count = 0
+    time_boxed = False
     try:
         for doc in all_queries:
+            if deadline_epoch is not None and time.time() >= deadline_epoch:
+                time_boxed = True
+                break
             q = query_from_mapping(doc["query"])
             src = str(doc["source_id"])
             evidence_path = out_dir / f"evidence-{slug(q.query_id)}.json"
@@ -213,6 +220,9 @@ def score_competitor(
             os.environ["LME_AUDIT_SAMPLE"] = f"{q.history_id}/1"
 
             for k in target.cutoffs:
+                if deadline_epoch is not None and time.time() >= deadline_epoch:
+                    time_boxed = True
+                    break
                 score_dir = out_dir / "scores" / slug(q.query_id) / str(k)
                 target_file = score_dir / "result.json"
                 if target_file.exists() and (
@@ -294,10 +304,21 @@ def score_competitor(
                 print(
                     target.subject_name, src, q.query_id, k, row["status"], flush=True
                 )
+            if time_boxed:
+                break
+    except KeyboardInterrupt:
+        time_boxed = True
     finally:
         timing_path = out_dir / "timing.json"
         timing = read_json(timing_path) if timing_path.is_file() else {}
-        scoring_seconds = round(time.perf_counter() - score_started, 4)
+        elapsed_scoring = round(time.perf_counter() - score_started, 4)
+        prev_scoring = (
+            float(timing.get("scoring_phase_seconds", 0.0))
+            if retry_failed
+            and isinstance(timing.get("scoring_phase_seconds"), (int, float))
+            else 0.0
+        )
+        scoring_seconds = round(prev_scoring + elapsed_scoring, 4)
         timing.update(
             finished_at=datetime.now(SHANGHAI_TZ).isoformat(timespec="seconds"),
             scoring_phase_seconds=scoring_seconds,
@@ -306,9 +327,35 @@ def score_competitor(
             ),
         )
         commit_json(timing_path, timing)
+        prior_status_path = out_dir / "run-status.json"
+        prior_time_boxed = False
+        if prior_status_path.is_file():
+            try:
+                prior_time_boxed = (
+                    read_json(prior_status_path).get("completion_reason")
+                    == "time_boxed"
+                )
+            except (OSError, ValueError):
+                prior_time_boxed = False
+        effective_time_boxed = time_boxed or prior_time_boxed
+        commit_json(
+            prior_status_path,
+            {
+                "schema_version": 1,
+                "completion_reason": (
+                    "time_boxed"
+                    if effective_time_boxed
+                    else ("completed" if failed_count == 0 else "failed")
+                ),
+                "time_limit_seconds": time_limit_seconds,
+                "finished_at": datetime.now(SHANGHAI_TZ).isoformat(timespec="seconds"),
+            },
+        )
         generate_report_for_run(
             out_dir, frozen_dir=frozen_dir, subject_type="competitor"
         )
+    if effective_time_boxed:
+        return 3
     return 0 if failed_count == 0 else 1
 
 
@@ -323,7 +370,14 @@ def main(argv=None) -> int:
     parser.add_argument("--cache-dir", type=Path, default=None)
     parser.add_argument("--memory-config", type=Path, default=None)
     parser.add_argument("--retry-failed", action="store_true")
+    parser.add_argument("--deadline-epoch", type=float, default=None)
+    parser.add_argument("--time-limit-seconds", type=float, default=None)
     args = parser.parse_args(argv)
+
+    def _handle_sigterm(_signum, _frame):
+        raise KeyboardInterrupt()
+
+    signal.signal(signal.SIGTERM, _handle_sigterm)
 
     target = _resolve_target(args)
     bench_root = Path(
@@ -351,6 +405,8 @@ def main(argv=None) -> int:
             cache_dir=cache_dir,
             memory_config=args.memory_config,
             retry_failed=args.retry_failed,
+            deadline_epoch=args.deadline_epoch,
+            time_limit_seconds=args.time_limit_seconds,
         )
 
 
