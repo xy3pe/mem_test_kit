@@ -1,0 +1,173 @@
+"""Unit tests for ephemeral per-run 3-in-1 Docker backend container management."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+MINI8_DIR = REPO_ROOT / "local-mini8"
+if str(MINI8_DIR) not in sys.path:
+    sys.path.insert(0, str(MINI8_DIR))
+
+import backend_container  # noqa: E402
+
+
+class BackendContainerTests(unittest.TestCase):
+    def test_ephemeral_backend_default_cleans_container_and_tmp_dir_even_on_exception(
+        self,
+    ) -> None:
+        calls: list[list[str]] = []
+
+        def fake_run(cmd, *, capture_output, text, check, timeout):
+            calls.append(list(cmd))
+            sub = cmd[1]
+            if sub == "ps":
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            if sub == "run":
+                return subprocess.CompletedProcess(cmd, 0, "cid-123\n", "")
+            if sub == "inspect":
+                return subprocess.CompletedProcess(cmd, 0, "running healthy\n", "")
+            if sub == "port":
+                port_map = {
+                    "6379/tcp": "127.0.0.1:41001\n",
+                    "9200/tcp": "127.0.0.1:41002\n",
+                    "19530/tcp": "127.0.0.1:41003\n",
+                }
+                return subprocess.CompletedProcess(cmd, 0, port_map[cmd[3]], "")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp) / "run1"
+            run_dir.mkdir()
+            with mock.patch.object(subprocess, "run", side_effect=fake_run):
+                with self.assertRaises(RuntimeError):
+                    with backend_container.ephemeral_backend(
+                        run_dir,
+                        target_id="agent_memory__baseline_top50",
+                        image="agent-memory-daily-backends:v2",
+                        keep_data=False,
+                        poll_interval=0.01,
+                    ) as ep:
+                        self.assertEqual(ep.redis_port, 41001)
+                        self.assertEqual(ep.es_port, 41002)
+                        self.assertEqual(ep.milvus_port, 41003)
+                        overrides = ep.env_overrides()
+                        self.assertEqual(overrides["REDIS_PORT"], "41001")
+                        self.assertEqual(overrides["ES_HOSTS"], "http://127.0.0.1:41002")
+                        self.assertEqual(overrides["MILVUS_LOW"], "http://127.0.0.1:41003")
+                        self.assertEqual(overrides["MILVUS_HIGH"], "http://127.0.0.1:41003")
+                        self.assertEqual(overrides["MINI8_BACKEND_MODE"], "external")
+                        self.assertTrue((run_dir / ".backend-tmp").is_dir())
+                        raise RuntimeError("boom during eval")
+
+            self.assertFalse(
+                (run_dir / ".backend-tmp").exists(),
+                "Temporary backend dir must be deleted after exit",
+            )
+            rm_calls = [c for c in calls if len(c) >= 3 and c[1] == "rm" and "-fv" in c]
+            self.assertEqual(len(rm_calls), 1)
+            self.assertFalse(any(c[1] == "exec" for c in calls))
+
+    def test_ephemeral_backend_keep_data_flushes_and_preserves_dir(self) -> None:
+        calls: list[list[str]] = []
+
+        def fake_run(cmd, *, capture_output, text, check, timeout):
+            calls.append(list(cmd))
+            sub = cmd[1]
+            if sub == "ps":
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            if sub == "run":
+                return subprocess.CompletedProcess(cmd, 0, "cid-keep\n", "")
+            if sub == "inspect":
+                return subprocess.CompletedProcess(cmd, 0, "running healthy\n", "")
+            if sub == "port":
+                port_map = {
+                    "6379/tcp": "127.0.0.1:42001\n",
+                    "9200/tcp": "127.0.0.1:42002\n",
+                    "19530/tcp": "127.0.0.1:42003\n",
+                }
+                return subprocess.CompletedProcess(cmd, 0, port_map[cmd[3]], "")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp) / "run_keep"
+            run_dir.mkdir()
+            with mock.patch.object(subprocess, "run", side_effect=fake_run):
+                with backend_container.ephemeral_backend(
+                    run_dir,
+                    target_id="agent_memory__baseline_top50",
+                    keep_data=True,
+                    poll_interval=0.01,
+                ) as ep:
+                    self.assertEqual(ep.data_dir, (run_dir / "backend-data").resolve())
+
+            self.assertTrue((run_dir / "backend-data").is_dir())
+            self.assertTrue(
+                any(c[1] == "exec" and "flush" in c for c in calls),
+                "keep_data=True must invoke bench-services flush",
+            )
+            self.assertTrue(any(c[1] == "stop" for c in calls))
+            self.assertTrue(any(c[1] == "rm" for c in calls))
+
+    def test_cleanup_orphan_containers_removes_dead_only(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            orphan_tmp = Path(tmp) / ".backend-tmp"
+            orphan_tmp.mkdir()
+            live_tmp = Path(tmp) / "live" / ".backend-tmp"
+            live_tmp.mkdir(parents=True)
+            removed_cids: list[str] = []
+
+            def fake_run(cmd, *, capture_output, text, check, timeout):
+                sub = cmd[1]
+                if sub == "ps":
+                    return subprocess.CompletedProcess(cmd, 0, "cid-dead\ncid-live\n", "")
+                if sub == "inspect":
+                    cid = cmd[-1]
+                    if cid == "cid-dead":
+                        return subprocess.CompletedProcess(
+                            cmd, 0, f"99999999|{orphan_tmp}|false\n", ""
+                        )
+                    return subprocess.CompletedProcess(
+                        cmd, 0, f"{os.getpid()}|{live_tmp}|false\n", ""
+                    )
+                if sub == "rm":
+                    removed_cids.append(cmd[-1])
+                    return subprocess.CompletedProcess(cmd, 0, "", "")
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+
+            with mock.patch.object(subprocess, "run", side_effect=fake_run):
+                removed = backend_container.cleanup_orphan_containers()
+
+            self.assertEqual(removed, ["cid-dead"])
+            self.assertEqual(removed_cids, ["cid-dead"])
+            self.assertFalse(orphan_tmp.exists())
+            self.assertTrue(live_tmp.is_dir())
+
+    def test_check_ephemeral_docker_ready_reports_missing_image(self) -> None:
+        def fake_run(cmd, *, capture_output, text, check, timeout):
+            if cmd[1] == "info":
+                return subprocess.CompletedProcess(cmd, 0, "ok", "")
+            return subprocess.CompletedProcess(cmd, 1, "", "No such image")
+
+        with mock.patch.object(subprocess, "run", side_effect=fake_run):
+            ok, detail = backend_container.check_ephemeral_docker_ready(
+                image="agent-memory-daily-backends:v2"
+            )
+        self.assertFalse(ok)
+        self.assertIn("docker build", detail)
+
+    def test_entrypoint_sh_is_multiarch_and_has_flush(self) -> None:
+        text = (MINI8_DIR / "backend" / "entrypoint.sh").read_text(encoding="utf-8")
+        self.assertNotIn("ld-musl-aarch64.so.1", text)
+        self.assertIn("ld-musl-*.so.1", text)
+        self.assertIn("== flush", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

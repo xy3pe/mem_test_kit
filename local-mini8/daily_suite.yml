@@ -20,10 +20,10 @@ defaults:
     reasoning_effort: ""
     temperature: 0.0
     max_attempts: 2
-    attempt_timeout_seconds: 120
-    deadline_seconds: 245
-    qa_timeout_seconds: 180
-    rpm: 45
+    attempt_timeout_seconds: "${MINI8_LLM_ATTEMPT_TIMEOUT_SECONDS:-120}"
+    deadline_seconds: "${MINI8_LLM_DEADLINE_SECONDS:-245}"
+    qa_timeout_seconds: "${MINI8_QA_TIMEOUT_SECONDS:-180}"
+    rpm: "${MINI8_LLM_RPM:-45}"
   embedding:
     model: "${EMBED_MODEL_NAME:-bge-m3:567m}"
     endpoint: "${EMBED_BASE_URL:-http://127.0.0.1:11434/v1}"

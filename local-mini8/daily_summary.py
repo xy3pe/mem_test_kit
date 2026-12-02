@@ -41,7 +41,7 @@ SUMMARY_FILENAMES = (
     "daily-summary.md",
     "daily-summary.html",
 )
-_DATE_DIR_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_DATE_DIR_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:_\d{6})?$")
 
 
 def _atomic_write_text(path: Path, text: str) -> None:

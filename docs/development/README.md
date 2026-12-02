@@ -33,6 +33,11 @@ Mnemotree 全局操作锁的并发改造见
 [Phase 43](phase-43-aml-aligned-retrieval-experiment.md)：主 rerank、Schema 选择、
 强制 Temporal 的 history/range 视图，以及独立建库的 60 worker 配对测评。
 
+每任务独立 3-in-1 检索后端容器、固定时间优雅截止与评测提速见
+[Phase 44](phase-44-ephemeral-backend-timebox-and-speedup.md)：SQLite 缓存加固（修复 `extract-v1` 漏存 +
+拆分 `provider-admission.sqlite3`）与 `workers=32` 提速、独立进程组防孤儿 + 默认 8h 软截止自动出报告、
+`YYYY-MM-DD_HHMMSS` 带时间戳独立报告路径、以及双架构每任务临时 3-in-1 容器（跑完即删容器与临时卷、0 磁盘增长）（`implemented`）。
+
 ## 流程
 
 1. 开始架构 Phase 前，复制 [phase-template.md](phase-template.md) 为 `phase-N-<slug>.md`。

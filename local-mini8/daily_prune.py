@@ -27,7 +27,7 @@ HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent
 TEMPLATE_DIR = REPO_ROOT / "template"
 SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
-_DATE_DIR_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_DATE_DIR_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:_\d{6})?$")
 
 REPORT_JSON_NAME = "daily_eval_report.json"
 REPORT_MD_NAME = "daily_eval_report.md"
@@ -46,6 +46,8 @@ _HEAVY_SUBDIRS = (
     "llm-cache",
     "embedding-cache",
     "mem-db",
+    "backend-data",
+    ".backend-tmp",
 )
 _HEAVY_FILE_GLOBS = (
     "evidence-*.json",
@@ -90,7 +92,7 @@ def _parse_date_dir(name: str) -> date | None:
     if not _DATE_DIR_RE.match(name):
         return None
     try:
-        return date.fromisoformat(name)
+        return date.fromisoformat(name[:10])
     except ValueError:
         return None
 
@@ -327,7 +329,10 @@ def prune_reports_root(
     elif isinstance(as_of, date):
         as_of_date = as_of
     else:
-        as_of_date = date.fromisoformat(str(as_of).strip())
+        raw_as_of = str(as_of).strip()
+        if not _DATE_DIR_RE.match(raw_as_of):
+            raise ValueError(f"Invalid as_of date {as_of!r}")
+        as_of_date = date.fromisoformat(raw_as_of[:10])
     cutoff_date = as_of_date - timedelta(days=keep_days)
 
     summary: dict[str, Any] = {

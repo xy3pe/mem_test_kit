@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import re
+import signal
 import socket
 import subprocess
 import sys
@@ -16,6 +17,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Sequence
@@ -27,6 +29,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
+from backend_container import check_ephemeral_docker_ready, ephemeral_backend
 from daily_prune import prune_reports_root
 from daily_report import REPORT_FILENAMES, generate_report_for_run
 from daily_summary import generate_daily_summary
@@ -35,7 +38,7 @@ from suite_config import DailySuiteConfig, TargetConfig, load_suite_config
 
 SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 DEFAULT_SUITE = HERE / "daily_suite.yml"
-_DATE_DIR_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_DATE_DIR_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:_\d{6})?$")
 _RUN_TAG_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]*$")
 
 
@@ -78,6 +81,10 @@ def _atomic_write(path: Path, text: str) -> None:
 
 def _today_shanghai() -> str:
     return datetime.now(SHANGHAI_TZ).strftime("%Y-%m-%d")
+
+
+def _now_shanghai_stamp() -> str:
+    return datetime.now(SHANGHAI_TZ).strftime("%Y-%m-%d_%H%M%S")
 
 
 def _default_reports_root() -> Path:
@@ -797,9 +804,72 @@ def _validate_frozen_dir(
         )
 
 
+def _terminate_process_group(
+    proc: subprocess.Popen[bytes] | subprocess.Popen[str],
+    *,
+    grace_seconds: float = 10.0,
+) -> None:
+    if proc.poll() is not None:
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    except PermissionError:
+        proc.terminate()
+    try:
+        proc.wait(timeout=max(0.5, grace_seconds))
+        return
+    except subprocess.TimeoutExpired:
+        pass
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        return
+    except PermissionError:
+        proc.kill()
+    try:
+        proc.wait(timeout=5.0)
+    except subprocess.TimeoutExpired:
+        pass
+
+
 def _default_subprocess_exec(cmd: Sequence[str], cwd: Path, env: dict[str, str]) -> int:
-    completed = subprocess.run(list(cmd), cwd=str(cwd), env=env, check=False)
-    return int(completed.returncode)
+    hard_deadline_raw = env.get("_MINI8_SUBPROCESS_HARD_DEADLINE", "").strip()
+    hard_deadline = float(hard_deadline_raw) if hard_deadline_raw else None
+    child_env = {k: v for k, v in env.items() if k != "_MINI8_SUBPROCESS_HARD_DEADLINE"}
+    proc = subprocess.Popen(
+        list(cmd), cwd=str(cwd), env=child_env, start_new_session=True
+    )
+    prev_sigterm = None
+
+    def _on_sigterm(_signum: int, _frame: object) -> None:
+        _terminate_process_group(proc)
+        raise KeyboardInterrupt("Received SIGTERM")
+
+    try:
+        if signal.getsignal(signal.SIGTERM) is not None:
+            prev_sigterm = signal.signal(signal.SIGTERM, _on_sigterm)
+    except ValueError:
+        prev_sigterm = None
+
+    try:
+        if hard_deadline is not None:
+            remaining = max(0.0, hard_deadline - time.time())
+            try:
+                return int(proc.wait(timeout=remaining))
+            except subprocess.TimeoutExpired:
+                _terminate_process_group(proc)
+                return 3
+        return int(proc.wait())
+    finally:
+        if proc.poll() is None:
+            _terminate_process_group(proc)
+        if prev_sigterm is not None:
+            try:
+                signal.signal(signal.SIGTERM, prev_sigterm)
+            except ValueError:
+                pass
 
 
 def run_daily_suite(
@@ -815,6 +885,9 @@ def run_daily_suite(
     fail_fast: bool = False,
     retry_failed: bool = False,
     frozen_dir_override: Path | None = None,
+    max_wall_hours: float | None = None,
+    timebox_grace_seconds: float | None = None,
+    keep_backend_data: bool | None = None,
     executor: Callable[
         [Sequence[str], Path, dict[str, str]], int
     ] = _default_subprocess_exec,
@@ -850,6 +923,35 @@ def run_daily_suite(
         prepared_frozen_by_contract: dict[tuple[str, str], Path] = {}
         entries: list[dict[str, Any]] = []
         any_failed = False
+        any_time_boxed = False
+
+        effective_max_hours = (
+            float(max_wall_hours)
+            if max_wall_hours is not None
+            else float(os.getenv("DAILY_MAX_WALL_HOURS", "0") or "0")
+        )
+        effective_grace = (
+            float(timebox_grace_seconds)
+            if timebox_grace_seconds is not None
+            else float(os.getenv("DAILY_TIMEBOX_GRACE_SECONDS", "300") or "300")
+        )
+        time_limit_seconds: float | None = (
+            effective_max_hours * 3600.0 if effective_max_hours > 0 else None
+        )
+        suite_started_epoch = time.time()
+        hard_deadline: float | None = (
+            suite_started_epoch + time_limit_seconds
+            if time_limit_seconds is not None
+            else None
+        )
+        soft_deadline: float | None = (
+            max(
+                suite_started_epoch,
+                hard_deadline - min(max(0.0, effective_grace), time_limit_seconds * 0.5),
+            )
+            if hard_deadline is not None and time_limit_seconds is not None
+            else None
+        )
 
         def _contract_key(t: TargetConfig) -> tuple[str, str]:
             return (_file_sha256(t.sampling_config), t.longmemeval_granularity)
@@ -940,9 +1042,27 @@ def run_daily_suite(
             out_dir = _allocate_append_only_out_dir(
                 date_dir, target, run_tag=run_tag, retry_failed=retry_failed
             )
+            if soft_deadline is not None and time.time() >= soft_deadline:
+                any_time_boxed = True
+                entries.append(
+                    _summarize_report_for_index(
+                        out_dir,
+                        date_dir=date_dir,
+                        target_id=target.id,
+                        status="skipped_time_boxed",
+                        exit_code=3,
+                        elapsed_seconds=0.0,
+                        error=f"Skipped because suite reached {effective_max_hours:.2f}h time-box",
+                    )
+                )
+                merged_entries = _merge_date_index_entries(date_dir, entries)
+                write_daily_index(date_dir, run_date=run_date, entries=merged_entries)
+                continue
+
             started = time.perf_counter()
             rc = 1
             err_msg: str | None = None
+            target_env = dict(env)
             try:
                 if target.subject_type == "agent_memory":
                     if retry_failed:
@@ -953,29 +1073,35 @@ def run_daily_suite(
                             "or rerun without --retry-failed into a new append-only directory"
                         )
                     out_dir.mkdir(parents=True, exist_ok=True)
-                    prep_cmd = [
-                        py,
-                        "-B",
-                        str(HERE / "run.py"),
-                        "prepare",
-                        str(out_dir),
-                        "--suite-config",
-                        str(suite.config_path),
-                        "--target",
-                        target.id,
-                        "--run-date",
-                        run_date,
-                    ]
-                    rc = executor(prep_cmd, HERE, env)
-                    if rc == 0:
-                        ckey = _contract_key(target)
-                        if ckey not in prepared_frozen_by_contract:
-                            prepared_frozen_by_contract[ckey] = out_dir
-                        run_cmd = [
+                    backend_mode = (
+                        target_env.get("MINI8_BACKEND_MODE", "").strip().lower()
+                    )
+                    effective_keep_data = (
+                        bool(keep_backend_data)
+                        if keep_backend_data is not None
+                        else target_env.get("MINI8_KEEP_BACKEND_DATA", "")
+                        .strip()
+                        .lower()
+                        in {"1", "true", "yes", "on"}
+                    )
+                    use_ephemeral = backend_mode == "ephemeral-docker"
+                    backend_ctx = (
+                        ephemeral_backend(
+                            out_dir,
+                            target_id=target.id,
+                            keep_data=effective_keep_data,
+                        )
+                        if use_ephemeral
+                        else nullcontext(None)
+                    )
+                    with backend_ctx as backend_ep:
+                        if backend_ep is not None:
+                            target_env.update(backend_ep.env_overrides())
+                        prep_cmd = [
                             py,
                             "-B",
                             str(HERE / "run.py"),
-                            "run",
+                            "prepare",
                             str(out_dir),
                             "--suite-config",
                             str(suite.config_path),
@@ -984,10 +1110,47 @@ def run_daily_suite(
                             "--run-date",
                             run_date,
                         ]
-                        rc = executor(run_cmd, HERE, env)
+                        rc = executor(prep_cmd, HERE, target_env)
+                        if rc == 0:
+                            ckey = _contract_key(target)
+                            if ckey not in prepared_frozen_by_contract:
+                                prepared_frozen_by_contract[ckey] = out_dir
+                            run_cmd = [
+                                py,
+                                "-B",
+                                str(HERE / "run.py"),
+                                "run",
+                                str(out_dir),
+                                "--suite-config",
+                                str(suite.config_path),
+                                "--target",
+                                target.id,
+                                "--run-date",
+                                run_date,
+                            ]
+                            if soft_deadline is not None and hard_deadline is not None:
+                                run_cmd.extend(
+                                    [
+                                        "--deadline-epoch",
+                                        str(soft_deadline),
+                                        "--hard-deadline-epoch",
+                                        str(hard_deadline),
+                                        "--time-limit-seconds",
+                                        str(time_limit_seconds),
+                                    ]
+                                )
+                                # Allow run.py's own hard deadline + report generation to complete.
+                                target_env["_MINI8_SUBPROCESS_HARD_DEADLINE"] = str(
+                                    hard_deadline + 180.0
+                                )
+                            rc = executor(run_cmd, HERE, target_env)
                 else:
                     out_dir.mkdir(parents=True, exist_ok=True)
                     active_frozen_dir = _ensure_competitor_frozen_dir(target)
+                    if hard_deadline is not None:
+                        target_env["_MINI8_SUBPROCESS_HARD_DEADLINE"] = str(
+                            hard_deadline
+                        )
                     mem_cmd = [
                         py,
                         "-B",
@@ -1003,7 +1166,7 @@ def run_daily_suite(
                         "--run-date",
                         run_date,
                     ]
-                    rc = executor(mem_cmd, HERE, env)
+                    rc = executor(mem_cmd, HERE, target_env)
                     if rc == 0:
                         score_cmd = [
                             py,
@@ -1020,14 +1183,19 @@ def run_daily_suite(
                         ]
                         if retry_failed:
                             score_cmd.append("--retry-failed")
-                        rc = executor(score_cmd, HERE, env)
+                        rc = executor(score_cmd, HERE, target_env)
             except Exception as exc:
                 rc = 1
                 err_msg = f"{type(exc).__name__}: {exc}"
 
             elapsed = time.perf_counter() - started
-            status = "succeeded" if rc == 0 else "failed"
-            if rc != 0:
+            if rc == 0:
+                status = "succeeded"
+            elif rc == 3:
+                status = "time_boxed"
+                any_time_boxed = True
+            else:
+                status = "failed"
                 any_failed = True
             entries.append(
                 _summarize_report_for_index(
@@ -1059,22 +1227,34 @@ def run_daily_suite(
             "index": index_paths,
             "summary": summary_paths,
             "trend": trend_paths,
+            "time_boxed": any_time_boxed,
+            "max_wall_hours": effective_max_hours,
             "entries": entries,
         }
         webhook_url = os.getenv("DAILY_NOTIFY_WEBHOOK_URL", "").strip()
         if webhook_url:
+            suite_status = (
+                "failed"
+                if any_failed
+                else ("time_boxed" if any_time_boxed else "succeeded")
+            )
             result_summary["notification"] = _notify_webhook(
                 webhook_url,
                 payload={
                     "event": "daily_evaluation_completed",
                     "run_date": run_date,
-                    "status": "failed" if any_failed else "succeeded",
+                    "status": suite_status,
                     "target_count": len(entries),
                     "succeeded_targets": sum(
                         1 for e in entries if e["status"] == "succeeded"
                     ),
+                    "time_boxed_targets": sum(
+                        1
+                        for e in entries
+                        if e["status"] in {"time_boxed", "skipped_time_boxed"}
+                    ),
                     "failed_targets": sum(
-                        1 for e in entries if e["status"] != "succeeded"
+                        1 for e in entries if e["status"] == "failed"
                     ),
                     "index_md": index_paths["markdown_path"],
                     "summary_md": summary_paths["markdown_path"],
@@ -1099,7 +1279,8 @@ def run_daily_suite(
                     ],
                 },
             )
-        return (1 if any_failed else 0), result_summary
+        final_code = 1 if any_failed else (3 if any_time_boxed else 0)
+        return final_code, result_summary
 
 
 def _is_loopback_url(url: str) -> bool:
@@ -1381,37 +1562,42 @@ def run_preflight(
             ok, addr, detail = _probe_embedding_endpoint(ep)
             _add(f"service:embedding:{addr}", ok, detail)
         if any(t.subject_type == "agent_memory" for t in targets):
-            redis_port_raw = os.getenv("REDIS_PORT", "").strip() or "16483"
-            try:
-                redis_port = int(redis_port_raw)
-                if not (1 <= redis_port <= 65535):
-                    raise ValueError("port out of range")
-                _add(
-                    f"service:redis:127.0.0.1:{redis_port}",
-                    _tcp_reachable("127.0.0.1", redis_port),
-                    f"127.0.0.1:{redis_port}",
+            backend_mode = os.getenv("MINI8_BACKEND_MODE", "").strip().lower()
+            if backend_mode == "ephemeral-docker":
+                ok_docker, detail_docker = check_ephemeral_docker_ready()
+                _add("service:ephemeral-docker", ok_docker, detail_docker)
+            else:
+                redis_port_raw = os.getenv("REDIS_PORT", "").strip() or "16483"
+                try:
+                    redis_port = int(redis_port_raw)
+                    if not (1 <= redis_port <= 65535):
+                        raise ValueError("port out of range")
+                    _add(
+                        f"service:redis:127.0.0.1:{redis_port}",
+                        _tcp_reachable("127.0.0.1", redis_port),
+                        f"127.0.0.1:{redis_port}",
+                    )
+                except ValueError:
+                    _add("service:redis", False, f"invalid REDIS_PORT={redis_port_raw!r}")
+                es_raw = (
+                    os.getenv("ES_HOSTS", "").strip()
+                    or os.getenv("ES_URL", "").strip()
+                    or "http://127.0.0.1:19200"
                 )
-            except ValueError:
-                _add("service:redis", False, f"invalid REDIS_PORT={redis_port_raw!r}")
-            es_raw = (
-                os.getenv("ES_HOSTS", "").strip()
-                or os.getenv("ES_URL", "").strip()
-                or "http://127.0.0.1:19200"
-            )
-            es_hosts = [item.strip() for item in es_raw.split(",") if item.strip()]
-            if not es_hosts:
-                _add("service:elasticsearch", False, f"invalid ES_HOSTS={es_raw!r}")
-            for es_url in es_hosts:
-                ok, addr, detail = _endpoint_tcp_reachable(es_url, default_port=9200)
-                _add(f"service:elasticsearch:{addr}", ok, detail)
-            milvus_low = os.getenv("MILVUS_LOW", "").strip() or "http://127.0.0.1:19539"
-            milvus_high = os.getenv("MILVUS_HIGH", "").strip() or milvus_low
-            milvus_endpoints = list(dict.fromkeys((milvus_low, milvus_high)))
-            for milvus_url in milvus_endpoints:
-                ok, addr, detail = _endpoint_tcp_reachable(
-                    milvus_url, default_port=19530
-                )
-                _add(f"service:milvus:{addr}", ok, detail)
+                es_hosts = [item.strip() for item in es_raw.split(",") if item.strip()]
+                if not es_hosts:
+                    _add("service:elasticsearch", False, f"invalid ES_HOSTS={es_raw!r}")
+                for es_url in es_hosts:
+                    ok, addr, detail = _endpoint_tcp_reachable(es_url, default_port=9200)
+                    _add(f"service:elasticsearch:{addr}", ok, detail)
+                milvus_low = os.getenv("MILVUS_LOW", "").strip() or "http://127.0.0.1:19539"
+                milvus_high = os.getenv("MILVUS_HIGH", "").strip() or milvus_low
+                milvus_endpoints = list(dict.fromkeys((milvus_low, milvus_high)))
+                for milvus_url in milvus_endpoints:
+                    ok, addr, detail = _endpoint_tcp_reachable(
+                        milvus_url, default_port=19530
+                    )
+                    _add(f"service:milvus:{addr}", ok, detail)
 
     ok = all(item["ok"] for item in checks)
     return {"ok": ok, "checks": checks}
@@ -1478,11 +1664,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--suite-config", type=Path, default=default_suite)
     sub = parser.add_subparsers(dest="command", required=True)
 
-    def _add_filter_args(p: argparse.ArgumentParser) -> None:
+    def _add_filter_args(
+        p: argparse.ArgumentParser, *, default_date: str | None = None
+    ) -> None:
         p.add_argument(
             "--date",
-            default=_today_shanghai(),
-            help="Run date YYYY-MM-DD (Asia/Shanghai)",
+            default=default_date or _today_shanghai(),
+            help="Run directory stamp YYYY-MM-DD or YYYY-MM-DD_HHMMSS (Asia/Shanghai)",
         )
         p.add_argument("--reports-root", type=Path, default=None)
         p.add_argument(
@@ -1525,7 +1713,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_run = sub.add_parser(
         "run", help="Execute daily evaluation targets and generate fixed reports"
     )
-    _add_filter_args(p_run)
+    _add_filter_args(p_run, default_date=_now_shanghai_stamp())
     p_run.add_argument("--fail-fast", action="store_true")
     p_run.add_argument(
         "--retry-failed",
@@ -1537,6 +1725,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--no-auto-update",
         action="store_true",
         help="Skip pre-run repository update even when DAILY_AUTO_UPDATE=true (handled by daily.sh)",
+    )
+    p_run.add_argument(
+        "--max-hours",
+        type=float,
+        default=None,
+        help="Soft suite wall-clock limit in hours (0 = unlimited; defaults to DAILY_MAX_WALL_HOURS)",
+    )
+    p_run.add_argument(
+        "--keep-backend-data",
+        action="store_true",
+        default=None,
+        help="When MINI8_BACKEND_MODE=ephemeral-docker, flush and retain <run_dir>/backend-data after container removal",
     )
 
     p_update = sub.add_parser(
@@ -1820,6 +2020,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             fail_fast=args.fail_fast,
             retry_failed=args.retry_failed,
             frozen_dir_override=args.frozen_dir,
+            max_wall_hours=args.max_hours,
+            keep_backend_data=args.keep_backend_data,
         )
         raw_keep = os.getenv("DAILY_PRUNE_KEEP_DAYS", "").strip()
         if raw_keep:

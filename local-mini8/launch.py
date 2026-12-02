@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import sys
+import time
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -55,6 +56,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--workers", type=int, default=40)
     parser.add_argument("--lease-seconds", type=float, default=43200)
     parser.add_argument("--poll-seconds", type=float, default=1.0)
+    parser.add_argument("--deadline-epoch", type=float, default=None)
     parser.add_argument("--prepare-only", action="store_true")
     return parser.parse_args(argv)
 
@@ -115,6 +117,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         deployment_id=args.deployment_id,
     )
     os.environ["CANONICAL_MEMORY_CONFIG"] = str(Path(args.memory_config).resolve())
+    should_stop = (
+        (lambda deadline=args.deadline_epoch: time.time() >= deadline)
+        if args.deadline_epoch is not None
+        else None
+    )
     launcher = CanonicalLauncher(
         identity=identity,
         run_store=RunStore(args.run_store),
@@ -130,13 +137,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         workers=args.workers,
         lease_seconds=args.lease_seconds,
         poll_seconds=args.poll_seconds,
+        should_stop=should_stop,
     )
     if args.prepare_only:
         print("Prepared", launcher.prepare().enqueued, "jobs")
         return 0
     result = launcher.run()
     print(result.report_markdown, flush=True)
-    return 0 if result.complete else 1
+    if result.complete:
+        return 0
+    if args.deadline_epoch is not None and time.time() >= args.deadline_epoch:
+        return 3
+    return 1
 
 
 if __name__ == "__main__":

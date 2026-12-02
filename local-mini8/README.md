@@ -125,3 +125,17 @@ bash local-mini8/schedule_daily.sh uninstall-cron
 bash local-mini8/schedule_daily.sh install-launchd
 bash local-mini8/schedule_daily.sh uninstall-launchd
 ```
+
+7. 每任务独立 3-in-1 检索后端容器与 8h 软截止（Phase 44）：
+
+```bash
+# 本地构建双架构（amd64/arm64）Redis + Elasticsearch + Milvus 3-in-1 镜像
+docker build -t agent-memory-daily-backends:v2 local-mini8/backend
+
+# 启用每任务独立临时容器（跑完自动清理容器与临时卷、0 磁盘增长）、32 并发与 8h 软截止自动出报告
+MINI8_BACKEND_MODE=ephemeral-docker MINI8_WORKERS=32 DAILY_MAX_WALL_HOURS=8 \
+  bash local-mini8/daily.sh run
+
+# 单次覆盖时限或保留原始后端数据卷（默认删卷，仅极端排障时加 --keep-backend-data）
+bash local-mini8/daily.sh run --max-hours 8 --keep-backend-data
+```
