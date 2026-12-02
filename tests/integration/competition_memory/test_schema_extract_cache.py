@@ -29,7 +29,6 @@ from tests.integration.gateway.support import FakeUpstream
 
 
 UUID_A = "11111111-1111-4111-8111-111111111111"
-UUID_B = "22222222-2222-4222-8222-222222222222"
 ROOT = Path(__file__).resolve().parents[3]
 OVERLAY = ROOT / "infra/competition_schema_cache"
 

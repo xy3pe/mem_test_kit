@@ -40,6 +40,7 @@ class CacheRequestIdentity:
     system_context_sha256: bytes
     user_input_sha256: bytes
     request_semantics_sha256: bytes
+    # Fixed 0 to preserve CACHE_DB_SCHEMA_VERSION=1 table/row compatibility.
     source_count: int = 0
 
 
@@ -149,7 +150,7 @@ def validate_cache_response(
     for choice in choices:
         if not isinstance(choice, Mapping):
             raise CacheResponseInvalid("response_choice_not_object")
-        finish_reason = str(choice.get("finish_reason", "") or "")
+        finish_reason = str(choice.get("finish_reason", "") or "").strip().lower()
         if finish_reason in {"length", "content_filter"}:
             raise CacheResponseInvalid(f"response_finish_reason_{finish_reason}")
         message = choice.get("message")

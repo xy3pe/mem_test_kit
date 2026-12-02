@@ -563,38 +563,36 @@ business attempt
 
 ### 4.5 Response cache hit / miss
 
-Cache profile 由业务调用点显式提供，不允许 prompt 推导。
+Cache profile 由业务调用点显式提供（统一为 `exact-chat-v1`），不允许 prompt 推导；未知或历史
+UUID profile 均 fail-closed 返回 HTTP 400 `unknown_cache_profile`。
 
 hit：
 
-1. 校验 profile。
-2. 规范化结构性 UUID。
-3. 构造 canonical request key。
-4. SQLite point lookup。
-5. 恢复当前 UUID。
-6. 返回 cache response。
-7. 不申请 limiter、不选 key、不占 RPM/TPM、不访问上游。
+1. 校验 profile（仅 `exact-chat-v1`）。
+2. 构造完整 canonical request key（不做 UUID 改写或正文替换）。
+3. SQLite point lookup。
+4. 原样返回 cache response。
+5. 不申请 limiter、不选 key、不占 RPM/TPM、不访问上游。
 
-无论 cache row 是否带有 prompt/input 维度索引，命中判断都只能来自第 3 步的完整 canonical
+无论 cache row 是否带有 prompt/input 维度索引，命中判断都只能来自第 2 步的完整 canonical
 request key。禁止先按 system prompt 或 user input 查到候选后直接返回缓存响应。
 
 miss：
 
 1. 正常 admission 和单次转发。
-2. 校验响应是否允许写。
+2. 校验响应是否允许写（拒绝写入或队列丢写时在审计行显式记录 `cache_write_rejected`）。
 3. writer queue best-effort 写入。
 4. 写失败或丢写不影响当前响应，但必须记录完整性状态。
 
 允许写：
 
-- extract response v1。
-- dedup single/batch 在 Phase 4b 可行性通过后。
+- 显式声明 `exact-chat-v1` 且响应满足 2xx、合法 JSON 对象、非空 `choices[].message.content`、非
+  `length`/`content_filter` 的请求（涵盖 extract、dedup、merge、query_rewrite、answer、judge）。
 
 不允许写：
 
-- answer、judge、merge、layer annotate。
-- 错误、空字符串、截断、content filter。
-- 未知 UUID、解析失败、非法协议响应。
+- 错误（非 2xx）、空字符串、截断（`length`）、`content_filter`、非 JSON 响应体。
+- `local-mini8` 传输层额外拒绝未通过阶段 `protocol_issue` 校验的响应。
 
 ### 4.6 Token 生命周期
 
@@ -899,29 +897,25 @@ cache key：
 ```text
 sha256(canonical_json(
   cache_schema
-  + profile_id
+  + profile_id ("exact-chat-v1")
   + provider_route_id
-  + complete prompt/messages
+  + complete prompt/messages (verbatim, no UUID rewriting)
   + model/reasoning/temperature/effective token semantics
   + top_p/stop/seed/response_format/tools
-  + normalized UUID markers
 ))
 ```
 
-原始 UUID、question/sample/run/attempt id、token/key、并发、scheduler 和日志字段不进入 key。
+question/sample/run/attempt id、token/key、并发、scheduler 和日志字段不进入 key。
 
 `system_context_sha256`、`user_input_sha256` 和 `request_semantics_sha256` 是从同一个 canonical request
 派生的观测维度，只支持 prompt 版本覆盖率和 A/B 审计。缓存命中必须先使用完整 `cache_key` 点查；
 这些维度不能单独返回响应，也不能跳过完整 key。system prompt 改变但 user 相同时必须 miss，旧
 prompt 的缓存记录继续保留，因此多个 prompt 版本天然并存于同一 cache schema。
 
-UUID 规则：
+消息透传规则（Phase 45 更新）：
 
-- 只替换 profile 明确声明的结构性 marker。
-- 同请求重复 UUID 使用同一占位符。
-- system prompt、schema 示例和正文偶发 UUID 不替换。
-- 回放时映射到当前真实 UUID。
-- 不通过固定长度模糊截取。
+- 新版 `mem2.0` 全链路使用确定性短 ID，不再包含随机 UUID；历史 UUID 占位符替换与恢复逻辑已彻底移除。
+- Gateway 与客户端均不对 `messages` 做任何 UUID 替换或回放恢复，原文偶发 UUID 原样参与精确 key 计算与透传。
 
 时间规则：
 

@@ -56,10 +56,13 @@
 | 删除 | `tests/unit/gateway/test_uuid_normalization.py`、`tests/unit/evaluation/model_access/test_source_id_normalization.py`、`tests/integration/evaluation/model_access/test_extraction_source_id_cache.py`、`tests/integration/gateway/test_locomo_cache_fixture.py` | 删除只验证已移除 UUID 占位符机制的历史测试 |
 | 修改 | `tests/unit/gateway/test_cache_profile.py`、`tests/integration/gateway/test_llm_response_cache.py`、`tests/integration/gateway/test_llm_gateway.py`、`tests/integration/gateway/test_cache_concurrency.py`、`tests/integration/competition_memory/test_schema_extract_cache.py`、`tests/integration/evaluation/model_access/test_dedup_cache_contract.py`、`tests/unit/evaluation/model_access/test_stage_mapping.py`、`tests/unit/evaluation/model_access/test_llm_call.py`、`tests/unit/evaluation/model_access/test_llm_adapter.py`、`tests/unit/evaluation/control/test_identity.py`、`tests/unit/local_mini8/test_extract_cache_fallback.py` | 覆盖单一 `exact-chat-v1`、拒绝历史 profile、正文含 `[ID: <uuid>]` 透传不误伤、以及 `cache_write_rejected` 审计不变量 |
 
-## 5. 身份、配置与回滚边界
+## 5. 身份、配置、行为差异与回滚边界
 
 - **method_fingerprint**：移除了 `longmemeval_0804.yml` 中的 `llm_normalize_extract_source_ids` 与 `identity.py` 中的 `source_id_normalization` 字段，将按预期刷新 `method_fingerprint`；不再为已删除能力保留空壳开关。
-- **SQLite 缓存兼容性**：`exact-chat-v1` 的 `cache_key` 计算方式与表结构完全不变，线上 `llm-responses.sqlite3` 中已有的 10.7 万条 `exact-chat-v1` 缓存记录可直接命中复用；历史上残留的少量 `extract-v1` 空行自然不再被查到，无破坏性影响。
+- **SQLite 缓存兼容性**：`exact-chat-v1` 的 `cache_key` 计算方式与表结构完全不变（`source_count` 固定为 `0` 以保持 `CACHE_DB_SCHEMA_VERSION=1` 兼容），线上 `llm-responses.sqlite3` 中已有的 10.7 万条 `exact-chat-v1` 缓存记录可直接命中复用；历史上残留的少量 `extract-v1` 空行自然不再被查到，无破坏性影响。
+- **归档竞赛 overlay 破坏性变更**：由于当前只测试最新 `mem2.0`，已移除历史 `schema-extract-v1`；归档目录 `infra/competition_schema_cache/` 的请求头已同步切至 `exact-chat-v1`（跨不同随机 UUID 不再命中同一条缓存，如再部署必须先停/改 API 再同步更新 `gateway/cache_profiles.py` 与 `gateway/runtime.py`，详见 `infra/competition_schema_cache/README.md`）。
+- **主干 Gateway 与 `local-mini8` 协议校验边界**：为保持 Gateway 不判断 stage 的架构不变量与 10.7 万条 `exact-chat-v1` 既有缓存 100% 复用，主干 Gateway 仅执行 HTTP 2xx / 合法 JSON 对象 / 非空 `choices[].message.content` / 非 `length`/`content_filter` 校验；`local-mini8` 传输层额外执行阶段 `protocol_issue` 校验。若主干 Gateway 遇到偶发 200 非 JSON 坏响应被写入，可通过按 `cache_key` 删除对应行或重建受影响条目清理。
+- **写缓存失败隔离**：主干 Gateway 与 `local-mini8` 在 `enqueue()` 丢写时均不抛错中断已成功的上游 200 响应，统一在审计行记录 `cache_write_rejected = "cache_write_dropped"`。
 - **回滚**：本 Phase 仅涉及代码与配置模板，不改动 SQLite schema；若需回退直接 `git revert` 对应提交即可。
 
 ## 6. 最小充分测试矩阵
@@ -78,15 +81,16 @@
 
 - **实际变更**：按第 4 节清单落地全部删除与改造（净删除约 1,850 行历史 UUID 规范化与测试代码），并同步更新 `tests/integration/evaluation/model_access/test_dedup_cache_contract.py` 适配 `exact-chat-v1` 及 `cache_write_rejected` 审计断言。
 - **验证结果**（`uv run --offline --no-project --python 3.11 ...` + `JiuwenMemory @ c64e5644`）：
-  - `tests/unit/gateway`：45/45 OK
+  - `tests/unit/gateway`：45/45 OK（含 `finish_reason` 大小写、多 choice 截断、`message: null`、reasoning-only 用例）
   - `tests/unit/evaluation/model_access`：91/91 OK
   - `tests/unit/evaluation/control`：81/81 OK
-  - `tests/unit/local_mini8`：29/29 OK
+  - `tests/unit/local_mini8`：32/32 OK（含 `bypass`/`read-write` 下非法 profile 返回 400、畸形 200 JSON、以及 `enqueue() == False` 返回 200 并记 `cache_write_dropped`）
   - `local-mini8/test_response_transport.py`：3/3 OK
-  - `tests/integration/gateway`：38/38 OK
+  - `tests/integration/gateway`：39/39 OK（含 `bypass` 下历史 profile 返回 400 与 `read-write-required` 拒写完备性）
   - `tests/integration/evaluation/model_access`：11/11 OK
   - `tests/integration/competition_memory/test_schema_extract_cache.py`：2/2 OK
   - `tests/integration/local_mini8`：26/26 OK
+  - `tests/e2e/locomo/test_locomo_gateway_chain.py` + `tests/e2e/evaluation/`：5/5 OK
   - 全量 `bash -n` 与 Markdown 文档卫生检查：OK
 - **未执行 / 剩余事项**：
   - 尚未提交/推送分支或同步到 `113.47.11.30`，待用户确认后提交 PR 并部署。

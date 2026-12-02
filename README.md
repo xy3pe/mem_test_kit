@@ -260,12 +260,13 @@ canonical run 终态失败后，可用 `evaluation.scripts.canonical_retry --que
 - `EXTRACT_JSON_RESPONSE_MODE=true` 时，仅 extraction adapter 向上游请求增加
   `response_format={"type":"json_object"}`；默认关闭。该开关用于数据内 prompt injection
   导致自然语言响应的受控恢复，不代表 Gateway 会改写 payload。
-- Extraction response cache：只有业务显式发送 `X-Mem2-Cache-Profile: extract-v1` 的抽取请求
-  可读写；完整 canonical request 未命中才进入准入和上游请求。cache hit 不占用 key、并发、
-  RPM/TPM，也不产生 upstream request。
-- 竞赛 Schema 属性抽取使用独立的 `schema-extract-v1` profile，只归一化独立成行的
-  `[unit_id=<uuid>]` 并恢复 `source_unit_ids`。当前竞赛 API overlay 位于
-  `infra/competition_schema_cache/`；Schema selection 与其它阶段继续 bypass。
+- LLM response cache：只有业务显式发送 `X-Mem2-Cache-Profile: exact-chat-v1` 的请求可读写；
+  全部阶段（extract、dedup.single、dedup.batch、merge、query_rewrite、answer、judge）均统一使用
+  `exact-chat-v1`（按完整 canonical request 精确匹配，不做任何 UUID 改写或恢复）。完整 canonical
+  request 未命中才进入准入和上游请求；cache hit 不占用 key、并发、RPM/TPM，也不产生 upstream
+  request。
+- 竞赛 Schema 属性抽取 overlay 位于 `infra/competition_schema_cache/`，同样发送 `exact-chat-v1`
+  profile 头；Schema selection 与其它阶段继续 bypass。
 - Dedup 完整 I/O 诊断默认关闭。显式开启后只采集 `dedup.batch`、`dedup.single` 的完整
   canonical request/response，持久化到每个 attempt 的
   `diagnostics/model_io_capture.jsonl`；不进入 Gateway audit、普通日志或 method fingerprint。
@@ -516,7 +517,6 @@ CHAT_MODEL=Qwen3.8-Flash
 CHAT_CANONICAL_MODEL_ID=qwen3.8-flash
 EXTRACT_REASONING_EFFORT=
 EXTRACT_THINKING_ENABLED=false
-EXTRACT_SOURCE_ID_NORMALIZATION=true
 ANSWER_JUDGE_MODEL=GLM-5.2
 ANSWER_JUDGE_REASONING_EFFORT=
 ANSWER_JUDGE_THINKING_ENABLED=false
@@ -604,12 +604,16 @@ LLM/Embedding Gateway。总 worker 数小于候选 run 数时，只接纳能获�
 warm cache 下 extraction upstream 应为 0。模型、prompt、reasoning、sampling、route 或实际进入 prompt 的
 observation date 任一变化都会按设计 miss，旧版本缓存仍保留。
 
-同一 SQLite cache 也保存 `dedup-single-v1` 和 `dedup-batch-v1`。业务层通过显式 stage 选择
-profile，Gateway 不读取 prompt 猜测业务类型。key 包含完整 canonical request，只有 dedup 协议中
-的 candidate/existing MemoryUnit UUID 会按首次出现顺序替换为请求内占位符；content、similarity、tier、system prompt、模型、reasoning、temperature、max_tokens、route 和其它请求参数均保留。
-命中后返回当前请求 ID，batch 的 `candidate_id` 也会恢复。
+同一 SQLite cache 统一以 `exact-chat-v1` 保存所有阶段（`extract`、`dedup.single`、`dedup.batch`、
+`merge`、`query_rewrite`、`answer`、`judge`）的响应。Gateway 不读取 prompt、不判断 stage、不做任何
+UUID 改写；key 包含完整 canonical request（含 messages、system prompt、模型、reasoning、temperature、
+max_tokens、route 和其它请求参数），命中后原样返回响应字节。
 
-dedup 响应只有在 HTTP 2xx、非截断、decision 合法且 batch `candidate_id` 与当前 prompt 精确一致时才写入。空输出、非法 JSON、existing/未知 ID、大小写变体和 content filter 不缓存；answer、judge、merge 仍为 bypass。真实跨 run 收益和 20-sample A/B 门禁仍需用 complete capture 验证，synthetic protocol 测试不能替代该结论。
+响应只有在 HTTP 2xx、合法 JSON 对象、非空 `choices[].message.content` 且非 `length`/`content_filter`
+截断时才写入；被拒写或队列满丢写会在审计日志中显式记录 `cache_write_rejected` 原因（`local-mini8`
+同时按阶段执行 `protocol_issue` 校验，拦截非法 JSON 响应入库）。历史 UUID profile（`extract-v1`、
+`schema-extract-v1`、`dedup-single-v1`、`dedup-batch-v1`）已在 Phase 45 移除，发送这些 profile 头将
+fail-closed 返回 HTTP 400 `unknown_cache_profile`。
 
 `LLM_CACHE_MODE`、path、reader/writer 数、codec 和 timeout 属于当前 Gateway 进程的不可变部署参数。
 已有 run 不能热改；需要 drain LLM Gateway 后以其 sealed runtime config 重启，或由新 run 使用新配置。
@@ -981,8 +985,8 @@ cat "$RESULT/runtime/scheduler_status.json"
   不与 worker 或业务阶段绑定。
 - `gateway.embedding_gateway`：接收 `mem2-local` 的 embedding 请求，独立维护 key pool、并发和
   RPM/TPM 窗口。
-- `gateway.response_cache`：LLM 进程内对 `extract-v1`、`schema-extract-v1`、`dedup-single-v1`、
-  `dedup-batch-v1` 生效；SQLite WAL、默认 2 个只读连接和单 writer 串行写入。
+- `gateway.response_cache`：LLM 进程内对唯一 allowlisted profile `exact-chat-v1` 生效；
+  SQLite WAL、默认 2 个只读连接和单 writer 串行写入。
 
 每个 result 下保存：
 

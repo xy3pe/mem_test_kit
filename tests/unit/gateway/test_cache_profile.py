@@ -141,12 +141,50 @@ class CacheProfileTests(unittest.TestCase):
             ("response_body_not_object", 200, b"[]"),
             ("response_choices_missing", 200, body({"choices": []})),
             ("response_finish_reason_length", 200, chat_response(finish_reason="length")),
+            ("response_finish_reason_length", 200, chat_response(finish_reason="LENGTH")),
             (
                 "response_finish_reason_content_filter",
                 200,
                 chat_response(finish_reason="content_filter"),
             ),
+            ("response_message_missing", 200, body({"choices": [{"finish_reason": "stop"}]})),
+            (
+                "response_message_missing",
+                200,
+                body({"choices": [{"message": None, "finish_reason": "stop"}]}),
+            ),
             ("response_content_empty", 200, chat_response(content="   ")),
+            (
+                "response_content_empty",
+                200,
+                body(
+                    {
+                        "choices": [
+                            {
+                                "message": {"content": "", "reasoning_content": "thinking"},
+                                "finish_reason": "stop",
+                            }
+                        ]
+                    }
+                ),
+            ),
+            (
+                "response_content_empty",
+                200,
+                body({"choices": [{"message": {"content": None}, "finish_reason": "stop"}]}),
+            ),
+            (
+                "response_finish_reason_length",
+                200,
+                body(
+                    {
+                        "choices": [
+                            {"message": {"content": "ok"}, "finish_reason": "stop"},
+                            {"message": {"content": "cut"}, "finish_reason": "length"},
+                        ]
+                    }
+                ),
+            ),
         )
         for expected_reason, status_code, raw in cases:
             with self.subTest(expected_reason=expected_reason):

@@ -240,18 +240,32 @@ class LLMResponseCacheIntegrationTests(unittest.TestCase):
             "response_finish_reason_length",
         )
 
-    def test_legacy_profiles_return_http_400(self) -> None:
-        self.start_runtime()
-        for legacy_profile in (
-            "extract-v1",
-            "schema-extract-v1",
-            "dedup-single-v1",
-            "dedup-batch-v1",
-        ):
-            with self.subTest(profile=legacy_profile):
-                resp = self.post(request_payload(), profile=legacy_profile)
-                self.assertEqual(resp.status_code, 400)
-                self.assertIn("unknown_cache_profile", resp.text)
+    def test_legacy_profiles_return_http_400_even_in_bypass_mode(self) -> None:
+        for mode in ("read-write", "bypass"):
+            self.stop_runtime()
+            self.start_runtime(mode)
+            for legacy_profile in (
+                "extract-v1",
+                "schema-extract-v1",
+                "dedup-single-v1",
+                "dedup-batch-v1",
+            ):
+                with self.subTest(mode=mode, profile=legacy_profile):
+                    resp = self.post(request_payload(), profile=legacy_profile)
+                    self.assertEqual(resp.status_code, 400)
+                    self.assertIn("unknown_cache_profile", resp.text)
+
+    def test_required_mode_completes_when_invalid_response_is_rejected(self) -> None:
+        self.start_runtime("read-write-required")
+        self.upstream.reply(
+            200,
+            raw_body=response_body(content="truncated", finish_reason="length"),
+        )
+        resp = self.post(request_payload())
+        self.assertEqual(resp.status_code, 200)
+        cache = self.runtime.snapshot()["cache"]
+        self.assertEqual(cache["write_eligible"], 0)
+        self.assertTrue(cache["complete"])
 
     def test_database_survives_gateway_restart(self) -> None:
         self.start_runtime()

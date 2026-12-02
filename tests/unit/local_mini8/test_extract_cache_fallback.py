@@ -161,6 +161,142 @@ class ExtractCacheFallbackAndAdmissionTest(unittest.TestCase):
         self.assertEqual(r2.header("X-Mem2-Cache-Status"), "miss")
         self.assertEqual(upstream.calls, 2)
 
+    def test_unknown_profile_returns_400_in_both_read_write_and_bypass_modes(self) -> None:
+        upstream = _CountingUpstream(lambda _n, _p: "{}")
+        payload = {
+            "model": "DeepSeek-V4.1-Flash-1017",
+            "messages": [{"role": "user", "content": "hi"}],
+        }
+        for mode in ("read-write", "bypass"):
+            transport = response_transport.LocalTransport(
+                upstream=upstream,
+                event_log_path=self.tmp_dir / f"bad-profile-{mode}.jsonl",
+                llm_cache_mode=mode,
+            )
+            for bad_profile in ("extract-v1", "dedup-batch-v1", " unknown "):
+                headers = {
+                    "Authorization": "Bearer sk-test",
+                    "Content-Type": "application/json",
+                    "X-Mem2-Stage": "extract",
+                    "X-Mem2-Cache-Profile": bad_profile,
+                    "X-Mem2-Correlation-Id": "corr-bad-profile",
+                }
+                resp = transport.post_json(
+                    "http://127.0.0.1:9999/v1/chat/completions",
+                    headers=headers,
+                    payload=payload,
+                    timeout=30,
+                )
+                self.assertEqual(resp.status_code, 400)
+                self.assertEqual(resp.json()["error"]["code"], "unknown_cache_profile")
+        self.assertEqual(upstream.calls, 0)
+
+    def test_whitespace_profile_bypasses_and_malformed_200_never_crashes(self) -> None:
+        bodies = iter(
+            [
+                "not-json",
+                "[]",
+                json.dumps({"choices": [{"message": None, "finish_reason": "stop"}], "usage": "bad"}),
+                json.dumps({"choices": [{"message": {"content": "cut"}, "finish_reason": "length"}]}),
+            ]
+        )
+        upstream = _CountingUpstream(lambda _n, _p: next(bodies))
+        payload = {
+            "model": "DeepSeek-V4.1-Flash-1017",
+            "messages": [{"role": "user", "content": "hi"}],
+        }
+
+        # Bypass mode with non-JSON 200 must NOT falsely record cache_write_rejected.
+        bypass_log = self.tmp_dir / "bypass-malformed.jsonl"
+        bypass_transport = response_transport.LocalTransport(
+            upstream=upstream,
+            event_log_path=bypass_log,
+            llm_cache_mode="bypass",
+        )
+        r_bypass = bypass_transport.post_json(
+            "http://127.0.0.1:9999/v1/chat/completions",
+            headers={
+                "Authorization": "Bearer sk-test",
+                "Content-Type": "application/json",
+                "X-Mem2-Stage": "answer",
+                "X-Mem2-Cache-Profile": "   ",
+            },
+            payload=payload,
+            timeout=30,
+        )
+        self.assertEqual(r_bypass.status_code, 200)
+        bypass_rows = [json.loads(line) for line in bypass_log.read_text(encoding="utf-8").splitlines()]
+        self.assertNotIn("cache_write_rejected", bypass_rows[-1])
+
+        # read-write mode records exact validate_cache_response reasons without crashing.
+        rw_log = self.tmp_dir / "rw-malformed.jsonl"
+        rw_transport = response_transport.LocalTransport(
+            upstream=upstream,
+            event_log_path=rw_log,
+            llm_cache_mode="read-write",
+        )
+        rw_headers = {
+            "Authorization": "Bearer sk-test",
+            "Content-Type": "application/json",
+            "X-Mem2-Stage": "answer",
+            "X-Mem2-Cache-Profile": " exact-chat-v1 ",
+        }
+        expected_reasons = [
+            "response_body_not_object",
+            "response_message_missing",
+            "response_finish_reason_length",
+        ]
+        for expected_reason in expected_reasons:
+            resp = rw_transport.post_json(
+                "http://127.0.0.1:9999/v1/chat/completions",
+                headers=rw_headers,
+                payload=payload,
+                timeout=30,
+            )
+            self.assertEqual(resp.status_code, 200)
+            rows = [json.loads(line) for line in rw_log.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(rows[-1].get("cache_write_rejected"), expected_reason)
+
+    def test_enqueue_false_returns_200_and_logs_cache_write_dropped(self) -> None:
+        content = json.dumps([{"content": "User likes tea", "source_id": "1"}])
+        upstream = _CountingUpstream(
+            lambda _n, _p: json.dumps(
+                {
+                    "id": "chatcmpl-drop",
+                    "choices": [{"message": {"role": "assistant", "content": content}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+                }
+            )
+        )
+        drop_log = self.tmp_dir / "drop-events.jsonl"
+        transport = response_transport.LocalTransport(
+            upstream=upstream,
+            event_log_path=drop_log,
+            llm_cache_mode="read-write",
+        )
+        fake_store = mock.MagicMock()
+        fake_store.lookup.return_value = None
+        fake_store.enqueue.return_value = False
+        with mock.patch.object(response_transport, "llm_store", return_value=fake_store):
+            resp = transport.post_json(
+                "http://127.0.0.1:9999/v1/chat/completions",
+                headers={
+                    "Authorization": "Bearer sk-test",
+                    "Content-Type": "application/json",
+                    "X-Mem2-Stage": "extract",
+                    "X-Mem2-Cache-Profile": "exact-chat-v1",
+                },
+                payload={
+                    "model": "DeepSeek-V4.1-Flash-1017",
+                    "messages": [{"role": "user", "content": "ID 1: tea"}],
+                },
+                timeout=30,
+            )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["choices"][0]["message"]["content"], content)
+        rows = [json.loads(line) for line in drop_log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(rows[-1].get("cache_write_rejected"), "cache_write_dropped")
+
     def test_provider_admission_uses_separate_sqlite_file(self) -> None:
         """provider_admission writes must go to provider-admission.sqlite3, not llm-responses.sqlite3."""
         response_transport.acquire_llm_key_slot(deadline=None)

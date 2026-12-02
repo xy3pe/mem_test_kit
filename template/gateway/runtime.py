@@ -1326,7 +1326,8 @@ class GatewayRuntime:
                     except CacheResponseInvalid as exc:
                         cache_write_rejected = exc.reason
                     else:
-                        cache_store.enqueue(cache_identity, validated_response)
+                        if not cache_store.enqueue(cache_identity, validated_response):
+                            cache_write_rejected = "cache_write_dropped"
                 usage = self._usage_from_body(response.content)
                 prompt_tokens = int(usage.get("prompt_tokens") or 0)
                 completion_tokens = int(usage.get("completion_tokens") or 0)

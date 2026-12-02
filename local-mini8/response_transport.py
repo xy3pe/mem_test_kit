@@ -30,7 +30,9 @@ from evaluation.model_access.common_call import (
 from evaluation.model_access.embedding_call import _parse_vectors
 from evaluation.model_access.llm_stage import LLMStage, protocol_issue
 from gateway.cache_profiles import (
+    CacheProfileError,
     CacheResponseInvalid,
+    cache_profile,
     canonical_json_bytes,
     prepare_cache_request,
     validate_cache_response,
@@ -258,16 +260,29 @@ def metric(row: Mapping[str, Any], *, target_path: Path | None = None) -> None:
         append_audit(dict(row), path.with_name("cache-events.jsonl"))
 
 
-def has_reasoning(data: Mapping[str, Any]) -> bool:
-    detail = (data.get("usage") or {}).get("completion_tokens_details") or {}
-    return bool(
-        detail.get("reasoning_tokens")
-        or any(
-            c.get("message", {}).get("reasoning_content")
-            or c.get("message", {}).get("reasoning")
-            for c in data.get("choices", [])
-        )
+def has_reasoning(data: Any) -> bool:
+    if not isinstance(data, Mapping):
+        return False
+    usage = data.get("usage")
+    detail = (
+        usage.get("completion_tokens_details")
+        if isinstance(usage, Mapping)
+        else None
     )
+    if isinstance(detail, Mapping) and detail.get("reasoning_tokens"):
+        return True
+    choices = data.get("choices")
+    if not isinstance(choices, list):
+        return False
+    for choice in choices:
+        if not isinstance(choice, Mapping):
+            continue
+        message = choice.get("message")
+        if isinstance(message, Mapping) and (
+            message.get("reasoning_content") or message.get("reasoning")
+        ):
+            return True
+    return False
 
 
 def tagged(response: HttpResponse, status: str) -> HttpResponse:
@@ -278,12 +293,23 @@ def tagged(response: HttpResponse, status: str) -> HttpResponse:
     )
 
 
-def error_response(code: str) -> HttpResponse:
+def error_response(
+    code: str,
+    *,
+    status_code: int = 422,
+    message: str | None = None,
+) -> HttpResponse:
     return HttpResponse(
-        422,
+        status_code,
         {},
         json.dumps(
-            {"error": {"type": "invalid_request_error", "code": code, "message": code}}
+            {
+                "error": {
+                    "type": "invalid_request_error",
+                    "code": code,
+                    "message": message or code,
+                }
+            }
         ).encode(),
     )
 
@@ -426,7 +452,8 @@ class LocalTransport:
                 delay = 60
             admission(delay=max(2, min(120, delay)), slot_key=slot_id)
         try:
-            usage = response.json().get("usage")
+            parsed = response.json()
+            usage = parsed.get("usage") if isinstance(parsed, Mapping) else None
             if isinstance(usage, dict):
                 row["usage"] = usage
         except ValueError:
@@ -442,15 +469,39 @@ class LocalTransport:
         row: dict[str, Any],
     ) -> HttpResponse:
         mode = self._effective_llm_cache_mode()
-        profile = headers.get("X-Mem2-Cache-Profile")
+        profile = str(headers.get("X-Mem2-Cache-Profile") or "").strip()
         stage = LLMStage(headers["X-Mem2-Stage"])
+        if profile:
+            try:
+                cache_profile(profile)
+            except CacheProfileError as exc:
+                row["bypass"] = 1
+                return tagged(
+                    error_response(
+                        "unknown_cache_profile",
+                        status_code=400,
+                        message=str(exc),
+                    ),
+                    "bypass",
+                )
         identity = None
         if profile and mode != "bypass":
-            body = canonical_json_bytes(payload)
-            namespace = url + "|" + payload["model"]
-            identity = prepare_cache_request(
-                profile, body, canonical_model_id=namespace
-            )
+            try:
+                body = canonical_json_bytes(payload)
+                namespace = url + "|" + payload["model"]
+                identity = prepare_cache_request(
+                    profile, body, canonical_model_id=namespace
+                )
+            except CacheProfileError as exc:
+                row["bypass"] = 1
+                return tagged(
+                    error_response(
+                        "invalid_cache_request",
+                        status_code=400,
+                        message=str(exc),
+                    ),
+                    "bypass",
+                )
             row["lookups"] = 1
             cached = llm_store().lookup(
                 identity.cache_key, expected_source_count=identity.source_count
@@ -458,43 +509,62 @@ class LocalTransport:
             if cached is not None:
                 hit = HttpResponse(200, {}, cached.body)
                 row["hits"] = 1
-                cached_usage = hit.json().get("usage") or {}
+                cached_doc = hit.json()
+                cached_usage = (
+                    cached_doc.get("usage")
+                    if isinstance(cached_doc, Mapping)
+                    else None
+                ) or {}
                 if isinstance(cached_usage, dict) and cached_usage:
                     row["cached_usage"] = cached_usage
-                row["prompt_length"] = cached_usage.get("prompt_tokens")
+                row["prompt_length"] = (
+                    cached_usage.get("prompt_tokens")
+                    if isinstance(cached_usage, Mapping)
+                    else None
+                )
                 # New business code must parse the previously recorded response itself.
                 return tagged(hit, "hit")
             row["misses"] = 1
         else:
             row["bypass"] = 1
         response = self.send(url, headers, payload, timeout, row)
-        row["prompt_length"] = row.get("usage", {}).get("prompt_tokens")
+        usage = row.get("usage")
+        row["prompt_length"] = (
+            usage.get("prompt_tokens") if isinstance(usage, Mapping) else None
+        )
         status = "miss" if identity else "bypass"
-        if response.status_code == 200:
+        doc: Any = None
+        if 200 <= response.status_code < 300:
             try:
                 doc = response.json()
-                if not self._effective_allow_thinking() and has_reasoning(doc):
-                    row["reasoning_violation"] = True
-                    return tagged(error_response("thinking_mode_active"), status)
+            except ValueError:
+                doc = None
+            if not self._effective_allow_thinking() and has_reasoning(doc):
+                row["reasoning_violation"] = True
                 if identity and mode == "read-write":
-                    validated = validate_cache_response(
-                        identity, status_code=200, body=response.body
-                    )
-                    content = doc["choices"][0]["message"]["content"]
-                    issue = protocol_issue(stage, content) or (
-                        self.response_check(content) if self.response_check else ""
-                    )
-                    if issue:
-                        row["cache_write_rejected"] = f"protocol_issue:{issue}"
-                    else:
-                        if not llm_store().enqueue(identity, validated):
-                            raise RuntimeError(
-                                "SQLite response write queue unavailable"
-                            )
+                    row["cache_write_rejected"] = "thinking_mode_active"
+                return tagged(error_response("thinking_mode_active"), status)
+        if identity and mode == "read-write":
+            try:
+                validated = validate_cache_response(
+                    identity,
+                    status_code=response.status_code,
+                    body=response.body,
+                )
+                content = (
+                    doc["choices"][0]["message"]["content"]
+                    if isinstance(doc, Mapping)
+                    else ""
+                )
+                issue = protocol_issue(stage, content) or (
+                    self.response_check(content) if self.response_check else ""
+                )
+                if issue:
+                    row["cache_write_rejected"] = f"protocol_issue:{issue}"
+                elif not llm_store().enqueue(identity, validated):
+                    row["cache_write_rejected"] = "cache_write_dropped"
             except CacheResponseInvalid as exc:
                 row["cache_write_rejected"] = exc.reason
-            except ValueError as exc:
-                row["cache_write_rejected"] = f"value_error:{type(exc).__name__}"
         return tagged(response, status)
 
     def embedding(

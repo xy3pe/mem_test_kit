@@ -9,9 +9,6 @@ from template.evaluation.model_access.llm_stage import LLMStage
 
 
 UUID_A = "11111111-1111-4111-8111-111111111111"
-UUID_B = "22222222-2222-4222-8222-222222222222"
-PLACEHOLDER_A = "__MEM2_SOURCE_000001__"
-UNKNOWN_PLACEHOLDER = "__MEM2_SOURCE_999999__"
 
 
 class CapturingTransport:

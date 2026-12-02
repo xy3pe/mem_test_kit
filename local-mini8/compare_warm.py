@@ -238,6 +238,7 @@ def first_prompt_dates(run):
         stamp = datetime.fromisoformat(row["timestamp"]).astimezone(timezone.utc).date().isoformat()
         dates = {stamp,str(event.get("timestamp") or "")[:10],
                  *(str(v)[:10] for v in (event.get("metadata") or {}).values())}
+        # Historical helper for pre-Phase-45 UUID-normalized warm-cache audits.
         block = templates["_SOURCE_PREFIX"].format(unit_id="__MEM2_SOURCE_000001__", unit_content=event["content"])
         match = None
         for date in sorted(dates):
