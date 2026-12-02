@@ -34,6 +34,10 @@ if str(HERE) not in sys.path:
 
 from suite_config import DailySuiteConfig
 
+
+class _RemoteFetchError(RuntimeError):
+    """Raised when remote git fetch fails (transient network/timeout error)."""
+
 SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 DEFAULT_SUT_REPO = "https://gitcode.com/openJiuwen/agent-memory.git"
 DEFAULT_SUT_BRANCH = "mem2.0"
@@ -102,6 +106,8 @@ def _git_fetch_with_retry(
                 "-C",
                 str(repo),
                 "-c",
+                "http.connectTimeout=20",
+                "-c",
                 "http.lowSpeedLimit=1000",
                 "-c",
                 "http.lowSpeedTime=25",
@@ -150,6 +156,13 @@ def _git_head_sha(
     return _require_ok(_git(repo, "rev-parse", "HEAD", run_cmd=run_cmd), "git rev-parse HEAD")
 
 
+def _require_fetch_ok(proc: subprocess.CompletedProcess[str], label: str) -> str:
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()
+        raise _RemoteFetchError(f"{label} failed: {detail}")
+    return (proc.stdout or "").strip()
+
+
 def _resolve_remote_default_ref(
     repo: Path,
     *,
@@ -159,7 +172,7 @@ def _resolve_remote_default_ref(
     """Return ``(branch_name, remote_ref)`` after fetching ``origin``."""
     if explicit_branch:
         ref = f"origin/{explicit_branch}"
-        _require_ok(
+        _require_fetch_ok(
             _git_fetch_with_retry(repo, "origin", explicit_branch, run_cmd=run_cmd),
             f"git fetch origin {explicit_branch}",
         )
@@ -169,7 +182,7 @@ def _resolve_remote_default_ref(
         )
         return explicit_branch, ref
 
-    _require_ok(
+    _require_fetch_ok(
         _git_fetch_with_retry(repo, "origin", run_cmd=run_cmd), "git fetch origin"
     )
     sym = _git(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD", run_cmd=run_cmd)
@@ -195,6 +208,7 @@ def _update_kit_repo(
     branch: str,
     apply: bool,
     run_cmd: Callable[..., subprocess.CompletedProcess[str]],
+    allow_stale_on_fetch_error: bool = False,
 ) -> dict[str, Any]:
     info: dict[str, Any] = {
         "repo": str(kit_dir),
@@ -214,9 +228,18 @@ def _update_kit_repo(
     sym = _git(kit_dir, "symbolic-ref", "--short", "HEAD", run_cmd=run_cmd)
     current_branch = sym.stdout.strip() if sym.returncode == 0 else ""
     target_branch = branch or current_branch
-    resolved_branch, target_ref = _resolve_remote_default_ref(
-        kit_dir, explicit_branch=target_branch, run_cmd=run_cmd
-    )
+    try:
+        resolved_branch, target_ref = _resolve_remote_default_ref(
+            kit_dir, explicit_branch=target_branch, run_cmd=run_cmd
+        )
+    except _RemoteFetchError as exc:
+        if not allow_stale_on_fetch_error:
+            raise
+        info["branch"] = target_branch
+        info["new_sha"] = old_sha
+        info["status"] = "stale_fetch_failed"
+        info["warning"] = str(exc)
+        return info
     info["branch"] = resolved_branch
     target_sha = _require_ok(
         _git(kit_dir, "rev-parse", target_ref, run_cmd=run_cmd),
@@ -264,6 +287,7 @@ def _update_detached_repo(
     branch: str,
     apply: bool,
     run_cmd: Callable[..., subprocess.CompletedProcess[str]],
+    allow_stale_on_fetch_error: bool = False,
 ) -> dict[str, Any]:
     info: dict[str, Any] = {
         "repo": str(repo_dir),
@@ -305,9 +329,17 @@ def _update_detached_repo(
     old_sha = _git_head_sha(repo_dir, run_cmd=run_cmd)
     info["old_sha"] = old_sha
 
-    resolved_branch, target_ref = _resolve_remote_default_ref(
-        repo_dir, explicit_branch=branch, run_cmd=run_cmd
-    )
+    try:
+        resolved_branch, target_ref = _resolve_remote_default_ref(
+            repo_dir, explicit_branch=branch, run_cmd=run_cmd
+        )
+    except _RemoteFetchError as exc:
+        if not allow_stale_on_fetch_error:
+            raise
+        info["new_sha"] = old_sha
+        info["status"] = "stale_fetch_failed"
+        info["warning"] = str(exc)
+        return info
     info["branch"] = resolved_branch
     target_sha = _require_ok(
         _git(repo_dir, "rev-parse", target_ref, run_cmd=run_cmd),
@@ -367,7 +399,39 @@ def _reinstall_sut_in_venv(
             "--no-deps",
             str(sut_dir),
         ]
-    _require_ok(run_cmd(cmd), "reinstall JiuwenMemory into venv")
+    proc = run_cmd(cmd)
+    if proc.returncode != 0 and uv_bin:
+        detail = (proc.stderr or proc.stdout or "").lower()
+        if any(
+            token in detail
+            for token in (
+                "failed to fetch",
+                "connection",
+                "timed out",
+                "timeout",
+                "dns",
+                "network",
+                "502",
+                "503",
+                "504",
+            )
+        ):
+            offline_cmd = [
+                uv_bin,
+                "pip",
+                "install",
+                "--offline",
+                "--no-deps",
+                "--python",
+                str(venv_python),
+                "--reinstall-package",
+                "JiuwenMemory",
+                str(sut_dir),
+            ]
+            offline_proc = run_cmd(offline_cmd)
+            if offline_proc.returncode == 0:
+                return
+    _require_ok(proc, "reinstall JiuwenMemory into venv")
 
 
 def update_repositories(
@@ -385,6 +449,7 @@ def update_repositories(
     sut_branch: str | None = None,
     sut_repo_url: str | None = None,
     force_reinstall: bool = False,
+    allow_stale_non_sut: bool = False,
     run_cmd: Callable[..., subprocess.CompletedProcess[str]] | None = None,
     env: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
@@ -410,6 +475,7 @@ def update_repositories(
         if update_competitors is not None
         else _env_flag(environ, "DAILY_UPDATE_COMPETITORS", True)
     )
+    degrade_non_sut = bool(allow_stale_non_sut)
 
     root = Path(reports_root).resolve()
     bench_root = Path(
@@ -444,6 +510,7 @@ def update_repositories(
         "kit": None,
         "sut": None,
         "competitors": [],
+        "warnings": [],
         "errors": [],
     }
 
@@ -463,12 +530,18 @@ def update_repositories(
 
         if do_kit:
             try:
-                summary["kit"] = _update_kit_repo(
+                kit_res = _update_kit_repo(
                     resolved_kit,
                     branch=resolved_kit_branch,
                     apply=apply,
                     run_cmd=exec_cmd,
+                    allow_stale_on_fetch_error=degrade_non_sut,
                 )
+                summary["kit"] = kit_res
+                if kit_res.get("status") == "stale_fetch_failed":
+                    summary["warnings"].append(
+                        f"kit: {kit_res.get('warning')} (continuing with clean local commit {kit_res.get('old_sha', '')[:12]})"
+                    )
             except Exception as exc:
                 summary["ok"] = False
                 summary["errors"].append(f"kit: {exc}")
@@ -520,10 +593,15 @@ def update_repositories(
                         branch=branch_override,
                         apply=apply,
                         run_cmd=exec_cmd,
+                        allow_stale_on_fetch_error=degrade_non_sut,
                     )
                     comp_res["subject_id"] = target.subject_id
                     comp_res["adapter"] = adapter_name
                     summary["competitors"].append(comp_res)
+                    if comp_res.get("status") == "stale_fetch_failed":
+                        summary["warnings"].append(
+                            f"competitor:{adapter_name}: {comp_res.get('warning')} (continuing with clean local commit {comp_res.get('old_sha', '')[:12]})"
+                        )
                 except Exception as exc:
                     summary["ok"] = False
                     summary["errors"].append(f"competitor:{adapter_name}: {exc}")

@@ -48,6 +48,8 @@ Mnemotree 全局操作锁的并发改造见
 多进程丢写、Embedding/Admission 锁优化、命名 volume + `daily_prune` 临时容器联动、竞品 8h Timebox 优雅出报告、
 `batch_id`/`run_date` 分离、单题损坏报告容错及 HTML 报告排版/连续分语义色徽章（`implemented`）。
 
+研发闭环与例行稳定性加固见 [Phase 47](phase-47-diff-trend-and-update-resilience.md)：新增 `daily.sh diff` 同题配对归因与回归门禁告警、`daily-trend.html` 零 CDN 跨天趋势可视化看板，以及 `daily_update` 非 SUT 远端网络超时降级与 PyPI 离线重装兜底（`implemented`）。
+
 ## 流程
 
 1. 开始架构 Phase 前，复制 [phase-template.md](phase-template.md) 为 `phase-N-<slug>.md`。

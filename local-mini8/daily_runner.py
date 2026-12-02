@@ -6,6 +6,7 @@ import argparse
 import fcntl
 import hashlib
 import json
+import math
 import os
 import re
 import signal
@@ -20,7 +21,7 @@ import urllib.request
 from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Sequence
+from typing import Any, Callable, Mapping, Sequence
 from zoneinfo import ZoneInfo
 
 import yaml
@@ -30,9 +31,15 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 from backend_container import check_ephemeral_docker_ready, ephemeral_backend
+from daily_diff import (
+    build_regression_webhook_payload,
+    diff_runs,
+    write_daily_diff,
+)
 from daily_prune import prune_reports_root
 from daily_report import REPORT_FILENAMES, generate_report_for_run
 from daily_summary import generate_daily_summary
+from daily_trend_html import render_daily_trend_html
 from daily_update import update_repositories
 from suite_config import DailySuiteConfig, TargetConfig, load_suite_config
 
@@ -48,6 +55,19 @@ def _is_strict_int(value: Any) -> bool:
 
 def _is_strict_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _env_nonneg_float(name: str, default: float) -> float:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        parsed = float(raw)
+    except ValueError:
+        return default
+    if not math.isfinite(parsed) or parsed < 0:
+        return default
+    return parsed
 
 
 def _md_escape(value: Any) -> str:
@@ -464,14 +484,26 @@ def build_daily_trend(reports_root: Path) -> dict[str, Any]:
                         continue
                     s1 = report["1_test_subject"]
                     s2 = report["2_config_group"]
-                    acc = report["3_question_results_and_accuracy"]["overall_accuracy"]
+                    s3 = report["3_question_results_and_accuracy"]
+                    acc = s3["overall_accuracy"]
                     tot = report["4_question_token_usage_by_stage"]["totals_by_stage"]
                     cache = report["6_cache_hit_rate_stats"]
                     if not all(
                         isinstance(section, dict)
-                        for section in (s1, s2, acc, tot, cache)
+                        for section in (s1, s2, s3, acc, tot, cache)
                     ):
                         continue
+                    diag_sum = (
+                        s3.get("failure_diagnosis_summary")
+                        if isinstance(s3.get("failure_diagnosis_summary"), dict)
+                        else {}
+                    )
+                    failure_diagnosis_counts: dict[str, int] = {}
+                    for cat_item in diag_sum.get("by_category") or ():
+                        if isinstance(cat_item, dict) and cat_item.get("code"):
+                            failure_diagnosis_counts[str(cat_item["code"])] = int(
+                                cat_item.get("count") or 0
+                            )
                     selection = s1.get("selection")
                     raw_sel_key = (
                         selection.get("selection_key")
@@ -534,6 +566,7 @@ def build_daily_trend(reports_root: Path) -> dict[str, Any]:
                             "selection_key": selection_key,
                             "generated_at": str(report.get("generated_at") or ""),
                             "started_at": str(s1.get("started_at") or ""),
+                            "completion_reason": str(s1.get("completion_reason") or ""),
                             "_sort_ts": sort_ts,
                             "is_complete": is_complete,
                             "planned_questions": planned,
@@ -544,6 +577,10 @@ def build_daily_trend(reports_root: Path) -> dict[str, Any]:
                             "binary_accuracy_percent": acc.get(
                                 "binary_accuracy_percent"
                             ),
+                            "evidence_recall_at_k_percent": diag_sum.get(
+                                "evidence_recall_at_k_percent"
+                            ),
+                            "failure_diagnosis_counts": failure_diagnosis_counts,
                             "llm_total_tokens": all_llm.get("total_tokens"),
                             "embedding_total_tokens": all_embed.get("total_tokens"),
                             "total_wall_seconds": s1.get("total_wall_seconds"),
@@ -733,10 +770,103 @@ def write_daily_trend(reports_root: Path) -> dict[str, str]:
         lines.extend(["", "</details>"])
     lines.append("")
     _atomic_write(md_path, "\n".join(lines))
+    html_path = root / "daily-trend.html"
+    _atomic_write(html_path, render_daily_trend_html(trend))
     return {
         "json_path": str(json_path.resolve()),
         "markdown_path": str(md_path.resolve()),
+        "html_path": str(html_path.resolve()),
     }
+
+
+def _safe_nonneg_int(value: Any) -> int:
+    if isinstance(value, bool) or value is None:
+        return 0
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return 0
+    return parsed if parsed > 0 else 0
+
+
+def _evaluate_post_run_regressions(
+    reports_root: Path,
+    date_dir: Path,
+    entries: Sequence[Mapping[str, Any]],
+    *,
+    max_score_drop_pct: float = 2.0,
+) -> list[dict[str, Any]]:
+    """Compare each finished target against its latest prior run and emit alerts on regression."""
+    trend_path = reports_root / "daily-trend.json"
+    if not trend_path.is_file():
+        return []
+    try:
+        trend_doc = json.loads(trend_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    all_rows = trend_doc.get("rows") if isinstance(trend_doc, dict) else None
+    if not isinstance(all_rows, list) or not all_rows:
+        return []
+
+    alerts: list[dict[str, Any]] = []
+    root_resolved = reports_root.resolve()
+    date_resolved = date_dir.resolve()
+    for entry in entries:
+        if not entry.get("report_json"):
+            continue
+        try:
+            cur_dir = (date_resolved / str(entry["output_dir"])).resolve()
+            cur_rel = os.path.relpath(cur_dir, root_resolved)
+            cur_row = next(
+                (r for r in all_rows if isinstance(r, dict) and r.get("run_dir") == cur_rel),
+                None,
+            )
+            if cur_row is None:
+                continue
+            group_key = (
+                str(cur_row.get("subject_id") or ""),
+                str(cur_row.get("config_group") or ""),
+                str(cur_row.get("selection_key") or ""),
+            )
+            cur_idx = next(
+                (i for i, r in enumerate(all_rows) if isinstance(r, dict) and r.get("run_dir") == cur_rel),
+                len(all_rows),
+            )
+            prior_before = [
+                all_rows[i]
+                for i in range(cur_idx)
+                if isinstance(all_rows[i], dict)
+                and all_rows[i].get("run_dir") != cur_rel
+                and (
+                    str(all_rows[i].get("subject_id") or ""),
+                    str(all_rows[i].get("config_group") or ""),
+                    str(all_rows[i].get("selection_key") or ""),
+                )
+                == group_key
+                and _safe_nonneg_int(all_rows[i].get("succeeded_questions")) > 0
+                and str(all_rows[i].get("run_date") or "") <= str(cur_row.get("run_date") or "")
+            ]
+            if not prior_before:
+                continue
+            complete_priors = [r for r in prior_before if r.get("is_complete")]
+            prev_row = complete_priors[-1] if complete_priors else prior_before[-1]
+            prev_dir = (root_resolved / str(prev_row["run_dir"])).resolve()
+            diff_doc = diff_runs(
+                prev_dir,
+                cur_dir,
+                max_score_drop_pct=max_score_drop_pct,
+            )
+            if diff_doc.get("regression_gate", {}).get("passed", True):
+                continue
+            diff_paths = write_daily_diff(diff_doc, cur_dir, stem="regression-diff")
+            payload = build_regression_webhook_payload(diff_doc, diff_paths=diff_paths)
+            payload["target_id"] = str(entry.get("target_id") or "")
+            payload["base_run_dir"] = str(prev_row.get("run_dir") or "")
+            payload["head_run_dir"] = cur_rel
+            alerts.append(payload)
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return alerts
 
 
 def _file_sha256(path: Path) -> str:
@@ -1341,6 +1471,15 @@ def run_daily_suite(
                     signal.signal(signal.SIGTERM, prev_sigterm)
                 except (ValueError, OSError):
                     pass
+        regression_drop_threshold = _env_nonneg_float(
+            "DAILY_REGRESSION_DROP_THRESHOLD_PCT", 2.0
+        )
+        regression_alerts = _evaluate_post_run_regressions(
+            reports_root,
+            date_dir,
+            entries,
+            max_score_drop_pct=regression_drop_threshold,
+        )
         result_summary: dict[str, Any] = {
             "run_date": run_date,
             "date_dir": str(date_dir),
@@ -1349,6 +1488,7 @@ def run_daily_suite(
             "trend": trend_paths,
             "time_boxed": any_time_boxed,
             "max_wall_hours": effective_max_hours,
+            "regression_alerts": regression_alerts,
             "entries": entries,
         }
         webhook_url = os.getenv("DAILY_NOTIFY_WEBHOOK_URL", "").strip()
@@ -1376,10 +1516,13 @@ def run_daily_suite(
                     "failed_targets": sum(
                         1 for e in entries if e["status"] == "failed"
                     ),
+                    "regression_alert_count": len(regression_alerts),
+                    "regression_alerts": regression_alerts,
                     "index_md": index_paths["markdown_path"],
                     "summary_md": summary_paths["markdown_path"],
                     "summary_html": summary_paths["html_path"],
                     "trend_md": trend_paths["markdown_path"],
+                    "trend_html": trend_paths["html_path"],
                     "entries": [
                         {
                             "target_id": e["target_id"],
@@ -1921,6 +2064,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="Reinstall JiuwenMemory into venv even when the SUT commit SHA is unchanged",
     )
+    p_update.add_argument(
+        "--allow-stale-non-sut",
+        action="store_true",
+        help="Continue with clean local kit/competitor commits on transient remote fetch timeout (SUT and dirty trees still fail closed)",
+    )
 
     p_rep = sub.add_parser(
         "report", help="Offline rebuild of fixed-format daily report(s)"
@@ -1939,9 +2087,51 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     p_trend = sub.add_parser(
         "trend",
-        help="Aggregate all preserved historical daily reports into daily-trend.{json,md}",
+        help="Aggregate all preserved historical daily reports into daily-trend.{json,md,html}",
     )
     p_trend.add_argument("--reports-root", type=Path, default=None)
+
+    p_diff = sub.add_parser(
+        "diff",
+        help="Strict paired question-level diff and regression gate between two runs",
+    )
+    p_diff.add_argument(
+        "--base",
+        type=Path,
+        required=True,
+        help="Baseline run directory or daily_eval_report.json path",
+    )
+    p_diff.add_argument(
+        "--head",
+        type=Path,
+        required=True,
+        help="Candidate/head run directory or daily_eval_report.json path",
+    )
+    p_diff.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="Output directory to write daily-diff.{json,md,html}",
+    )
+    p_diff.add_argument("--cutoff", type=int, default=None)
+    p_diff.add_argument(
+        "--max-score-drop-pct",
+        type=float,
+        default=_env_nonneg_float("DAILY_REGRESSION_DROP_THRESHOLD_PCT", 2.0),
+        help="Trigger regression gate when paired mean score drops more than this many percentage points",
+    )
+    p_diff.add_argument("--max-regressed-count", type=int, default=None)
+    p_diff.add_argument("--max-root-cause-spike", type=int, default=None)
+    p_diff.add_argument(
+        "--fail-on-regression",
+        action="store_true",
+        help="Return exit code 4 when regression gate triggers",
+    )
+    p_diff.add_argument(
+        "--notify",
+        action="store_true",
+        help="Send regression alert to DAILY_NOTIFY_WEBHOOK_URL when triggered",
+    )
 
     p_sum = sub.add_parser(
         "summary",
@@ -2023,22 +2213,33 @@ def main(argv: Sequence[str] | None = None) -> int:
                 kit_branch=args.kit_branch,
                 sut_branch=args.sut_branch,
                 force_reinstall=args.force_reinstall,
+                allow_stale_non_sut=args.allow_stale_non_sut,
             )
         except ValueError as exc:
             print(f"Error: {exc}", file=sys.stderr)
             return 2
-        if not result["ok"]:
-            webhook_url = os.getenv("DAILY_NOTIFY_WEBHOOK_URL", "").strip()
-            if webhook_url:
-                result["notification"] = _notify_webhook(
-                    webhook_url,
-                    payload={
-                        "event": "daily_update_failed",
-                        "status": "failed",
-                        "updated_at": result["updated_at"],
-                        "errors": result["errors"],
-                    },
-                )
+        webhook_url = os.getenv("DAILY_NOTIFY_WEBHOOK_URL", "").strip()
+        if webhook_url and not result["ok"]:
+            result["notification"] = _notify_webhook(
+                webhook_url,
+                payload={
+                    "event": "daily_update_failed",
+                    "status": "failed",
+                    "updated_at": result["updated_at"],
+                    "warnings": result.get("warnings") or [],
+                    "errors": result["errors"],
+                },
+            )
+        elif webhook_url and result.get("warnings"):
+            result["notification"] = _notify_webhook(
+                webhook_url,
+                payload={
+                    "event": "daily_update_degraded",
+                    "status": "degraded",
+                    "updated_at": result["updated_at"],
+                    "warnings": result["warnings"],
+                },
+            )
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0 if result["ok"] else 1
 
@@ -2113,6 +2314,42 @@ def main(argv: Sequence[str] | None = None) -> int:
         reports_root = (args.reports_root or _default_reports_root()).resolve()
         paths = write_daily_trend(reports_root)
         print(json.dumps(paths, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.command == "diff":
+        try:
+            diff_doc = diff_runs(
+                args.base,
+                args.head,
+                cutoff=args.cutoff,
+                max_score_drop_pct=args.max_score_drop_pct,
+                max_regressed_count=args.max_regressed_count,
+                max_root_cause_spike=args.max_root_cause_spike,
+            )
+        except (OSError, ValueError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
+        output: dict[str, Any] = {
+            "paired_summary": diff_doc["paired_summary"],
+            "regression_gate": diff_doc["regression_gate"],
+        }
+        diff_paths: dict[str, str] | None = None
+        if args.out is not None:
+            diff_paths = write_daily_diff(diff_doc, args.out)
+            output["paths"] = diff_paths
+        gate_triggered = not diff_doc["regression_gate"]["passed"]
+        if args.notify and gate_triggered:
+            webhook_url = os.getenv("DAILY_NOTIFY_WEBHOOK_URL", "").strip()
+            if webhook_url:
+                output["notification"] = _notify_webhook(
+                    webhook_url,
+                    payload=build_regression_webhook_payload(
+                        diff_doc, diff_paths=diff_paths
+                    ),
+                )
+        print(json.dumps(output, ensure_ascii=False, indent=2))
+        if args.fail_on_regression and gate_triggered:
+            return 4
         return 0
 
     if args.command == "report":

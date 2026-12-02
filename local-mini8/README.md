@@ -25,7 +25,7 @@
 - **只追加不覆盖（Append-Only）**：同日重跑同一 `(subject_id, config_group)` 时（非 `--retry-failed`），若基础目录已有产物则自动追加 `__<HHMMSS>` 时间后缀，物理报告永久留存、永不覆写。`--retry-failed` 仅支持竞品目标原位重跑未完成/失败题（若需重试带 `__<HHMMSS>` 后缀的目录，配合 `--run-tag <HHMMSS>` 使用）；Agent Memory 失败任务请走 `template/evaluation/scripts/canonical_retry.py`（先清理失败 store 并封存审计记录）或不带 `--retry-failed` 开启新追加目录重跑。
 - **当日横向汇总对比报告** `daily-summary.{json,md,html}`（按 `selection_key` 分组：主表默认只展示每个 `(subject_id, config_group)` 当日最新一次有效运行，其余同日历史/未完成尝试折叠归档至分组底部；差异题支持行内就地展开并排根因对照；如需平铺全部尝试可传 `--include-all-runs`）。
 - **当日索引** `daily-suite-index.{json,md}`。
-- 同时**永久保留所有历史每日报告**，并在 `<MINI8_REPORTS_ROOT>/daily-trend.{json,md}` 自动聚合跨天趋势（主趋势表默认按每日最新完整运行展示，同日被替代重跑及 `0/N` 未完成/失败记录折叠归档留证）。
+- 同时**永久保留所有历史每日报告**，并在 `<MINI8_REPORTS_ROOT>/daily-trend.{json,md,html}` 自动聚合跨天趋势与零 CDN 交互式 SVG 趋势看板（主趋势表默认按每日最新完整运行展示，支持按样本集过滤、展示 commit 变更锚点与根因分布，同日被替代重跑及未完成/失败记录折叠归档留证）。
 
 - **默认题量**：`local.env.example` 默认指向正式 422 题 daily 采样（`template/evaluation/configs/multi_dataset_sampling.daily-422.yml`，覆盖 LongMemEval / LoCoMo / PersonaMem / BEAM / EverMemBench 五数据集）；本机快速冒烟验证可通过 `MINI8_SAMPLING_CONFIG=sampling.yml` 临时切为 8 题。
 - **跨平台后端、8h Timebox 与调度**：支持每目标独立临时 3-in-1 容器（`MINI8_BACKEND_MODE=ephemeral-docker`，默认使用命名 Docker volume 并在退出时彻底回收）、本机 macOS（`colima` + `launchd`）与 Linux 例行机（`external` + `cron`），通过 `MINI8_BACKEND_MODE=ephemeral-docker|auto|colima|external` 自适应，全局互斥锁避免跨天任务撞车。支持套级时间盒 `DAILY_MAX_WALL_HOURS`、单目标预算 `DAILY_TARGET_MAX_WALL_HOURS`（或 `--target-max-hours`）、缓存命名空间 `MINI8_CACHE_MODEL_ID`、离线跳过 Embedding 探活 `MINI8_SKIP_EMBED_PROBE`、HTML 非金标上下文上限 `MINI8_HTML_MAX_CONTEXT_CHARS` 与可选通知 `DAILY_NOTIFY_WEBHOOK_URL`。
@@ -36,7 +36,9 @@
 | --- | --- |
 | `daily_suite.yml` | 声明式每日测试矩阵（所有测试对象与配置组、模型/深度/缓存策略，配合 `local.env.example` 默认 422 题 daily 采样） |
 | `suite_config.py` | 配置解析与强校验（fail-closed） |
-| `daily_runner.py` | 每日编排 CLI（`plan` / `preflight` / `update` / `run` / `report` / `summary` / `trend` / `prune`），全局跨天互斥锁、共享冻结样本、隔离单对象失败、永久留存并聚合当日汇总与跨天趋势 |
+| `daily_runner.py` | 每日编排 CLI（`plan` / `preflight` / `update` / `run` / `report` / `summary` / `trend` / `diff` / `prune`），全局跨天互斥锁、共享冻结样本、隔离单对象失败、永久留存与自动回归告警 |
+| `daily_diff.py` | 严格配对交集 Diff 与回归门禁引擎（支持 8h 截断不完整运行隔离、根因迁移矩阵、Webhook 告警、输出 `daily-diff.{json,md,html}`，触发门禁可返回退出码 `4`） |
+| `daily_trend_html.py` | 零 CDN 跨天趋势交互式 HTML/SVG 看板渲染器（准确率曲线、SUT commit 变更锚点、金标召回、根因分布与缓存命中率） |
 | `daily_update.py` | 每日自动拉新引擎（`daily.sh update` 或 `DAILY_AUTO_UPDATE=true` 时在 `run` 前自动拉取最新 `mem_test_kit`、`agent-memory` `mem2.0` 及已启用竞品仓库并增量重装 venv，fail-closed） |
 | `daily_prune.py` | 存储与后端自动清理引擎（默认 dry-run，基于 `MemoryStoreLifecycle.delete` 安全清理超期 Redis/ES/Milvus 集合与重型中间产物，永久保留精简报告） |
 | `daily_report.py` | 固定 6 段单对象报告引擎（兼容 Agent Memory 与竞品，支持错题根因下钻与离线重建） |
@@ -138,4 +140,21 @@ MINI8_BACKEND_MODE=ephemeral-docker MINI8_WORKERS=32 DAILY_MAX_WALL_HOURS=8 \
 
 # 单次覆盖时限或保留原始后端数据卷（默认删卷，仅极端排障时加 --keep-backend-data）
 bash local-mini8/daily.sh run --max-hours 8 --keep-backend-data
+```
+
+8. 回归门禁 Diff、跨天趋势看板与非 SUT 拉新容错（Phase 47）：
+
+```bash
+# 两次 Run 严格配对逐题根因 Diff（默认仅比较双方共同成功题，避免 8h 截断导致分母漂移；支持跨天回归或同晚默认 vs 新特性对比）
+bash local-mini8/daily.sh diff \
+  --base /path/to/reports/2026-12-01/agent_memory__baseline_top50 \
+  --head /path/to/reports/2026-12-02/agent_memory__baseline_top50 \
+  --out /path/to/diff-out \
+  --max-score-drop-pct 2.0 --fail-on-regression
+
+# 刷新所有历史报告的跨天趋势数据与交互式 SVG 看板（daily-trend.{json,md,html}）
+bash local-mini8/daily.sh trend
+
+# 自动拉新时允许非 SUT 仓库（kit/竞品）在本地干净且远端网络超时时降级告警并继续评测（SUT 与脏工作区仍 fail-closed）
+bash local-mini8/daily.sh update --allow-stale-non-sut
 ```
