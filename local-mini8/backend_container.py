@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 import uuid
 from contextlib import contextmanager
@@ -75,6 +76,20 @@ def _pid_alive(pid: int) -> bool:
             if raw.strip() and "python" not in raw and "daily_runner" not in raw:
                 return False
         except OSError:
+            pass
+    elif sys.platform == "darwin":
+        try:
+            proc = subprocess.run(
+                ["ps", "-p", str(pid), "-o", "command="],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=2.0,
+            )
+            raw = (proc.stdout or "").strip().lower()
+            if proc.returncode == 0 and raw and "python" not in raw and "daily_runner" not in raw:
+                return False
+        except (OSError, subprocess.SubprocessError):
             pass
     return True
 

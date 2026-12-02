@@ -100,6 +100,7 @@ class ResponseCacheStore:
         zlib_level: int = 3,
         busy_timeout_ms: int = 30000,
         write_wait_seconds: float = 5.0,
+        read_only: bool = False,
         allow_self_heal: bool = True,
         start_writer: bool = True,
         metrics: CacheMetrics | None = None,
@@ -117,24 +118,28 @@ class ResponseCacheStore:
             raise ValueError("write_wait_seconds must be non-negative")
 
         self.path = Path(path).resolve()
-        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        self.path.parent.chmod(0o700)
+        self.read_only = bool(read_only)
+        if not self.read_only:
+            self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            self.path.parent.chmod(0o700)
         self.reader_connections = int(reader_connections)
         self.writer_queue_size = int(writer_queue_size)
         self.zlib_level = int(zlib_level)
         self.busy_timeout_seconds = int(busy_timeout_ms) / 1000.0
         self.write_wait_seconds = float(write_wait_seconds)
-        self.allow_self_heal = bool(allow_self_heal)
-        self.start_writer = bool(start_writer)
+        self.allow_self_heal = False if self.read_only else bool(allow_self_heal)
+        self.start_writer = False if self.read_only else bool(start_writer)
         self.metrics = metrics or CacheMetrics()
         self._now = now
         self._closed = False
+        self._missing_readonly_db = False
         self._lifecycle = threading.Lock()
         self._writer_queue: queue.Queue[Any] = queue.Queue(self.writer_queue_size)
         self._readers: queue.Queue[sqlite3.Connection] = queue.Queue()
         self._initialize_database()
-        for _ in range(self.reader_connections):
-            self._readers.put(self._open_connection(read_only=True))
+        if not self._missing_readonly_db:
+            for _ in range(self.reader_connections):
+                self._readers.put(self._open_connection(read_only=True))
         self._writer_thread: threading.Thread | None = None
         if self.start_writer:
             self._writer_thread = threading.Thread(
@@ -165,6 +170,30 @@ class ResponseCacheStore:
         return connection
 
     def _initialize_database(self) -> None:
+        if self.read_only:
+            if not self.path.is_file():
+                self._missing_readonly_db = True
+                return
+            connection = self._open_connection(read_only=True)
+            try:
+                version = int(
+                    connection.execute("PRAGMA user_version").fetchone()[0]
+                )
+                if version not in {0, CACHE_DB_SCHEMA_VERSION}:
+                    raise RuntimeError(
+                        f"unsupported response cache schema version: {version}"
+                    )
+                table_exists = (
+                    connection.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='llm_responses'"
+                    ).fetchone()
+                    is not None
+                )
+                if not table_exists:
+                    self._missing_readonly_db = True
+            finally:
+                connection.close()
+            return
         last_error: sqlite3.Error | None = None
         for attempt in range(_SQLITE_BUSY_RETRIES):
             connection = self._open_connection(read_only=False)
@@ -206,7 +235,10 @@ class ResponseCacheStore:
         except FileNotFoundError:
             pass
 
-    def _delete_corrupt_row(self, cache_key: bytes) -> None:
+    def evict_corrupt_row(self, cache_key: bytes) -> bool:
+        """Delete a confirmed-corrupt row when the store is writable and self-heal is enabled."""
+        if self.read_only or not self.allow_self_heal:
+            return False
         try:
             connection = self._open_connection(read_only=False)
             try:
@@ -215,15 +247,20 @@ class ResponseCacheStore:
                     "DELETE FROM llm_responses WHERE cache_key = ?", (cache_key,)
                 )
                 connection.commit()
+                return True
             except sqlite3.Error:
                 try:
                     connection.rollback()
                 except sqlite3.Error:
                     pass
+                return False
             finally:
                 connection.close()
         except sqlite3.Error:
-            pass
+            return False
+
+    def _delete_corrupt_row(self, cache_key: bytes) -> None:
+        self.evict_corrupt_row(cache_key)
 
     @property
     def pending_writes(self) -> int:
@@ -237,6 +274,12 @@ class ResponseCacheStore:
         allow_self_heal: bool | None = None,
     ) -> CachedResponse | None:
         started = time.monotonic()
+        if self._missing_readonly_db:
+            self.metrics.lookup(
+                hit=False,
+                elapsed_ms=(time.monotonic() - started) * 1000.0,
+            )
+            return None
         hit = False
         corrupt_row = False
         connection: sqlite3.Connection | None = None
@@ -285,7 +328,7 @@ class ResponseCacheStore:
                 if allow_self_heal is None
                 else (self.allow_self_heal and allow_self_heal)
             ):
-                self._delete_corrupt_row(cache_key)
+                self.evict_corrupt_row(cache_key)
             self.metrics.lookup(
                 hit=hit,
                 elapsed_ms=(time.monotonic() - started) * 1000.0,
@@ -321,6 +364,8 @@ class ResponseCacheStore:
         normalized_body: bytes,
     ) -> bool:
         """Persist one cache row synchronously using a short busy-retried transaction."""
+        if self.read_only:
+            return False
         item = self._build_write_item(identity, normalized_body)
         if item is None:
             return False
@@ -355,6 +400,8 @@ class ResponseCacheStore:
         identity: CacheRequestIdentity,
         normalized_body: bytes,
     ) -> bool:
+        if self.read_only:
+            return False
         if self._writer_thread is None:
             return self.put_sync(identity, normalized_body)
         item = self._build_write_item(identity, normalized_body)
@@ -450,32 +497,35 @@ class ResponseCacheStore:
                 return False
         return False
 
-    def close(self) -> None:
+    def close(self, *, timeout_seconds: float = 30.0) -> None:
         with self._lifecycle:
             if self._closed:
                 return
             self._closed = True
         writer = self._writer_thread
         if writer is not None:
-            while writer.is_alive():
+            deadline = time.monotonic() + max(0.5, float(timeout_seconds))
+            while writer.is_alive() and time.monotonic() < deadline:
+                remaining = max(0.01, min(0.2, deadline - time.monotonic()))
                 try:
-                    self._writer_queue.put(_STOP, timeout=0.2)
+                    self._writer_queue.put(_STOP, timeout=remaining)
                     break
                 except queue.Full:
                     continue
             if writer.is_alive():
-                writer.join()
+                writer.join(timeout=max(0.0, deadline - time.monotonic()))
         while True:
             try:
                 connection = self._readers.get_nowait()
             except queue.Empty:
                 break
             connection.close()
-        for suffix in ("-wal", "-shm"):
-            try:
-                os.chmod(Path(f"{self.path}{suffix}"), 0o600)
-            except FileNotFoundError:
-                pass
+        if not self.read_only:
+            for suffix in ("-wal", "-shm"):
+                try:
+                    os.chmod(Path(f"{self.path}{suffix}"), 0o600)
+                except FileNotFoundError:
+                    pass
 
 
 def canonical_sha256(value: bytes) -> bytes:

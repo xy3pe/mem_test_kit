@@ -1055,6 +1055,7 @@ class GatewayRuntime:
                         zlib_level=config.cache_zlib_level,
                         busy_timeout_ms=config.cache_busy_timeout_ms,
                         write_wait_seconds=config.cache_write_wait_seconds,
+                        read_only=not writable,
                         allow_self_heal=writable,
                         start_writer=writable,
                         metrics=self.cache_metrics,

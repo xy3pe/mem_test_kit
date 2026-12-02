@@ -205,6 +205,41 @@ class ResponseCacheResilienceTests(unittest.TestCase):
             finally:
                 store.close()
 
+    def test_readonly_store_never_creates_missing_db_or_modifies_0444_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1. Missing DB in read_only=True must NOT create file or parent dir.
+            missing_db = Path(tmp) / "nonexistent" / "llm-responses.sqlite3"
+            ro_missing = ResponseCacheStore(missing_db, read_only=True)
+            try:
+                ident = _make_identity("ro missing")
+                self.assertIsNone(ro_missing.lookup(ident.cache_key))
+                self.assertFalse(ro_missing.put_sync(ident, _sample_body("nope")))
+                self.assertFalse(ro_missing.enqueue(ident, _sample_body("nope")))
+                self.assertFalse(missing_db.exists())
+                self.assertFalse(missing_db.parent.exists())
+            finally:
+                ro_missing.close()
+
+            # 2. Existing 0o444 DB in read_only=True must open cleanly and never write/chmod.
+            db_path = Path(tmp) / "ro.sqlite3"
+            ident = _make_identity("ro existing")
+            rw = ResponseCacheStore(db_path, start_writer=False)
+            self.assertTrue(rw.put_sync(ident, _sample_body("seeded")))
+            rw.close()
+            db_path.chmod(0o444)
+            try:
+                ro = ResponseCacheStore(db_path, read_only=True)
+                try:
+                    hit = ro.lookup(ident.cache_key)
+                    self.assertIsNotNone(hit)
+                    self.assertFalse(ro.evict_corrupt_row(ident.cache_key))
+                    self.assertFalse(ro.put_sync(ident, _sample_body("denied")))
+                finally:
+                    ro.close()
+                self.assertEqual(db_path.stat().st_mode & 0o777, 0o444)
+            finally:
+                db_path.chmod(0o600)
+
 
 if __name__ == "__main__":
     unittest.main()

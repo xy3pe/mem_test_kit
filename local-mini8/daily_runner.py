@@ -1276,6 +1276,20 @@ def run_daily_suite(
                 rc = 3
                 err_msg = "Interrupted by SIGTERM/SIGINT"
                 interrupted_by_signal = True
+                if target.subject_type == "competitor" and (
+                    (out_dir / "run-spec.json").is_file()
+                    or (out_dir / "identity.json").is_file()
+                ):
+                    try:
+                        generate_report_for_run(
+                            out_dir,
+                            frozen_dir=active_frozen_dir
+                            if "active_frozen_dir" in locals()
+                            else None,
+                            subject_type="competitor",
+                        )
+                    except Exception:
+                        pass
             except Exception as exc:
                 rc = 1
                 err_msg = f"{type(exc).__name__}: {exc}"
@@ -1307,14 +1321,26 @@ def run_daily_suite(
             if rc != 0 and fail_fast:
                 break
 
-        _summary_doc, summary_paths = generate_daily_summary(
-            date_dir, run_date=run_date
-        )
-        merged_entries = _merge_date_index_entries(date_dir, entries)
-        index_paths = write_daily_index(
-            date_dir, run_date=run_date, entries=merged_entries
-        )
-        trend_paths = write_daily_trend(reports_root)
+        prev_sigterm = None
+        try:
+            prev_sigterm = signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        except (ValueError, OSError):
+            pass
+        try:
+            _summary_doc, summary_paths = generate_daily_summary(
+                date_dir, run_date=run_date
+            )
+            merged_entries = _merge_date_index_entries(date_dir, entries)
+            index_paths = write_daily_index(
+                date_dir, run_date=run_date, entries=merged_entries
+            )
+            trend_paths = write_daily_trend(reports_root)
+        finally:
+            if prev_sigterm is not None:
+                try:
+                    signal.signal(signal.SIGTERM, prev_sigterm)
+                except (ValueError, OSError):
+                    pass
         result_summary: dict[str, Any] = {
             "run_date": run_date,
             "date_dir": str(date_dir),
@@ -1374,7 +1400,11 @@ def run_daily_suite(
                 },
             )
         final_code = 1 if any_failed else (3 if any_time_boxed else 0)
-        if prune_keep_days is not None and prune_keep_days >= 1:
+        if (
+            not interrupted_by_signal
+            and prune_keep_days is not None
+            and prune_keep_days >= 1
+        ):
             try:
                 result_summary["retention_prune"] = prune_reports_root(
                     reports_root,

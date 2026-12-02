@@ -98,9 +98,10 @@ def cache_mode(env_name: str, default: str = "read-write") -> str:
     return value
 
 
-def cache_dir() -> Path:
+def cache_dir(*, create: bool = True) -> Path:
     root = Path(os.environ["MINI8_CACHE_DIR"])
-    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if create:
+        root.mkdir(parents=True, exist_ok=True, mode=0o700)
     return root
 
 
@@ -109,19 +110,25 @@ def _is_busy_error(exc: sqlite3.Error) -> bool:
     return "locked" in msg or "busy" in msg
 
 
-def llm_store() -> ResponseCacheStore:
+def llm_store(*, read_only: bool = False) -> ResponseCacheStore:
     with _LOCK:
-        path = cache_dir() / "llm-responses.sqlite3"
-        if path not in _STORES:
-            _STORES[path] = ResponseCacheStore(
-                path, busy_timeout_ms=30000, start_writer=False
+        path = cache_dir(create=not read_only) / "llm-responses.sqlite3"
+        key = (path, bool(read_only))
+        if key not in _STORES:
+            _STORES[key] = ResponseCacheStore(
+                path,
+                busy_timeout_ms=30000,
+                read_only=read_only,
+                start_writer=False,
             )
-            atexit.register(_STORES[path].close)
-        return _STORES[path]
+            atexit.register(_STORES[key].close)
+        return _STORES[key]
 
 
-def init_vectors() -> Path:
-    path = (cache_dir() / "embedding-vectors.sqlite3").resolve()
+def init_vectors(*, read_only: bool = False) -> Path | None:
+    path = (cache_dir(create=not read_only) / "embedding-vectors.sqlite3").resolve()
+    if read_only:
+        return path if path.is_file() else None
     with _LOCK:
         if path in _INITIALIZED_VECTOR_DBS and path.is_file():
             return path
@@ -623,7 +630,8 @@ class LocalTransport:
                     "bypass",
                 )
             row["lookups"] = 1
-            cached = llm_store().lookup(
+            store = llm_store(read_only=(mode == "read-only"))
+            cached = store.lookup(
                 identity.cache_key,
                 expected_source_count=identity.source_count,
                 allow_self_heal=(mode == "read-write"),
@@ -634,7 +642,7 @@ class LocalTransport:
                     cached_doc = hit.json()
                 except ValueError:
                     if mode == "read-write":
-                        llm_store()._delete_corrupt_row(identity.cache_key)
+                        store.evict_corrupt_row(identity.cache_key)
                     cached = None
                     cached_doc = None
             if cached is not None and cached_doc is not None:
@@ -753,24 +761,30 @@ class LocalTransport:
         by_key = dict(zip(keys, texts))
         vectors: dict[bytes, tuple[float, ...]] = {}
         layout = struct.Struct("<" + str(dimension) + "d")
-        db_path = init_vectors()
+        db_path = init_vectors(read_only=(mode == "read-only"))
         unique_keys = list(by_key.keys())
         corrupt_pairs: list[tuple[bytes, bytes]] = []
-        with closing(sqlite3.connect(db_path, timeout=30)) as db:
-            for start in range(0, len(unique_keys), _VECTOR_LOOKUP_CHUNK):
-                chunk = unique_keys[start : start + _VECTOR_LOOKUP_CHUNK]
-                placeholders = ",".join("?" for _ in chunk)
-                for key, raw_blob in db.execute(
-                    f"SELECT key, value FROM vectors WHERE key IN ({placeholders})",
-                    chunk,
-                ).fetchall():
-                    try:
-                        vectors[key] = layout.unpack(zlib.decompress(raw_blob))
-                    except (struct.error, zlib.error):
-                        corrupt_pairs.append((key, raw_blob))
-                        row["corrupt_vector_rows"] = (
-                            row.get("corrupt_vector_rows", 0) + 1
-                        )
+        if db_path is not None:
+            conn_uri = db_path.as_uri() + "?mode=ro" if mode == "read-only" else db_path.as_uri()
+            try:
+                with closing(sqlite3.connect(conn_uri, uri=True, timeout=30)) as db:
+                    for start in range(0, len(unique_keys), _VECTOR_LOOKUP_CHUNK):
+                        chunk = unique_keys[start : start + _VECTOR_LOOKUP_CHUNK]
+                        placeholders = ",".join("?" for _ in chunk)
+                        for key, raw_blob in db.execute(
+                            f"SELECT key, value FROM vectors WHERE key IN ({placeholders})",
+                            chunk,
+                        ).fetchall():
+                            try:
+                                vectors[key] = layout.unpack(zlib.decompress(raw_blob))
+                            except (struct.error, zlib.error):
+                                corrupt_pairs.append((key, raw_blob))
+                                row["corrupt_vector_rows"] = (
+                                    row.get("corrupt_vector_rows", 0) + 1
+                                )
+            except sqlite3.OperationalError:
+                if mode != "read-only":
+                    raise
         if corrupt_pairs and mode == "read-write":
             for attempt in range(_SQLITE_BUSY_RETRIES):
                 try:

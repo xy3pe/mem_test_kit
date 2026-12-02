@@ -21,7 +21,7 @@
    - LLM 响应缓存：查库数、命中数、未命中数、绕过数、命中率、上游实发请求、节省请求与节省 Token（总体 + 分 stage + 分 phase + 分数据集）。
    - Embedding 向量缓存：按文本条数命中率（`item_hits / item_lookups`）与按批次整批命中率（`fully_cached_batches / batch_lookups`）、部分命中批数、上游提交文本数（总体 + 分 phase + 分数据集）。
 
-同一天运行多个测试对象/配置组时，额外在 `<MINI8_REPORTS_ROOT>/<YYYY-MM-DD>/` 下生成：
+同一批次运行多个测试对象/配置组时，额外在 `<MINI8_REPORTS_ROOT>/<YYYY-MM-DD_HH-MM-SS>/` 下生成：
 - **只追加不覆盖（Append-Only）**：同日重跑同一 `(subject_id, config_group)` 时（非 `--retry-failed`），若基础目录已有产物则自动追加 `__<HHMMSS>` 时间后缀，物理报告永久留存、永不覆写。`--retry-failed` 仅支持竞品目标原位重跑未完成/失败题（若需重试带 `__<HHMMSS>` 后缀的目录，配合 `--run-tag <HHMMSS>` 使用）；Agent Memory 失败任务请走 `template/evaluation/scripts/canonical_retry.py`（先清理失败 store 并封存审计记录）或不带 `--retry-failed` 开启新追加目录重跑。
 - **当日横向汇总对比报告** `daily-summary.{json,md,html}`（按 `selection_key` 分组：主表默认只展示每个 `(subject_id, config_group)` 当日最新一次有效运行，其余同日历史/未完成尝试折叠归档至分组底部；差异题支持行内就地展开并排根因对照；如需平铺全部尝试可传 `--include-all-runs`）。
 - **当日索引** `daily-suite-index.{json,md}`。
@@ -34,7 +34,7 @@
 
 | 文件 | 职责 |
 | --- | --- |
-| `daily_suite.yml` | 声明式每日测试矩阵（所有测试对象与配置组、模型/深度/缓存策略，默认 390 题 daily 采样） |
+| `daily_suite.yml` | 声明式每日测试矩阵（所有测试对象与配置组、模型/深度/缓存策略，配合 `local.env.example` 默认 422 题 daily 采样） |
 | `suite_config.py` | 配置解析与强校验（fail-closed） |
 | `daily_runner.py` | 每日编排 CLI（`plan` / `preflight` / `update` / `run` / `report` / `summary` / `trend` / `prune`），全局跨天互斥锁、共享冻结样本、隔离单对象失败、永久留存并聚合当日汇总与跨天趋势 |
 | `daily_update.py` | 每日自动拉新引擎（`daily.sh update` 或 `DAILY_AUTO_UPDATE=true` 时在 `run` 前自动拉取最新 `mem_test_kit`、`agent-memory` `mem2.0` 及已启用竞品仓库并增量重装 venv，fail-closed） |
@@ -75,7 +75,7 @@ bash local-mini8/daily.sh preflight --check-services
 4. 执行当日全套已启用配置组（或按对象/配置组筛选）：
 
 ```bash
-# 运行 daily_suite.yml 中所有 enabled=true 的测试对象与配置组（默认 390 题 daily）
+# 运行 daily_suite.yml 中所有 enabled=true 的测试对象与配置组（默认 422 题 daily）
 bash local-mini8/daily.sh run
 
 # 仅运行指定测试对象或配置组

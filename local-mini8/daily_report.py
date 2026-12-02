@@ -3605,35 +3605,22 @@ def collect_agent_memory_run(
     attempts = [root, *[Path(item).resolve() for item in include]]
     spec = dict(run_spec_override or {})
     if not spec and (root / "run-spec.json").is_file():
-        spec = _read_json(root / "run-spec.json")
-    identity = (
-        _read_json(root / "mini8-run.json")
-        if (root / "mini8-run.json").is_file()
-        else {}
-    )
+        loaded_spec = _safe_read_json(root / "run-spec.json", {})
+        if isinstance(loaded_spec, Mapping):
+            spec = dict(loaded_spec)
+    raw_identity = _safe_read_json(root / "mini8-run.json", {})
+    identity = raw_identity if isinstance(raw_identity, Mapping) else {}
     native_identity = _load_master_native_identity(root)
-    cache_dep = (
-        _read_json(root / "cache-deployment.json")
-        if (root / "cache-deployment.json").is_file()
-        else {}
-    )
-    manifest = (
-        _read_json(root / "mini8-selection-manifest.json")
-        if (root / "mini8-selection-manifest.json").is_file()
-        else {}
-    )
+    raw_cache_dep = _safe_read_json(root / "cache-deployment.json", {})
+    cache_dep = raw_cache_dep if isinstance(raw_cache_dep, Mapping) else {}
+    raw_manifest = _safe_read_json(root / "mini8-selection-manifest.json", {})
+    manifest = raw_manifest if isinstance(raw_manifest, Mapping) else {}
 
     canonical_dir = root / "artifacts" / "canonical"
-    selection_doc = (
-        _read_json(canonical_dir / "selection.json")
-        if (canonical_dir / "selection.json").is_file()
-        else {}
-    )
-    launcher_doc = (
-        _read_json(root / "runtime" / "canonical-launcher.json")
-        if (root / "runtime" / "canonical-launcher.json").is_file()
-        else {}
-    )
+    raw_selection = _safe_read_json(canonical_dir / "selection.json", {})
+    selection_doc = raw_selection if isinstance(raw_selection, Mapping) else {}
+    raw_launcher = _safe_read_json(root / "runtime" / "canonical-launcher.json", {})
+    launcher_doc = raw_launcher if isinstance(raw_launcher, Mapping) else {}
     history_docs, query_docs = _load_canonical_fixtures(canonical_dir)
     questions = _questions_from_docs(query_docs, history_docs)
     source_by_history = {
@@ -3725,17 +3712,26 @@ def collect_agent_memory_run(
     # Read outcomes from query-results (and qa-recovery/artifacts if present)
     outcomes_by_key: dict[tuple[str, int], CutoffOutcome] = {}
     questions_by_stem: dict[str, QuestionInfo] = {}
+    questions_by_id: dict[str, QuestionInfo] = {}
     for q in questions:
+        questions_by_id[q.query_id] = q
         questions_by_stem[q.query_id] = q
         questions_by_stem[hashlib.sha256(q.query_id.encode("utf-8")).hexdigest()[:24]] = q
+        # CanonicalLauncher names files using canonical_sha256({"schema_version": 1, "query_id": query_id}).
+        canonical_stem = hashlib.sha256(
+            json.dumps(
+                {"query_id": q.query_id, "schema_version": 1},
+                ensure_ascii=False,
+                allow_nan=False,
+                separators=(",", ":"),
+                sort_keys=True,
+            ).encode("utf-8")
+        ).hexdigest()
+        questions_by_stem[canonical_stem] = q
         safe_qid = re.sub(r"[^A-Za-z0-9._-]+", "_", q.query_id).strip("_")
         if safe_qid:
             questions_by_stem[safe_qid] = q
-    default_cutoffs_for_corrupt = (
-        tuple(int(c) for c in raw_cutoffs if isinstance(c, int) and c > 0)
-        if isinstance(raw_cutoffs, list) and raw_cutoffs
-        else (50,)
-    )
+    corrupt_by_qid: dict[str, str] = {}
     search_roots = list(attempts)
     for attempt in list(attempts):
         if (
@@ -3751,25 +3747,17 @@ def collect_agent_memory_run(
                 payload = _read_json(path)
                 if not isinstance(payload, Mapping):
                     raise ValueError("query-result payload is not a JSON object")
+                cutoffs_map = payload.get("cutoffs")
+                if cutoffs_map is not None and not isinstance(cutoffs_map, Mapping):
+                    raise ValueError("query-result cutoffs must be a JSON object")
             except (OSError, ValueError) as exc:
                 matched_q = questions_by_stem.get(path.stem)
                 if matched_q is not None:
-                    for k in default_cutoffs_for_corrupt:
-                        key = (matched_q.query_id, k)
-                        if (
-                            key not in outcomes_by_key
-                            or outcomes_by_key[key].status != "succeeded"
-                        ):
-                            outcomes_by_key[key] = CutoffOutcome(
-                                query_id=matched_q.query_id,
-                                source_id=matched_q.source_id,
-                                history_id=matched_q.history_id,
-                                top_k=k,
-                                status="failed",
-                                error=f"corrupt_artifact: {path.name}: {type(exc).__name__}",
-                            )
+                    corrupt_by_qid[matched_q.query_id] = (
+                        f"corrupt_artifact: {path.name}: {type(exc).__name__}"
+                    )
                 continue
-            for depth_str, row in (payload.get("cutoffs") or {}).items():
+            for depth_str, row in (cutoffs_map or {}).items():
                 if not isinstance(row, Mapping):
                     continue
                 try:
@@ -3863,6 +3851,21 @@ def collect_agent_memory_run(
                 )
 
     cutoffs = tuple(sorted(int(c) for c in (raw_cutoffs or observed_cutoffs or (50,))))
+    for corrupt_qid, corrupt_err in corrupt_by_qid.items():
+        matched_q = questions_by_id.get(corrupt_qid)
+        if matched_q is None:
+            continue
+        for k in cutoffs:
+            key = (corrupt_qid, k)
+            if key not in outcomes_by_key or outcomes_by_key[key].status != "succeeded":
+                outcomes_by_key[key] = CutoffOutcome(
+                    query_id=matched_q.query_id,
+                    source_id=matched_q.source_id,
+                    history_id=matched_q.history_id,
+                    top_k=k,
+                    status="failed",
+                    error=corrupt_err,
+                )
     primary_cutoff = int(
         spec_cg.get("primary_cutoff") or (50 if 50 in cutoffs else cutoffs[-1])
     )
@@ -4036,10 +4039,22 @@ def collect_agent_memory_run(
                     )
                 )
 
-            # Record failed/blocked query jobs without query-result artifact
+            # Record failed/blocked query jobs without query-result artifact.
+            # Never fabricate status="succeeded" when query-results is missing or corrupt.
             if kind == "query_eval" and qid and (folder / "outcome.json").is_file():
                 out_doc = _safe_read_json(folder / "outcome.json")
                 if isinstance(out_doc, Mapping):
+                    raw_out_status = str(out_doc.get("status", status))
+                    raw_out_error = str(out_doc.get("error", "")) or None
+                    if raw_out_status == "succeeded":
+                        eff_status = "failed"
+                        eff_error = (
+                            raw_out_error
+                            or "missing_or_corrupt_query_result: outcome.json reported succeeded without valid query-results artifact"
+                        )
+                    else:
+                        eff_status = raw_out_status
+                        eff_error = raw_out_error
                     for k in cutoffs:
                         if (qid, k) not in outcomes_by_key:
                             outcomes_by_key[(qid, k)] = CutoffOutcome(
@@ -4047,8 +4062,8 @@ def collect_agent_memory_run(
                                 source_id=src,
                                 history_id=hid,
                                 top_k=k,
-                                status=str(out_doc.get("status", status)),
-                                error=str(out_doc.get("error", "")) or None,
+                                status=eff_status,
+                                error=eff_error,
                             )
 
     histories = tuple(
@@ -4293,10 +4308,11 @@ def collect_competitor_run(
     root = Path(run_dir).resolve()
     spec = dict(run_spec_override or {})
     if not spec and (root / "run-spec.json").is_file():
-        spec = _read_json(root / "run-spec.json")
-    identity = (
-        _read_json(root / "identity.json") if (root / "identity.json").is_file() else {}
-    )
+        loaded_spec = _safe_read_json(root / "run-spec.json", {})
+        if isinstance(loaded_spec, Mapping):
+            spec = dict(loaded_spec)
+    raw_identity = _safe_read_json(root / "identity.json", {})
+    identity = raw_identity if isinstance(raw_identity, Mapping) else {}
 
     # Locate canonical fixtures (either inside run_dir/artifacts/canonical or frozen_dir)
     if (root / "artifacts" / "canonical" / "histories").is_dir():
@@ -4650,8 +4666,8 @@ def _is_canonical_run_dir(run_dir: Path) -> bool:
 def detect_subject_type(run_dir: Path) -> str:
     spec_path = run_dir / "run-spec.json"
     if spec_path.is_file():
-        spec = _read_json(spec_path)
-        subj = spec.get("subject")
+        spec = _safe_read_json(spec_path, {})
+        subj = spec.get("subject") if isinstance(spec, Mapping) else None
         if isinstance(subj, Mapping) and subj.get("subject_type") in {
             "agent_memory",
             "competitor",

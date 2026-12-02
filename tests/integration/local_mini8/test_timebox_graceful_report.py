@@ -679,6 +679,106 @@ class TimeboxGracefulReportTests(unittest.TestCase):
             spec = json.loads((created_out_dirs[0] / "run-spec.json").read_text(encoding="utf-8"))
             self.assertTrue(spec.get("ephemeral_backend_destroyed"))
 
+    def test_corrupt_canonical_query_result_is_failed_even_when_outcome_json_says_succeeded(self) -> None:
+        import hashlib
+        from daily_report import collect_agent_memory_run
+
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp) / "agent_memory__baseline_top50"
+            canon = run_dir / "artifacts" / "canonical"
+            (canon / "histories").mkdir(parents=True)
+            (canon / "queries").mkdir(parents=True)
+            (canon / "query-results").mkdir(parents=True)
+            (run_dir / "run-spec.json").write_text(
+                json.dumps(
+                    {
+                        "run_date": "2026-12-02_16-50-00",
+                        "subject": {
+                            "subject_id": "agent_memory",
+                            "subject_name": "Agent Memory",
+                            "subject_type": "agent_memory",
+                        },
+                        "config_group": {"name": "baseline_top50", "cutoffs": [50], "primary_cutoff": 50},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (canon / "histories" / "h1.json").write_text(
+                json.dumps(
+                    {
+                        "source_id": "longmemeval",
+                        "history": {
+                            "history_id": "h1",
+                            "events": [
+                                {
+                                    "event_id": "e1",
+                                    "session_id": "s1",
+                                    "role": "user",
+                                    "content": "hello",
+                                    "timestamp": "2026-01-01",
+                                }
+                            ],
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            qid = "lme-q-corrupt-1"
+            (canon / "queries" / "q1.json").write_text(
+                json.dumps(
+                    {
+                        "source_id": "longmemeval",
+                        "query": {
+                            "query_id": qid,
+                            "history_id": "h1",
+                            "question": "q?",
+                            "canonical_family": "single_fact_recall",
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            # Write corrupt query-result using the EXACT 64-char CanonicalLauncher hash stem.
+            canonical_stem = hashlib.sha256(
+                json.dumps(
+                    {"query_id": qid, "schema_version": 1},
+                    ensure_ascii=False,
+                    allow_nan=False,
+                    separators=(",", ":"),
+                    sort_keys=True,
+                ).encode("utf-8")
+            ).hexdigest()
+            (canon / "query-results" / f"{canonical_stem}.json").write_text(
+                "{truncated-json", encoding="utf-8"
+            )
+            # Also create a worker outcome.json falsely reporting succeeded.
+            job_dir = run_dir / "canonical-worker" / "query_eval" / "job-1"
+            job_dir.mkdir(parents=True)
+            (job_dir / "outcome.json").write_text(
+                json.dumps({"status": "succeeded"}), encoding="utf-8"
+            )
+            (run_dir / "runtime" / "jobs").mkdir(parents=True)
+            (run_dir / "runtime" / "jobs" / "job-1.json").write_text(
+                json.dumps(
+                    {
+                        "job": {
+                            "job_id": "job-1",
+                            "kind": "query_eval",
+                            "history_id": "h1",
+                            "query_id": qid,
+                            "status": "succeeded",
+                            "updated_at": "2026-12-02T16:50:00+08:00",
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            data = collect_agent_memory_run(run_dir)
+            self.assertEqual(data.run_date, "2026-12-02")
+            self.assertEqual(len(data.outcomes), 1)
+            self.assertEqual(data.outcomes[0].status, "failed")
+            self.assertIn("corrupt_artifact:", data.outcomes[0].error or "")
+
 
 if __name__ == "__main__":
     unittest.main()

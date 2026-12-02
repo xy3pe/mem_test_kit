@@ -216,14 +216,20 @@ def score_competitor(
                 )
             elif hist_path.is_file():
                 parsed_hist = _safe_read_json(hist_path)
-                evidence_obj = (
-                    parsed_hist
-                    if isinstance(parsed_hist, dict)
-                    else {
+                if not isinstance(parsed_hist, dict):
+                    evidence_obj = {
                         "status": "failed",
                         "error": f"corrupt_artifact: {hist_path.name}",
                     }
-                )
+                elif parsed_hist.get("status") != "complete":
+                    evidence_obj = parsed_hist
+                else:
+                    # History finished building, but per-query evidence-*.json was never written
+                    # (e.g. memory_run.py hit time-box or SIGTERM between history build and search).
+                    evidence_obj = {
+                        "status": "failed",
+                        "error": "Missing evidence artifact",
+                    }
             else:
                 evidence_obj = {
                     "status": "failed",
@@ -268,17 +274,27 @@ def score_competitor(
                     "protocol": protocol.protocol_id,
                     "retrieval_latency_ms": retrieval_latency_ms,
                 }
-                if evidence_obj.get("status") != "complete":
+                raw_hits = evidence_obj.get("hits")
+                hits_valid = isinstance(raw_hits, list) and all(
+                    isinstance(hit, dict) and isinstance(hit.get("content"), str)
+                    for hit in raw_hits[:k]
+                )
+                if evidence_obj.get("status") != "complete" or not hits_valid:
                     row.update(
                         status="blocked",
-                        error=evidence_obj.get("error", "Missing sealed history"),
+                        error=evidence_obj.get("error")
+                        or (
+                            "Missing sealed history"
+                            if evidence_obj.get("status") != "complete"
+                            else "corrupt_artifact: invalid or missing hits in evidence artifact"
+                        ),
                         actual_k=0,
                     )
                     commit_json(target_file, row)
                     failed_count += 1
                     continue
 
-                top_hits = evidence_obj["hits"][:k]
+                top_hits = raw_hits[:k]
                 contexts = [hit["content"] for hit in top_hits]
                 row["retrieved_contexts"] = list(
                     normalize_competitor_contexts(top_hits, top_k=k)
@@ -356,21 +372,25 @@ def score_competitor(
                 else 0.0
             )
             scoring_seconds = round(prev_scoring + elapsed_scoring, 4)
+            raw_ret_sec = timing.get("retrieval_phase_seconds")
+            retrieval_seconds = (
+                float(raw_ret_sec)
+                if isinstance(raw_ret_sec, (int, float))
+                and not isinstance(raw_ret_sec, bool)
+                else 0.0
+            )
             timing.update(
                 finished_at=datetime.now(SHANGHAI_TZ).isoformat(timespec="seconds"),
                 scoring_phase_seconds=scoring_seconds,
-                total_wall_seconds=round(
-                    float(timing.get("retrieval_phase_seconds", 0.0))
-                    + scoring_seconds,
-                    4,
-                ),
+                total_wall_seconds=round(retrieval_seconds + scoring_seconds, 4),
             )
             commit_json(timing_path, timing)
 
             # Inspect actual on-disk result completeness so `--retry-failed` can clear
-            # a stale `time_boxed` status once every planned (query, cutoff) succeeds.
+            # a stale `time_boxed` status once every planned (query, cutoff) is accounted for.
             missing_results = 0
             incomplete_results = 0
+            blocked_missing_evidence = 0
             for doc in all_queries:
                 q_obj = query_from_mapping(doc["query"])
                 for k in target.cutoffs:
@@ -380,6 +400,10 @@ def score_competitor(
                         missing_results += 1
                     elif res_doc.get("status") != "succeeded":
                         incomplete_results += 1
+                        if res_doc.get("status") == "blocked" and "missing" in str(
+                            res_doc.get("error") or ""
+                        ).lower():
+                            blocked_missing_evidence += 1
 
             prior_status_path = out_dir / "run-status.json"
             prior_doc = _safe_read_json(prior_status_path, {})
@@ -387,8 +411,11 @@ def score_competitor(
                 isinstance(prior_doc, dict)
                 and prior_doc.get("completion_reason") == "time_boxed"
             )
+            # Inherit prior time_boxed only if planned results are still missing or blocked on
+            # missing upstream retrieval evidence — never mask a genuine scoring failure as time_boxed.
             effective_time_boxed = time_boxed or (
-                prior_time_boxed and (missing_results > 0 or incomplete_results > 0)
+                prior_time_boxed
+                and (missing_results > 0 or blocked_missing_evidence > 0)
             )
             any_failures = failed_count > 0 or incomplete_results > 0 or missing_results > 0
             commit_json(
