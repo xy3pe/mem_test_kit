@@ -197,9 +197,9 @@ class LocomoGatewayChainTests(unittest.TestCase):
         self.assertEqual(len(provider.chat_requests), 1)
         _wait_for_cache_idle(runtime)
 
-        warm = extraction.chat_result([{"role": "user", "content": _extract_prompt(UUID_B)}])
+        warm = extraction.chat_result([{"role": "user", "content": _extract_prompt(UUID_A)}])
         self.assertEqual(warm.cache_status, "hit")
-        self.assertIn(UUID_B, warm.content)
+        self.assertIn(UUID_A, warm.content)
         self.assertEqual(len(provider.chat_requests), 1)
 
         phase = "generate"

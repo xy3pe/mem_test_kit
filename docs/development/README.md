@@ -38,6 +38,16 @@ Mnemotree 全局操作锁的并发改造见
 拆分 `provider-admission.sqlite3`）与 `workers=32` 提速、独立进程组防孤儿 + 默认 8h 软截止自动出报告、
 `YYYY-MM-DD_HH-MM-SS` 带时间戳独立报告路径、以及双架构每任务临时 3-in-1 容器（跑完即删容器与临时卷、0 磁盘增长）（`implemented`）。
 
+统一 LLM 响应缓存为 `exact-chat-v1`、彻底移除历史 UUID 规范化与补齐拒写审计见
+[Phase 45](phase-45-exact-chat-cache-only.md)：收缩 Gateway 缓存为单一 `exact-chat-v1`、删除
+`uuid_normalization.py` 与 `source_id_normalization.py`、全阶段统一精确缓存并补齐主干 Gateway 与
+`local-mini8` 的 `cache_write_rejected` 审计（`implemented`）。
+
+缓存并发可靠性、临时容器回收与 8h 超时/时间戳报告链路加固见
+[Phase 46](phase-46-runtime-cache-and-report-hardening.md)：修复 `ResponseCacheStore` 写线程 `_STOP` 死锁与
+多进程丢写、Embedding/Admission 锁优化、命名 volume + `daily_prune` 临时容器联动、竞品 8h Timebox 优雅出报告、
+`batch_id`/`run_date` 分离、单题损坏报告容错及 HTML 报告排版/连续分语义色徽章（`implemented`）。
+
 ## 流程
 
 1. 开始架构 Phase 前，复制 [phase-template.md](phase-template.md) 为 `phase-N-<slug>.md`。

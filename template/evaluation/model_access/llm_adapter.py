@@ -16,7 +16,6 @@ from .common_call import (
 from .llm_call import LLMCall, LLMResult
 from .llm_request import LLMRequest, messages_from_chat_messages
 from .llm_stage import LLMStage, parse_stage
-from .source_id_normalization import normalize_source_id_messages
 
 
 class LLMAdapter:
@@ -35,7 +34,6 @@ class LLMAdapter:
         token_limit_enabled: bool = False,
         reasoning_effort: str | None = None,
         thinking_enabled: bool = True,
-        normalize_extract_source_ids: bool = False,
         transport: Any | None = None,
         audit_file: Path | None = None,
     ) -> None:
@@ -51,9 +49,6 @@ class LLMAdapter:
         if not isinstance(thinking_enabled, bool):
             raise ValueError("thinking_enabled must be boolean")
         self._thinking_enabled = thinking_enabled
-        if not isinstance(normalize_extract_source_ids, bool):
-            raise ValueError("normalize_extract_source_ids must be boolean")
-        self._normalize_extract_source_ids = normalize_extract_source_ids
         self._transport = transport or HttpxTransport()
         self._audit_file = audit_file or _audit_file_from_environment()
 
@@ -105,16 +100,6 @@ class LLMAdapter:
                     extra["thinking"] = {"type": "disabled"}
                     reasoning_effort = self._reasoning_effort
         normalized_messages = messages_from_chat_messages(messages)
-        source_ids = None
-        cache_profile = None
-        response_check = None
-        if self._normalize_extract_source_ids and self._stage == LLMStage.EXTRACT:
-            normalized_messages, source_ids = normalize_source_id_messages(
-                normalized_messages
-            )
-            if source_ids.source_count:
-                cache_profile = "exact-chat-v1"
-                response_check = source_ids.response_issue
         request = LLMRequest(
             model=self._model,
             messages=normalized_messages,
@@ -125,26 +110,14 @@ class LLMAdapter:
             max_tokens=max_tokens,
             extra=extra,
         )
-        result = LLMCall(
+        return LLMCall(
             endpoint=self._base_url,
             api_key=self._api_key,
             stage=self._stage,
             policy=self._policy,
             transport=self._transport,
             audit_file=self._audit_file,
-            cache_profile=cache_profile,
-            response_check=response_check,
-            retry_protocol_issue=response_check is not None,
         ).execute(request, current_model_call_context())
-        if source_ids is None or not source_ids.source_count:
-            return result
-        return LLMResult(
-            content=source_ids.restore(result.content),
-            usage=result.usage,
-            correlation_id=result.correlation_id,
-            cache_status=result.cache_status,
-            attempts=result.attempts,
-        )
 
     def chat(self, messages: list[object], **options: object) -> str:
         return self.chat_result(messages, **options).content

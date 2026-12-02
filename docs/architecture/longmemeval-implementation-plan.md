@@ -542,7 +542,9 @@ tests/integration/gateway/test_evalctl_gateway.py
 
 跨 run 复用合法 extraction model response，命中不占并发/key/RPM/upstream。
 
-### 8.2 新增文件
+### 8.2 新增文件（历史 Phase 4 计划；已在 Phase 45 精简）
+
+> 注：Phase 45 已将 LLM 响应缓存统一为唯一的 `exact-chat-v1` 并删除 `template/gateway/uuid_normalization.py` 与 `tests/unit/gateway/test_uuid_normalization.py`，详见 `docs/development/phase-45-exact-chat-cache-only.md`。以下保留 Phase 4 原始实施记录供追溯。
 
 ```text
 template/gateway/response_cache.py

@@ -1,9 +1,16 @@
 # Competition Schema Extraction Cache
 
-This overlay lets the competition API reuse the Gateway UUID response cache for Schema property extraction.
-The cached response is keyed after normalizing `[unit_id=<uuid>]` markers, and the Gateway restores the
-current request UUIDs before the API parses the response. Schema selection and every other LLM stage stay on
-cache bypass.
+This overlay lets the competition API opt Schema property extraction into the Gateway's `exact-chat-v1`
+response cache. Cached responses match on the complete canonical request without UUID rewriting or
+restoration. Schema selection and every other LLM stage stay on cache bypass.
+
+> **Breaking Change (Phase 45):** Legacy UUID-normalizing profile `schema-extract-v1` has been removed
+> because active evaluation only targets modern deterministic-ID `mem2.0`. Because this archived overlay
+> targets older frozen competition images whose prompts still include `[unit_id=<uuid>]`, requests with
+> different unit UUIDs will no longer hit the same cache entry. If you ever redeploy this overlay, do
+> **not** upgrade the Gateway ahead of old API containers that still send `schema-extract-v1` (the new
+> Gateway fails closed with HTTP 400 `unknown_cache_profile`); stop/upgrade the API first or cut over
+> both Gateway (`gateway/cache_profiles.py` and `gateway/runtime.py` together) and API synchronously.
 
 ## Files
 
@@ -40,16 +47,18 @@ docker run --rm --entrypoint python <derived-image> -c \
 
 ## Release Ordering
 
-Deploy the LLM Gateway before the API so the old API continues to send unprofiled requests during the
-Gateway restart. Unprofiled requests remain bypass and do not write cache rows.
+Stop or drain the old API before upgrading the LLM Gateway when migrating off `schema-extract-v1`, because
+old API containers sending `schema-extract-v1` will receive HTTP 400 `unknown_cache_profile` from the
+Phase 45 Gateway.
 
 1. Pause inbound requests to the target service and wait for in-flight Add requests to finish.
-2. Copy the reviewed `gateway/cache_profiles.py` into the service's bind-mounted `gateway/` directory.
-3. In the service's own `gateway-runtime/llm-gateway.json`, increment the revision, set
+2. Stop only `api`; keep Redis, Elasticsearch, Milvus and the three Gateways running.
+3. Copy the reviewed `gateway/` package (including `cache_profiles.py` and `runtime.py`, and remove any
+   stale `uuid_normalization.py`) into the service's bind-mounted `gateway/` directory.
+4. In the service's own `gateway-runtime/llm-gateway.json`, increment the revision, set
    `cache_mode=read-write`, and use a service-local path such as
-   `/app/gateway-runtime/cache/schema-extract-v1/cache.sqlite3`.
-4. Recreate only `llm-proxy` and require `/health` to report the new revision.
-5. Stop only `api`; keep Redis, Elasticsearch, Milvus and the three Gateways running.
+   `/app/gateway-runtime/cache/exact-chat-v1/cache.sqlite3`.
+5. Recreate only `llm-proxy` and require `/health` to report the new revision.
 6. BGSAVE Redis, then run the Phase 17 `backfill`, `verify`, payload and fingerprint audits using the combined
    image. Do not start the new API until verify reports zero missing/extra members and scopes.
 7. Update only that service's `AML_API_IMAGE`, then recreate only `api`.
@@ -64,7 +73,7 @@ files. Never copy one service's cache database or use one combined API image for
 Changing `AML_API_IMAGE` and recreating `api` does not enable caching by itself. The matching service's
 `gateway-runtime/llm-gateway.json` must use a cache mode other than `bypass` and the `llm-proxy` container
 must be restarted because cache mode is immutable per Gateway process. Only cache requests explicitly marked
-`schema-extract-v1`; other competition LLM traffic remains bypass.
+`exact-chat-v1`; other competition LLM traffic remains bypass.
 
 Validate in isolation with temporary Redis/ES/Milvus resources and a mock model upstream. Never share the
 production Gateway cache, API state volume or memory backend with the simulation.

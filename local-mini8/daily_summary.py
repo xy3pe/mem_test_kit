@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -238,10 +239,11 @@ def _load_previous_complete_scores(
     candidates: list[tuple[tuple[str, str, str], tuple[str, str, str], float]] = []
     if not reports_root.is_dir():
         return {}
+    before_day = before_date[:10]
     for date_dir in sorted(reports_root.iterdir()):
         if not date_dir.is_dir() or not _DATE_DIR_RE.match(date_dir.name):
             continue
-        if date_dir.name >= before_date:
+        if date_dir.name[:10] >= before_day:
             continue
         for run_dir in sorted(date_dir.iterdir()):
             if (
@@ -618,6 +620,14 @@ def _build_selection_group(
     baseline = _pick_baseline_run(runs)
     base_acc = baseline.report["3_question_results_and_accuracy"]["overall_accuracy"]
     base_mean_pct = base_acc.get("overall_mean_score_percent")
+    base_planned = base_acc.get("planned_questions")
+    base_succeeded = base_acc.get("succeeded_questions")
+    baseline_is_complete = (
+        _is_strict_int(base_planned)
+        and _is_strict_int(base_succeeded)
+        and base_planned > 0
+        and base_succeeded == base_planned
+    )
 
     # 1. Overview table
     overview_rows: list[dict[str, Any]] = []
@@ -639,6 +649,8 @@ def _build_selection_group(
             _round_opt(float(mean_pct) - float(base_mean_pct), 2)
             if (
                 run.run_dir_rel != baseline.run_dir_rel
+                and is_complete
+                and baseline_is_complete
                 and _is_strict_number(mean_pct)
                 and _is_strict_number(base_mean_pct)
             )
@@ -732,6 +744,8 @@ def _build_selection_group(
                 _round_opt(float(pct) - float(base_ds_pct), 2)
                 if (
                     run.run_dir_rel != baseline.run_dir_rel
+                    and run.is_complete
+                    and baseline.is_complete
                     and _is_strict_number(pct)
                     and _is_strict_number(base_ds_pct)
                 )
@@ -1234,14 +1248,46 @@ def _cell_result_with_diag_md(cell: Mapping[str, Any]) -> str:
 
 def _cell_result_with_diag_html(cell: Mapping[str, Any]) -> str:
     raw_res = str(cell.get("result_label") or "—").strip()
+    raw_status = str(cell.get("status") or "").strip()
+    raw_score = cell.get("score")
     if raw_res == "对":
         res_html = '<span class="badge up">对</span>'
     elif raw_res == "错":
         res_html = '<span class="badge down">错</span>'
     elif raw_res in {"—", ""}:
         res_html = "—"
+    elif raw_res.startswith("未完成(") or (raw_status and raw_status != "succeeded"):
+        cls = (
+            "down"
+            if (
+                raw_status in {"failed", "blocked"}
+                or "(failed)" in raw_res
+                or "(blocked)" in raw_res
+            )
+            else "warn"
+        )
+        res_html = f'<span class="badge {cls}">{escape(raw_res)}</span>'
     else:
-        res_html = f'<span class="badge flat">{escape(raw_res)}</span>'
+        num: float | None = None
+        if isinstance(raw_score, (int, float)) and not isinstance(raw_score, bool):
+            num = float(raw_score)
+        else:
+            try:
+                num = float(raw_res)
+            except ValueError:
+                num = None
+        if num is not None and math.isfinite(num):
+            formatted = f"{num:.3f}"
+            if num >= 1.0 - 1e-6:
+                res_html = f'<span class="badge up" title="连续评分满分">满分 {escape(formatted)}</span>'
+            elif num > 1e-6:
+                res_html = f'<span class="badge warn" title="连续评分部分得分">部分 {escape(formatted)}</span>'
+            elif num < -1e-6:
+                res_html = f'<span class="badge down" title="连续评分负相关/未通过">负分 {escape(formatted)}</span>'
+            else:
+                res_html = f'<span class="badge down" title="连续评分零分">零分 {escape(formatted)}</span>'
+        else:
+            res_html = f'<span class="badge flat">{escape(raw_res)}</span>'
     diag = cell.get("diagnosis") if isinstance(cell.get("diagnosis"), Mapping) else {}
     code = str(diag.get("code") or "")
     lbl = str(diag.get("label") or "")
@@ -2406,13 +2452,13 @@ p.note{{color:var(--muted);font-size:13.5px;margin:6px 0 12px}}
 .scroll{{overflow-x:auto;margin:8px 0 16px}}
 table{{border-collapse:collapse;width:100%;font-size:13.5px;font-variant-numeric:tabular-nums}}
 th,td{{border-bottom:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:middle}}
-th{{background:#eaf3f0;white-space:nowrap;font-weight:600;line-height:1.3}}
+th{{background:#eaf3f0;white-space:nowrap;font-weight:600;line-height:1.35}}
 th.num,td.num{{text-align:right;white-space:nowrap}}
 th.col-nowrap,td.col-nowrap{{white-space:nowrap}}
-th.col-subj{{white-space:normal;line-height:1.25;min-width:130px;max-width:210px}}
-.th-main{{font-weight:600;color:var(--ink)}}
-.th-sub{{font-size:11.5px;font-weight:500;color:var(--muted);word-break:break-word;margin-top:2px}}
-table.wide-table th{{white-space:normal}}
+th.col-subj{{white-space:nowrap;line-height:1.3;min-width:140px}}
+.th-main{{font-weight:600;color:var(--ink);white-space:nowrap}}
+.th-sub{{font-size:11.5px;font-weight:500;color:var(--muted);white-space:nowrap;margin-top:2px}}
+table.wide-table th{{white-space:nowrap}}
 table.wide-table th.col-sticky,table.wide-table td.col-sticky{{position:sticky;left:0;z-index:2;white-space:nowrap;box-shadow:1px 0 0 var(--line)}}
 table.wide-table th.col-sticky{{background:#eaf3f0;z-index:3}}
 table.wide-table tbody tr td.col-sticky{{background:#fff}}
@@ -2426,7 +2472,7 @@ code{{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;b
 .badge.flat{{background:#eef2f4;color:#4d656c}}
 .badge.base{{background:#e6f0fa;color:#14569e}}
 .muted{{color:var(--muted);font-size:12.5px}}
-.cell-outcome{{display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap}}
+.cell-outcome{{display:inline-flex;align-items:center;gap:5px;flex-wrap:nowrap;white-space:nowrap}}
 .q-toolbar{{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 0 6px}}
 .chip-group{{display:flex;flex-wrap:wrap;gap:6px}}
 .chip{{border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:999px;padding:4px 11px;font-size:12.5px;cursor:pointer;font-family:inherit}}

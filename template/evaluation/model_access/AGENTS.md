@@ -5,10 +5,8 @@ business-side model-call auditing.
 
 - One business attempt sends one request to the local Gateway.
 - The Gateway owns key selection, admission, cache lookup, and a single upstream forward.
-- Stage is supplied by explicit business wiring, never inferred from prompt text.
-- Extract requests may replace `[ID: <uuid>]` markers with request-local ordinal placeholders before
-  the Gateway call and must restore the current request UUIDs before returning to the SUT. When this
-  normalization is enabled, extraction uses `exact-chat-v1`; the Gateway remains payload-transparent.
+- Stage is supplied by explicit business wiring, never inferred from prompt text. All LLM stages
+  use the `exact-chat-v1` cache profile and forward user prompts untouched without UUID rewriting.
 - `EmbeddingAdapter` must inherit the fixed SUT `Embedder` contract; query retrieval uses the official
   inherited `embed_query()` path and must not rely on duck typing or local fallbacks.
 - SDK retry and operator-internal retry stay disabled; retry decisions happen here.

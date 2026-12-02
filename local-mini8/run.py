@@ -309,6 +309,13 @@ def check_storage() -> None:
 
 
 def ensure_embedding(out: Path, *, expected_dimensions: int = 1024) -> None:
+    if (
+        os.getenv("MINI8_EMBED_CACHE_MODE", "read-write").strip().lower()
+        == "read-only"
+        or os.getenv("MINI8_SKIP_EMBED_PROBE", "").strip().lower()
+        in {"1", "true", "yes", "on"}
+    ):
+        return
     import httpx
     from response_transport import is_loopback_url, should_trust_env
 

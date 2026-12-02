@@ -507,7 +507,7 @@ class EntitySchemaExtractor(Extractor):
         for _attempt in range(self._validation_attempts):
             response = self._helper.call_llm_with_retry(
                 [ChatMessage(role="user", content=prompt)],
-                extra_headers={"X-Mem2-Cache-Profile": "schema-extract-v1"},
+                extra_headers={"X-Mem2-Cache-Profile": "exact-chat-v1"},
             )
             last_response = response
             try:

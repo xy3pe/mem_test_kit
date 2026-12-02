@@ -6,6 +6,7 @@ import atexit
 import hashlib
 import json
 import os
+import random
 import sqlite3
 import struct
 import threading
@@ -32,10 +33,10 @@ from evaluation.model_access.llm_stage import LLMStage, protocol_issue
 from gateway.cache_profiles import (
     CacheProfileError,
     CacheResponseInvalid,
+    cache_profile,
     canonical_json_bytes,
     prepare_cache_request,
-    restore_cached_response,
-    validate_and_normalize_response,
+    validate_cache_response,
 )
 from gateway.response_cache import ResponseCacheStore
 
@@ -48,6 +49,11 @@ NO_THINKING = {
 _VALID_CACHE_MODES = frozenset({"read-write", "read-only", "bypass"})
 _LOCK = threading.Lock()
 _STORES: dict[Path, ResponseCacheStore] = {}
+_INITIALIZED_VECTOR_DBS: set[Path] = set()
+_INITIALIZED_ADMISSION_DBS: set[Path] = set()
+_KEY_FILE_CACHE: dict[Path, tuple[int, int, tuple[str, ...]]] = {}
+_SQLITE_BUSY_RETRIES = 5
+_VECTOR_LOOKUP_CHUNK = 256
 _TELEMETRY_SCOPE: ContextVar[dict[str, Any]] = ContextVar(
     "mini8_telemetry_scope", default={}
 )
@@ -92,30 +98,89 @@ def cache_mode(env_name: str, default: str = "read-write") -> str:
     return value
 
 
-def cache_dir() -> Path:
+def cache_dir(*, create: bool = True) -> Path:
     root = Path(os.environ["MINI8_CACHE_DIR"])
-    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if create:
+        root.mkdir(parents=True, exist_ok=True, mode=0o700)
     return root
 
 
-def llm_store() -> ResponseCacheStore:
+def _is_busy_error(exc: sqlite3.Error) -> bool:
+    msg = str(exc).lower()
+    return "locked" in msg or "busy" in msg
+
+
+def llm_store(*, read_only: bool = False) -> ResponseCacheStore:
     with _LOCK:
-        path = cache_dir() / "llm-responses.sqlite3"
-        if path not in _STORES:
-            _STORES[path] = ResponseCacheStore(path)
-            atexit.register(_STORES[path].close)
-        return _STORES[path]
+        path = cache_dir(create=not read_only) / "llm-responses.sqlite3"
+        key = (path, bool(read_only))
+        if key not in _STORES:
+            _STORES[key] = ResponseCacheStore(
+                path,
+                busy_timeout_ms=30000,
+                read_only=read_only,
+                start_writer=False,
+            )
+            atexit.register(_STORES[key].close)
+        return _STORES[key]
 
 
-def init_vectors() -> Path:
-    path = cache_dir() / "embedding-vectors.sqlite3"
-    with closing(sqlite3.connect(path, timeout=25)) as db:
-        db.execute("PRAGMA journal_mode=WAL")
-        db.execute(
-            "CREATE TABLE IF NOT EXISTS vectors (key BLOB PRIMARY KEY, value BLOB NOT NULL) WITHOUT ROWID"
-        )
-    path.chmod(0o600)
+def init_vectors(*, read_only: bool = False) -> Path | None:
+    path = (cache_dir(create=not read_only) / "embedding-vectors.sqlite3").resolve()
+    if read_only:
+        return path if path.is_file() else None
+    with _LOCK:
+        if path in _INITIALIZED_VECTOR_DBS and path.is_file():
+            return path
+        for attempt in range(_SQLITE_BUSY_RETRIES):
+            try:
+                with closing(sqlite3.connect(path, timeout=30)) as db:
+                    table_exists = (
+                        db.execute(
+                            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='vectors'"
+                        ).fetchone()
+                        is not None
+                    )
+                    if not table_exists:
+                        db.execute("PRAGMA journal_mode=WAL")
+                        db.execute(
+                            "CREATE TABLE IF NOT EXISTS vectors (key BLOB PRIMARY KEY, value BLOB NOT NULL) WITHOUT ROWID"
+                        )
+                try:
+                    path.chmod(0o600)
+                except OSError:
+                    pass
+                _INITIALIZED_VECTOR_DBS.add(path)
+                return path
+            except sqlite3.Error as exc:
+                if not _is_busy_error(exc) or attempt + 1 >= _SQLITE_BUSY_RETRIES:
+                    raise
+                time.sleep(0.05 * (2**attempt) + random.uniform(0.0, 0.05))
     return path
+
+
+def _read_keys_file_cached(path: Path) -> tuple[str, ...]:
+    resolved = path.resolve()
+    try:
+        st = resolved.stat()
+    except OSError:
+        return ()
+    with _LOCK:
+        cached = _KEY_FILE_CACHE.get(resolved)
+        if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+            return cached[2]
+    lines: list[str] = []
+    seen: set[str] = set()
+    for line in resolved.read_text(encoding="utf-8").splitlines():
+        token = line.strip()
+        if not token or token.startswith("#") or token in seen:
+            continue
+        seen.add(token)
+        lines.append(token)
+    result = tuple(lines)
+    with _LOCK:
+        _KEY_FILE_CACHE[resolved] = (st.st_mtime_ns, st.st_size, result)
+    return result
 
 
 def load_llm_api_keys(env: Mapping[str, str] | None = None) -> tuple[str, ...]:
@@ -135,8 +200,8 @@ def load_llm_api_keys(env: Mapping[str, str] | None = None) -> tuple[str, ...]:
     if keys_file:
         path = Path(keys_file)
         if path.is_file():
-            for line in path.read_text(encoding="utf-8").splitlines():
-                _add(line)
+            for token in _read_keys_file_cached(path):
+                _add(token)
 
     raw_multi = str(source.get("MINI8_PROVIDER_KEYS") or "").strip()
     if raw_multi:
@@ -155,18 +220,45 @@ def _key_slot_id(route: str, api_key: str) -> str:
 
 
 def _admission_db_path() -> Path:
-    path = cache_dir() / "provider-admission.sqlite3"
-    if not path.exists():
-        with closing(sqlite3.connect(path, timeout=15)) as db:
-            db.execute("PRAGMA journal_mode=WAL")
-            db.execute(
-                "CREATE TABLE IF NOT EXISTS provider_admission (provider TEXT PRIMARY KEY,next_send REAL)"
-            )
-        try:
-            path.chmod(0o600)
-        except OSError:
-            pass
+    path = (cache_dir() / "provider-admission.sqlite3").resolve()
+    with _LOCK:
+        if path in _INITIALIZED_ADMISSION_DBS and path.is_file():
+            return path
+        for attempt in range(_SQLITE_BUSY_RETRIES):
+            try:
+                with closing(sqlite3.connect(path, timeout=30)) as db:
+                    table_exists = (
+                        db.execute(
+                            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='provider_admission'"
+                        ).fetchone()
+                        is not None
+                    )
+                    if not table_exists:
+                        db.execute("PRAGMA journal_mode=WAL")
+                        db.execute(
+                            "CREATE TABLE IF NOT EXISTS provider_admission (provider TEXT PRIMARY KEY,next_send REAL)"
+                        )
+                try:
+                    path.chmod(0o600)
+                except OSError:
+                    pass
+                _INITIALIZED_ADMISSION_DBS.add(path)
+                return path
+            except sqlite3.Error as exc:
+                if not _is_busy_error(exc) or attempt + 1 >= _SQLITE_BUSY_RETRIES:
+                    raise
+                time.sleep(0.05 * (2**attempt) + random.uniform(0.0, 0.05))
     return path
+
+
+def _bounded_wait_with_jitter(wait: float, deadline: float | None) -> float:
+    sleep_s = min(max(0.0, wait), 5.0) + random.uniform(0.01, 0.08)
+    if deadline is not None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TransportFailure("Shared upstream admission timed out")
+        sleep_s = min(sleep_s, remaining)
+    return sleep_s
 
 
 def admission(
@@ -177,33 +269,46 @@ def admission(
 ) -> None:
     """Share one next-send time across the workers, including provider cooldowns."""
     interval = 60 / float(os.getenv("MINI8_LLM_RPM", "45"))
-    with closing(sqlite3.connect(_admission_db_path(), timeout=15)) as db:
-        db.execute(
-            "CREATE TABLE IF NOT EXISTS provider_admission (provider TEXT PRIMARY KEY,next_send REAL)"
-        )
+    with closing(sqlite3.connect(_admission_db_path(), timeout=30, isolation_level=None)) as db:
         route = slot_key or os.environ["API_BASE"]
         while True:
-            db.execute("BEGIN IMMEDIATE")
-            now = time.time()
-            row = db.execute(
-                "SELECT next_send FROM provider_admission WHERE provider=?", (route,)
-            ).fetchone()
-            next_send = row[0] if row else 0
-            if delay or next_send <= now:
-                db.execute(
-                    "INSERT OR REPLACE INTO provider_admission VALUES (?,?)",
-                    (route, max(next_send, now + (delay or interval))),
-                )
-                db.commit()
-                return
-            db.rollback()
-            wait = min(next_send - now, 5.0)
-            if deadline is not None:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise TransportFailure("Shared upstream admission timed out")
-                wait = min(wait, remaining)
-            time.sleep(wait)
+            try:
+                if not delay:
+                    now = time.time()
+                    probe = db.execute(
+                        "SELECT next_send FROM provider_admission WHERE provider=?",
+                        (route,),
+                    ).fetchone()
+                    probe_next = probe[0] if probe else 0.0
+                    if probe_next > now:
+                        time.sleep(_bounded_wait_with_jitter(probe_next - now, deadline))
+                        continue
+                db.execute("BEGIN IMMEDIATE")
+                now = time.time()
+                row = db.execute(
+                    "SELECT next_send FROM provider_admission WHERE provider=?", (route,)
+                ).fetchone()
+                next_send = row[0] if row else 0
+                if delay or next_send <= now:
+                    db.execute(
+                        "INSERT OR REPLACE INTO provider_admission VALUES (?,?)",
+                        (route, max(next_send, now + (delay or interval))),
+                    )
+                    db.commit()
+                    return
+                db.rollback()
+                wait_for = next_send - now
+            except sqlite3.Error as exc:
+                if db.in_transaction:
+                    try:
+                        db.rollback()
+                    except sqlite3.Error:
+                        pass
+                if _is_busy_error(exc):
+                    time.sleep(_bounded_wait_with_jitter(0.05, deadline))
+                    continue
+                raise
+            time.sleep(_bounded_wait_with_jitter(wait_for, deadline))
 
 
 def acquire_llm_key_slot(*, deadline: float | None = None) -> tuple[str, str]:
@@ -216,39 +321,57 @@ def acquire_llm_key_slot(*, deadline: float | None = None) -> tuple[str, str]:
 
     interval = 60 / float(os.getenv("MINI8_LLM_RPM", "45"))
     slots = [(k, _key_slot_id(route, k)) for k in keys]
-    with closing(sqlite3.connect(_admission_db_path(), timeout=15)) as db:
-        db.execute(
-            "CREATE TABLE IF NOT EXISTS provider_admission (provider TEXT PRIMARY KEY,next_send REAL)"
-        )
+    placeholders = ",".join("?" for _ in slots)
+    slot_ids = [sid for _, sid in slots]
+    with closing(sqlite3.connect(_admission_db_path(), timeout=30, isolation_level=None)) as db:
         while True:
-            db.execute("BEGIN IMMEDIATE")
-            now = time.time()
-            placeholders = ",".join("?" for _ in slots)
-            rows = dict(
-                db.execute(
-                    f"SELECT provider, next_send FROM provider_admission WHERE provider IN ({placeholders})",
-                    [sid for _, sid in slots],
-                ).fetchall()
-            )
-            best_key, best_slot, best_next = min(
-                ((k, sid, float(rows.get(sid, 0.0))) for k, sid in slots),
-                key=lambda item: item[2],
-            )
-            if best_next <= now:
-                db.execute(
-                    "INSERT OR REPLACE INTO provider_admission VALUES (?,?)",
-                    (best_slot, max(best_next, now + interval)),
+            try:
+                now = time.time()
+                probe_rows = dict(
+                    db.execute(
+                        f"SELECT provider, next_send FROM provider_admission WHERE provider IN ({placeholders})",
+                        slot_ids,
+                    ).fetchall()
                 )
-                db.commit()
-                return best_key, best_slot
-            db.rollback()
-            wait = min(best_next - now, 5.0)
-            if deadline is not None:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise TransportFailure("Shared upstream admission timed out")
-                wait = min(wait, remaining)
-            time.sleep(wait)
+                _, _, probe_best_next = min(
+                    ((k, sid, float(probe_rows.get(sid, 0.0))) for k, sid in slots),
+                    key=lambda item: item[2],
+                )
+                if probe_best_next > now:
+                    time.sleep(_bounded_wait_with_jitter(probe_best_next - now, deadline))
+                    continue
+                db.execute("BEGIN IMMEDIATE")
+                now = time.time()
+                rows = dict(
+                    db.execute(
+                        f"SELECT provider, next_send FROM provider_admission WHERE provider IN ({placeholders})",
+                        slot_ids,
+                    ).fetchall()
+                )
+                best_key, best_slot, best_next = min(
+                    ((k, sid, float(rows.get(sid, 0.0))) for k, sid in slots),
+                    key=lambda item: item[2],
+                )
+                if best_next <= now:
+                    db.execute(
+                        "INSERT OR REPLACE INTO provider_admission VALUES (?,?)",
+                        (best_slot, max(best_next, now + interval)),
+                    )
+                    db.commit()
+                    return best_key, best_slot
+                db.rollback()
+                wait_for = best_next - now
+            except sqlite3.Error as exc:
+                if db.in_transaction:
+                    try:
+                        db.rollback()
+                    except sqlite3.Error:
+                        pass
+                if _is_busy_error(exc):
+                    time.sleep(_bounded_wait_with_jitter(0.05, deadline))
+                    continue
+                raise
+            time.sleep(_bounded_wait_with_jitter(wait_for, deadline))
 
 
 def metric(row: Mapping[str, Any], *, target_path: Path | None = None) -> None:
@@ -260,16 +383,29 @@ def metric(row: Mapping[str, Any], *, target_path: Path | None = None) -> None:
         append_audit(dict(row), path.with_name("cache-events.jsonl"))
 
 
-def has_reasoning(data: Mapping[str, Any]) -> bool:
-    detail = (data.get("usage") or {}).get("completion_tokens_details") or {}
-    return bool(
-        detail.get("reasoning_tokens")
-        or any(
-            c.get("message", {}).get("reasoning_content")
-            or c.get("message", {}).get("reasoning")
-            for c in data.get("choices", [])
-        )
+def has_reasoning(data: Any) -> bool:
+    if not isinstance(data, Mapping):
+        return False
+    usage = data.get("usage")
+    detail = (
+        usage.get("completion_tokens_details")
+        if isinstance(usage, Mapping)
+        else None
     )
+    if isinstance(detail, Mapping) and detail.get("reasoning_tokens"):
+        return True
+    choices = data.get("choices")
+    if not isinstance(choices, list):
+        return False
+    for choice in choices:
+        if not isinstance(choice, Mapping):
+            continue
+        message = choice.get("message")
+        if isinstance(message, Mapping) and (
+            message.get("reasoning_content") or message.get("reasoning")
+        ):
+            return True
+    return False
 
 
 def tagged(response: HttpResponse, status: str) -> HttpResponse:
@@ -280,12 +416,23 @@ def tagged(response: HttpResponse, status: str) -> HttpResponse:
     )
 
 
-def error_response(code: str) -> HttpResponse:
+def error_response(
+    code: str,
+    *,
+    status_code: int = 422,
+    message: str | None = None,
+) -> HttpResponse:
     return HttpResponse(
-        422,
+        status_code,
         {},
         json.dumps(
-            {"error": {"type": "invalid_request_error", "code": code, "message": code}}
+            {
+                "error": {
+                    "type": "invalid_request_error",
+                    "code": code,
+                    "message": message or code,
+                }
+            }
         ).encode(),
     )
 
@@ -428,7 +575,8 @@ class LocalTransport:
                 delay = 60
             admission(delay=max(2, min(120, delay)), slot_key=slot_id)
         try:
-            usage = response.json().get("usage")
+            parsed = response.json()
+            usage = parsed.get("usage") if isinstance(parsed, Mapping) else None
             if isinstance(usage, dict):
                 row["usage"] = usage
         except ValueError:
@@ -444,71 +592,119 @@ class LocalTransport:
         row: dict[str, Any],
     ) -> HttpResponse:
         mode = self._effective_llm_cache_mode()
-        profile = headers.get("X-Mem2-Cache-Profile")
+        profile = str(headers.get("X-Mem2-Cache-Profile") or "").strip()
         stage = LLMStage(headers["X-Mem2-Stage"])
+        if profile:
+            try:
+                cache_profile(profile)
+            except CacheProfileError as exc:
+                row["bypass"] = 1
+                return tagged(
+                    error_response(
+                        "unknown_cache_profile",
+                        status_code=400,
+                        message=str(exc),
+                    ),
+                    "bypass",
+                )
         identity = None
         if profile and mode != "bypass":
-            body = canonical_json_bytes(payload)
-            namespace = url + "|" + payload["model"]
             try:
+                raw_model = payload.get("model") if isinstance(payload, Mapping) else None
+                if not isinstance(raw_model, str) or not raw_model.strip():
+                    raise CacheProfileError("cacheable request must contain a non-empty string model")
+                body = canonical_json_bytes(payload)
+                cache_ns = os.getenv("MINI8_CACHE_MODEL_ID", "").strip()
+                namespace = f"{cache_ns}|{raw_model}" if cache_ns else f"{url}|{raw_model}"
                 identity = prepare_cache_request(
                     profile, body, canonical_model_id=namespace
                 )
-                # Modern deterministic short-ID extract prompts contain no UUID markers;
-                # fall back to exact-chat-v1 so non-empty extract JSON responses are cached
-                # instead of rejected by placeholder source_id validation.
-                if profile == "extract-v1" and identity.source_count == 0:
-                    identity = prepare_cache_request(
-                        "exact-chat-v1", body, canonical_model_id=namespace
-                    )
-            except CacheProfileError:
-                # Prompts without the structural UUID markers can still match byte-for-byte.
-                identity = prepare_cache_request(
-                    "exact-chat-v1", body, canonical_model_id=namespace
+            except CacheProfileError as exc:
+                row["bypass"] = 1
+                return tagged(
+                    error_response(
+                        "invalid_cache_request",
+                        status_code=400,
+                        message=str(exc),
+                    ),
+                    "bypass",
                 )
             row["lookups"] = 1
-            cached = llm_store().lookup(
-                identity.cache_key, expected_source_count=identity.source_count
+            store = llm_store(read_only=(mode == "read-only"))
+            cached = store.lookup(
+                identity.cache_key,
+                expected_source_count=identity.source_count,
+                allow_self_heal=(mode == "read-write"),
             )
             if cached is not None:
-                restored = restore_cached_response(cached.body, identity.normalization)
-                hit = HttpResponse(200, {}, restored)
+                hit = HttpResponse(200, {}, cached.body)
+                try:
+                    cached_doc = hit.json()
+                except ValueError:
+                    if mode == "read-write":
+                        store.evict_corrupt_row(identity.cache_key)
+                    cached = None
+                    cached_doc = None
+            if cached is not None and cached_doc is not None:
                 row["hits"] = 1
-                cached_usage = hit.json().get("usage") or {}
+                if not self._effective_allow_thinking() and has_reasoning(cached_doc):
+                    row["reasoning_violation"] = True
+                    return tagged(error_response("thinking_mode_active"), "hit")
+                cached_usage = (
+                    cached_doc.get("usage")
+                    if isinstance(cached_doc, Mapping)
+                    else None
+                ) or {}
                 if isinstance(cached_usage, dict) and cached_usage:
                     row["cached_usage"] = cached_usage
-                row["prompt_length"] = cached_usage.get("prompt_tokens")
+                row["prompt_length"] = (
+                    cached_usage.get("prompt_tokens")
+                    if isinstance(cached_usage, Mapping)
+                    else None
+                )
                 # New business code must parse the previously recorded response itself.
                 return tagged(hit, "hit")
             row["misses"] = 1
         else:
             row["bypass"] = 1
         response = self.send(url, headers, payload, timeout, row)
-        row["prompt_length"] = row.get("usage", {}).get("prompt_tokens")
+        usage = row.get("usage")
+        row["prompt_length"] = (
+            usage.get("prompt_tokens") if isinstance(usage, Mapping) else None
+        )
         status = "miss" if identity else "bypass"
-        if response.status_code == 200:
+        doc: Any = None
+        if 200 <= response.status_code < 300:
             try:
                 doc = response.json()
-                if not self._effective_allow_thinking() and has_reasoning(doc):
-                    row["reasoning_violation"] = True
-                    return tagged(error_response("thinking_mode_active"), status)
+            except ValueError:
+                doc = None
+            if not self._effective_allow_thinking() and has_reasoning(doc):
+                row["reasoning_violation"] = True
                 if identity and mode == "read-write":
-                    normalized = validate_and_normalize_response(
-                        identity, status_code=200, body=response.body
-                    )
-                    content = doc["choices"][0]["message"]["content"]
-                    if not (
-                        protocol_issue(stage, content)
-                        or (self.response_check and self.response_check(content))
-                    ):
-                        if not llm_store().enqueue(identity, normalized):
-                            raise RuntimeError(
-                                "SQLite response write queue unavailable"
-                            )
+                    row["cache_write_rejected"] = "thinking_mode_active"
+                return tagged(error_response("thinking_mode_active"), status)
+        if identity and mode == "read-write":
+            try:
+                validated = validate_cache_response(
+                    identity,
+                    status_code=response.status_code,
+                    body=response.body,
+                )
+                content = (
+                    doc["choices"][0]["message"]["content"]
+                    if isinstance(doc, Mapping)
+                    else ""
+                )
+                issue = protocol_issue(stage, content) or (
+                    self.response_check(content) if self.response_check else ""
+                )
+                if issue:
+                    row["cache_write_rejected"] = f"protocol_issue:{issue}"
+                elif not llm_store().put_sync(identity, validated):
+                    row["cache_write_rejected"] = "cache_write_dropped"
             except CacheResponseInvalid as exc:
                 row["cache_write_rejected"] = exc.reason
-            except ValueError as exc:
-                row["cache_write_rejected"] = f"value_error:{type(exc).__name__}"
         return tagged(response, status)
 
     def embedding(
@@ -565,58 +761,100 @@ class LocalTransport:
         by_key = dict(zip(keys, texts))
         vectors: dict[bytes, tuple[float, ...]] = {}
         layout = struct.Struct("<" + str(dimension) + "d")
-        db_path = init_vectors()
-        with closing(sqlite3.connect(db_path, timeout=25)) as db:
-            for key in by_key:
-                found = db.execute(
-                    "SELECT value FROM vectors WHERE key=?", (key,)
-                ).fetchone()
-                if found:
-                    try:
-                        vectors[key] = layout.unpack(zlib.decompress(found[0]))
-                    except (struct.error, zlib.error):
-                        with db:
-                            db.execute(
-                                "DELETE FROM vectors WHERE key=? AND value=?",
-                                (key, found[0]),
-                            )
-                        row["corrupt_vector_rows"] = (
-                            row.get("corrupt_vector_rows", 0) + 1
+        db_path = init_vectors(read_only=(mode == "read-only"))
+        unique_keys = list(by_key.keys())
+        corrupt_pairs: list[tuple[bytes, bytes]] = []
+        if db_path is not None:
+            conn_uri = db_path.as_uri() + "?mode=ro" if mode == "read-only" else db_path.as_uri()
+            try:
+                with closing(sqlite3.connect(conn_uri, uri=True, timeout=30)) as db:
+                    for start in range(0, len(unique_keys), _VECTOR_LOOKUP_CHUNK):
+                        chunk = unique_keys[start : start + _VECTOR_LOOKUP_CHUNK]
+                        placeholders = ",".join("?" for _ in chunk)
+                        for key, raw_blob in db.execute(
+                            f"SELECT key, value FROM vectors WHERE key IN ({placeholders})",
+                            chunk,
+                        ).fetchall():
+                            try:
+                                vectors[key] = layout.unpack(zlib.decompress(raw_blob))
+                            except (struct.error, zlib.error):
+                                corrupt_pairs.append((key, raw_blob))
+                                row["corrupt_vector_rows"] = (
+                                    row.get("corrupt_vector_rows", 0) + 1
+                                )
+            except sqlite3.OperationalError:
+                if mode != "read-only":
+                    raise
+        if corrupt_pairs and mode == "read-write":
+            for attempt in range(_SQLITE_BUSY_RETRIES):
+                try:
+                    with closing(
+                        sqlite3.connect(db_path, timeout=30, isolation_level=None)
+                    ) as db:
+                        db.execute("BEGIN IMMEDIATE")
+                        db.executemany(
+                            "DELETE FROM vectors WHERE key=? AND value=?",
+                            corrupt_pairs,
                         )
-            missing = [key for key in by_key if key not in vectors]
-            hit_count = sum(key in vectors for key in keys)
-            row.update(
-                lookups=len(keys),
-                hits=hit_count,
-                misses=len(keys) - hit_count,
-                input_items=len(keys),
-                upstream_items=len(missing),
+                        db.commit()
+                    break
+                except sqlite3.Error as exc:
+                    if not _is_busy_error(exc) or attempt + 1 >= _SQLITE_BUSY_RETRIES:
+                        break
+                    time.sleep(0.05 * (2**attempt) + random.uniform(0.0, 0.05))
+
+        missing = [key for key in by_key if key not in vectors]
+        hit_count = sum(key in vectors for key in keys)
+        row.update(
+            lookups=len(keys),
+            hits=hit_count,
+            misses=len(keys) - hit_count,
+            input_items=len(keys),
+            upstream_items=len(missing),
+        )
+        status = "hit" if not missing else "miss"
+        if missing:
+            response = self.send(
+                url,
+                headers,
+                {**payload, "input": [by_key[k] for k in missing]},
+                timeout,
+                row,
             )
-            status = "hit" if not missing else "miss"
-            if missing:
-                response = self.send(
-                    url,
-                    headers,
-                    {**payload, "input": [by_key[k] for k in missing]},
-                    timeout,
-                    row,
-                )
-                if response.status_code != 200:
-                    return tagged(response, status)
-                values = _parse_vectors(
-                    response.json(),
-                    expected_count=len(missing),
-                    expected_dimension=dimension,
-                )
-                for key, vector in zip(missing, values):
-                    vectors[key] = tuple(vector)
-                if mode == "read-write":
-                    with db:
-                        for key, vector in zip(missing, values):
-                            db.execute(
+            if response.status_code != 200:
+                return tagged(response, status)
+            values = _parse_vectors(
+                response.json(),
+                expected_count=len(missing),
+                expected_dimension=dimension,
+            )
+            for key, vector in zip(missing, values):
+                vectors[key] = tuple(vector)
+            if mode == "read-write":
+                rows_to_write = [
+                    (key, zlib.compress(layout.pack(*vector), 1))
+                    for key, vector in zip(missing, values)
+                ]
+                for attempt in range(_SQLITE_BUSY_RETRIES):
+                    try:
+                        with closing(
+                            sqlite3.connect(db_path, timeout=30, isolation_level=None)
+                        ) as db:
+                            db.execute("BEGIN IMMEDIATE")
+                            db.executemany(
                                 "INSERT OR IGNORE INTO vectors VALUES (?,?)",
-                                (key, zlib.compress(layout.pack(*vector), 1)),
+                                rows_to_write,
                             )
+                            db.commit()
+                        break
+                    except sqlite3.Error as exc:
+                        if (
+                            not _is_busy_error(exc)
+                            or attempt + 1 >= _SQLITE_BUSY_RETRIES
+                        ):
+                            row["vector_write_error"] = str(exc)
+                            break
+                        time.sleep(0.05 * (2**attempt) + random.uniform(0.0, 0.05))
         data = [
             {"object": "embedding", "index": i, "embedding": list(vectors[key])}
             for i, key in enumerate(keys)
@@ -690,9 +928,39 @@ class CachedEmbeddingProxy:
                     self.end_headers()
                     self.wfile.write(body)
                     return
-                payload = json.loads(
-                    self.rfile.read(int(self.headers["Content-Length"]))
-                )
+                raw_len = self.headers.get("Content-Length")
+                try:
+                    content_length = int(raw_len) if raw_len is not None else -1
+                except ValueError:
+                    content_length = -1
+                if content_length < 0:
+                    body = json.dumps(
+                        {"error": "missing_or_invalid_content_length"}
+                    ).encode()
+                    self.send_response(400)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                try:
+                    payload = json.loads(self.rfile.read(content_length))
+                except (ValueError, UnicodeDecodeError):
+                    body = json.dumps({"error": "invalid_json"}).encode()
+                    self.send_response(400)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                if not isinstance(payload, dict) or "input" not in payload:
+                    body = json.dumps({"error": "invalid_embedding_payload"}).encode()
+                    self.send_response(400)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
                 if (
                     outer.expected_model
                     and payload.get("model") != outer.expected_model

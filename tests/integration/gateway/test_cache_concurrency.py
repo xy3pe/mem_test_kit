@@ -23,7 +23,7 @@ def identity(prompt, source_id=UUID_A):
         "reasoning_effort": "high",
     }
     return prepare_cache_request(
-        "extract-v1",
+        "exact-chat-v1",
         json.dumps(payload).encode(),
         canonical_model_id="GLM-test",
     )

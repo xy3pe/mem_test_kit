@@ -111,7 +111,7 @@ class LLMGatewayTests(unittest.TestCase):
                 "Authorization": f"Bearer {token}",
                 "Content-Type": "application/json",
                 "X-Mem2-Correlation-Id": "corr",
-                "X-Mem2-Cache-Profile": "extract-v1",
+                "X-Mem2-Cache-Profile": "exact-chat-v1",
                 "X-Mem2-Stage": "extract",
                 "X-Mem2-Request-Timeout-Ms": "5000",
             },

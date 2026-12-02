@@ -27,13 +27,13 @@ authentication, admission, key lifecycle, one transparent upstream forward, and 
   upstream has the selected canonical model, and still produces at most one upstream request.
 - The top-level LLM `request_timeout_seconds` is the hard Gateway cap. The selected upstream budget is
   `min(remaining request budget, upstream.request_timeout_seconds)`.
-- Response cache is opt-in through an allowlisted business-supplied profile header: `extract-v1`,
-  `schema-extract-v1`, `dedup-single-v1`, `dedup-batch-v1`, or `exact-chat-v1`. Lookup happens
-  before admission and key
-  selection, and only a complete canonical cache key can hit.
-- Gateway never derives a cache profile from prompt content. UUID normalization is limited to profile-
-  declared structural markers in user messages. The only non-normalization mutation is the explicit
-  selected-upstream `model` rewrite in LLM schema 3.
+- Response cache is opt-in through the single allowlisted business-supplied profile header
+  `exact-chat-v1`. Lookup happens before admission and key selection, and only a complete canonical
+  cache key can hit.
+- Gateway never derives a cache profile from prompt content and never rewrites user messages. The
+  only request mutation is the explicit selected-upstream `model` rewrite in LLM schema 3.
+- Cache write rejections (`CacheResponseInvalid`) are recorded on `proxy_request` audit rows via
+  `cache_write_rejected` instead of being silently dropped.
 - Cache mode, path, reader/writer pool, codec, and timeout settings are immutable in one Gateway
   process. Change them only by draining and restarting with a new sealed runtime config.
 
@@ -47,8 +47,7 @@ authentication, admission, key lifecycle, one transparent upstream forward, and 
 | `llm_gateway.py` | LLM route and cooldown-only key lifecycle |
 | `embedding_gateway.py` | embedding route, RPM/TPM estimation, 429/auth lifecycle |
 | `rerank_gateway.py` | rerank route and JSON-input RPM/TPM estimation |
-| `cache_profiles.py` | allowlisted cache profile canonical key, response contract and derived hashes |
-| `uuid_normalization.py` | profile-declared structural UUID normalization and per-request restoration |
+| `cache_profiles.py` | allowlisted `exact-chat-v1` canonical key, response validation and derived hashes |
 | `response_cache.py` | SQLite/WAL response store, reader pool, single writer, queue drain |
 | `cache_metrics.py` | hit/miss/write/drop/error counters and required-mode completeness |
 
@@ -64,6 +63,7 @@ uv_test python -m unittest discover -s tests/integration/gateway -v
 Unit tests use temporary files and fake clocks. Integration tests use loopback mock upstreams and fake
 credentials; they must never contact a real provider or modify a run.
 
-Cache tests must prove hit skips key/limiter/upstream, miss forwards once, UUIDs restore to the current
-request, SQLite survives restart, concurrent duplicate writes are first-wins, and required-mode
-completeness fails closed on pending/drop/error.
+Cache tests must prove hit skips key/limiter/upstream, miss forwards once, cached responses return
+untouched, SQLite survives restart, concurrent duplicate writes are first-wins, invalid responses
+record `cache_write_rejected`, unknown profiles fail closed with 400, and required-mode completeness
+fails closed on pending/drop/error.

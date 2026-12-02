@@ -85,7 +85,6 @@
 │   │   ├── embedding_gateway.py
 │   │   ├── response_cache.py
 │   │   ├── cache_profiles.py
-│   │   ├── uuid_normalization.py
 │   │   └── cache_metrics.py
 │   └── runtime_tools/       # 迁移期存量实现，只减不增
 ├── tests/

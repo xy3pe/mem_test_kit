@@ -34,10 +34,6 @@ def _build_llm(config):
             config.get("llm_thinking_enabled", True),
             name="llm_thinking_enabled",
         ),
-        normalize_extract_source_ids=bool_from_config(
-            config.get("llm_normalize_extract_source_ids", True),
-            name="llm_normalize_extract_source_ids",
-        ),
     )
 
 

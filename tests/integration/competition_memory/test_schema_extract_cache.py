@@ -29,7 +29,6 @@ from tests.integration.gateway.support import FakeUpstream
 
 
 UUID_A = "11111111-1111-4111-8111-111111111111"
-UUID_B = "22222222-2222-4222-8222-222222222222"
 ROOT = Path(__file__).resolve().parents[3]
 OVERLAY = ROOT / "infra/competition_schema_cache"
 
@@ -236,7 +235,7 @@ class SchemaExtractionCacheSimulationTests(unittest.TestCase):
                     "quota_fallback_probe_interval_seconds": 3600,
                     "cache_mode": "read-write",
                     "cache_path": str(
-                        self.root / "cache/schema-extract-v1/cache.sqlite3"
+                        self.root / "cache/exact-chat-v1/cache.sqlite3"
                     ),
                     "cache_reader_connections": 2,
                     "cache_writer_queue_size": 2048,
@@ -278,7 +277,7 @@ class SchemaExtractionCacheSimulationTests(unittest.TestCase):
             time.sleep(0.01)
         self.fail(f"cache writer did not drain: {self.runtime.snapshot()['cache']}")
 
-    def test_property_extraction_cache_hit_restores_current_uuid(self) -> None:
+    def test_property_extraction_cache_hit_reuses_exact_chat_v1(self) -> None:
         self.start_gateway()
         self.upstream.reply(200, raw_body=_chat_completion(_property_response(UUID_A)))
         llm = _GatewayLLM(
@@ -293,13 +292,13 @@ class SchemaExtractionCacheSimulationTests(unittest.TestCase):
 
         first = extractor.extract([_source(UUID_A)])
         self.wait_cache_idle()
-        second = extractor.extract([_source(UUID_B)])
+        second = extractor.extract([_source(UUID_A)])
 
         self.assertEqual(first[0].provenance, [UUID_A])
-        self.assertEqual(second[0].provenance, [UUID_B])
+        self.assertEqual(second[0].provenance, [UUID_A])
         self.assertEqual(
             [call["cache_profile"] for call in llm.calls],
-            ["schema-extract-v1", "schema-extract-v1"],
+            ["exact-chat-v1", "exact-chat-v1"],
         )
         self.assertEqual(len(self.upstream.requests), 1)
         self.assertEqual(

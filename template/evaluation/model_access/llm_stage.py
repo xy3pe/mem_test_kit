@@ -38,9 +38,9 @@ _STAGE_PROFILE = {
 }
 
 _STAGE_CACHE_PROFILE = {
-    LLMStage.EXTRACT: "extract-v1",
-    LLMStage.DEDUP_SINGLE: "dedup-single-v1",
-    LLMStage.DEDUP_BATCH: "dedup-batch-v1",
+    LLMStage.EXTRACT: "exact-chat-v1",
+    LLMStage.DEDUP_SINGLE: "exact-chat-v1",
+    LLMStage.DEDUP_BATCH: "exact-chat-v1",
     LLMStage.MERGE: "exact-chat-v1",
     LLMStage.QUERY_REWRITE: "exact-chat-v1",
     LLMStage.ANSWER: "exact-chat-v1",
@@ -115,7 +115,6 @@ def protocol_issue(stage: LLMStage, content: str) -> str:
     if not text:
         return "empty_output"
     if stage == LLMStage.MERGE:
-        return ""
         return ""
     if stage in {
         LLMStage.EXTRACT,

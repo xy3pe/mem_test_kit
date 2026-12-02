@@ -59,7 +59,7 @@
   },
   "cache_schema": {
     "schema_version": 1,
-    "profile_id": "extract-v1",
+    "profile_id": "exact-chat-v1",
     "path": "/home/agent-memory/cache/memory_eval/longmemeval/llm-response-v1/cache.sqlite3",
     "journal_mode": "WAL",
     "synchronous": "NORMAL",

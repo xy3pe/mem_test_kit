@@ -87,6 +87,22 @@ def _read_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _safe_read_json(path: Path, default: Any = None) -> Any:
+    if not path.is_file():
+        return default
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return default
+
+
+def _normalize_run_date(raw: Any, fallback: str) -> str:
+    text = str(raw or "").strip()
+    if len(text) >= 10 and re.match(r"^\d{4}-\d{2}-\d{2}", text):
+        return text[:10]
+    return fallback
+
+
 def _iter_jsonl(path: Path) -> Iterable[dict[str, Any]]:
     if not path.is_file():
         return
@@ -2095,7 +2111,12 @@ def _status_badge_html(status: Any) -> str:
     return f'<span class="badge {cls}">{escape(label)}</span>'
 
 
-def _result_badge_html(label: Any) -> str:
+def _result_badge_html(
+    label: Any,
+    *,
+    score: Any = None,
+    status: Any = None,
+) -> str:
     text = str(label or "—").strip()
     if text == "对":
         return '<span class="badge pass">对</span>'
@@ -2103,6 +2124,49 @@ def _result_badge_html(label: Any) -> str:
         return '<span class="badge fail">错</span>'
     if text in {"—", ""}:
         return "—"
+    raw_status = str(status or "").strip()
+    if text.startswith("未完成(") or (raw_status and raw_status != "succeeded"):
+        cls = (
+            "fail"
+            if (
+                raw_status in {"failed", "blocked"}
+                or "(failed)" in text
+                or "(blocked)" in text
+            )
+            else "warn"
+        )
+        return f'<span class="badge {cls}">{escape(text)}</span>'
+    num: float | None = None
+    if isinstance(score, (int, float)) and not isinstance(score, bool):
+        num = float(score)
+    else:
+        try:
+            num = float(text)
+        except ValueError:
+            num = None
+    if num is not None:
+        if not math.isfinite(num):
+            return f'<span class="badge fail" title="异常分值">{escape(text)}</span>'
+        formatted = f"{num:.3f}"
+        if num >= 1.0 - 1e-6:
+            return (
+                f'<span class="badge pass" title="连续评分满分（{escape(formatted)}）">'
+                f"满分 {escape(formatted)}</span>"
+            )
+        if num > 1e-6:
+            return (
+                f'<span class="badge warn" title="连续评分部分得分（{escape(formatted)}）">'
+                f"部分 {escape(formatted)}</span>"
+            )
+        if num < -1e-6:
+            return (
+                f'<span class="badge fail" title="连续评分负相关/未通过（{escape(formatted)}）">'
+                f"负分 {escape(formatted)}</span>"
+            )
+        return (
+            f'<span class="badge fail" title="连续评分零分（{escape(formatted)}）">'
+            f"零分 {escape(formatted)}</span>"
+        )
     return f'<span class="badge neutral">{escape(text)}</span>'
 
 
@@ -2221,26 +2285,43 @@ def _render_question_detail_body_html(q: Mapping[str, Any]) -> str:
     ctx_html = ""
     ctxs = q.get("retrieved_contexts") or []
     if ctxs:
+        try:
+            max_html_ctx_chars = int(
+                os.getenv("MINI8_HTML_MAX_CONTEXT_CHARS", "4000") or "4000"
+            )
+        except ValueError:
+            max_html_ctx_chars = 4000
         ctx_trs = []
         for c in ctxs:
-            row_cls = ' class="gold-hit"' if c.get("is_gold") else ""
+            is_gold = bool(c.get("is_gold"))
+            row_cls = ' class="gold-hit"' if is_gold else ""
             gold_tag = (
-                '<span class="badge pass">★ 金标</span>' if c.get("is_gold") else "—"
+                '<span class="badge pass">★ 金标</span>' if is_gold else "—"
             )
+            raw_content = str(c.get("content") or "—")
+            if (
+                not is_gold
+                and max_html_ctx_chars > 0
+                and len(raw_content) > max_html_ctx_chars
+            ):
+                raw_content = (
+                    raw_content[:max_html_ctx_chars]
+                    + f" ... [已截断，原文共 {len(raw_content)} 字符，完整文本见 daily_eval_report.json]"
+                )
             ctx_trs.append(
                 f"<tr{row_cls}>"
-                f"<td>{escape(str(c.get('rank', '—')))}</td>"
-                f"<td>{gold_tag}</td>"
-                f"<td>{escape(_fmt_num(c.get('score'), digits=4))}</td>"
-                f"<td><code>{escape(str(c.get('timestamp') or '—'))}</code></td>"
-                f"<td>{escape(str(c.get('content') or '—'))}</td>"
+                f'<td class="num">{escape(str(c.get("rank", "—")))}</td>'
+                f'<td class="col-nowrap">{gold_tag}</td>'
+                f'<td class="num">{escape(_fmt_num(c.get("score"), digits=4))}</td>'
+                f'<td class="col-nowrap"><code>{escape(str(c.get("timestamp") or "—"))}</code></td>'
+                f"<td>{escape(raw_content)}</td>"
                 f"</tr>"
             )
         ctx_html = (
             f"<details class='sub-details'>"
             f"<summary>展开查看实际召回片段（共保留 {len(ctxs)} 条 / 实际召回 {escape(_fmt_num(q.get('actual_k')))} 条，绿色高亮为金标命中）</summary>"
             f"<div class='scroll'><table><thead><tr>"
-            f"<th>排名</th><th>金标</th><th>分数</th><th>元数据时间</th><th>送入作答模型的实际文本</th>"
+            f'<th class="num">排名</th><th class="col-nowrap">金标</th><th class="num">分数</th><th class="col-nowrap">元数据时间</th><th>送入作答模型的实际文本</th>'
             f"</tr></thead><tbody>{''.join(ctx_trs)}</tbody></table></div>"
             f"</details>"
         )
@@ -2459,15 +2540,15 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
                 )
                 cat_trs.append(
                     f'<tr class="diag-sum-row" data-jump-diag="{escape(str(cat["code"]))}" title="点击筛选该类错题">'
-                    f"<td>{_diagnosis_badge_html(cat)}</td>"
-                    f"<td>{escape(str(cat['count']))}</td>"
-                    f"<td>{escape(_fmt_pct(cat['share_percent']))}</td>"
+                    f'<td class="col-nowrap">{_diagnosis_badge_html(cat)}</td>'
+                    f'<td class="num">{escape(str(cat["count"]))}</td>'
+                    f'<td class="num">{escape(_fmt_pct(cat["share_percent"]))}</td>'
                     f"<td>{qids_html}</td>"
                     f"</tr>"
                 )
             diag_table = (
                 "<div class='scroll'><table><thead><tr>"
-                "<th>错因类别（点击筛选）</th><th>题数</th><th>占错题比例</th><th>涉及题目 ID</th>"
+                '<th class="col-nowrap">错因类别（点击筛选）</th><th class="num">题数</th><th class="num">占错题比例</th><th>涉及题目 ID</th>'
                 f"</tr></thead><tbody>{''.join(cat_trs)}</tbody></table></div>"
             )
         sec3_diag_sum_html = (
@@ -2546,7 +2627,7 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
         ("错因定位", "col-nowrap"),
     ]
     if has_any_error:
-        q_headers_spec.append(("错误", ""))
+        q_headers_spec.append(("错误", "col-err"))
     q_thead = "".join(
         f"<th{f' class={chr(34)}{cls}{chr(34)}' if cls else ''}>"
         + "<br>".join(escape(p) for p in h.split("\n"))
@@ -2582,7 +2663,12 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
                 f'data-ds="{escape(str(row["source_id"]))}" '
                 f'data-search="{escape(q_search_blob)}" data-failed="0"'
             )
-        err_td = f"<td>{escape(str(row['error'] or '—'))}</td>" if has_any_error else ""
+        err_raw = str(row["error"] or "").strip()
+        err_td = (
+            f'<td class="col-err"><span class="err-clip" title="{escape(err_raw)}">{escape(err_raw or "—")}</span></td>'
+            if has_any_error
+            else ""
+        )
         q_tbody_parts.append(
             f"<tr{tr_attrs}>"
             f'<td class="num">{escape(str(row["index"]))}</td>'
@@ -2592,7 +2678,7 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
             f'<td class="num">{escape(str(row["top_k"]))}</td>'
             f'<td class="col-nowrap">{_status_badge_html(row["status"])}</td>'
             f'<td class="num" title="评分指标：{escape(metric_tip)}">{escape(_fmt_num(row["score"], digits=4))}</td>'
-            f'<td class="col-nowrap">{_result_badge_html(row["result_label"])}</td>'
+            f'<td class="col-nowrap">{_result_badge_html(row["result_label"], score=row.get("score"), status=row.get("status"))}</td>'
             f'<td class="num">{escape(_fmt_num(row["actual_k"]))}</td>'
             f'<td class="col-nowrap">{escape(_fmt_evidence_hit(row.get("evidence_check")))}</td>'
             f'<td class="col-nowrap">{diag_cell}</td>'
@@ -2882,12 +2968,14 @@ p.note{{color:var(--muted);font-size:13.5px;margin:6px 0 12px}}
 .scroll{{overflow-x:auto;margin:8px 0 16px}}
 table{{border-collapse:collapse;width:100%;font-size:13.5px;font-variant-numeric:tabular-nums}}
 th,td{{border-bottom:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:middle}}
-th{{background:#eaf3f0;white-space:nowrap;font-weight:600;line-height:1.3}}
+th{{background:#eaf3f0;white-space:nowrap;font-weight:600;line-height:1.35}}
 th.num,td.num{{text-align:right;white-space:nowrap}}
 th.col-nowrap,td.col-nowrap{{white-space:nowrap}}
+th.col-err,td.col-err{{white-space:nowrap}}
+.err-clip{{display:inline-block;max-width:260px;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom;white-space:nowrap}}
 table.kv-table th:first-child,table.kv-table td:first-child{{width:210px;white-space:nowrap}}
 table.kv-table td:first-child{{color:var(--muted);font-weight:500}}
-table.wide-table th{{white-space:normal}}
+table.wide-table th{{white-space:nowrap}}
 table.wide-table th.col-sticky,table.wide-table td.col-sticky{{position:sticky;left:0;z-index:2;white-space:nowrap;box-shadow:1px 0 0 var(--line)}}
 table.wide-table th.col-sticky{{background:#eaf3f0;z-index:3}}
 table.wide-table tbody tr td.col-sticky{{background:#fff}}
@@ -3517,35 +3605,22 @@ def collect_agent_memory_run(
     attempts = [root, *[Path(item).resolve() for item in include]]
     spec = dict(run_spec_override or {})
     if not spec and (root / "run-spec.json").is_file():
-        spec = _read_json(root / "run-spec.json")
-    identity = (
-        _read_json(root / "mini8-run.json")
-        if (root / "mini8-run.json").is_file()
-        else {}
-    )
+        loaded_spec = _safe_read_json(root / "run-spec.json", {})
+        if isinstance(loaded_spec, Mapping):
+            spec = dict(loaded_spec)
+    raw_identity = _safe_read_json(root / "mini8-run.json", {})
+    identity = raw_identity if isinstance(raw_identity, Mapping) else {}
     native_identity = _load_master_native_identity(root)
-    cache_dep = (
-        _read_json(root / "cache-deployment.json")
-        if (root / "cache-deployment.json").is_file()
-        else {}
-    )
-    manifest = (
-        _read_json(root / "mini8-selection-manifest.json")
-        if (root / "mini8-selection-manifest.json").is_file()
-        else {}
-    )
+    raw_cache_dep = _safe_read_json(root / "cache-deployment.json", {})
+    cache_dep = raw_cache_dep if isinstance(raw_cache_dep, Mapping) else {}
+    raw_manifest = _safe_read_json(root / "mini8-selection-manifest.json", {})
+    manifest = raw_manifest if isinstance(raw_manifest, Mapping) else {}
 
     canonical_dir = root / "artifacts" / "canonical"
-    selection_doc = (
-        _read_json(canonical_dir / "selection.json")
-        if (canonical_dir / "selection.json").is_file()
-        else {}
-    )
-    launcher_doc = (
-        _read_json(root / "runtime" / "canonical-launcher.json")
-        if (root / "runtime" / "canonical-launcher.json").is_file()
-        else {}
-    )
+    raw_selection = _safe_read_json(canonical_dir / "selection.json", {})
+    selection_doc = raw_selection if isinstance(raw_selection, Mapping) else {}
+    raw_launcher = _safe_read_json(root / "runtime" / "canonical-launcher.json", {})
+    launcher_doc = raw_launcher if isinstance(raw_launcher, Mapping) else {}
     history_docs, query_docs = _load_canonical_fixtures(canonical_dir)
     questions = _questions_from_docs(query_docs, history_docs)
     source_by_history = {
@@ -3636,6 +3711,27 @@ def collect_agent_memory_run(
 
     # Read outcomes from query-results (and qa-recovery/artifacts if present)
     outcomes_by_key: dict[tuple[str, int], CutoffOutcome] = {}
+    questions_by_stem: dict[str, QuestionInfo] = {}
+    questions_by_id: dict[str, QuestionInfo] = {}
+    for q in questions:
+        questions_by_id[q.query_id] = q
+        questions_by_stem[q.query_id] = q
+        questions_by_stem[hashlib.sha256(q.query_id.encode("utf-8")).hexdigest()[:24]] = q
+        # CanonicalLauncher names files using canonical_sha256({"schema_version": 1, "query_id": query_id}).
+        canonical_stem = hashlib.sha256(
+            json.dumps(
+                {"query_id": q.query_id, "schema_version": 1},
+                ensure_ascii=False,
+                allow_nan=False,
+                separators=(",", ":"),
+                sort_keys=True,
+            ).encode("utf-8")
+        ).hexdigest()
+        questions_by_stem[canonical_stem] = q
+        safe_qid = re.sub(r"[^A-Za-z0-9._-]+", "_", q.query_id).strip("_")
+        if safe_qid:
+            questions_by_stem[safe_qid] = q
+    corrupt_by_qid: dict[str, str] = {}
     search_roots = list(attempts)
     for attempt in list(attempts):
         if (
@@ -3647,9 +3743,27 @@ def collect_agent_memory_run(
         if not qr_dir.is_dir():
             continue
         for path in sorted(qr_dir.glob("*.json")):
-            payload = _read_json(path)
-            for depth_str, row in (payload.get("cutoffs") or {}).items():
-                k = int(depth_str)
+            try:
+                payload = _read_json(path)
+                if not isinstance(payload, Mapping):
+                    raise ValueError("query-result payload is not a JSON object")
+                cutoffs_map = payload.get("cutoffs")
+                if cutoffs_map is not None and not isinstance(cutoffs_map, Mapping):
+                    raise ValueError("query-result cutoffs must be a JSON object")
+            except (OSError, ValueError) as exc:
+                matched_q = questions_by_stem.get(path.stem)
+                if matched_q is not None:
+                    corrupt_by_qid[matched_q.query_id] = (
+                        f"corrupt_artifact: {path.name}: {type(exc).__name__}"
+                    )
+                continue
+            for depth_str, row in (cutoffs_map or {}).items():
+                if not isinstance(row, Mapping):
+                    continue
+                try:
+                    k = int(depth_str)
+                except (TypeError, ValueError):
+                    continue
                 observed_cutoffs.add(k)
                 ev = row.get("evaluation") or {}
                 qid = str(ev.get("query_id", ""))
@@ -3737,6 +3851,21 @@ def collect_agent_memory_run(
                 )
 
     cutoffs = tuple(sorted(int(c) for c in (raw_cutoffs or observed_cutoffs or (50,))))
+    for corrupt_qid, corrupt_err in corrupt_by_qid.items():
+        matched_q = questions_by_id.get(corrupt_qid)
+        if matched_q is None:
+            continue
+        for k in cutoffs:
+            key = (corrupt_qid, k)
+            if key not in outcomes_by_key or outcomes_by_key[key].status != "succeeded":
+                outcomes_by_key[key] = CutoffOutcome(
+                    query_id=matched_q.query_id,
+                    source_id=matched_q.source_id,
+                    history_id=matched_q.history_id,
+                    top_k=k,
+                    status="failed",
+                    error=corrupt_err,
+                )
     primary_cutoff = int(
         spec_cg.get("primary_cutoff") or (50 if 50 in cutoffs else cutoffs[-1])
     )
@@ -3752,19 +3881,31 @@ def collect_agent_memory_run(
         db_path = run / "runtime" / "run_store.sqlite3"
         job_rows: list[tuple[str, str, str, str | None, str, str | None]] = []
         if db_path.is_file():
-            with closing(
-                sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)
-            ) as db:
-                job_rows = list(
-                    db.execute(
-                        "SELECT job_id,kind,history_id,query_id,status,updated_at "
-                        "FROM evaluation_jobs ORDER BY kind,history_id,query_id"
+            try:
+                with closing(
+                    sqlite3.connect(
+                        db_path.resolve().as_uri() + "?mode=ro",
+                        uri=True,
+                        timeout=15.0,
                     )
-                )
-        elif (run / "runtime" / "jobs").is_dir():
+                ) as db:
+                    job_rows = list(
+                        db.execute(
+                            "SELECT job_id,kind,history_id,query_id,status,updated_at "
+                            "FROM evaluation_jobs ORDER BY kind,history_id,query_id"
+                        )
+                    )
+            except sqlite3.Error:
+                job_rows = []
+        if not job_rows and (run / "runtime" / "jobs").is_dir():
             # Fallback: discover from runtime/jobs/*.json
             for jf in sorted((run / "runtime" / "jobs").glob("*.json")):
-                j = _read_json(jf).get("job") or {}
+                try:
+                    raw_job = _read_json(jf)
+                    j = raw_job.get("job") if isinstance(raw_job, Mapping) else {}
+                    j = j if isinstance(j, Mapping) else {}
+                except (OSError, ValueError):
+                    continue
                 job_rows.append(
                     (
                         str(j.get("job_id", jf.stem)),
@@ -3775,16 +3916,18 @@ def collect_agent_memory_run(
                         j.get("updated_at"),
                     )
                 )
-        else:
+        if not job_rows:
             job_rows = _discover_worker_job_rows(run)
 
         for job_id, kind, hid, qid, status, updated_at in job_rows:
             src = source_by_history.get(hid, "")
             folder = run / "canonical-worker" / kind / job_id
             claim_file = run / "runtime" / "jobs" / f"{job_id}.json"
+            claim_doc = _safe_read_json(claim_file, {})
             claimed_str = (
-                _read_json(claim_file).get("job", {}).get("updated_at")
-                if claim_file.is_file()
+                claim_doc.get("job", {}).get("updated_at")
+                if isinstance(claim_doc, Mapping)
+                and isinstance(claim_doc.get("job"), Mapping)
                 else None
             )
             claimed_dt = _parse_iso_dt(claimed_str)
@@ -3804,7 +3947,7 @@ def collect_agent_memory_run(
                 wall_sec: float | None = None
                 add_metrics = folder / "add_metrics.json"
                 if add_metrics.is_file():
-                    raw_am = _read_json(add_metrics)
+                    raw_am = _safe_read_json(add_metrics)
                     if isinstance(raw_am, Mapping):
                         add_metrics_doc = dict(raw_am)
                     wm = add_metrics_doc.get("wall_ms")
@@ -3896,19 +4039,32 @@ def collect_agent_memory_run(
                     )
                 )
 
-            # Record failed/blocked query jobs without query-result artifact
+            # Record failed/blocked query jobs without query-result artifact.
+            # Never fabricate status="succeeded" when query-results is missing or corrupt.
             if kind == "query_eval" and qid and (folder / "outcome.json").is_file():
-                out_doc = _read_json(folder / "outcome.json")
-                for k in cutoffs:
-                    if (qid, k) not in outcomes_by_key:
-                        outcomes_by_key[(qid, k)] = CutoffOutcome(
-                            query_id=qid,
-                            source_id=src,
-                            history_id=hid,
-                            top_k=k,
-                            status=str(out_doc.get("status", status)),
-                            error=str(out_doc.get("error", "")) or None,
+                out_doc = _safe_read_json(folder / "outcome.json")
+                if isinstance(out_doc, Mapping):
+                    raw_out_status = str(out_doc.get("status", status))
+                    raw_out_error = str(out_doc.get("error", "")) or None
+                    if raw_out_status == "succeeded":
+                        eff_status = "failed"
+                        eff_error = (
+                            raw_out_error
+                            or "missing_or_corrupt_query_result: outcome.json reported succeeded without valid query-results artifact"
                         )
+                    else:
+                        eff_status = raw_out_status
+                        eff_error = raw_out_error
+                    for k in cutoffs:
+                        if (qid, k) not in outcomes_by_key:
+                            outcomes_by_key[(qid, k)] = CutoffOutcome(
+                                query_id=qid,
+                                source_id=src,
+                                history_id=hid,
+                                top_k=k,
+                                status=eff_status,
+                                error=eff_error,
+                            )
 
     histories = tuple(
         HistoryInfo(
@@ -4084,14 +4240,12 @@ def collect_agent_memory_run(
             },
         }
 
-    run_date = str(
-        spec.get("run_date")
-        or (
-            min(started_dts).astimezone(SHANGHAI_TZ).strftime("%Y-%m-%d")
-            if started_dts
-            else datetime.now(SHANGHAI_TZ).strftime("%Y-%m-%d")
-        )
+    fallback_date = (
+        min(started_dts).astimezone(SHANGHAI_TZ).strftime("%Y-%m-%d")
+        if started_dts
+        else datetime.now(SHANGHAI_TZ).strftime("%Y-%m-%d")
     )
+    run_date = _normalize_run_date(spec.get("run_date"), fallback_date)
     selection_digest = str(
         manifest.get("selection_digest")
         or spec.get("selection", {}).get("selection_digest")
@@ -4103,11 +4257,7 @@ def collect_agent_memory_run(
         or spec.get("selection", {}).get("selection_key")
         or (f"canonical-{selection_digest[:12]}" if selection_digest else "")
     )
-    run_status_doc = (
-        _read_json(root / "run-status.json")
-        if (root / "run-status.json").is_file()
-        else {}
-    )
+    run_status_doc = _safe_read_json(root / "run-status.json", {})
     if isinstance(run_status_doc, Mapping):
         if run_status_doc.get("completion_reason"):
             subject_meta = {
@@ -4158,10 +4308,11 @@ def collect_competitor_run(
     root = Path(run_dir).resolve()
     spec = dict(run_spec_override or {})
     if not spec and (root / "run-spec.json").is_file():
-        spec = _read_json(root / "run-spec.json")
-    identity = (
-        _read_json(root / "identity.json") if (root / "identity.json").is_file() else {}
-    )
+        loaded_spec = _safe_read_json(root / "run-spec.json", {})
+        if isinstance(loaded_spec, Mapping):
+            spec = dict(loaded_spec)
+    raw_identity = _safe_read_json(root / "identity.json", {})
+    identity = raw_identity if isinstance(raw_identity, Mapping) else {}
 
     # Locate canonical fixtures (either inside run_dir/artifacts/canonical or frozen_dir)
     if (root / "artifacts" / "canonical" / "histories").is_dir():
@@ -4187,7 +4338,9 @@ def collect_competitor_run(
     history_build_seconds: dict[str, float] = {}
     history_status: dict[str, str] = {}
     for path in sorted(root.glob("history-*.json")):
-        item = _read_json(path)
+        item = _safe_read_json(path)
+        if not isinstance(item, Mapping) or "history" not in item:
+            continue
         hid = str(item["history"])
         history_status[hid] = str(item.get("status", "unknown"))
         if isinstance(item.get("wall_ms"), (int, float)):
@@ -4199,7 +4352,9 @@ def collect_competitor_run(
     retrieval_seconds: dict[str, float] = {}
     evidence_hits_by_qid: dict[str, list[dict[str, Any]]] = {}
     for path in sorted(root.glob("evidence-*.json")):
-        item = _read_json(path)
+        item = _safe_read_json(path)
+        if not isinstance(item, Mapping) or "query" not in item:
+            continue
         qid = str(item["query"])
         if isinstance(item.get("wall_ms"), (int, float)):
             retrieval_seconds[qid] = float(item["wall_ms"]) / 1000.0
@@ -4276,12 +4431,37 @@ def collect_competitor_run(
             )
 
     # Per-(query, cutoff) score results & LLM cache-events
+    questions_by_slug = {
+        hashlib.sha256(q.query_id.encode("utf-8")).hexdigest()[:24]: q
+        for q in questions
+    }
     for result_path in sorted(root.glob("scores/*/*/result.json")):
-        row = _read_json(result_path)
-        qid = str(row["query"])
-        hid = str(row["history"])
-        src = str(row["source"])
-        k = int(row["depth"])
+        try:
+            row = _read_json(result_path)
+            if not isinstance(row, Mapping):
+                raise ValueError("competitor score result is not a JSON object")
+            qid = str(row["query"])
+            hid = str(row["history"])
+            src = str(row["source"])
+            k = int(row["depth"])
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            q_slug = result_path.parent.parent.name
+            matched_q = questions_by_slug.get(q_slug)
+            try:
+                inferred_k = int(result_path.parent.name)
+            except ValueError:
+                inferred_k = None
+            if matched_q is not None and inferred_k is not None:
+                observed_cutoffs.add(inferred_k)
+                outcomes_by_key[(matched_q.query_id, inferred_k)] = CutoffOutcome(
+                    query_id=matched_q.query_id,
+                    source_id=matched_q.source_id,
+                    history_id=matched_q.history_id,
+                    top_k=inferred_k,
+                    status="failed",
+                    error=f"corrupt_artifact: {result_path.name}: {type(exc).__name__}",
+                )
+            continue
         observed_cutoffs.add(k)
         judge = row.get("judge") or {}
         ans_sec = (
@@ -4418,9 +4598,8 @@ def collect_competitor_run(
         }
 
     # Estimate total wall seconds from history + retrieval + score durations if timing metadata absent
-    timing = (
-        _read_json(root / "timing.json") if (root / "timing.json").is_file() else {}
-    )
+    raw_timing = _safe_read_json(root / "timing.json", {})
+    timing = raw_timing if isinstance(raw_timing, Mapping) else {}
     started_at = timing.get("started_at")
     finished_at = timing.get("finished_at")
     total_wall = timing.get("total_wall_seconds")
@@ -4433,14 +4612,10 @@ def collect_competitor_run(
         ]
         total_wall = sum(parts) if parts else None
 
-    run_date = str(
-        spec.get("run_date") or datetime.now(SHANGHAI_TZ).strftime("%Y-%m-%d")
+    run_date = _normalize_run_date(
+        spec.get("run_date"), datetime.now(SHANGHAI_TZ).strftime("%Y-%m-%d")
     )
-    run_status_doc = (
-        _read_json(root / "run-status.json")
-        if (root / "run-status.json").is_file()
-        else {}
-    )
+    run_status_doc = _safe_read_json(root / "run-status.json", {})
     if isinstance(run_status_doc, Mapping):
         if run_status_doc.get("completion_reason"):
             subject_meta = {
@@ -4491,8 +4666,8 @@ def _is_canonical_run_dir(run_dir: Path) -> bool:
 def detect_subject_type(run_dir: Path) -> str:
     spec_path = run_dir / "run-spec.json"
     if spec_path.is_file():
-        spec = _read_json(spec_path)
-        subj = spec.get("subject")
+        spec = _safe_read_json(spec_path, {})
+        subj = spec.get("subject") if isinstance(spec, Mapping) else None
         if isinstance(subj, Mapping) and subj.get("subject_type") in {
             "agent_memory",
             "competitor",
