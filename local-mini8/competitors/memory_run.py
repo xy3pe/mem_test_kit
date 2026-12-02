@@ -47,9 +47,11 @@ def read(path: Path):
 def save(path: Path, obj: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(
-        json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-    )
+    with tmp.open("w", encoding="utf-8") as handle:
+        handle.write(json.dumps(obj, ensure_ascii=False, indent=2) + "\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.chmod(tmp, 0o644)
     tmp.replace(path)
 
 

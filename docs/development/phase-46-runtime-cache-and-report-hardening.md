@@ -62,17 +62,17 @@
 
 ## 5. 完成记录
 
-- 已完成全部缓存并发加固、临时容器命名 volume 回收与 `daily_prune` 联动、竞品 Timebox 优雅出报告、`run_date` / `batch_id` 分离、单题损坏容错以及 HTML 报告排版/连续分语义色徽章修复。
+- 已完成全部缓存并发加固、临时容器命名 volume 回收与 `daily_prune` 联动、竞品 Timebox 优雅出报告、`run_date` / `batch_id` 分离、单题损坏容错、HTML 报告排版/连续分语义色徽章以及双轮代码检视全部 Critical/Required/Nit 修复（只读模式零删除/区分损坏与协议不匹配/`start_writer=False`/`close()` 队列满不死锁、`put_sync()` 单次计数、`SIGTERM` 必写 `ephemeral_backend_destroyed` 与汇总趋势、竞品 `score.py` 独立收口 deadline + `finally` 屏蔽 `SIGTERM` + `--retry-failed` 清除历史 `time_boxed`、全量 JSON 读点容错与损坏产物显式暴露为 `failed`、`by_dataset` 完整性门禁与文档同步）。
 - 回归验证结果（`uv run --offline --no-project --python 3.11 ...`，SUT 锁定 `c64e5644d582cde3381e38c44f1268151c6d9146`）：
-  - `tests/unit/gateway`：49/49 OK（含新增 `test_response_cache_resilience.py` 4 项）
+  - `tests/unit/gateway`：50/50 OK（含 `test_response_cache_resilience.py` 5 项）
   - `tests/unit/local_mini8`：35/35 OK
   - `tests/unit/evaluation/model_access`：91/91 OK
   - `tests/unit/evaluation/control`：81/81 OK
   - `local-mini8/test_*.py`：3/3 OK
-  - `tests/integration/local_mini8`：30/30 OK
+  - `tests/integration/local_mini8`：31/31 OK
   - `tests/integration/gateway`：39/39 OK
   - `tests/integration/evaluation/model_access`：11/11 OK
   - `tests/e2e/locomo`：1/1 OK
   - `tests/e2e/evaluation`：4/4 OK
-  - Shell 语法检查（`bash -n` 覆盖全部根目录、`template/runtime_tools/*.sh`、`local-mini8/*.sh`）：通过
-- 未执行项：未触碰远端服务器 `113.47.11.30` 或真实模型/在线基础设施。
+  - `template/evaluation/smoke_test`：10/10 OK
+  - Shell 语法检查（`bash -n`）：通过

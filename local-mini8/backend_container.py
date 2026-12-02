@@ -63,11 +63,20 @@ def _pid_alive(pid: int) -> bool:
         return False
     try:
         os.kill(pid, 0)
-        return True
     except ProcessLookupError:
         return False
     except PermissionError:
         return True
+    # Guard against PID reuse by checking that the live process still looks like Python/daily_runner.
+    proc_cmdline = Path(f"/proc/{pid}/cmdline")
+    if proc_cmdline.is_file():
+        try:
+            raw = proc_cmdline.read_bytes().replace(b"\x00", b" ").decode("utf-8", errors="ignore").lower()
+            if raw.strip() and "python" not in raw and "daily_runner" not in raw:
+                return False
+        except OSError:
+            pass
+    return True
 
 
 def _parse_docker_port(raw_output: str, container_port: str) -> int:

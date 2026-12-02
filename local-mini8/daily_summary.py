@@ -744,6 +744,8 @@ def _build_selection_group(
                 _round_opt(float(pct) - float(base_ds_pct), 2)
                 if (
                     run.run_dir_rel != baseline.run_dir_rel
+                    and run.is_complete
+                    and baseline.is_complete
                     and _is_strict_number(pct)
                     and _is_strict_number(base_ds_pct)
                 )

@@ -4,7 +4,7 @@
 
 ## 固定每日报告格式
 
-每个 `(测试对象, 配置组)` 每次运行在其独立目录 `<MINI8_REPORTS_ROOT>/<YYYY-MM-DD>/<subject_id>__<config_group>/` 下原子生成 3 份同步文件：
+每个 `(测试对象, 配置组)` 每次运行在其独立批次目录 `<MINI8_REPORTS_ROOT>/<YYYY-MM-DD_HH-MM-SS>/<subject_id>__<config_group>/`（兼容历史 `<YYYY-MM-DD>/`）下原子生成 3 份同步文件：
 
 - `daily_eval_report.json`（机器可读真源，`schema_version: 1`，含 `report_content_sha256`）
 - `daily_eval_report.md`（固定 6 段 Markdown 报告）
@@ -27,8 +27,8 @@
 - **当日索引** `daily-suite-index.{json,md}`。
 - 同时**永久保留所有历史每日报告**，并在 `<MINI8_REPORTS_ROOT>/daily-trend.{json,md}` 自动聚合跨天趋势（主趋势表默认按每日最新完整运行展示，同日被替代重跑及 `0/N` 未完成/失败记录折叠归档留证）。
 
-- **默认题量**：`daily_suite.yml` 默认指向正式 390 题 daily 采样（`template/evaluation/configs/multi_dataset_sampling.daily.yml`）；本机快速冒烟验证可通过 `MINI8_SAMPLING_CONFIG=sampling.yml` 临时切为 8 题。
-- **跨平台后端与调度**：支持本机 macOS（Colima + `launchd`）与 Linux 例行机（外部 Redis/ES/Milvus + `cron`），通过 `MINI8_BACKEND_MODE=auto|colima|external` 自适应，全局互斥锁避免跨天任务撞车。可选配置 `DAILY_NOTIFY_WEBHOOK_URL`（仅支持 `http`/`https`）在每日任务结束后发送 JSON 汇总通知。
+- **默认题量**：`local.env.example` 默认指向正式 422 题 daily 采样（`template/evaluation/configs/multi_dataset_sampling.daily-422.yml`，覆盖 LongMemEval / LoCoMo / PersonaMem / BEAM / EverMemBench 五数据集）；本机快速冒烟验证可通过 `MINI8_SAMPLING_CONFIG=sampling.yml` 临时切为 8 题。
+- **跨平台后端、8h Timebox 与调度**：支持每目标独立临时 3-in-1 容器（`MINI8_BACKEND_MODE=ephemeral-docker`，默认使用命名 Docker volume 并在退出时彻底回收）、本机 macOS（`colima` + `launchd`）与 Linux 例行机（`external` + `cron`），通过 `MINI8_BACKEND_MODE=ephemeral-docker|auto|colima|external` 自适应，全局互斥锁避免跨天任务撞车。支持套级时间盒 `DAILY_MAX_WALL_HOURS`、单目标预算 `DAILY_TARGET_MAX_WALL_HOURS`（或 `--target-max-hours`）、缓存命名空间 `MINI8_CACHE_MODEL_ID`、离线跳过 Embedding 探活 `MINI8_SKIP_EMBED_PROBE`、HTML 非金标上下文上限 `MINI8_HTML_MAX_CONTEXT_CHARS` 与可选通知 `DAILY_NOTIFY_WEBHOOK_URL`。
 
 ## 目录与核心模块
 

@@ -627,6 +627,58 @@ class TimeboxGracefulReportTests(unittest.TestCase):
                 self.assertEqual(ctx2.exception.code, 400)
                 ctx2.exception.close()
 
+    def test_sigterm_keyboard_interrupt_still_writes_summary_and_ephemeral_destroyed(self) -> None:
+        from unittest import mock
+        from contextlib import contextmanager
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            reports_root = tmp_path / "reports"
+            suite = suite_config.load_suite_config(
+                MINI8_DIR / "daily_suite.yml",
+                env={"MINI8_SAMPLING_CONFIG": str(MINI8_DIR / "sampling.yml")},
+            )
+            created_out_dirs: list[Path] = []
+
+            @contextmanager
+            def fake_ephemeral(run_dir, *, target_id, keep_data=False):
+                class _EP:
+                    def env_overrides(self):
+                        return {"MINI8_BACKEND_MODE": "external"}
+                yield _EP()
+
+            def fake_exec(cmd, cwd, env):
+                cmd_list = list(cmd)
+                if "prepare" in cmd_list:
+                    out_dir = Path(cmd_list[cmd_list.index("prepare") + 1])
+                    created_out_dirs.append(out_dir)
+                    out_dir.mkdir(parents=True, exist_ok=True)
+                    (out_dir / "run-spec.json").write_text(
+                        json.dumps({"run_date": "2026-12-02"}), encoding="utf-8"
+                    )
+                    return 0
+                if "run" in cmd_list:
+                    raise KeyboardInterrupt("simulated SIGTERM")
+                return 0
+
+            with mock.patch.dict(os.environ, {"MINI8_BACKEND_MODE": "ephemeral-docker"}, clear=False):
+                with mock.patch.object(daily_runner, "ephemeral_backend", side_effect=fake_ephemeral):
+                    code, summary = daily_runner.run_daily_suite(
+                        suite,
+                        run_date="2026-12-02_16-30-00",
+                        reports_root=reports_root,
+                        target_ids=("agent_memory__baseline_top50",),
+                        executor=fake_exec,
+                    )
+            self.assertEqual(code, 3)
+            self.assertTrue(summary["time_boxed"])
+            self.assertTrue(Path(summary["summary"]["json_path"]).is_file())
+            self.assertTrue(Path(summary["index"]["json_path"]).is_file())
+            self.assertTrue(Path(summary["trend"]["json_path"]).is_file())
+            self.assertEqual(len(created_out_dirs), 1)
+            spec = json.loads((created_out_dirs[0] / "run-spec.json").read_text(encoding="utf-8"))
+            self.assertTrue(spec.get("ephemeral_backend_destroyed"))
+
 
 if __name__ == "__main__":
     unittest.main()

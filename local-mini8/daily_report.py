@@ -87,6 +87,22 @@ def _read_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _safe_read_json(path: Path, default: Any = None) -> Any:
+    if not path.is_file():
+        return default
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return default
+
+
+def _normalize_run_date(raw: Any, fallback: str) -> str:
+    text = str(raw or "").strip()
+    if len(text) >= 10 and re.match(r"^\d{4}-\d{2}-\d{2}", text):
+        return text[:10]
+    return fallback
+
+
 def _iter_jsonl(path: Path) -> Iterable[dict[str, Any]]:
     if not path.is_file():
         return
@@ -3708,6 +3724,18 @@ def collect_agent_memory_run(
 
     # Read outcomes from query-results (and qa-recovery/artifacts if present)
     outcomes_by_key: dict[tuple[str, int], CutoffOutcome] = {}
+    questions_by_stem: dict[str, QuestionInfo] = {}
+    for q in questions:
+        questions_by_stem[q.query_id] = q
+        questions_by_stem[hashlib.sha256(q.query_id.encode("utf-8")).hexdigest()[:24]] = q
+        safe_qid = re.sub(r"[^A-Za-z0-9._-]+", "_", q.query_id).strip("_")
+        if safe_qid:
+            questions_by_stem[safe_qid] = q
+    default_cutoffs_for_corrupt = (
+        tuple(int(c) for c in raw_cutoffs if isinstance(c, int) and c > 0)
+        if isinstance(raw_cutoffs, list) and raw_cutoffs
+        else (50,)
+    )
     search_roots = list(attempts)
     for attempt in list(attempts):
         if (
@@ -3723,7 +3751,23 @@ def collect_agent_memory_run(
                 payload = _read_json(path)
                 if not isinstance(payload, Mapping):
                     raise ValueError("query-result payload is not a JSON object")
-            except (OSError, ValueError):
+            except (OSError, ValueError) as exc:
+                matched_q = questions_by_stem.get(path.stem)
+                if matched_q is not None:
+                    for k in default_cutoffs_for_corrupt:
+                        key = (matched_q.query_id, k)
+                        if (
+                            key not in outcomes_by_key
+                            or outcomes_by_key[key].status != "succeeded"
+                        ):
+                            outcomes_by_key[key] = CutoffOutcome(
+                                query_id=matched_q.query_id,
+                                source_id=matched_q.source_id,
+                                history_id=matched_q.history_id,
+                                top_k=k,
+                                status="failed",
+                                error=f"corrupt_artifact: {path.name}: {type(exc).__name__}",
+                            )
                 continue
             for depth_str, row in (payload.get("cutoffs") or {}).items():
                 if not isinstance(row, Mapping):
@@ -3876,9 +3920,11 @@ def collect_agent_memory_run(
             src = source_by_history.get(hid, "")
             folder = run / "canonical-worker" / kind / job_id
             claim_file = run / "runtime" / "jobs" / f"{job_id}.json"
+            claim_doc = _safe_read_json(claim_file, {})
             claimed_str = (
-                _read_json(claim_file).get("job", {}).get("updated_at")
-                if claim_file.is_file()
+                claim_doc.get("job", {}).get("updated_at")
+                if isinstance(claim_doc, Mapping)
+                and isinstance(claim_doc.get("job"), Mapping)
                 else None
             )
             claimed_dt = _parse_iso_dt(claimed_str)
@@ -3898,7 +3944,7 @@ def collect_agent_memory_run(
                 wall_sec: float | None = None
                 add_metrics = folder / "add_metrics.json"
                 if add_metrics.is_file():
-                    raw_am = _read_json(add_metrics)
+                    raw_am = _safe_read_json(add_metrics)
                     if isinstance(raw_am, Mapping):
                         add_metrics_doc = dict(raw_am)
                     wm = add_metrics_doc.get("wall_ms")
@@ -3992,17 +4038,18 @@ def collect_agent_memory_run(
 
             # Record failed/blocked query jobs without query-result artifact
             if kind == "query_eval" and qid and (folder / "outcome.json").is_file():
-                out_doc = _read_json(folder / "outcome.json")
-                for k in cutoffs:
-                    if (qid, k) not in outcomes_by_key:
-                        outcomes_by_key[(qid, k)] = CutoffOutcome(
-                            query_id=qid,
-                            source_id=src,
-                            history_id=hid,
-                            top_k=k,
-                            status=str(out_doc.get("status", status)),
-                            error=str(out_doc.get("error", "")) or None,
-                        )
+                out_doc = _safe_read_json(folder / "outcome.json")
+                if isinstance(out_doc, Mapping):
+                    for k in cutoffs:
+                        if (qid, k) not in outcomes_by_key:
+                            outcomes_by_key[(qid, k)] = CutoffOutcome(
+                                query_id=qid,
+                                source_id=src,
+                                history_id=hid,
+                                top_k=k,
+                                status=str(out_doc.get("status", status)),
+                                error=str(out_doc.get("error", "")) or None,
+                            )
 
     histories = tuple(
         HistoryInfo(
@@ -4178,14 +4225,12 @@ def collect_agent_memory_run(
             },
         }
 
-    run_date = str(
-        spec.get("run_date")
-        or (
-            min(started_dts).astimezone(SHANGHAI_TZ).strftime("%Y-%m-%d")
-            if started_dts
-            else datetime.now(SHANGHAI_TZ).strftime("%Y-%m-%d")
-        )
+    fallback_date = (
+        min(started_dts).astimezone(SHANGHAI_TZ).strftime("%Y-%m-%d")
+        if started_dts
+        else datetime.now(SHANGHAI_TZ).strftime("%Y-%m-%d")
     )
+    run_date = _normalize_run_date(spec.get("run_date"), fallback_date)
     selection_digest = str(
         manifest.get("selection_digest")
         or spec.get("selection", {}).get("selection_digest")
@@ -4197,11 +4242,7 @@ def collect_agent_memory_run(
         or spec.get("selection", {}).get("selection_key")
         or (f"canonical-{selection_digest[:12]}" if selection_digest else "")
     )
-    run_status_doc = (
-        _read_json(root / "run-status.json")
-        if (root / "run-status.json").is_file()
-        else {}
-    )
+    run_status_doc = _safe_read_json(root / "run-status.json", {})
     if isinstance(run_status_doc, Mapping):
         if run_status_doc.get("completion_reason"):
             subject_meta = {
@@ -4281,7 +4322,9 @@ def collect_competitor_run(
     history_build_seconds: dict[str, float] = {}
     history_status: dict[str, str] = {}
     for path in sorted(root.glob("history-*.json")):
-        item = _read_json(path)
+        item = _safe_read_json(path)
+        if not isinstance(item, Mapping) or "history" not in item:
+            continue
         hid = str(item["history"])
         history_status[hid] = str(item.get("status", "unknown"))
         if isinstance(item.get("wall_ms"), (int, float)):
@@ -4293,7 +4336,9 @@ def collect_competitor_run(
     retrieval_seconds: dict[str, float] = {}
     evidence_hits_by_qid: dict[str, list[dict[str, Any]]] = {}
     for path in sorted(root.glob("evidence-*.json")):
-        item = _read_json(path)
+        item = _safe_read_json(path)
+        if not isinstance(item, Mapping) or "query" not in item:
+            continue
         qid = str(item["query"])
         if isinstance(item.get("wall_ms"), (int, float)):
             retrieval_seconds[qid] = float(item["wall_ms"]) / 1000.0
@@ -4370,6 +4415,10 @@ def collect_competitor_run(
             )
 
     # Per-(query, cutoff) score results & LLM cache-events
+    questions_by_slug = {
+        hashlib.sha256(q.query_id.encode("utf-8")).hexdigest()[:24]: q
+        for q in questions
+    }
     for result_path in sorted(root.glob("scores/*/*/result.json")):
         try:
             row = _read_json(result_path)
@@ -4379,7 +4428,23 @@ def collect_competitor_run(
             hid = str(row["history"])
             src = str(row["source"])
             k = int(row["depth"])
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            q_slug = result_path.parent.parent.name
+            matched_q = questions_by_slug.get(q_slug)
+            try:
+                inferred_k = int(result_path.parent.name)
+            except ValueError:
+                inferred_k = None
+            if matched_q is not None and inferred_k is not None:
+                observed_cutoffs.add(inferred_k)
+                outcomes_by_key[(matched_q.query_id, inferred_k)] = CutoffOutcome(
+                    query_id=matched_q.query_id,
+                    source_id=matched_q.source_id,
+                    history_id=matched_q.history_id,
+                    top_k=inferred_k,
+                    status="failed",
+                    error=f"corrupt_artifact: {result_path.name}: {type(exc).__name__}",
+                )
             continue
         observed_cutoffs.add(k)
         judge = row.get("judge") or {}
@@ -4517,9 +4582,8 @@ def collect_competitor_run(
         }
 
     # Estimate total wall seconds from history + retrieval + score durations if timing metadata absent
-    timing = (
-        _read_json(root / "timing.json") if (root / "timing.json").is_file() else {}
-    )
+    raw_timing = _safe_read_json(root / "timing.json", {})
+    timing = raw_timing if isinstance(raw_timing, Mapping) else {}
     started_at = timing.get("started_at")
     finished_at = timing.get("finished_at")
     total_wall = timing.get("total_wall_seconds")
@@ -4532,14 +4596,10 @@ def collect_competitor_run(
         ]
         total_wall = sum(parts) if parts else None
 
-    run_date = str(
-        spec.get("run_date") or datetime.now(SHANGHAI_TZ).strftime("%Y-%m-%d")
+    run_date = _normalize_run_date(
+        spec.get("run_date"), datetime.now(SHANGHAI_TZ).strftime("%Y-%m-%d")
     )
-    run_status_doc = (
-        _read_json(root / "run-status.json")
-        if (root / "run-status.json").is_file()
-        else {}
-    )
+    run_status_doc = _safe_read_json(root / "run-status.json", {})
     if isinstance(run_status_doc, Mapping):
         if run_status_doc.get("completion_reason"):
             subject_meta = {

@@ -1035,7 +1035,7 @@ def run_daily_suite(
                     "--target",
                     prep_target.id,
                     "--run-date",
-                    run_date,
+                    logical_run_date,
                 ],
                 HERE,
                 prep_env,
@@ -1052,6 +1052,7 @@ def run_daily_suite(
             prepared_frozen_by_contract[(cfg_sha, gran)] = shared
             return shared
 
+        interrupted_by_signal = False
         for target in targets:
             out_dir = _allocate_append_only_out_dir(
                 date_dir, target, run_tag=run_tag, retry_failed=retry_failed
@@ -1128,32 +1129,17 @@ def run_daily_suite(
                         if use_ephemeral
                         else nullcontext(None)
                     )
-                    with backend_ctx as backend_ep:
-                        if backend_ep is not None:
-                            target_env.update(backend_ep.env_overrides())
-                        prep_cmd = [
-                            py,
-                            "-B",
-                            str(HERE / "run.py"),
-                            "prepare",
-                            str(out_dir),
-                            "--suite-config",
-                            str(suite.config_path),
-                            "--target",
-                            target.id,
-                            "--run-date",
-                            logical_run_date,
-                        ]
-                        rc = executor(prep_cmd, HERE, target_env)
-                        if rc == 0:
-                            ckey = _contract_key(target)
-                            if ckey not in prepared_frozen_by_contract:
-                                prepared_frozen_by_contract[ckey] = out_dir
-                            run_cmd = [
+                    backend_entered = False
+                    try:
+                        with backend_ctx as backend_ep:
+                            backend_entered = use_ephemeral
+                            if backend_ep is not None:
+                                target_env.update(backend_ep.env_overrides())
+                            prep_cmd = [
                                 py,
                                 "-B",
                                 str(HERE / "run.py"),
-                                "run",
+                                "prepare",
                                 str(out_dir),
                                 "--suite-config",
                                 str(suite.config_path),
@@ -1162,43 +1148,62 @@ def run_daily_suite(
                                 "--run-date",
                                 logical_run_date,
                             ]
-                            if (
-                                effective_target_soft is not None
-                                and effective_target_hard is not None
-                            ):
-                                run_cmd.extend(
-                                    [
-                                        "--deadline-epoch",
-                                        str(effective_target_soft),
-                                        "--hard-deadline-epoch",
-                                        str(effective_target_hard),
-                                        "--time-limit-seconds",
-                                        str(effective_target_limit),
-                                    ]
-                                )
-                                # Allow run.py's own hard deadline + report generation to complete.
-                                target_env["_MINI8_SUBPROCESS_HARD_DEADLINE"] = str(
-                                    effective_target_hard + 180.0
-                                )
-                            rc = executor(run_cmd, HERE, target_env)
-                    if use_ephemeral and not effective_keep_data:
-                        spec_path = out_dir / "run-spec.json"
-                        if spec_path.is_file():
-                            try:
-                                spec_doc = json.loads(
-                                    spec_path.read_text(encoding="utf-8")
-                                )
-                                if isinstance(spec_doc, dict):
-                                    spec_doc["ephemeral_backend_destroyed"] = True
-                                    spec_path.write_text(
-                                        json.dumps(
-                                            spec_doc, ensure_ascii=False, indent=2
-                                        )
-                                        + "\n",
-                                        encoding="utf-8",
+                            rc = executor(prep_cmd, HERE, target_env)
+                            if rc == 0:
+                                ckey = _contract_key(target)
+                                if ckey not in prepared_frozen_by_contract:
+                                    prepared_frozen_by_contract[ckey] = out_dir
+                                run_cmd = [
+                                    py,
+                                    "-B",
+                                    str(HERE / "run.py"),
+                                    "run",
+                                    str(out_dir),
+                                    "--suite-config",
+                                    str(suite.config_path),
+                                    "--target",
+                                    target.id,
+                                    "--run-date",
+                                    logical_run_date,
+                                ]
+                                if (
+                                    effective_target_soft is not None
+                                    and effective_target_hard is not None
+                                ):
+                                    run_cmd.extend(
+                                        [
+                                            "--deadline-epoch",
+                                            str(effective_target_soft),
+                                            "--hard-deadline-epoch",
+                                            str(effective_target_hard),
+                                            "--time-limit-seconds",
+                                            str(effective_target_limit),
+                                        ]
                                     )
-                            except (OSError, ValueError):
-                                pass
+                                    # Allow run.py's own hard deadline + report generation to complete.
+                                    target_env["_MINI8_SUBPROCESS_HARD_DEADLINE"] = str(
+                                        effective_target_hard + 180.0
+                                    )
+                                rc = executor(run_cmd, HERE, target_env)
+                    finally:
+                        if backend_entered and not effective_keep_data:
+                            spec_path = out_dir / "run-spec.json"
+                            if spec_path.is_file():
+                                try:
+                                    spec_doc = json.loads(
+                                        spec_path.read_text(encoding="utf-8")
+                                    )
+                                    if isinstance(spec_doc, dict):
+                                        spec_doc["ephemeral_backend_destroyed"] = True
+                                        _atomic_write(
+                                            spec_path,
+                                            json.dumps(
+                                                spec_doc, ensure_ascii=False, indent=2
+                                            )
+                                            + "\n",
+                                        )
+                                except (OSError, ValueError):
+                                    pass
                 else:
                     out_dir.mkdir(parents=True, exist_ok=True)
                     active_frozen_dir = _ensure_competitor_frozen_dir(target)
@@ -1232,6 +1237,13 @@ def run_daily_suite(
                         )
                     mem_rc = executor(mem_cmd, HERE, target_env)
                     if mem_rc in (0, 3):
+                        score_env = dict(target_env)
+                        if effective_target_hard is not None:
+                            # Always grant at least 120s for score.py's status flush + report generation
+                            # even if memory_run.py hit the hard deadline.
+                            score_env["_MINI8_SUBPROCESS_HARD_DEADLINE"] = str(
+                                max(effective_target_hard + 120.0, time.time() + 120.0)
+                            )
                         score_cmd = [
                             py,
                             "-B",
@@ -1256,10 +1268,14 @@ def run_daily_suite(
                                     str(effective_target_limit),
                                 ]
                             )
-                        score_rc = executor(score_cmd, HERE, target_env)
+                        score_rc = executor(score_cmd, HERE, score_env)
                         rc = 3 if (mem_rc == 3 or score_rc == 3) else score_rc
                     else:
                         rc = mem_rc
+            except KeyboardInterrupt:
+                rc = 3
+                err_msg = "Interrupted by SIGTERM/SIGINT"
+                interrupted_by_signal = True
             except Exception as exc:
                 rc = 1
                 err_msg = f"{type(exc).__name__}: {exc}"
@@ -1286,6 +1302,8 @@ def run_daily_suite(
             )
             merged_entries = _merge_date_index_entries(date_dir, entries)
             write_daily_index(date_dir, run_date=run_date, entries=merged_entries)
+            if interrupted_by_signal:
+                break
             if rc != 0 and fail_fast:
                 break
 

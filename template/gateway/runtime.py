@@ -1045,7 +1045,9 @@ class GatewayRuntime:
             else:
                 self.pool.replace_config(self.key_specs_for_config(config))
             if self.response_cache is None and cache_signature is not None:
-                if getattr(config, "cache_mode", "bypass") != "bypass":
+                mode = getattr(config, "cache_mode", "bypass")
+                if mode != "bypass":
+                    writable = mode != "read-only"
                     self.response_cache = ResponseCacheStore(
                         config.cache_path,
                         reader_connections=config.cache_reader_connections,
@@ -1053,6 +1055,8 @@ class GatewayRuntime:
                         zlib_level=config.cache_zlib_level,
                         busy_timeout_ms=config.cache_busy_timeout_ms,
                         write_wait_seconds=config.cache_write_wait_seconds,
+                        allow_self_heal=writable,
+                        start_writer=writable,
                         metrics=self.cache_metrics,
                     )
             self._cache_config_signature = cache_signature

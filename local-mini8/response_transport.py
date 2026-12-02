@@ -113,7 +113,9 @@ def llm_store() -> ResponseCacheStore:
     with _LOCK:
         path = cache_dir() / "llm-responses.sqlite3"
         if path not in _STORES:
-            _STORES[path] = ResponseCacheStore(path, busy_timeout_ms=30000)
+            _STORES[path] = ResponseCacheStore(
+                path, busy_timeout_ms=30000, start_writer=False
+            )
             atexit.register(_STORES[path].close)
         return _STORES[path]
 
@@ -263,36 +265,43 @@ def admission(
     with closing(sqlite3.connect(_admission_db_path(), timeout=30, isolation_level=None)) as db:
         route = slot_key or os.environ["API_BASE"]
         while True:
-            if not delay:
+            try:
+                if not delay:
+                    now = time.time()
+                    probe = db.execute(
+                        "SELECT next_send FROM provider_admission WHERE provider=?",
+                        (route,),
+                    ).fetchone()
+                    probe_next = probe[0] if probe else 0.0
+                    if probe_next > now:
+                        time.sleep(_bounded_wait_with_jitter(probe_next - now, deadline))
+                        continue
+                db.execute("BEGIN IMMEDIATE")
                 now = time.time()
-                probe = db.execute(
+                row = db.execute(
                     "SELECT next_send FROM provider_admission WHERE provider=?", (route,)
                 ).fetchone()
-                probe_next = probe[0] if probe else 0.0
-                if probe_next > now:
-                    time.sleep(_bounded_wait_with_jitter(probe_next - now, deadline))
-                    continue
-            try:
-                db.execute("BEGIN IMMEDIATE")
+                next_send = row[0] if row else 0
+                if delay or next_send <= now:
+                    db.execute(
+                        "INSERT OR REPLACE INTO provider_admission VALUES (?,?)",
+                        (route, max(next_send, now + (delay or interval))),
+                    )
+                    db.commit()
+                    return
+                db.rollback()
+                wait_for = next_send - now
             except sqlite3.Error as exc:
+                if db.in_transaction:
+                    try:
+                        db.rollback()
+                    except sqlite3.Error:
+                        pass
                 if _is_busy_error(exc):
                     time.sleep(_bounded_wait_with_jitter(0.05, deadline))
                     continue
                 raise
-            now = time.time()
-            row = db.execute(
-                "SELECT next_send FROM provider_admission WHERE provider=?", (route,)
-            ).fetchone()
-            next_send = row[0] if row else 0
-            if delay or next_send <= now:
-                db.execute(
-                    "INSERT OR REPLACE INTO provider_admission VALUES (?,?)",
-                    (route, max(next_send, now + (delay or interval))),
-                )
-                db.commit()
-                return
-            db.rollback()
-            time.sleep(_bounded_wait_with_jitter(next_send - now, deadline))
+            time.sleep(_bounded_wait_with_jitter(wait_for, deadline))
 
 
 def acquire_llm_key_slot(*, deadline: float | None = None) -> tuple[str, str]:
@@ -309,47 +318,53 @@ def acquire_llm_key_slot(*, deadline: float | None = None) -> tuple[str, str]:
     slot_ids = [sid for _, sid in slots]
     with closing(sqlite3.connect(_admission_db_path(), timeout=30, isolation_level=None)) as db:
         while True:
-            now = time.time()
-            probe_rows = dict(
-                db.execute(
-                    f"SELECT provider, next_send FROM provider_admission WHERE provider IN ({placeholders})",
-                    slot_ids,
-                ).fetchall()
-            )
-            _, _, probe_best_next = min(
-                ((k, sid, float(probe_rows.get(sid, 0.0))) for k, sid in slots),
-                key=lambda item: item[2],
-            )
-            if probe_best_next > now:
-                time.sleep(_bounded_wait_with_jitter(probe_best_next - now, deadline))
-                continue
             try:
+                now = time.time()
+                probe_rows = dict(
+                    db.execute(
+                        f"SELECT provider, next_send FROM provider_admission WHERE provider IN ({placeholders})",
+                        slot_ids,
+                    ).fetchall()
+                )
+                _, _, probe_best_next = min(
+                    ((k, sid, float(probe_rows.get(sid, 0.0))) for k, sid in slots),
+                    key=lambda item: item[2],
+                )
+                if probe_best_next > now:
+                    time.sleep(_bounded_wait_with_jitter(probe_best_next - now, deadline))
+                    continue
                 db.execute("BEGIN IMMEDIATE")
+                now = time.time()
+                rows = dict(
+                    db.execute(
+                        f"SELECT provider, next_send FROM provider_admission WHERE provider IN ({placeholders})",
+                        slot_ids,
+                    ).fetchall()
+                )
+                best_key, best_slot, best_next = min(
+                    ((k, sid, float(rows.get(sid, 0.0))) for k, sid in slots),
+                    key=lambda item: item[2],
+                )
+                if best_next <= now:
+                    db.execute(
+                        "INSERT OR REPLACE INTO provider_admission VALUES (?,?)",
+                        (best_slot, max(best_next, now + interval)),
+                    )
+                    db.commit()
+                    return best_key, best_slot
+                db.rollback()
+                wait_for = best_next - now
             except sqlite3.Error as exc:
+                if db.in_transaction:
+                    try:
+                        db.rollback()
+                    except sqlite3.Error:
+                        pass
                 if _is_busy_error(exc):
                     time.sleep(_bounded_wait_with_jitter(0.05, deadline))
                     continue
                 raise
-            now = time.time()
-            rows = dict(
-                db.execute(
-                    f"SELECT provider, next_send FROM provider_admission WHERE provider IN ({placeholders})",
-                    slot_ids,
-                ).fetchall()
-            )
-            best_key, best_slot, best_next = min(
-                ((k, sid, float(rows.get(sid, 0.0))) for k, sid in slots),
-                key=lambda item: item[2],
-            )
-            if best_next <= now:
-                db.execute(
-                    "INSERT OR REPLACE INTO provider_admission VALUES (?,?)",
-                    (best_slot, max(best_next, now + interval)),
-                )
-                db.commit()
-                return best_key, best_slot
-            db.rollback()
-            time.sleep(_bounded_wait_with_jitter(best_next - now, deadline))
+            time.sleep(_bounded_wait_with_jitter(wait_for, deadline))
 
 
 def metric(row: Mapping[str, Any], *, target_path: Path | None = None) -> None:
@@ -588,11 +603,12 @@ class LocalTransport:
         identity = None
         if profile and mode != "bypass":
             try:
+                raw_model = payload.get("model") if isinstance(payload, Mapping) else None
+                if not isinstance(raw_model, str) or not raw_model.strip():
+                    raise CacheProfileError("cacheable request must contain a non-empty string model")
                 body = canonical_json_bytes(payload)
-                namespace = (
-                    os.getenv("MINI8_CACHE_MODEL_ID", "").strip()
-                    or (url + "|" + payload["model"])
-                )
+                cache_ns = os.getenv("MINI8_CACHE_MODEL_ID", "").strip()
+                namespace = f"{cache_ns}|{raw_model}" if cache_ns else f"{url}|{raw_model}"
                 identity = prepare_cache_request(
                     profile, body, canonical_model_id=namespace
                 )
@@ -608,15 +624,24 @@ class LocalTransport:
                 )
             row["lookups"] = 1
             cached = llm_store().lookup(
-                identity.cache_key, expected_source_count=identity.source_count
+                identity.cache_key,
+                expected_source_count=identity.source_count,
+                allow_self_heal=(mode == "read-write"),
             )
             if cached is not None:
                 hit = HttpResponse(200, {}, cached.body)
-                cached_doc = hit.json()
+                try:
+                    cached_doc = hit.json()
+                except ValueError:
+                    if mode == "read-write":
+                        llm_store()._delete_corrupt_row(identity.cache_key)
+                    cached = None
+                    cached_doc = None
+            if cached is not None and cached_doc is not None:
+                row["hits"] = 1
                 if not self._effective_allow_thinking() and has_reasoning(cached_doc):
                     row["reasoning_violation"] = True
                     return tagged(error_response("thinking_mode_active"), "hit")
-                row["hits"] = 1
                 cached_usage = (
                     cached_doc.get("usage")
                     if isinstance(cached_doc, Mapping)
@@ -746,7 +771,7 @@ class LocalTransport:
                         row["corrupt_vector_rows"] = (
                             row.get("corrupt_vector_rows", 0) + 1
                         )
-        if corrupt_pairs:
+        if corrupt_pairs and mode == "read-write":
             for attempt in range(_SQLITE_BUSY_RETRIES):
                 try:
                     with closing(

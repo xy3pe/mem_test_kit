@@ -14,6 +14,7 @@ import time
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo
 
 import yaml
@@ -38,12 +39,23 @@ def read_json(path: Path) -> dict:
     return json.loads(path.read_bytes())
 
 
+def _safe_read_json(path: Path, default: Any = None) -> Any:
+    if not path.is_file():
+        return default
+    try:
+        return json.loads(path.read_bytes())
+    except (OSError, ValueError):
+        return default
+
+
 def commit_json(path: Path, obj: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(
-        json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-    )
+    with tmp.open("w", encoding="utf-8") as handle:
+        handle.write(json.dumps(obj, ensure_ascii=False, indent=2) + "\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.chmod(tmp, 0o644)
     tmp.replace(path)
 
 
@@ -191,10 +203,27 @@ def score_competitor(
             src = str(doc["source_id"])
             evidence_path = out_dir / f"evidence-{slug(q.query_id)}.json"
             hist_path = out_dir / f"history-{slug(q.history_id)}.json"
+            evidence_obj: dict | None = None
             if evidence_path.is_file():
-                evidence_obj = read_json(evidence_path)
+                parsed_ev = _safe_read_json(evidence_path)
+                evidence_obj = (
+                    parsed_ev
+                    if isinstance(parsed_ev, dict)
+                    else {
+                        "status": "failed",
+                        "error": f"corrupt_artifact: {evidence_path.name}",
+                    }
+                )
             elif hist_path.is_file():
-                evidence_obj = read_json(hist_path)
+                parsed_hist = _safe_read_json(hist_path)
+                evidence_obj = (
+                    parsed_hist
+                    if isinstance(parsed_hist, dict)
+                    else {
+                        "status": "failed",
+                        "error": f"corrupt_artifact: {hist_path.name}",
+                    }
+                )
             else:
                 evidence_obj = {
                     "status": "failed",
@@ -225,11 +254,12 @@ def score_competitor(
                     break
                 score_dir = out_dir / "scores" / slug(q.query_id) / str(k)
                 target_file = score_dir / "result.json"
-                if target_file.exists() and (
-                    read_json(target_file).get("status") == "succeeded"
-                    or not retry_failed
-                ):
-                    continue
+                if target_file.exists():
+                    existing_row = _safe_read_json(target_file)
+                    if isinstance(existing_row, dict) and (
+                        existing_row.get("status") == "succeeded" or not retry_failed
+                    ):
+                        continue
                 row: dict = {
                     "source": src,
                     "query": q.query_id,
@@ -309,54 +339,85 @@ def score_competitor(
     except KeyboardInterrupt:
         time_boxed = True
     finally:
-        timing_path = out_dir / "timing.json"
-        timing = read_json(timing_path) if timing_path.is_file() else {}
-        elapsed_scoring = round(time.perf_counter() - score_started, 4)
-        prev_scoring = (
-            float(timing.get("scoring_phase_seconds", 0.0))
-            if retry_failed
-            and isinstance(timing.get("scoring_phase_seconds"), (int, float))
-            else 0.0
-        )
-        scoring_seconds = round(prev_scoring + elapsed_scoring, 4)
-        timing.update(
-            finished_at=datetime.now(SHANGHAI_TZ).isoformat(timespec="seconds"),
-            scoring_phase_seconds=scoring_seconds,
-            total_wall_seconds=round(
-                float(timing.get("retrieval_phase_seconds", 0.0)) + scoring_seconds, 4
-            ),
-        )
-        commit_json(timing_path, timing)
-        prior_status_path = out_dir / "run-status.json"
-        prior_time_boxed = False
-        if prior_status_path.is_file():
-            try:
-                prior_time_boxed = (
-                    read_json(prior_status_path).get("completion_reason")
-                    == "time_boxed"
-                )
-            except (OSError, ValueError):
-                prior_time_boxed = False
-        effective_time_boxed = time_boxed or prior_time_boxed
-        commit_json(
-            prior_status_path,
-            {
-                "schema_version": 1,
-                "completion_reason": (
-                    "time_boxed"
-                    if effective_time_boxed
-                    else ("completed" if failed_count == 0 else "failed")
+        prev_sigterm = None
+        try:
+            prev_sigterm = signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        except (ValueError, OSError):
+            pass
+        try:
+            timing_path = out_dir / "timing.json"
+            raw_timing = _safe_read_json(timing_path, {})
+            timing = dict(raw_timing) if isinstance(raw_timing, dict) else {}
+            elapsed_scoring = round(time.perf_counter() - score_started, 4)
+            prev_scoring = (
+                float(timing.get("scoring_phase_seconds", 0.0))
+                if retry_failed
+                and isinstance(timing.get("scoring_phase_seconds"), (int, float))
+                else 0.0
+            )
+            scoring_seconds = round(prev_scoring + elapsed_scoring, 4)
+            timing.update(
+                finished_at=datetime.now(SHANGHAI_TZ).isoformat(timespec="seconds"),
+                scoring_phase_seconds=scoring_seconds,
+                total_wall_seconds=round(
+                    float(timing.get("retrieval_phase_seconds", 0.0))
+                    + scoring_seconds,
+                    4,
                 ),
-                "time_limit_seconds": time_limit_seconds,
-                "finished_at": datetime.now(SHANGHAI_TZ).isoformat(timespec="seconds"),
-            },
-        )
-        generate_report_for_run(
-            out_dir, frozen_dir=frozen_dir, subject_type="competitor"
-        )
+            )
+            commit_json(timing_path, timing)
+
+            # Inspect actual on-disk result completeness so `--retry-failed` can clear
+            # a stale `time_boxed` status once every planned (query, cutoff) succeeds.
+            missing_results = 0
+            incomplete_results = 0
+            for doc in all_queries:
+                q_obj = query_from_mapping(doc["query"])
+                for k in target.cutoffs:
+                    res_path = out_dir / "scores" / slug(q_obj.query_id) / str(k) / "result.json"
+                    res_doc = _safe_read_json(res_path)
+                    if not isinstance(res_doc, dict):
+                        missing_results += 1
+                    elif res_doc.get("status") != "succeeded":
+                        incomplete_results += 1
+
+            prior_status_path = out_dir / "run-status.json"
+            prior_doc = _safe_read_json(prior_status_path, {})
+            prior_time_boxed = (
+                isinstance(prior_doc, dict)
+                and prior_doc.get("completion_reason") == "time_boxed"
+            )
+            effective_time_boxed = time_boxed or (
+                prior_time_boxed and (missing_results > 0 or incomplete_results > 0)
+            )
+            any_failures = failed_count > 0 or incomplete_results > 0 or missing_results > 0
+            commit_json(
+                prior_status_path,
+                {
+                    "schema_version": 1,
+                    "completion_reason": (
+                        "time_boxed"
+                        if effective_time_boxed
+                        else ("completed" if not any_failures else "failed")
+                    ),
+                    "time_limit_seconds": time_limit_seconds,
+                    "finished_at": datetime.now(SHANGHAI_TZ).isoformat(
+                        timespec="seconds"
+                    ),
+                },
+            )
+            generate_report_for_run(
+                out_dir, frozen_dir=frozen_dir, subject_type="competitor"
+            )
+        finally:
+            if prev_sigterm is not None:
+                try:
+                    signal.signal(signal.SIGTERM, prev_sigterm)
+                except (ValueError, OSError):
+                    pass
     if effective_time_boxed:
         return 3
-    return 0 if failed_count == 0 else 1
+    return 0 if not any_failures else 1
 
 
 def main(argv=None) -> int:

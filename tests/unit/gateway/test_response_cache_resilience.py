@@ -156,6 +156,55 @@ class ResponseCacheResilienceTests(unittest.TestCase):
             finally:
                 store.close()
 
+    def test_lookup_never_deletes_on_source_count_mismatch_codec_mismatch_or_readonly(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "llm-responses.sqlite3"
+            store = ResponseCacheStore(db_path, start_writer=False)
+            try:
+                self.assertIsNone(store._writer_thread)
+                ident = _make_identity("mismatch check")
+                self.assertTrue(store.put_sync(ident, _sample_body("valid")))
+
+                # Query with mismatched expected_source_count must return None AND preserve the row.
+                self.assertIsNone(store.lookup(ident.cache_key, expected_source_count=99))
+                self.assertIsNotNone(store.lookup(ident.cache_key, expected_source_count=0))
+
+                # Future codec must return None AND preserve the row.
+                conn = sqlite3.connect(str(db_path))
+                conn.execute(
+                    "UPDATE llm_responses SET response_codec = 'zstd-v2' WHERE cache_key = ?",
+                    (ident.cache_key,),
+                )
+                conn.commit()
+                conn.close()
+                self.assertIsNone(store.lookup(ident.cache_key))
+                conn2 = sqlite3.connect(str(db_path))
+                count = conn2.execute(
+                    "SELECT COUNT(*) FROM llm_responses WHERE cache_key = ?",
+                    (ident.cache_key,),
+                ).fetchone()[0]
+                conn2.close()
+                self.assertEqual(count, 1)
+
+                # Corrupt row with allow_self_heal=False (read-only) must NOT be deleted.
+                conn3 = sqlite3.connect(str(db_path))
+                conn3.execute(
+                    "UPDATE llm_responses SET response_codec = 'zlib-v1', response_blob = ? WHERE cache_key = ?",
+                    (b"bad-zlib", ident.cache_key),
+                )
+                conn3.commit()
+                conn3.close()
+                self.assertIsNone(store.lookup(ident.cache_key, allow_self_heal=False))
+                conn4 = sqlite3.connect(str(db_path))
+                count2 = conn4.execute(
+                    "SELECT COUNT(*) FROM llm_responses WHERE cache_key = ?",
+                    (ident.cache_key,),
+                ).fetchone()[0]
+                conn4.close()
+                self.assertEqual(count2, 1)
+            finally:
+                store.close()
+
 
 if __name__ == "__main__":
     unittest.main()

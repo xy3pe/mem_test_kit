@@ -388,6 +388,7 @@ class ExtractCacheFallbackAndAdmissionTest(unittest.TestCase):
         self.assertEqual(upstream_no_think.calls, 0)
         rows = [json.loads(line) for line in no_think_log.read_text(encoding="utf-8").splitlines()]
         self.assertTrue(rows[-1].get("reasoning_violation"))
+        self.assertEqual(rows[-1]["lookups"], rows[-1]["hits"] + rows[-1]["misses"])
 
     def test_cache_model_id_env_override_shares_cache_across_urls(self) -> None:
         upstream = _CountingUpstream(
@@ -406,6 +407,7 @@ class ExtractCacheFallbackAndAdmissionTest(unittest.TestCase):
             "X-Mem2-Cache-Profile": "exact-chat-v1",
         }
         payload = {"model": "DeepSeek-V4.1-Flash-1017", "messages": [{"role": "user", "content": "ns test"}]}
+        payload_other_model = {"model": "Judge-Model-B", "messages": [{"role": "user", "content": "ns test"}]}
         with mock.patch.dict(os.environ, {"MINI8_CACHE_MODEL_ID": "deepseek-v4.1-canonical"}, clear=False):
             transport = response_transport.LocalTransport(
                 upstream=upstream,
@@ -414,9 +416,16 @@ class ExtractCacheFallbackAndAdmissionTest(unittest.TestCase):
             )
             r1 = transport.post_json("http://host-a:8000/v1/chat/completions", headers=headers, payload=payload, timeout=30)
             r2 = transport.post_json("http://host-b:9000/v1/chat/completions", headers=headers, payload=payload, timeout=30)
+            # Different payload["model"] must NOT collide even with MINI8_CACHE_MODEL_ID set.
+            r3 = transport.post_json("http://host-b:9000/v1/chat/completions", headers=headers, payload=payload_other_model, timeout=30)
+            # Missing model returns HTTP 400 invalid_cache_request (never KeyError).
+            r4 = transport.post_json("http://host-b:9000/v1/chat/completions", headers=headers, payload={"messages": [{"role": "user", "content": "hi"}]}, timeout=30)
         self.assertEqual(r1.header("X-Mem2-Cache-Status"), "miss")
         self.assertEqual(r2.header("X-Mem2-Cache-Status"), "hit")
-        self.assertEqual(upstream.calls, 1)
+        self.assertEqual(r3.header("X-Mem2-Cache-Status"), "miss")
+        self.assertEqual(upstream.calls, 2)
+        self.assertEqual(r4.status_code, 400)
+        self.assertEqual(r4.json()["error"]["code"], "invalid_cache_request")
 
     def test_embedding_batch_closes_sqlite_before_upstream_and_self_heals_corrupt_row(self) -> None:
         upstream = _CountingUpstream(
