@@ -866,6 +866,7 @@ class CanonicalLauncher:
         poll_seconds: float = 1.0,
         reuse_result_root: str | Path | None = None,
         reuse_run_id: str | None = None,
+        should_stop: Callable[[], bool] | None = None,
     ) -> None:
         if workers <= 0 or lease_seconds <= 0 or poll_seconds <= 0:
             raise ValueError("workers, lease, and poll interval must be positive")
@@ -891,6 +892,7 @@ class CanonicalLauncher:
         self.poll_seconds = poll_seconds
         self.reuse_result_root = reuse_root_value
         self.reuse_run_id = reuse_run_value
+        self.should_stop = should_stop
         self.job_store = EvaluationJobStore(run_store)
         self.scheduler = HistoryQueryScheduler(identity.run_id, self.job_store)
         self.artifacts: CanonicalArtifacts | None = None
@@ -924,6 +926,7 @@ class CanonicalLauncher:
             workers=self.workers,
             lease_seconds=self.lease_seconds,
             poll_seconds=self.poll_seconds,
+            should_stop=self.should_stop,
         )
         jobs = pool.run()
         snapshot = self.scheduler.status()

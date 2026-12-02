@@ -154,6 +154,21 @@ def _key_slot_id(route: str, api_key: str) -> str:
     return f"{route}|k:{digest}"
 
 
+def _admission_db_path() -> Path:
+    path = cache_dir() / "provider-admission.sqlite3"
+    if not path.exists():
+        with closing(sqlite3.connect(path, timeout=15)) as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS provider_admission (provider TEXT PRIMARY KEY,next_send REAL)"
+            )
+        try:
+            path.chmod(0o600)
+        except OSError:
+            pass
+    return path
+
+
 def admission(
     delay: float = 0.0,
     *,
@@ -162,9 +177,7 @@ def admission(
 ) -> None:
     """Share one next-send time across the workers, including provider cooldowns."""
     interval = 60 / float(os.getenv("MINI8_LLM_RPM", "45"))
-    with closing(
-        sqlite3.connect(cache_dir() / "llm-responses.sqlite3", timeout=15)
-    ) as db:
+    with closing(sqlite3.connect(_admission_db_path(), timeout=15)) as db:
         db.execute(
             "CREATE TABLE IF NOT EXISTS provider_admission (provider TEXT PRIMARY KEY,next_send REAL)"
         )
@@ -203,9 +216,7 @@ def acquire_llm_key_slot(*, deadline: float | None = None) -> tuple[str, str]:
 
     interval = 60 / float(os.getenv("MINI8_LLM_RPM", "45"))
     slots = [(k, _key_slot_id(route, k)) for k in keys]
-    with closing(
-        sqlite3.connect(cache_dir() / "llm-responses.sqlite3", timeout=15)
-    ) as db:
+    with closing(sqlite3.connect(_admission_db_path(), timeout=15)) as db:
         db.execute(
             "CREATE TABLE IF NOT EXISTS provider_admission (provider TEXT PRIMARY KEY,next_send REAL)"
         )
@@ -443,6 +454,13 @@ class LocalTransport:
                 identity = prepare_cache_request(
                     profile, body, canonical_model_id=namespace
                 )
+                # Modern deterministic short-ID extract prompts contain no UUID markers;
+                # fall back to exact-chat-v1 so non-empty extract JSON responses are cached
+                # instead of rejected by placeholder source_id validation.
+                if profile == "extract-v1" and identity.source_count == 0:
+                    identity = prepare_cache_request(
+                        "exact-chat-v1", body, canonical_model_id=namespace
+                    )
             except CacheProfileError:
                 # Prompts without the structural UUID markers can still match byte-for-byte.
                 identity = prepare_cache_request(
@@ -487,8 +505,10 @@ class LocalTransport:
                             raise RuntimeError(
                                 "SQLite response write queue unavailable"
                             )
-            except (CacheResponseInvalid, ValueError):
-                pass
+            except CacheResponseInvalid as exc:
+                row["cache_write_rejected"] = exc.reason
+            except ValueError as exc:
+                row["cache_write_rejected"] = f"value_error:{type(exc).__name__}"
         return tagged(response, status)
 
     def embedding(

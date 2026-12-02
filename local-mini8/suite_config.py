@@ -68,11 +68,15 @@ def _require_positive_int(value: Any, field_name: str) -> int:
 
 
 def _require_positive_float(value: Any, field_name: str) -> float:
-    if (
-        isinstance(value, bool)
-        or not isinstance(value, (int, float))
-        or float(value) <= 0
-    ):
+    if isinstance(value, bool):
+        raise SuiteConfigError(f"{field_name} must be a positive number")
+    if isinstance(value, str):
+        text = value.strip()
+        try:
+            value = float(text)
+        except ValueError as exc:
+            raise SuiteConfigError(f"{field_name} must be a positive number") from exc
+    if not isinstance(value, (int, float)) or float(value) <= 0:
         raise SuiteConfigError(f"{field_name} must be a positive number")
     return float(value)
 

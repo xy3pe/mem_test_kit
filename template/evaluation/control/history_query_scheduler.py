@@ -91,6 +91,7 @@ class HistoryQueryWorkerPool:
         workers: int,
         lease_seconds: float,
         poll_seconds: float = 0.05,
+        should_stop: Callable[[], bool] | None = None,
     ) -> None:
         if workers <= 0 or lease_seconds <= 0 or poll_seconds <= 0:
             raise ValueError("workers, lease, and poll interval must be positive")
@@ -99,6 +100,7 @@ class HistoryQueryWorkerPool:
         self.workers = workers
         self.lease_seconds = lease_seconds
         self.poll_seconds = poll_seconds
+        self.should_stop = should_stop
         self._stop = threading.Event()
         self._lock = threading.Lock()
         self._claimed = 0
@@ -120,6 +122,8 @@ class HistoryQueryWorkerPool:
     def _run(self, index: int) -> None:
         worker_id = f"{self.scheduler.run_id}:history-query:{index}:{threading.get_ident()}"
         while not self._stop.is_set():
+            if self.should_stop is not None and self.should_stop():
+                return
             job = self.scheduler.claim(
                 worker_id, lease_seconds=self.lease_seconds
             )

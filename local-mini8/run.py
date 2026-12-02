@@ -8,6 +8,7 @@ import fcntl
 import hashlib
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -570,6 +571,85 @@ def _apply_target_env(target: TargetConfig) -> None:
     _storage_defaults()
 
 
+def _terminate_process_group(
+    proc: subprocess.Popen[bytes] | subprocess.Popen[str],
+    *,
+    grace_seconds: float = 10.0,
+) -> None:
+    """Terminate a child started with start_new_session=True along with all descendants."""
+    if proc.poll() is not None:
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    except PermissionError:
+        proc.terminate()
+    try:
+        proc.wait(timeout=max(0.5, grace_seconds))
+        return
+    except subprocess.TimeoutExpired:
+        pass
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        return
+    except PermissionError:
+        proc.kill()
+    try:
+        proc.wait(timeout=5.0)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def _run_launcher_with_timebox(
+    cmd: list[str],
+    cwd: Path,
+    *,
+    hard_deadline_epoch: float | None = None,
+) -> tuple[int, bool]:
+    """Run launcher in its own process group so interrupts and time-boxes leave zero orphans."""
+    proc = subprocess.Popen(cmd, cwd=cwd, start_new_session=True)
+    prev_sigterm = None
+    interrupted = False
+
+    def _on_sigterm(_signum: int, _frame: object) -> None:
+        nonlocal interrupted
+        interrupted = True
+        _terminate_process_group(proc)
+        raise KeyboardInterrupt("Received SIGTERM")
+
+    try:
+        if signal.getsignal(signal.SIGTERM) is not None:
+            prev_sigterm = signal.signal(signal.SIGTERM, _on_sigterm)
+    except ValueError:
+        prev_sigterm = None
+
+    time_boxed = False
+    try:
+        if hard_deadline_epoch is not None:
+            remaining = max(0.0, hard_deadline_epoch - time.time())
+            try:
+                rc = proc.wait(timeout=remaining)
+            except subprocess.TimeoutExpired:
+                time_boxed = True
+                _terminate_process_group(proc)
+                rc = 3
+        else:
+            rc = proc.wait()
+        if rc == 3:
+            time_boxed = True
+        return int(rc), time_boxed
+    finally:
+        if proc.poll() is None:
+            _terminate_process_group(proc)
+        if prev_sigterm is not None:
+            try:
+                signal.signal(signal.SIGTERM, prev_sigterm)
+            except ValueError:
+                pass
+
+
 def run_with_report(
     cmd: list[str],
     out: Path,
@@ -577,14 +657,19 @@ def run_with_report(
     target: TargetConfig,
     *,
     run_spec_base: dict,
+    hard_deadline_epoch: float | None = None,
+    time_limit_seconds: float | None = None,
 ) -> int:
     state = {
         "started_at": datetime.now(SHANGHAI_TZ).isoformat(timespec="seconds"),
         "steps": [],
         "state": "preflight",
         "note": "",
+        "completion_reason": "running",
+        "time_limit_seconds": time_limit_seconds,
     }
     status_path = out / "run-status.md"
+    status_json_path = out / "run-status.json"
     sources = manifest["sources"]
     expected = sum(item["query_count"] for item in sources.values())
     expected_cutoffs = expected * len(target.cutoffs)
@@ -592,6 +677,7 @@ def run_with_report(
     def record() -> None:
         thinking_label = "开启" if target.llm.thinking_enabled else "关闭"
         cutoffs_label = ", ".join(f"Top {c}" for c in target.cutoffs)
+        updated_at = datetime.now(SHANGHAI_TZ).isoformat(timespec="seconds")
         lines = [
             f"# 每日评测运行记录 — {target.subject_name}（{target.config_group}）",
             "",
@@ -611,13 +697,33 @@ def run_with_report(
             "",
             state["note"],
             "",
-            "更新时间  " + datetime.now(SHANGHAI_TZ).isoformat(timespec="seconds"),
+            "更新时间  " + updated_at,
         ]
         with tempfile.NamedTemporaryFile(
             dir=out, mode="w", encoding="utf-8", delete=False
         ) as handle:
             handle.write("\n".join(lines) + "\n")
-        os.replace(handle.name, status_path)
+            tmp_md = handle.name
+        os.chmod(tmp_md, 0o644)
+        os.replace(tmp_md, status_path)
+
+        status_doc = {
+            "started_at": state["started_at"],
+            "updated_at": updated_at,
+            "state": state["state"],
+            "completion_reason": state["completion_reason"],
+            "time_limit_seconds": state["time_limit_seconds"],
+            "note": state["note"],
+        }
+        with tempfile.NamedTemporaryFile(
+            dir=out, mode="w", encoding="utf-8", delete=False
+        ) as handle:
+            handle.write(
+                json.dumps(status_doc, ensure_ascii=False, indent=2) + "\n"
+            )
+            tmp_js = handle.name
+        os.chmod(tmp_js, 0o644)
+        os.replace(tmp_js, status_json_path)
 
     with (out / ".daily-run.lock").open("a") as lock:
         try:
@@ -656,9 +762,23 @@ def run_with_report(
 
             state["state"] = "running"
             record()
-            finished = subprocess.run(cmd, cwd=out, check=False)
+            launcher_rc, time_boxed = _run_launcher_with_timebox(
+                cmd, out, hard_deadline_epoch=hard_deadline_epoch
+            )
             report_path = out / "report.json"
-            if report_path.is_file():
+            if time_boxed:
+                limit_note = (
+                    f"（上限 {time_limit_seconds / 3600.0:.2f}h）"
+                    if time_limit_seconds
+                    else ""
+                )
+                state.update(
+                    state="time_boxed",
+                    completion_reason="time_boxed",
+                    note=f"已达时限提前优雅收尾{limit_note}，已完成题项报告见 [daily_eval_report.html](daily_eval_report.html) / [daily_eval_report.md](daily_eval_report.md)。",
+                )
+                exit_code = 3
+            elif report_path.is_file():
                 native_report = json.loads(report_path.read_text(encoding="utf-8"))
                 if (
                     (out / "EXPERIMENT_COMPLETE").is_file()
@@ -670,27 +790,34 @@ def run_with_report(
                 ):
                     state.update(
                         state="completed",
+                        completion_reason="completed",
                         note="完整评测报告见 [daily_eval_report.html](daily_eval_report.html) / [daily_eval_report.md](daily_eval_report.md)。",
                     )
                     exit_code = 0
                 else:
                     state.update(
                         state="completed_with_errors",
+                        completion_reason="completed_with_errors",
                         note="评测已结束，存在失败或未完成题项，详见 [daily_eval_report.md](daily_eval_report.md)。",
                     )
                     exit_code = 1
             elif not (out / "runtime/canonical-launcher.json").is_file():
                 raise RuntimeError(
-                    f"Launcher did not finish (exit {finished.returncode})"
+                    f"Launcher did not finish (exit {launcher_rc})"
                 )
         except KeyboardInterrupt:
-            state.update(state="interrupted", note="评测进程已中断；保留本次运行产物。")
+            state.update(
+                state="interrupted",
+                completion_reason="interrupted",
+                note="评测进程已中断；保留本次运行产物。",
+            )
             raise
         except SystemExit as exc:
             if exc.code not in (None, 0):
                 preflight = state["state"] == "preflight"
                 state.update(
                     state="blocked" if preflight else "failed",
+                    completion_reason="blocked" if preflight else "failed",
                     note=str(exc.code) + ("（止于运行前检查）" if preflight else ""),
                 )
             raise
@@ -698,6 +825,7 @@ def run_with_report(
             preflight = state["state"] == "preflight"
             state.update(
                 state="blocked" if preflight else "failed",
+                completion_reason="blocked" if preflight else "failed",
                 note=str(exc) + ("（止于运行前检查）" if preflight else ""),
             )
             raise
@@ -738,6 +866,24 @@ def main(argv=None) -> int:
     )
     parser.add_argument(
         "--run-date", default=None, help="YYYY-MM-DD (defaults to Asia/Shanghai today)"
+    )
+    parser.add_argument(
+        "--deadline-epoch",
+        type=float,
+        default=None,
+        help="Soft Unix epoch deadline after which scheduler stops claiming new jobs",
+    )
+    parser.add_argument(
+        "--hard-deadline-epoch",
+        type=float,
+        default=None,
+        help="Hard Unix epoch deadline after which launcher process group is gracefully terminated",
+    )
+    parser.add_argument(
+        "--time-limit-seconds",
+        type=float,
+        default=None,
+        help="Configured wall-clock budget in seconds (recorded in run-status.json)",
     )
     args = parser.parse_args(argv)
 
@@ -930,12 +1076,22 @@ def main(argv=None) -> int:
     ):
         if value is not None:
             cmd.extend([flag, str(value)])
+    if args.deadline_epoch is not None:
+        cmd.extend(["--deadline-epoch", str(args.deadline_epoch)])
     if args.mode == "prepare":
         commit_run_spec(out / "run-spec.json", run_spec_base)
         cmd.append("--prepare-only")
         subprocess.run(cmd, cwd=out, check=True)
         return 0
-    return run_with_report(cmd, out, manifest, target, run_spec_base=run_spec_base)
+    return run_with_report(
+        cmd,
+        out,
+        manifest,
+        target,
+        run_spec_base=run_spec_base,
+        hard_deadline_epoch=args.hard_deadline_epoch,
+        time_limit_seconds=args.time_limit_seconds,
+    )
 
 
 if __name__ == "__main__":

@@ -958,6 +958,16 @@ def build_daily_report(
             "started_at": data.started_at,
             "finished_at": data.finished_at,
             "total_wall_seconds": _round_opt(data.total_wall_seconds, 3),
+            **(
+                {"completion_reason": str(data.subject["completion_reason"])}
+                if data.subject.get("completion_reason")
+                else {}
+            ),
+            **(
+                {"time_limit_seconds": _round_opt(data.subject["time_limit_seconds"], 1)}
+                if data.subject.get("time_limit_seconds") is not None
+                else {}
+            ),
             "selection": {
                 "selection_key": str(data.selection.get("selection_key", "")),
                 "selection_digest": str(data.selection.get("selection_digest", "")),
@@ -1541,6 +1551,23 @@ def render_daily_report_markdown(report: Mapping[str, Any]) -> str:
                     f"{s1['started_at'] or '—'} / {s1['finished_at'] or '—'}",
                 ],
                 ["整轮总耗时（秒）", _fmt_num(s1["total_wall_seconds"], digits=2)],
+                *(
+                    [
+                        [
+                            "运行状态",
+                            (
+                                f"达到时限提前优雅收尾（`time_boxed`，上限 {float(s1['time_limit_seconds']) / 3600.0:.2f}h）"
+                                if s1.get("completion_reason") == "time_boxed"
+                                and s1.get("time_limit_seconds")
+                                else f"达到时限提前优雅收尾（`time_boxed`）"
+                                if s1.get("completion_reason") == "time_boxed"
+                                else f"`{s1['completion_reason']}`"
+                            ),
+                        ]
+                    ]
+                    if s1.get("completion_reason")
+                    else []
+                ),
                 [
                     "评测样本集",
                     f"样本集 `{sel['selection_key'] or '—'}`，共 {sel['dataset_count']} 个数据集（{', '.join(sel['datasets'])}），"
@@ -2265,7 +2292,14 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
         (
             "整轮总耗时",
             f"{_fmt_num(s1['total_wall_seconds'], digits=2)} 秒",
-            f"单题查询均值 {_fmt_num(dur_sum['query_total']['mean'], digits=2)} 秒",
+            (
+                f"已达时限提前收尾（time_boxed · 上限 {float(s1['time_limit_seconds']) / 3600.0:.2f}h）"
+                if s1.get("completion_reason") == "time_boxed"
+                and s1.get("time_limit_seconds")
+                else "已达时限提前收尾（time_boxed）"
+                if s1.get("completion_reason") == "time_boxed"
+                else f"单题查询均值 {_fmt_num(dur_sum['query_total']['mean'], digits=2)} 秒"
+            ),
         ),
         (
             "缓存命中率",
@@ -4069,6 +4103,23 @@ def collect_agent_memory_run(
         or spec.get("selection", {}).get("selection_key")
         or (f"canonical-{selection_digest[:12]}" if selection_digest else "")
     )
+    run_status_doc = (
+        _read_json(root / "run-status.json")
+        if (root / "run-status.json").is_file()
+        else {}
+    )
+    if isinstance(run_status_doc, Mapping):
+        if run_status_doc.get("completion_reason"):
+            subject_meta = {
+                **subject_meta,
+                "completion_reason": str(run_status_doc["completion_reason"]),
+            }
+        if run_status_doc.get("time_limit_seconds") is not None:
+            subject_meta = {
+                **subject_meta,
+                "time_limit_seconds": float(run_status_doc["time_limit_seconds"]),
+            }
+
     return SubjectRunData(
         subject=subject_meta,
         config_group=config_group_meta,
@@ -4385,6 +4436,23 @@ def collect_competitor_run(
     run_date = str(
         spec.get("run_date") or datetime.now(SHANGHAI_TZ).strftime("%Y-%m-%d")
     )
+    run_status_doc = (
+        _read_json(root / "run-status.json")
+        if (root / "run-status.json").is_file()
+        else {}
+    )
+    if isinstance(run_status_doc, Mapping):
+        if run_status_doc.get("completion_reason"):
+            subject_meta = {
+                **subject_meta,
+                "completion_reason": str(run_status_doc["completion_reason"]),
+            }
+        if run_status_doc.get("time_limit_seconds") is not None:
+            subject_meta = {
+                **subject_meta,
+                "time_limit_seconds": float(run_status_doc["time_limit_seconds"]),
+            }
+
     return SubjectRunData(
         subject=subject_meta,
         config_group=config_group_meta,
