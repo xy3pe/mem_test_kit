@@ -19,7 +19,6 @@ memory_api:
     llm_max_tokens: 4096
     llm_token_limit_enabled: false
     llm_reasoning_effort: "${EXTRACT_REASONING_EFFORT:-}"
-    llm_normalize_extract_source_ids: "${EXTRACT_SOURCE_ID_NORMALIZATION:-true}"
     llm_thinking_enabled: "${EXTRACT_THINKING_ENABLED:-true}"
     construction_llm_max_attempts: 4
     construction_llm_deadline_seconds: 1800

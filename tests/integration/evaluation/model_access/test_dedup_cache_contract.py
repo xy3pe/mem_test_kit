@@ -205,18 +205,12 @@ class DedupCacheContractTests(unittest.TestCase):
             if row["event"] in {"proxy_request", "proxy_cache_hit"}
         ]
 
-    def test_real_batch_prompt_hits_on_uuid_change_and_restores_candidate_id(self) -> None:
-        first_items = [
+    def test_real_batch_prompt_hits_on_exact_repeat(self) -> None:
+        items = [
             (memory(CANDIDATE_A, "Alice likes green tea."), [(memory(EXISTING_A, "Alice likes tea."), 0.84)]),
             (memory(CANDIDATE_B, "Alice moved from Paris to Berlin."), [(memory(EXISTING_B, "Alice lives in Paris."), 0.91)]),
             (memory(CANDIDATE_C, "Ben owns a red bicycle."), [(memory(EXISTING_C, "Ben owns a red bicycle."), 0.99)]),
             (memory(CANDIDATE_D, "Carol is learning cello."), []),
-        ]
-        second_items = [
-            (memory(CANDIDATE_E, "Alice likes green tea."), [(memory(EXISTING_E, "Alice likes tea."), 0.84)]),
-            (memory(CANDIDATE_F, "Alice moved from Paris to Berlin."), [(memory(EXISTING_F, "Alice lives in Paris."), 0.91)]),
-            (memory(CANDIDATE_G, "Ben owns a red bicycle."), [(memory(EXISTING_G, "Ben owns a red bicycle."), 0.99)]),
-            (memory(CANDIDATE_H, "Carol is learning cello."), []),
         ]
         decisions = ("update", "supersede", "noop", "add")
         content = json.dumps(
@@ -227,13 +221,13 @@ class DedupCacheContractTests(unittest.TestCase):
                     "reason": f"real {decision} decision",
                 }
                 for candidate, decision in zip(
-                    (item[0] for item in first_items), decisions
+                    (item[0] for item in items), decisions
                 )
             ]
         )
         self.upstream.reply(200, chat_response(content))
 
-        first = self.evolver()._llm_dedup_decide_batch(first_items)
+        first = self.evolver()._llm_dedup_decide_batch(items)
         self.assertEqual(
             list(first.values()),
             [
@@ -245,7 +239,7 @@ class DedupCacheContractTests(unittest.TestCase):
         )
         self.wait_cache_idle()
 
-        second = self.evolver()._llm_dedup_decide_batch(second_items)
+        second = self.evolver()._llm_dedup_decide_batch(items)
         self.assertEqual(
             list(second.values()),
             [
@@ -262,25 +256,41 @@ class DedupCacheContractTests(unittest.TestCase):
         self.assertNotIn("X-Mem2-Cache-Profile", self.upstream.requests[0]["headers"])
         self.assertIn(CANDIDATE_A, forwarded["messages"][1]["content"])
 
-    def test_real_batch_invalid_decision_is_not_cached(self) -> None:
-        first_items = [
+    def test_real_batch_truncated_response_is_not_cached_and_audited(self) -> None:
+        items = [
             (memory(CANDIDATE_A, "Alice likes green tea."), [(memory(EXISTING_A, "Alice likes tea."), 0.84)])
         ]
-        second_items = [
-            (memory(CANDIDATE_A, "Alice likes green tea."), [(memory(EXISTING_A, "Alice likes tea."), 0.84)])
-        ]
-        content = json.dumps(
-            [{"candidate_id": CANDIDATE_A, "decision": "merge", "reason": "invalid"}]
-        )
-        self.upstream.reply(200, chat_response(content))
+        truncated = {
+            "choices": [
+                {
+                    "message": {"content": "[]"},
+                    "finish_reason": "length",
+                }
+            ],
+            "usage": {"prompt_tokens": 20, "completion_tokens": 5, "total_tokens": 25},
+        }
+        self.upstream.reply(200, truncated)
 
-        first = self.evolver()._llm_dedup_decide_batch(first_items)
-        second = self.evolver()._llm_dedup_decide_batch(second_items)
+        first = self.evolver()._llm_dedup_decide_batch(items)
+        second = self.evolver()._llm_dedup_decide_batch(items)
         self.assertEqual(first[CANDIDATE_A], DedupDecision.ADD)
         self.assertEqual(second[CANDIDATE_A], DedupDecision.ADD)
-        self.assertEqual(len(self.upstream.requests), 2)
-        self.assertEqual(self.cache_statuses(), ["miss", "miss"])
+        # Each batch call raises LENGTH_TRUNCATED and falls back to single dedup (2+2=4).
+        self.assertEqual(len(self.upstream.requests), 4)
+        self.assertEqual(self.cache_statuses(), ["miss", "miss", "miss", "miss"])
         self.assertEqual(self.runtime.snapshot()["cache"]["write_eligible"], 0)
+        audit_rows = [
+            json.loads(line)
+            for line in self.audit_path.read_text(encoding="utf-8").splitlines()
+        ]
+        proxy_rows = [row for row in audit_rows if row.get("event") == "proxy_request"]
+        self.assertEqual(len(proxy_rows), 4)
+        self.assertTrue(
+            all(
+                row.get("cache_write_rejected") == "response_finish_reason_length"
+                for row in proxy_rows
+            )
+        )
 
     def test_real_batch_dedup_capture_records_complete_io(self) -> None:
         items = [
@@ -343,11 +353,9 @@ class DedupCacheContractTests(unittest.TestCase):
         ]
         self.assertEqual(audit_rows[0]["io_capture_status"], "captured")
 
-    def test_real_single_prompt_hits_on_uuid_change(self) -> None:
-        candidate_a = memory(CANDIDATE_A, "Alice likes green tea.")
-        existing_a = memory(EXISTING_A, "Alice likes tea.")
-        candidate_b = memory(CANDIDATE_B, "Alice likes green tea.")
-        existing_b = memory(EXISTING_B, "Alice likes tea.")
+    def test_real_single_prompt_hits_on_exact_repeat(self) -> None:
+        candidate = memory(CANDIDATE_A, "Alice likes green tea.")
+        existing = memory(EXISTING_A, "Alice likes tea.")
         self.upstream.reply(
             200,
             chat_response(
@@ -361,15 +369,15 @@ class DedupCacheContractTests(unittest.TestCase):
         )
 
         first = self.evolver()._llm_dedup_decide(
-            candidate_a,
-            [(existing_a, 0.84)],
+            candidate,
+            [(existing, 0.84)],
         )
         self.assertEqual(first, DedupDecision.UPDATE)
         self.wait_cache_idle()
 
         second = self.evolver()._llm_dedup_decide(
-            candidate_b,
-            [(existing_b, 0.84)],
+            candidate,
+            [(existing, 0.84)],
         )
         self.assertEqual(second, DedupDecision.UPDATE)
         self.assertEqual(len(self.upstream.requests), 1)

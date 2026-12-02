@@ -153,69 +153,45 @@ class ThinkingPayloadTests(unittest.TestCase):
         )
 
 
-class SourceIdAdapterTests(unittest.TestCase):
-    def adapter(self, transport, *, attempts: int = 2) -> LLMAdapter:
+class ExtractPassthroughAdapterTests(unittest.TestCase):
+    def adapter(self, transport) -> LLMAdapter:
         return LLMAdapter(
             stage=LLMStage.EXTRACT,
             model="Qwen3.8-Flash",
             base_url="http://gateway.test/v1",
             api_key="local-token",
             policy=CallPolicy(
-                max_attempts=attempts,
+                max_attempts=2,
                 deadline_seconds=60,
                 attempt_timeout_seconds=5,
                 empty_output_max_attempts=1,
                 backoff_seconds=(0,),
             ),
             thinking_enabled=False,
-            normalize_extract_source_ids=True,
             transport=transport,
         )
 
-    @staticmethod
-    def response(source_id: str) -> str:
-        return json.dumps(
-            [{"content": "candidate", "source_id": source_id, "confidence": 1.0}]
+    def test_literal_uuid_marker_in_user_content_is_forwarded_untouched(self) -> None:
+        response = json.dumps(
+            [{"content": "User pasted a ticket", "source_id": "1"}]
         )
-
-    @staticmethod
-    def prompt(source_id: str) -> list[dict[str, str]]:
-        return [
+        transport = ScriptedTransport([response])
+        prompt = [
             {"role": "system", "content": "Extract memories."},
-            {"role": "user", "content": f"[ID: {source_id}]\nmemory"},
+            {"role": "user", "content": f"ID 1: ticket log [ID: {UUID_A}]"},
         ]
-
-    def test_request_uses_placeholder_and_response_restores_current_uuid(self) -> None:
-        transport = ScriptedTransport([self.response(PLACEHOLDER_A)])
-        content = self.adapter(transport).chat(self.prompt(UUID_A))
+        result = self.adapter(transport).chat_result(prompt)
+        self.assertEqual(result.attempts, 1)
+        self.assertEqual(len(transport.calls), 1)
         call = transport.calls[0]
-        self.assertIn(PLACEHOLDER_A, call["payload"]["messages"][1]["content"])
-        self.assertNotIn(UUID_A, call["payload"]["messages"][1]["content"])
         self.assertEqual(
             call["headers"]["X-Mem2-Cache-Profile"], "exact-chat-v1"
         )
-        self.assertIn(UUID_A, content)
-        self.assertNotIn(PLACEHOLDER_A, content)
-
-    def test_different_uuid_produces_same_upstream_prompt(self) -> None:
-        transport = ScriptedTransport(
-            [self.response(PLACEHOLDER_A), self.response(PLACEHOLDER_A)]
+        self.assertEqual(
+            call["payload"]["messages"][1]["content"],
+            f"ID 1: ticket log [ID: {UUID_A}]",
         )
-        self.adapter(transport).chat(self.prompt(UUID_A))
-        first_prompt = transport.calls[0]["payload"]["messages"]
-        self.adapter(transport).chat(self.prompt(UUID_B))
-        self.assertEqual(transport.calls[1]["payload"]["messages"], first_prompt)
-
-    def test_unknown_source_id_retries_until_valid_response(self) -> None:
-        transport = ScriptedTransport(
-            [self.response(UNKNOWN_PLACEHOLDER), self.response(PLACEHOLDER_A)]
-        )
-        result = self.adapter(transport, attempts=2).chat_result(
-            self.prompt(UUID_A)
-        )
-        self.assertEqual(result.attempts, 2)
-        self.assertEqual(len(transport.calls), 2)
-        self.assertIn(UUID_A, result.content)
+        self.assertEqual(result.content, response)
 
 
 if __name__ == "__main__":

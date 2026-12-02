@@ -138,7 +138,7 @@ class LLMCallTests(unittest.TestCase):
         self.assertEqual(transport.calls[0]["headers"]["X-Mem2-Stage"], "extract")
         self.assertEqual(
             transport.calls[0]["headers"]["X-Mem2-Cache-Profile"],
-            "extract-v1",
+            "exact-chat-v1",
         )
         self.assertEqual(
             transport.calls[0]["headers"]["X-Mem2-Request-Timeout-Ms"],
@@ -395,7 +395,7 @@ class LLMCallTests(unittest.TestCase):
         self.assertEqual(len(transport.calls), 2)
         self.assertEqual(
             transport.calls[0]["headers"]["X-Mem2-Cache-Profile"],
-            "extract-v1",
+            "exact-chat-v1",
         )
         self.assertEqual(
             transport.calls[1]["headers"]["X-Mem2-Cache-Profile"], ""

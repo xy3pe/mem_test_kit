@@ -24,7 +24,7 @@
 ## 竞赛 Schema 抽取缓存 Overlay
 
 - `competition_schema_cache/` 只修改 `llm_extractor.py` 的 options 透传和 Schema 属性抽取的
-  `schema-extract-v1` profile 头。
+  `exact-chat-v1` profile 头。
 - Schema selection、普通抽取、dedup、merge、prompt、模型参数、API 契约、存储和 Gateway 不变。
 - 商业和开源 API 必须分别从各自当前镜像派生，不得共用一个新运行镜像。
 - API overlay 不启用缓存；cache mode 仍由各目标 Gateway 的不可变运行时配置控制。

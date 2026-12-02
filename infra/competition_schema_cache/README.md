@@ -64,7 +64,7 @@ files. Never copy one service's cache database or use one combined API image for
 Changing `AML_API_IMAGE` and recreating `api` does not enable caching by itself. The matching service's
 `gateway-runtime/llm-gateway.json` must use a cache mode other than `bypass` and the `llm-proxy` container
 must be restarted because cache mode is immutable per Gateway process. Only cache requests explicitly marked
-`schema-extract-v1`; other competition LLM traffic remains bypass.
+`exact-chat-v1`; other competition LLM traffic remains bypass.
 
 Validate in isolation with temporary Redis/ES/Milvus resources and a mock model upstream. Never share the
 production Gateway cache, API state volume or memory backend with the simulation.

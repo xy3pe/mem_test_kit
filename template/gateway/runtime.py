@@ -25,8 +25,7 @@ from .cache_profiles import (
     CacheResponseInvalid,
     cache_profile,
     prepare_cache_request,
-    restore_cached_response,
-    validate_and_normalize_response,
+    validate_cache_response,
 )
 from .response_cache import ResponseCacheStore
 from .shared import (
@@ -1204,9 +1203,7 @@ class GatewayRuntime:
                 expected_source_count=cache_identity.source_count,
             )
             if cached is not None:
-                cached_body = restore_cached_response(
-                    cached.body, cache_identity.normalization
-                )
+                cached_body = cached.body
                 usage = self._usage_from_body(cached_body)
                 self.metrics.status(200)
                 self.audit(
@@ -1314,21 +1311,22 @@ class GatewayRuntime:
                 )
                 if transitioned:
                     self.state_store.save(pool)
+                cache_write_rejected: str | None = None
                 if (
                     cache_identity is not None
                     and cache_store is not None
                     and cache_mode in {"read-write", "read-write-required"}
                 ):
                     try:
-                        normalized_response = validate_and_normalize_response(
+                        validated_response = validate_cache_response(
                             cache_identity,
                             status_code=response.status_code,
                             body=response.content,
                         )
-                    except CacheResponseInvalid:
-                        pass
+                    except CacheResponseInvalid as exc:
+                        cache_write_rejected = exc.reason
                     else:
-                        cache_store.enqueue(cache_identity, normalized_response)
+                        cache_store.enqueue(cache_identity, validated_response)
                 usage = self._usage_from_body(response.content)
                 prompt_tokens = int(usage.get("prompt_tokens") or 0)
                 completion_tokens = int(usage.get("completion_tokens") or 0)
@@ -1376,6 +1374,8 @@ class GatewayRuntime:
                     "cache_status": cache_status,
                     "usage": usage,
                 }
+                if cache_write_rejected is not None:
+                    audit_row["cache_write_rejected"] = cache_write_rejected
                 if not 200 <= response.status_code < 300:
                     audit_row["upstream_request_body"] = upstream_body.decode(
                         "utf-8", errors="replace"

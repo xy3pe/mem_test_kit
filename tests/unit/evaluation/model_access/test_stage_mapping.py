@@ -60,21 +60,11 @@ class StageMappingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unknown LLM stage"):
             parse_stage("dedup")
 
-    def test_every_stage_has_an_explicit_cache_profile(self) -> None:
-        self.assertEqual(cache_profile_for_stage(LLMStage.EXTRACT), "extract-v1")
-        self.assertEqual(
-            cache_profile_for_stage(LLMStage.DEDUP_SINGLE), "dedup-single-v1"
-        )
-        self.assertEqual(
-            cache_profile_for_stage(LLMStage.DEDUP_BATCH), "dedup-batch-v1"
-        )
-        for stage in (
-            LLMStage.MERGE,
-            LLMStage.QUERY_REWRITE,
-            LLMStage.ANSWER,
-            LLMStage.JUDGE,
-        ):
-            self.assertEqual(cache_profile_for_stage(stage), "exact-chat-v1")
+    def test_every_stage_uses_exact_chat_v1_cache_profile(self) -> None:
+        for stage in LLMStage:
+            self.assertEqual(
+                cache_profile_for_stage(stage), "exact-chat-v1", stage.value
+            )
 
     def test_invalid_call_policy_fails_closed(self) -> None:
         with self.assertRaises(ValueError):

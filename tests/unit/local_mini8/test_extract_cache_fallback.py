@@ -1,4 +1,4 @@
-"""Unit tests for extract-v1 deterministic-ID cache fallback, admission DB isolation, and RPM override."""
+"""Unit tests for exact-chat-v1 caching, rejection auditing, admission DB isolation, and RPM override."""
 
 from __future__ import annotations
 
@@ -67,11 +67,11 @@ class ExtractCacheFallbackAndAdmissionTest(unittest.TestCase):
         self._env_patch.stop()
         self._tmp.cleanup()
 
-    def test_extract_without_uuid_falls_back_to_exact_chat_and_hits_on_repeat(self) -> None:
-        """Modern mem2.0 extract prompts use deterministic short IDs (no UUID).
-        Non-empty responses must be stored and hit on repeat calls instead of
-        being silently dropped by CacheResponseInvalid(response_source_id_unknown).
+    def test_extract_uses_exact_chat_v1_and_hits_even_with_literal_uuid_in_text(self) -> None:
+        """Modern mem2.0 extract prompts use exact-chat-v1 directly; even if user text
+        contains a literal [ID: <uuid>] marker, responses cache and hit without rewriting.
         """
+        literal_uuid = "11111111-1111-4111-8111-111111111111"
         content = json.dumps(
             [{"content": "User likes hiking", "source_id": "1", "type": "preference"}]
         )
@@ -94,7 +94,7 @@ class ExtractCacheFallbackAndAdmissionTest(unittest.TestCase):
             "Authorization": "Bearer sk-test",
             "Content-Type": "application/json",
             "X-Mem2-Stage": "extract",
-            "X-Mem2-Cache-Profile": "extract-v1",
+            "X-Mem2-Cache-Profile": "exact-chat-v1",
             "X-Mem2-Correlation-Id": "corr-1",
         }
         payload = {
@@ -102,7 +102,7 @@ class ExtractCacheFallbackAndAdmissionTest(unittest.TestCase):
             "temperature": 0.0,
             "messages": [
                 {"role": "system", "content": "Extract facts."},
-                {"role": "user", "content": "ID 1: I love hiking in the Alps."},
+                {"role": "user", "content": f"ID 1: I love hiking [ID: {literal_uuid}]."},
             ],
         }
         r1 = transport.post_json("http://127.0.0.1:9999/v1/chat/completions", headers=headers, payload=payload, timeout=30)
@@ -122,64 +122,44 @@ class ExtractCacheFallbackAndAdmissionTest(unittest.TestCase):
         self.assertEqual(upstream.calls, 1, "Second identical extract call must hit SQLite cache")
         self.assertEqual(r2.json()["choices"][0]["message"]["content"], content)
 
-    def test_extract_with_uuid_keeps_placeholder_normalization(self) -> None:
-        """Legacy UUID-marked extract prompts must still use extract-v1 placeholder restoration."""
-        uuid1 = "11111111-1111-4111-8111-111111111111"
-        uuid2 = "22222222-2222-4222-8222-222222222222"
-
-        def _body(_n, _p):
-            content = json.dumps(
-                [{"content": "User likes tea", "source_id": uuid1, "type": "preference"}]
-            )
-            return json.dumps(
+    def test_protocol_issue_skips_cache_write_and_records_audit_reason(self) -> None:
+        """Non-JSON extract responses must not be cached and must log cache_write_rejected."""
+        upstream = _CountingUpstream(
+            lambda _n, _p: json.dumps(
                 {
-                    "id": "chatcmpl-u1",
-                    "choices": [{"message": {"role": "assistant", "content": content}, "finish_reason": "stop"}],
-                    "usage": {"prompt_tokens": 50, "completion_tokens": 20, "total_tokens": 70},
+                    "id": "chatcmpl-bad",
+                    "choices": [{"message": {"role": "assistant", "content": "plain non-json text"}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 20, "completion_tokens": 5, "total_tokens": 25},
                 }
             )
-
-        upstream = _CountingUpstream(_body)
+        )
+        event_log = self.tmp_dir / "protocol-reject-events.jsonl"
         transport = response_transport.LocalTransport(
             upstream=upstream,
-            event_log_path=self.tmp_dir / "uuid-events.jsonl",
+            event_log_path=event_log,
             llm_cache_mode="read-write",
         )
         headers = {
             "Authorization": "Bearer sk-test",
             "Content-Type": "application/json",
             "X-Mem2-Stage": "extract",
-            "X-Mem2-Cache-Profile": "extract-v1",
-            "X-Mem2-Correlation-Id": "corr-u1",
+            "X-Mem2-Cache-Profile": "exact-chat-v1",
+            "X-Mem2-Correlation-Id": "corr-bad",
         }
-        payload1 = {
+        payload = {
             "model": "DeepSeek-V4.1-Flash-1017",
             "temperature": 0.0,
-            "messages": [
-                {"role": "system", "content": "Extract facts."},
-                {"role": "user", "content": f"[ID: {uuid1}]\nI drink green tea."},
-            ],
+            "messages": [{"role": "user", "content": "ID 1: hello"}],
         }
-        payload2 = {
-            "model": "DeepSeek-V4.1-Flash-1017",
-            "temperature": 0.0,
-            "messages": [
-                {"role": "system", "content": "Extract facts."},
-                {"role": "user", "content": f"[ID: {uuid2}]\nI drink green tea."},
-            ],
-        }
-        r1 = transport.post_json("http://127.0.0.1:9999/v1/chat/completions", headers=headers, payload=payload1, timeout=30)
-        self.assertEqual(r1.header("X-Mem2-Cache-Status"), "miss")
-        with response_transport._LOCK:
-            for store in list(response_transport._STORES.values()):
-                store.close()
-            response_transport._STORES.clear()
+        r1 = transport.post_json("http://127.0.0.1:9999/v1/chat/completions", headers=headers, payload=payload, timeout=30)
+        self.assertEqual(r1.status_code, 200)
+        rows = [json.loads(line) for line in event_log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(rows[-1].get("cache_write_rejected"), "protocol_issue:invalid_json")
 
-        r2 = transport.post_json("http://127.0.0.1:9999/v1/chat/completions", headers=headers, payload=payload2, timeout=30)
-        self.assertEqual(r2.header("X-Mem2-Cache-Status"), "hit")
-        self.assertEqual(upstream.calls, 1)
-        restored = json.loads(r2.json()["choices"][0]["message"]["content"])
-        self.assertEqual(restored[0]["source_id"], uuid2)
+        # Repeat call must still miss because the invalid response was not cached.
+        r2 = transport.post_json("http://127.0.0.1:9999/v1/chat/completions", headers=headers, payload=payload, timeout=30)
+        self.assertEqual(r2.header("X-Mem2-Cache-Status"), "miss")
+        self.assertEqual(upstream.calls, 2)
 
     def test_provider_admission_uses_separate_sqlite_file(self) -> None:
         """provider_admission writes must go to provider-admission.sqlite3, not llm-responses.sqlite3."""

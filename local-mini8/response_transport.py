@@ -30,12 +30,10 @@ from evaluation.model_access.common_call import (
 from evaluation.model_access.embedding_call import _parse_vectors
 from evaluation.model_access.llm_stage import LLMStage, protocol_issue
 from gateway.cache_profiles import (
-    CacheProfileError,
     CacheResponseInvalid,
     canonical_json_bytes,
     prepare_cache_request,
-    restore_cached_response,
-    validate_and_normalize_response,
+    validate_cache_response,
 )
 from gateway.response_cache import ResponseCacheStore
 
@@ -450,29 +448,15 @@ class LocalTransport:
         if profile and mode != "bypass":
             body = canonical_json_bytes(payload)
             namespace = url + "|" + payload["model"]
-            try:
-                identity = prepare_cache_request(
-                    profile, body, canonical_model_id=namespace
-                )
-                # Modern deterministic short-ID extract prompts contain no UUID markers;
-                # fall back to exact-chat-v1 so non-empty extract JSON responses are cached
-                # instead of rejected by placeholder source_id validation.
-                if profile == "extract-v1" and identity.source_count == 0:
-                    identity = prepare_cache_request(
-                        "exact-chat-v1", body, canonical_model_id=namespace
-                    )
-            except CacheProfileError:
-                # Prompts without the structural UUID markers can still match byte-for-byte.
-                identity = prepare_cache_request(
-                    "exact-chat-v1", body, canonical_model_id=namespace
-                )
+            identity = prepare_cache_request(
+                profile, body, canonical_model_id=namespace
+            )
             row["lookups"] = 1
             cached = llm_store().lookup(
                 identity.cache_key, expected_source_count=identity.source_count
             )
             if cached is not None:
-                restored = restore_cached_response(cached.body, identity.normalization)
-                hit = HttpResponse(200, {}, restored)
+                hit = HttpResponse(200, {}, cached.body)
                 row["hits"] = 1
                 cached_usage = hit.json().get("usage") or {}
                 if isinstance(cached_usage, dict) and cached_usage:
@@ -493,15 +477,17 @@ class LocalTransport:
                     row["reasoning_violation"] = True
                     return tagged(error_response("thinking_mode_active"), status)
                 if identity and mode == "read-write":
-                    normalized = validate_and_normalize_response(
+                    validated = validate_cache_response(
                         identity, status_code=200, body=response.body
                     )
                     content = doc["choices"][0]["message"]["content"]
-                    if not (
-                        protocol_issue(stage, content)
-                        or (self.response_check and self.response_check(content))
-                    ):
-                        if not llm_store().enqueue(identity, normalized):
+                    issue = protocol_issue(stage, content) or (
+                        self.response_check(content) if self.response_check else ""
+                    )
+                    if issue:
+                        row["cache_write_rejected"] = f"protocol_issue:{issue}"
+                    else:
+                        if not llm_store().enqueue(identity, validated):
                             raise RuntimeError(
                                 "SQLite response write queue unavailable"
                             )

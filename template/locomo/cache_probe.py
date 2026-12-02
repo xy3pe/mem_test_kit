@@ -48,7 +48,7 @@ def probe_cached_extraction(
         headers={
             "Authorization": "Bearer mem2-extract",
             "Content-Type": "application/json",
-            "X-Mem2-Cache-Profile": "extract-v1",
+            "X-Mem2-Cache-Profile": "exact-chat-v1",
             "X-Mem2-Correlation-Id": "locomo-warm-probe",
             "X-Mem2-Request-Timeout-Ms": "60000",
         },
