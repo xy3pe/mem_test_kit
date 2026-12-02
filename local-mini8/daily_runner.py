@@ -38,7 +38,7 @@ from suite_config import DailySuiteConfig, TargetConfig, load_suite_config
 
 SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 DEFAULT_SUITE = HERE / "daily_suite.yml"
-_DATE_DIR_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:_\d{6})?$")
+_DATE_DIR_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:_\d{2}-\d{2}-\d{2})?$")
 _RUN_TAG_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]*$")
 
 
@@ -84,7 +84,7 @@ def _today_shanghai() -> str:
 
 
 def _now_shanghai_stamp() -> str:
-    return datetime.now(SHANGHAI_TZ).strftime("%Y-%m-%d_%H%M%S")
+    return datetime.now(SHANGHAI_TZ).strftime("%Y-%m-%d_%H-%M-%S")
 
 
 def _default_reports_root() -> Path:
@@ -1670,7 +1670,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         p.add_argument(
             "--date",
             default=default_date or _today_shanghai(),
-            help="Run directory stamp YYYY-MM-DD or YYYY-MM-DD_HHMMSS (Asia/Shanghai)",
+            help="Run directory stamp YYYY-MM-DD or YYYY-MM-DD_HH-MM-SS (Asia/Shanghai)",
         )
         p.add_argument("--reports-root", type=Path, default=None)
         p.add_argument(

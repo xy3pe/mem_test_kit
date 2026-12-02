@@ -18,7 +18,7 @@
   - **缓存跨任务共享、检索后端按任务物理隔离**：LLM 与 Embedding SQLite 缓存继续共享 `<DAILY_BENCH_ROOT>/cache/`（仅完整 canonical request key 命中，绝不串脏缓存）；每次 `agent_memory` 任务使用全新独立 3-in-1 容器，从 0 shard / 0 key 起步，任务内继续由 `canon_<run_hash>_<history_hash>` 逻辑隔离。
   - **绝不伪造未跑完题目结果**：8h 软截止收尾只如实汇报已完成题数与指标，未运行题目明确标为 `time_boxed` 跳过。
   - **零孤儿进程、零孤儿容器**：`run.py` / `launch.py` / `deepseek_worker.py` 在同一进程组内按 `killpg` 级联退出；3-in-1 容器由 Context Manager `finally` + 启动前标签扫描兜底回收。
-  - **报告与定位产物稳定可读**：每次 `daily.sh run` 默认生成带日期与时间戳的独立报告目录 `reports/<YYYY-MM-DD_HHMMSS>/`（同日多次运行各有独立不冲突的访问链接，同时兼容历史 `YYYY-MM-DD/` 目录进趋势与清理）；`daily_eval_report.{html,md,json}` 永久保留（`0644` 供 nginx 与未来网页端直接点击）；`persisted_memory_units.json` / `retrieval_audit.json` / 审计日志保留 7 天后由现有 `daily.sh prune` 清理。
+  - **报告与定位产物稳定可读**：每次 `daily.sh run` 默认生成带日期与时间戳的独立报告目录 `reports/<YYYY-MM-DD_HH-MM-SS>/`（同日多次运行各有独立不冲突的访问链接，同时兼容历史 `YYYY-MM-DD/` 目录进趋势与清理）；`daily_eval_report.{html,md,json}` 永久保留（`0644` 供 nginx 与未来网页端直接点击）；`persisted_memory_units.json` / `retrieval_audit.json` / 审计日志保留 7 天后由现有 `daily.sh prune` 清理。
 - **非目标**：
   - 不自建独立的 Redis/ES/Milvus 逻辑快照导出器（canonical `history_build` 已自动落盘 `persisted_memory_units.json`、`pre_dedup_candidates.json` 与 `retrieval_audit.json`）。
   - 不引入 `tar.zst` 冷卷压缩、磁盘配额淘汰状态机或 `pin`/`mount` 重型运维命令（因为临时卷默认随容器销毁，0 新增磁盘负担；极端底层复现可凭借永久共享的 LLM + Embedding 缓存 0 API 费用秒级重放单条 history）。
@@ -172,7 +172,7 @@ for f in local-mini8/*.sh local-mini8/backend/*.sh; do bash -n "$f" || exit 1; d
 
 - 状态：implemented
 - 实际偏离：
-  - 新增时间戳报告目录支持：`daily.sh run` 默认生成 `reports/<YYYY-MM-DD_HHMMSS>/`（同日多次运行各有独立链接，同时 `daily_runner.py` / `daily_summary.py` / `daily_prune.py` 兼容历史 `YYYY-MM-DD/` 目录）。
+  - 新增时间戳报告目录支持：`daily.sh run` 默认生成 `reports/<YYYY-MM-DD_HH-MM-SS>/`（同日多次运行各有独立链接，同时 `daily_runner.py` / `daily_summary.py` / `daily_prune.py` 兼容历史 `YYYY-MM-DD/` 目录）。
 - 测试结果：
   - `tests/unit/local_mini8`: 29/29 OK
   - `tests/integration/local_mini8`: 26/26 OK

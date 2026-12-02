@@ -273,8 +273,8 @@ class TimeboxGracefulReportTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             reports_root = Path(tmp) / "reports"
-            old_dir = reports_root / "2026-11-20_093000" / "agent_memory__baseline_top50"
-            new_dir = reports_root / "2026-12-02_112500" / "agent_memory__baseline_top50"
+            old_dir = reports_root / "2026-11-20_09-30-00" / "agent_memory__baseline_top50"
+            new_dir = reports_root / "2026-12-02_11-25-00" / "agent_memory__baseline_top50"
             for d in (old_dir, new_dir):
                 d.mkdir(parents=True, exist_ok=True)
                 (d / "daily_eval_report.json").write_text(
@@ -320,13 +320,13 @@ class TimeboxGracefulReportTests(unittest.TestCase):
             trend = daily_runner.build_daily_trend(reports_root)
             self.assertEqual(
                 [r["run_date"] for r in trend["rows"]],
-                ["2026-11-20_093000", "2026-12-02_112500"],
+                ["2026-11-20_09-30-00", "2026-12-02_11-25-00"],
             )
             prune_res = prune_reports_root(
-                reports_root, keep_days=7, apply=False, as_of="2026-12-02_112500"
+                reports_root, keep_days=7, apply=False, as_of="2026-12-02_11-25-00"
             )
-            self.assertEqual(prune_res["expired_dates"], ["2026-11-20_093000"])
-            self.assertEqual(prune_res["retained_dates"], ["2026-12-02_112500"])
+            self.assertEqual(prune_res["expired_dates"], ["2026-11-20_09-30-00"])
+            self.assertEqual(prune_res["retained_dates"], ["2026-12-02_11-25-00"])
 
 
 if __name__ == "__main__":

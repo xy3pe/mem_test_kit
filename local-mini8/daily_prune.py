@@ -27,7 +27,7 @@ HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent
 TEMPLATE_DIR = REPO_ROOT / "template"
 SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
-_DATE_DIR_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:_\d{6})?$")
+_DATE_DIR_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:_\d{2}-\d{2}-\d{2})?$")
 
 REPORT_JSON_NAME = "daily_eval_report.json"
 REPORT_MD_NAME = "daily_eval_report.md"
