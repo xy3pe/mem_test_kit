@@ -28,6 +28,9 @@
 * {
   box-sizing: border-box;
 }
+[hidden] {
+  display: none !important;
+}
 body {
   margin: 0;
   color: var(--ink);
@@ -402,7 +405,7 @@ th {
 }
 td,
 th {
-  padding: 11px 16px;
+  padding: 11px 12px;
   border-bottom: 1px solid var(--line);
   vertical-align: middle;
 }
@@ -417,7 +420,8 @@ tbody tr:hover {
   background: #f8f7f3;
 }
 td:first-child {
-  min-width: 175px;
+  min-width: 190px;
+  white-space: normal;
 }
 th.num,
 td.num,
@@ -718,12 +722,12 @@ label small,
 .compare-choice { display: inline-flex; padding: 3px; cursor: pointer; }
 .compare-choice input { margin: 0; width: 16px; height: 16px; accent-color: var(--accent); }
 .compare-count { color: var(--muted); font-size: .85rem; }
-.task-links { display: inline-flex; align-items: center; justify-content: flex-end; flex-wrap: nowrap; gap: 14px; white-space: nowrap; }
+.task-links { display: inline-flex; align-items: center; justify-content: flex-end; flex-wrap: nowrap; gap: 10px; white-space: nowrap; }
 .progress-cell {
   display: inline-flex;
   flex-direction: column;
   gap: 5px;
-  width: 148px;
+  width: 124px;
   vertical-align: middle;
 }
 .progress-head {

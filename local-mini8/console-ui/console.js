@@ -558,16 +558,15 @@ async function configPage(id, copy, gen, requestedSubject) {
           agent
             ? `<div class="sut-source-box" id="sut-source-box">
           <div class="sut-source-head">
-            <strong>代码来源（支持官方 / Fork 仓分支 / MR）</strong>
+            <strong>代码来源（启动时自动拉取所选分支 / MR 最新代码）</strong>
             <div class="sut-mode-tabs" role="group" aria-label="代码来源模式">
-              <button type="button" data-sut-mode="default" aria-pressed="true">本机默认源码</button>
-              <button type="button" data-sut-mode="branch" aria-pressed="false">官方 / Fork 分支</button>
+              <button type="button" data-sut-mode="branch" aria-pressed="true">官方 / Fork 分支</button>
               <button type="button" data-sut-mode="mr" aria-pressed="false">MR 号 / 链接</button>
             </div>
           </div>
-          <div class="sut-source-fields" id="sut-source-fields" hidden>
-            <label id="sut-repo-wrap">代码仓库 URL<input type="text" name="sut_repo_url" value="${escapeHTML(cfg.sut_source?.repo_url || "")}" placeholder="默认官方仓，或填 Fork 仓 URL / tree 链接"></label>
-            <label id="sut-ref-wrap"><span id="sut-ref-label">分支 / Commit</span><input type="text" name="sut_ref" value="${escapeHTML(cfg.sut_source?.ref || "")}" placeholder="如 mem2.0、feat/my-branch 或 commit SHA"></label>
+          <div class="sut-source-fields" id="sut-source-fields">
+            <label id="sut-repo-wrap">代码仓库 URL<input type="text" name="sut_repo_url" value="${escapeHTML(cfg.sut_source?.repo_url || "https://gitcode.com/openJiuwen/agent-memory.git")}" placeholder="https://gitcode.com/openJiuwen/agent-memory.git"></label>
+            <label id="sut-ref-wrap"><span id="sut-ref-label">分支 / Commit</span><input type="text" name="sut_ref" value="${escapeHTML(cfg.sut_source?.ref || "mem2.0")}" placeholder="如 mem2.0、feat/my-branch 或 commit SHA"></label>
             <button type="button" id="sut-resolve-btn">校验分支</button>
           </div>
           <p class="sut-resolve-result" id="sut-resolve-result" aria-live="polite"></p>
@@ -639,8 +638,9 @@ async function configPage(id, copy, gen, requestedSubject) {
       .join("")}</div></section>`
     }`;
     const collectMemory = agent ? mountMemoryModes(form, settings, cfg, sdkYaml, task && cfg.subject_id === initial ? id : null, copy) : null;
-    let sutMode = "default";
+    let sutMode = "branch";
     if (agent) {
+      const OFFICIAL_REPO = "https://gitcode.com/openJiuwen/agent-memory.git";
       const sutBox = form.querySelector("#sut-source-box");
       const sutFields = form.querySelector("#sut-source-fields");
       const sutRepoWrap = form.querySelector("#sut-repo-wrap");
@@ -652,36 +652,34 @@ async function configPage(id, copy, gen, requestedSubject) {
       const initRepo = cfg.sut_source?.repo_url || "";
       const initRef = cfg.sut_source?.ref || "";
       const isOfficialInitRepo =
-        !initRepo || initRepo.toLowerCase() === "https://gitcode.com/openjiuwen/agent-memory.git";
+        !initRepo || initRepo.toLowerCase() === OFFICIAL_REPO.toLowerCase();
       if (initRef && isOfficialInitRepo && /^(?:mr#|pr#|!|refs\/(?:merge-requests|pull)\/)/i.test(initRef)) {
         sutMode = "mr";
-      } else if (initRepo || initRef) {
+      } else {
         sutMode = "branch";
       }
       function syncSutMode(next) {
-        sutMode = next;
+        sutMode = next === "mr" ? "mr" : "branch";
         sutBox.querySelectorAll("[data-sut-mode]").forEach((b) =>
           b.setAttribute("aria-pressed", String(b.dataset.sutMode === sutMode)),
         );
-        sutFields.hidden = sutMode === "default";
         const mrHasCustomRepo =
           sutMode === "mr" &&
           Boolean(sutRepoInput.value.trim()) &&
-          sutRepoInput.value.trim().toLowerCase() !== "https://gitcode.com/openjiuwen/agent-memory.git";
+          sutRepoInput.value.trim().toLowerCase() !== OFFICIAL_REPO.toLowerCase();
         sutFields.classList.toggle("mr-only", sutMode === "mr" && !mrHasCustomRepo);
         sutRepoWrap.hidden = sutMode === "mr" && !mrHasCustomRepo;
         if (sutMode === "mr") {
           sutRefLabel.textContent = "MR 号或链接";
           sutRefInput.placeholder = "如 !559、MR#559 或直接粘贴 MR 网页链接";
+          if (sutRefInput.value === "mem2.0") sutRefInput.value = "";
           sutResolveBtn.textContent = "校验 MR";
         } else {
           sutRefLabel.textContent = "分支 / Commit";
           sutRefInput.placeholder = "如 mem2.0、feat/my-recall 或 commit SHA";
+          if (!sutRepoInput.value.trim()) sutRepoInput.value = OFFICIAL_REPO;
+          if (!sutRefInput.value.trim()) sutRefInput.value = "mem2.0";
           sutResolveBtn.textContent = "校验分支";
-        }
-        if (sutMode === "default") {
-          sutResolveMsg.className = "sut-resolve-result";
-          sutResolveMsg.textContent = "";
         }
       }
       sutBox.querySelectorAll("[data-sut-mode]").forEach((b) => {
@@ -762,9 +760,7 @@ async function configPage(id, copy, gen, requestedSubject) {
               : String(raw.get(key)).trim();
       }
       if (agent) {
-        if (sutMode === "default") {
-          config.sut_source = { repo_url: "", ref: "" };
-        } else if (sutMode === "mr") {
+        if (sutMode === "mr") {
           const mrVal = String(raw.get("sut_ref") || "").trim();
           if (!mrVal) {
             msg.textContent = "请填写 MR 号（如 !559）或粘贴 MR 网页链接";
@@ -776,8 +772,8 @@ async function configPage(id, copy, gen, requestedSubject) {
           config.sut_source = { repo_url: mrRepo, ref: mrVal };
         } else {
           config.sut_source = {
-            repo_url: String(raw.get("sut_repo_url") || "").trim(),
-            ref: String(raw.get("sut_ref") || "").trim(),
+            repo_url: String(raw.get("sut_repo_url") || "").trim() || "https://gitcode.com/openJiuwen/agent-memory.git",
+            ref: String(raw.get("sut_ref") || "").trim() || "mem2.0",
           };
         }
       } else {
