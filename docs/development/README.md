@@ -52,6 +52,8 @@ Mnemotree 全局操作锁的并发改造见
 
 四类每日 HTML 报告统一视觉设计系统与微可视化升级见 [Phase 48](phase-48-unified-report-design-system.md)：抽离共享零 CDN 主题模块 `report_theme.py`，统一 `daily_report`、`daily_summary`、`daily_trend_html` 与 `daily_diff` 的深浅色模式、毛玻璃面包屑顶栏、内联得分条、双向 Delta 条与堆叠比例条（`implemented`）。
 
+本地日评工作台的实现记录依次为[任务控制台](phase-49-local-task-console.md)、[特性配置](phase-50-memory-feature-config.md)、[多对象配置页](phase-51-console-subject-tabs.md)、[环境目录](phase-52-console-environments.md)、[缓存管理](phase-53-console-cache-controls.md)、[引擎选择](phase-54-console-engine-selection.md)、[存储浏览器](phase-55-console-storage-explorer.md)和[任务报告对比](phase-56-task-report-comparison.md)。
+
 ## 流程
 
 1. 开始架构 Phase 前，复制 [phase-template.md](phase-template.md) 为 `phase-N-<slug>.md`。

@@ -18,6 +18,7 @@ LongMemEval/LoCoMo/PersonaMem/BEAM 的 canonical adapters。它只做数据集�
   capability 枚举，未知 profile 不得回退默认。
 - query-first selection 必须保证每条 query 唯一 family/history；容量不足 fail closed。
 - family 需要多个 history 时，必须先在最小 history 集合内尽量均分题量，再按稳定顺序选具体 query。
+- 带 `options.selection_pool` 的子集使用既有 selection key 和来源完整配额先物化基准池，再在池内选题；切换控制台展示视图不改变选题。
 
 ## 测试
 

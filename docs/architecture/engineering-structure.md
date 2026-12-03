@@ -52,6 +52,10 @@
 
 ## 3. 目标结构
 
+本地日评控制台由 `local-mini8/console.py` 装配 HTTP 入口，`local-mini8/console-ui/` 显示任务与报告。任务编排与有效参数组装归 `evaluation/control`，分数及报告继续由原日评链路生成。
+存储浏览器通过 control 读取任务的封存快照和日志。物理查询由 SUT 层按运行分配的范围、索引和集合执行。
+任务管理按任务 ID 关联存储与单次报告。两个任务的报告对比读取其封存日报，使用 `local-mini8/daily_summary.py` 的汇总算法与 HTML 模板。
+
 ```text
 .
 ├── AGENTS.md

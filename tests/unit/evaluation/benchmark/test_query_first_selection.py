@@ -5,6 +5,7 @@ from template.evaluation.benchmark.selection import (
     SelectionCapacityError,
     select_query_first,
 )
+from template.evaluation.benchmark.source import SourceSelectionRequest, select_source_bundle
 from template.evaluation.contracts.benchmark import (
     BenchmarkBundle,
     ContextProfile,
@@ -78,6 +79,15 @@ class QueryFirstSelectionTests(unittest.TestCase):
         self.assertEqual({item.history_id for item in bundle.histories}, {"h2"})
         self.assertEqual({item.query_id for item in bundle.queries}, {"a3", "t2", "t3"})
         self.assertEqual(bundle.diagnostics.history_reuse_count, 1)
+
+    def test_subset_cannot_draw_outside_the_named_reference_pool(self):
+        raw = BenchmarkBundle("fixture", "v1", "map-v1", PROFILE, self.histories, self.queries)
+        pool = {"selection_key": "campaign-1", "family_query_quotas": {"single_fact_recall": 1, "temporal_reasoning": 2}}
+        req = SourceSelectionRequest("full", {"single_fact_recall": 1}, "subset", {"selection_pool": pool})
+        self.assertEqual([q.query_id for q in select_source_bundle(raw, req).queries], ["a3"])
+        too_many = SourceSelectionRequest("full", {"single_fact_recall": 2}, "subset", {"selection_pool": pool})
+        with self.assertRaises(SelectionCapacityError):
+            select_source_bundle(raw, too_many)
 
     def test_selection_is_deterministic(self):
         first = self._select()

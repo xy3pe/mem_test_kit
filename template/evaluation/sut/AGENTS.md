@@ -18,6 +18,7 @@
 - `observer.py`：observer protocol、snapshot 和 artifact observer。
 - `backend_clients.py`：按 allocation 装配并关闭 Redis/ES/Milvus 客户端，只用于测量和人工删除。
 - `memory_store_inventory.py`：Redis/ES/Milvus 只读测量。
+- `explorer_backends.py`：按单个任务的五维范围和存储分配浏览 Redis 记录、ES 文档与 Milvus 向量。
 - `service_backend.py`：第三方服务的持久生命周期、来源映射和 operation 观测，不修改原生算法。
 - `third_party.py`：固定上游源码的三个原生实现；仅输入/输出、模型 provider seam 和 completion barrier。
 - `http_client.py`、`http_service.py`：鉴权、identity、receipt 和完整 observation watermark 协议。

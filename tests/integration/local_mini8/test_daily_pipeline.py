@@ -228,12 +228,21 @@ class DailyPipelineIntegrationTests(unittest.TestCase):
                             # Fully cached -> still only 2 upstream calls!
                             self.assertEqual(len(upstream.calls), 2)
 
+                            mixed = {"model": "bge-test", "input": ["alpha", "new"]}
+                            with patch.dict(os.environ, {"MINI8_EMBED_CACHE_MODE": "bypass"}):
+                                response = client.post(proxy.base_url + "/embeddings", json=mixed)
+                                self.assertEqual(response.status_code, 200)
+                                self.assertEqual(upstream.calls[-1][1]["input"], ["alpha", "new"])
+                            response = client.post(proxy.base_url + "/embeddings", json=mixed)
+                            self.assertEqual(response.status_code, 200)
+                            self.assertEqual(upstream.calls[-1][1]["input"], ["new"])
+
                     events = [
                         json.loads(line)
                         for line in event_log.read_text(encoding="utf-8").splitlines()
                         if line.strip()
                     ]
-                    self.assertEqual(len(events), 3)
+                    self.assertEqual(len(events), 5)
                     self.assertEqual(events[0]["phase"], "history_build")
                     self.assertEqual(events[0]["hits"], 0)
                     self.assertEqual(events[1]["phase"], "retrieval")
@@ -241,6 +250,8 @@ class DailyPipelineIntegrationTests(unittest.TestCase):
                     self.assertEqual(events[1]["hits"], 1)
                     self.assertEqual(events[2]["hits"], 2)
                     self.assertEqual(events[2]["upstream"], 0)
+                    self.assertEqual((events[3]["lookups"], events[3]["bypass"]), (0, 2))
+                    self.assertEqual(events[4]["hits"], 1)
 
                     # Verify LLM cached_usage and read-only / bypass modes
                     llm_log = tmp_path / "llm-events.jsonl"

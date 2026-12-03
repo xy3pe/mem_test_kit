@@ -1,0 +1,9 @@
+sampling:
+  selection_key: console-timlmembench-zh-one-v1
+  sources:
+    timlmembench_zh:
+      context_profile_id: session_prefix
+      options:
+        evaluation_profile: timlmembench-zh-answer-policy-v1
+        qa_prompt_profile: daily-zh-grounded-qa-v1
+      family_query_quotas: {forget_compliance: 1}

@@ -1,0 +1,741 @@
+"use strict";
+const main = document.querySelector("main");
+const statusLabels = {
+  draft: "草稿",
+  running: "运行中",
+  succeeded: "已完成",
+  failed: "失败",
+  interrupted: "已中断",
+};
+const escapeHTML = (value) =>
+  String(value ?? "").replace(
+    /[&<>"']/g,
+    (ch) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+        ch
+      ],
+  );
+const time = (value) =>
+  value
+    ? new Date(value).toLocaleString("zh-CN", {
+        timeZone: "Asia/Shanghai",
+        hour12: false,
+      })
+    : "—";
+const percent = (n) => (n == null ? "—" : `${Number(n.toFixed(2))}%`);
+const countRate = (t) =>
+  t.completed == null || !t.planned ? null : (100 * t.completed) / t.planned;
+const badge = (t) =>
+  `<span class="badge ${escapeHTML(t.status)}">${escapeHTML(statusLabels[t.status])}</span>`;
+const metric = (title, val) =>
+  `<div class="metric"><span>${title}</span><strong>${escapeHTML(val)}</strong></div>`;
+const btn = (url, txt, primary = false) =>
+  `<a class="btn ${primary ? "primary" : ""}" href="${url}">${txt}</a>`;
+const opt = (val, txt, selected) =>
+  `<option value="${escapeHTML(val)}"${val === selected ? " selected" : ""}>${escapeHTML(txt)}</option>`;
+const empty = (title, extra = "") =>
+  `<div class="empty"><strong>${escapeHTML(title)}</strong>${extra}</div>`;
+const duration = (t) => {
+  if (!t.started) return "—";
+  const secs = Math.max(
+    0,
+    Math.floor(
+      ((t.ended ? Date.parse(t.ended) : Date.now()) - Date.parse(t.started)) /
+        1000,
+    ),
+  );
+  if (secs < 60) return `${secs} 秒`;
+  return `${Math.floor(secs / 60)} 分 ${secs % 60} 秒`;
+};
+let settings,
+  timer,
+  generation = 0;
+const taskFilter = { q: "", s: "" };
+async function api(path, data) {
+  const response = await fetch(
+    path,
+    data === undefined
+      ? {}
+      : {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(data),
+        },
+  );
+  const obj = await response.json();
+  if (!response.ok) throw Error(obj.error || `请求失败（${response.status}）`);
+  return obj;
+}
+function notify(msg) {
+  const n = document.querySelector("#notice");
+  n.textContent = msg;
+  setTimeout(() => {
+    if (n.textContent === msg) n.textContent = "";
+  }, 4500);
+}
+function header(title, sub, action = "", back = "") {
+  return `${back ? `<div class="crumb"><a href="#/tasks">任务管理</a> / ${escapeHTML(back)}</div>` : ""}<div class="head"><div><h1>${escapeHTML(title)}</h1><small>${escapeHTML(sub)}</small></div><div class="actions">${action}</div></div>`;
+}
+const selectedReports = new Set();
+const reportUrl = (id) => `/reports/${id}/daily_eval_report.html`;
+const reportLink = (id) => `<a href="${reportUrl(id)}" target="_blank" rel="noopener">查看报告 ↗</a>`;
+const storageLink = (id) => `<a href="#/storage?task=${id}">浏览存储</a>`;
+const hasStorage = (task) => subjectOf(task.config) === "agent_memory" && task.status !== "draft";
+
+async function listPage(gen) {
+  const items = await api("/api/tasks");
+  if (gen !== generation) return;
+  const available = new Set(items.filter(t => t.has_report).map(t => t.id));
+  for (const id of selectedReports) if (!available.has(id)) selectedReports.delete(id);
+  main.innerHTML =
+    header("任务管理", "查看评测进度、运行报告与任务存储。", btn("#/config", "＋ 新建任务", true)) +
+    `<div class="metrics">${metric("任务总数", items.length)}${metric("运行中", items.filter(t => t.status === "running").length)}${metric("已完成", items.filter(t => t.status === "succeeded").length)}${metric("已生成报告", available.size)}</div>
+     <section class="panel"><div class="rowhead"><h2>任务列表</h2><div class="toolbar">
+     <input type="search" aria-label="搜索任务" placeholder="搜索任务 ID、名称或模型" value="${escapeHTML(taskFilter.q)}">
+     <select aria-label="筛选状态">${opt("", "全部状态", taskFilter.s)}${Object.entries(statusLabels).map(([k,v]) => opt(k,v,taskFilter.s)).join("")}</select>
+     <span class="compare-count" aria-live="polite"></span><button type="button" id="compare" disabled>报告对比 ↗</button>
+     </div></div><div id="rows"></div></section>`;
+  const rows = main.querySelector("#rows");
+  const compare = main.querySelector("#compare");
+  const search = main.querySelector('input[type="search"]');
+  const status = main.querySelector("select");
+  function syncSelection() {
+    const ids = [...selectedReports];
+    for (const box of rows.querySelectorAll("[data-compare]")) {
+      const id = box.dataset.compare;
+      box.checked = selectedReports.has(id);
+      box.disabled = !available.has(id) || (!box.checked && ids.length === 2);
+      box.closest("tr").classList.toggle("selected-task", box.checked);
+      box.parentElement.title = !available.has(id) ? "任务尚无报告" : "选择此任务进行报告对比";
+    }
+    compare.disabled = ids.length !== 2;
+    main.querySelector(".compare-count").textContent = `已选 ${ids.length}/2 · 先选为基线`;
+  }
+  function renderRows() {
+    const visible = items.filter(t => (!taskFilter.s || t.status === taskFilter.s) &&
+      `${t.id} ${t.config.name} ${t.config.model}`.toLowerCase().includes(taskFilter.q.trim().toLowerCase()));
+    const table = visible.map(t => {
+      const actions = [];
+      if (t.has_report) actions.push(reportLink(t.id));
+      else if (t.status === "draft") actions.push(`<a href="#/config/${t.id}">配置任务</a>`);
+      else actions.push(`<a href="#/task/${t.id}">查看进度</a>`);
+      if (hasStorage(t)) actions.push(storageLink(t.id));
+      return `<tr><td><div class="task-entry"><label class="compare-choice"><input type="checkbox" data-compare="${t.id}" aria-label="选择对比任务 ${t.id}"></label>
+        <div><a href="#/task/${t.id}">${escapeHTML(t.config.name)}</a><code class="task-id">${t.id}</code>
+        <small>${escapeHTML(sampleLabel(t.config.sample, settings.samples))} · Top ${t.config.cutoff}</small></div></div></td>
+        <td>${badge(t)}</td><td class="mono">${time(t.started)}</td><td>${duration(t)}</td><td>${percent(countRate(t))}<small>${t.completed ?? "—"} / ${t.planned} 题</small></td>
+        <td>${percent(t.score)}</td><td><div class="task-links">${actions.join("")}</div></td></tr>`;
+    }).join("");
+    rows.innerHTML = table
+      ? `<div class="tablewrap"><table class="task-table"><thead><tr>${["任务名称 / ID", "状态", "开始时间（上海）", "执行耗时", "执行成功率", "评测均分", "操作"].map(s => `<th>${s}</th>`).join("")}</tr></thead><tbody>${table}</tbody></table></div>`
+      : items.length ? empty("没有匹配的任务", "调整搜索条件后即可查看。") : empty("还没有评测任务", btn("#/config", "配置第一个任务"));
+    syncSelection();
+  }
+  rows.onchange = ({target}) => {
+    if (!target.matches("[data-compare]")) return;
+    const id = target.dataset.compare;
+    if (target.checked && selectedReports.size < 2) selectedReports.add(id);
+    else selectedReports.delete(id);
+    syncSelection();
+  };
+  compare.onclick = () => {
+    if (selectedReports.size === 2) window.open("/comparisons/" + [...selectedReports].join("/"), "_blank", "noopener");
+  };
+  search.oninput = () => { taskFilter.q = search.value; renderRows(); };
+  status.onchange = () => { taskFilter.s = status.value; renderRows(); };
+  renderRows();
+  if (items.some(t => t.status === "running")) {
+    function refresh() {
+      if (document.activeElement === search) timer = setTimeout(refresh, 5000);
+      else route();
+    }
+    timer = setTimeout(refresh, 5000);
+  }
+}
+const field = (key, label, value, type = "text", attrs = "") =>
+  `<label>${label}<input name="${key}" type="${type}" value="${escapeHTML(value)}" required ${attrs}></label>`;
+const subjectOf = (cfg) => cfg.subject_id ?? "agent_memory";
+const subjectLabel = (cfg) => settings.subjects[subjectOf(cfg)].label;
+function subjectVersion(subject) {
+  const agent = subject === "agent_memory";
+  const revision = agent
+    ? settings.revision
+    : settings.subjects[subject].revision;
+  return `<div class="subject-version"><span>Commit ID <code>${escapeHTML(revision || "未检出")}</code></span>${agent ? `<span>Tag <code>${escapeHTML(settings.tags.join(" · ") || "无对应标签")}</code></span>` : ""}</div>`;
+}
+const pythonLabel = (p) =>
+  [p.name, p.version && "Python " + p.version, !p.installed && "未安装"]
+    .filter(Boolean)
+    .join(" · ");
+const machineOptions = (selected) =>
+  settings.environments.machines
+    .map((host) => opt(host, host, selected))
+    .join("");
+function environmentFields(cfg) {
+  const e = cfg.environment,
+    catalog = settings.environments;
+  const options = (items, selected, format) =>
+    Object.entries(items)
+      .filter(([, item]) => item.subjects.includes(cfg.subject_id))
+      .map(([key, item]) => opt(key, format(key, item), selected))
+      .join("");
+  return `<div class="env-settings">
+    <label>执行机<select name="machine">${machineOptions(e.machine)}</select></label>
+    <label>Python 环境<select name="python_env">${options(catalog.python_envs, e.python_env, (_, p) => pythonLabel(p))}</select></label>
+    <label>检索后端镜像<select name="backend_image">${options(catalog.backends, e.backend_image, (key, p) => (p.components.length ? key : p.name))}</select></label>
+  </div>`;
+}
+const cacheLabels = { llm: "LLM 缓存", embedding: "Embedding 缓存" };
+const cacheHelp = {
+  llm: "复用相同模型请求的响应。",
+  embedding: "复用已计算的文本向量。",
+};
+function cacheSwitch(key, enabled, label) {
+  return `<span class="memory-switch"><input type="checkbox" role="switch" name="cache_${key}" aria-label="${label}" ${enabled ? "checked" : ""}><span aria-hidden="true"></span></span>`;
+}
+function cacheSize({ bytes, databases }) {
+  if (!databases) return "尚未生成";
+  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+  let size = bytes,
+    unit = 0;
+  while (size >= 1024 && unit < units.length - 1) {
+    size /= 1024;
+    unit++;
+  }
+  return `${size.toLocaleString("zh-CN", { maximumFractionDigits: 1 })} ${units[unit]} · ${databases} 个库`;
+}
+async function environmentPage() {
+  const catalog = settings.environments;
+  const pythons = Object.values(catalog.python_envs)
+    .map(
+      (p) =>
+        `<tr><th scope="row">${escapeHTML(p.name)}</th><td>${escapeHTML(p.version || "未读取")}</td><td><code>${escapeHTML(p.executable)}</code></td><td>${p.installed ? "已安装" : "未安装"}</td></tr>`,
+    )
+    .join("");
+  const backends = Object.entries(catalog.backends)
+    .filter(([, b]) => b.components.length)
+    .map(
+      ([id, b]) => `
+    <div class="rowhead"><h2>检索后端镜像</h2><code>${escapeHTML(id)}</code></div><div class="tablewrap"><table><thead><tr><th>组件</th><th>镜像版本</th><th>基础镜像</th></tr></thead><tbody>
+    ${b.components.map((c) => `<tr><th scope="row">${escapeHTML(c.name)}</th><td>${escapeHTML(c.version)}</td><td><code>${escapeHTML(c.image)}</code></td></tr>`).join("")}</tbody></table></div>`,
+    )
+    .join("");
+  main.innerHTML =
+    header("环境管理", "查看登记的执行机，以及本地评测依赖和镜像构建版本。") +
+    `<div class="env-host"><label>执行机<select>${machineOptions(catalog.machines[0])}</select></label><small>任务由当前控制台所在节点启动。</small></div>
+    <div class="env-panels"><section class="panel"><div class="rowhead"><h2>Python 执行环境</h2></div><div class="tablewrap"><table><thead><tr><th>环境</th><th>Python 版本</th><th>解释器路径</th><th>本地状态</th></tr></thead><tbody>${pythons}</tbody></table></div>
+    <p class="help">路径相对于本机评测依赖目录。竞品检索可使用独立环境，准备与评分使用日评环境。</p></section>
+    <section class="panel">${backends}<p class="help">Agent Memory 使用此镜像组合。Resurface 和 mnemotree 使用任务独立的 SQLite。</p></section>
+    <section class="panel cache-panel"><div class="rowhead"><h2>缓存管理</h2><button type="button" id="refresh-cache">刷新统计</button></div>
+    <div class="tablewrap"><table><thead><tr><th>缓存类型</th><th>日评共享缓存</th><th>控制台任务缓存</th><th>新任务默认</th></tr></thead><tbody>
+    ${Object.entries(cacheLabels)
+      .map(
+        ([
+          key,
+          label,
+        ]) => `<tr><th scope="row">${label}<small>${cacheHelp[key]}</small></th>
+    <td data-usage="shared-${key}">读取中…</td><td data-usage="tasks-${key}">读取中…</td><td data-policy="${key}">读取中…</td></tr>`,
+      )
+      .join("")}
+    </tbody></table></div>
+    <p class="help">控制台任务缓存按各任务的独立库合计。默认开关仅对新建任务生效。</p><p class="cache-error" role="status"></p></section></div>`;
+  const panel = main.querySelector(".cache-panel");
+  const refresh = panel.querySelector("#refresh-cache");
+  const status = panel.querySelector(".cache-error");
+  async function loadCache() {
+    refresh.disabled = true;
+    panel.querySelectorAll("input").forEach((input) => (input.disabled = true));
+    const [policy, usage] = await Promise.allSettled([
+      api("/api/cache-defaults"),
+      api("/api/cache-usage"),
+    ]);
+    if (!panel.isConnected) return;
+    const errors = [];
+    for (const [key, label] of Object.entries(cacheLabels)) {
+      const cell = panel.querySelector(`[data-policy="${key}"]`);
+      if (policy.status === "fulfilled") {
+        cell.innerHTML = cacheSwitch(
+          key,
+          policy.value[key],
+          `新任务默认启用${label}`,
+        );
+      } else {
+        cell.textContent = "未读取";
+      }
+      for (const scope of ["shared", "tasks"]) {
+        panel.querySelector(`[data-usage="${scope}-${key}"]`).textContent =
+          usage.status === "fulfilled"
+            ? cacheSize(usage.value[scope][key])
+            : "未读取";
+      }
+    }
+    if (policy.status === "rejected") errors.push("默认开关读取失败");
+    if (usage.status === "rejected") errors.push("缓存统计读取失败");
+    status.textContent = errors.length
+      ? errors.join("，") + "，请刷新重试。"
+      : "";
+    refresh.disabled = false;
+  }
+  panel.onchange = async (event) => {
+    const input = event.target,
+      key = input.closest("[data-policy]")?.dataset.policy;
+    if (!key) return;
+    const enabled = input.checked;
+    refresh.disabled = true;
+    panel
+      .querySelectorAll("input")
+      .forEach((control) => (control.disabled = true));
+    try {
+      await api("/api/cache-defaults", { [key]: enabled });
+      if (panel.isConnected)
+        notify(`新任务默认${enabled ? "启用" : "关闭"}${cacheLabels[key]}`);
+    } catch (err) {
+      input.checked = !enabled;
+      status.textContent = `默认开关保存失败：${err.message}。请刷新确认。`;
+    } finally {
+      refresh.disabled = false;
+      panel
+        .querySelectorAll("input")
+        .forEach((control) => (control.disabled = false));
+    }
+  };
+  refresh.onclick = loadCache;
+  await loadCache();
+}
+function subjectTabs(initial, container, show) {
+  const tabs = document.createElement("div");
+  tabs.className = "subject-tabs";
+  tabs.setAttribute("role", "tablist");
+  tabs.setAttribute("aria-label", "测试对象");
+  const panel = document.createElement("div");
+  panel.setAttribute("role", "tabpanel");
+  panel.id = "subject-page";
+  container.append(tabs, panel);
+  function select(id) {
+    for (const b of tabs.children) {
+      const on = b.dataset.subject === id;
+      b.setAttribute("aria-selected", String(on));
+      b.tabIndex = on ? 0 : -1;
+    }
+    panel.setAttribute("aria-labelledby", "tab-" + id);
+    show(id, panel);
+  }
+  const ids = Object.keys(settings.subjects);
+  tabs.innerHTML = ids
+    .map(
+      (id) =>
+        `<button type="button" role="tab" data-subject="${id}" id="tab-${id}" aria-controls="subject-page">${escapeHTML(settings.subjects[id].label)}</button>`,
+    )
+    .join("");
+  for (const button of tabs.children) {
+    button.onclick = () => select(button.dataset.subject);
+    button.onkeydown = (ev) => {
+      const index = ids.indexOf(button.dataset.subject);
+      const next = {
+        ArrowLeft: (index + ids.length - 1) % ids.length,
+        ArrowRight: (index + 1) % ids.length,
+        Home: 0,
+        End: ids.length - 1,
+      }[ev.key];
+      if (next === undefined) return;
+      ev.preventDefault();
+      tabs.children[next].focus();
+      select(ids[next]);
+    };
+  }
+  select(initial);
+}
+async function configLibrary(gen) {
+  const items = await api("/api/tasks");
+  if (gen !== generation) return;
+  main.innerHTML = header(
+    "配置管理",
+    "编辑待启动的草稿，或复用已运行任务的配置。",
+  );
+  subjectTabs("agent_memory", main, (subject, panel) => {
+    const rows = items
+      .filter((t) => subjectOf(t.config) === subject)
+      .map((t) => {
+        const cfg = t.config;
+        const isDraft = t.status === "draft";
+        return `<tr><td><strong>${escapeHTML(cfg.name)}</strong><small>${time(t.created)}</small></td><td>${escapeHTML(cfg.model)}</td><td>${t.planned} 题 · Top ${cfg.cutoff}</td><td>${badge(t)}</td><td>${btn(isDraft ? `#/config/${t.id}` : `#/copy/${t.id}`, isDraft ? "编辑草稿" : "复制为新任务")}</td></tr>`;
+      })
+      .join("");
+    panel.innerHTML =
+      subjectVersion(subject) +
+      `<section class="panel"><div class="rowhead"><h2>任务配置</h2>${btn("#/config?subject=" + subject, "＋ 新建配置", true)}</div>${rows ? `<div class="tablewrap"><table><thead><tr>${["配置名称", "LLM 模型", "评测范围", "任务状态", "操作"].map((v) => `<th>${v}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div>` : empty("暂无任务配置")}</section>`;
+  });
+}
+
+async function configPage(id, copy, gen, requestedSubject) {
+  const [task, newCache] = await Promise.all([
+    id ? api(`/api/tasks/${id}`) : null,
+    api("/api/cache-defaults"),
+  ]);
+  if (gen !== generation) return;
+  if (task && !copy && task.status !== "draft") {
+    location.hash = `/task/${id}`;
+    return;
+  }
+  const initial = task
+    ? subjectOf(task.config)
+    : Object.hasOwn(settings.subjects, requestedSubject)
+      ? requestedSubject
+      : "agent_memory";
+  const forms = new Map();
+  main.replaceChildren();
+  subjectTabs(initial, main, (subject, panel) => {
+    if (!forms.has(subject)) {
+      const source =
+        task && subject === initial
+          ? task.config
+          : settings.subjects[subject].config;
+      const cfg = { ...structuredClone(source), subject_id: subject };
+      if (!task || subject !== initial) cfg.cache = { ...newCache };
+      cfg.environment ??= structuredClone(
+        settings.subjects[subject].config.environment,
+      );
+      if (copy && subject === initial) cfg.name += " · 副本";
+      forms.set(subject, buildForm(cfg));
+    }
+    panel.replaceChildren(forms.get(subject));
+  });
+  function buildForm(cfg) {
+    let taskId =
+      task && !copy && subjectOf(task.config) === cfg.subject_id ? id : null;
+    const agent = cfg.subject_id === "agent_memory";
+    const meta = settings.subjects[cfg.subject_id];
+    const form = document.createElement("form");
+    form.id = "config-form";
+    form.innerHTML = `${subjectVersion(cfg.subject_id)}
+    <header class="config-head"><h1>${taskId ? "配置任务" : "新建任务"}</h1>
+      <div class="task-identity">
+        ${field("name", "任务名称", cfg.name, "text", 'maxlength="120"')}
+        ${agent ? field("workers", "并行 Worker 数", cfg.workers, "number", 'min="1" max="40"') : ""}
+      </div>
+      <div class="actions">${btn("#/tasks", "返回列表")}<button type="submit" value="save">保存草稿</button><button type="submit" class="primary" value="start">本机启动评测</button></div>
+    </header>
+    <p role="alert" class="formerror"></p>
+    <div class="setup-panels">
+      <section class="panel" id="sample-editor"></section>
+      <section class="panel basic-config"><h2>基本配置</h2>
+        ${environmentFields(cfg)}
+        <div class="model-settings">
+          ${field("endpoint", "LLM API 地址", cfg.endpoint, "url")}
+          ${field("model", "模型名称", cfg.model)}
+          <label>API Key<input type="password" name="key" autocomplete="off" placeholder="${settings.key_available ? "已配置本机凭据" : "启动时填写，仅用于本次执行"}"></label>
+          ${field("max_tokens", "最大输出 Token", cfg.max_tokens, "number", 'min="1" max="131072"')}
+        </div>
+        <div class="storage-title"><strong>缓存策略</strong><span>关闭后，本任务跳过对应缓存的读取和写入。</span></div>
+        <div class="cache-settings">${Object.entries(cacheLabels)
+          .map(
+            ([key, label]) =>
+              `<label>${label}${cacheSwitch(key, cfg.cache[key], label)}</label>`,
+          )
+          .join("")}</div>
+        ${
+          agent
+            ? `<div class="storage-title"><strong>存储后端</strong><span>127.0.0.1</span></div>
+        <div class="storage-settings">
+          ${field("redis_port", "Redis 端口", cfg.redis_port, "number", 'min="1" max="65535"')}
+          ${field("es_port", "Elasticsearch 端口", cfg.es_port, "number", 'min="1" max="65535"')}
+          ${field("milvus_port", "Milvus 端口", cfg.milvus_port, "number", 'min="1" max="65535"')}
+        </div>`
+            : '<div class="storage-title"><strong>存储后端</strong><span>SQLite · 每个任务独立存储</span></div>'
+        }
+      </section>
+    </div>
+    ${
+      agent
+        ? `<section class="panel" id="memory-editor"></section>
+    <section class="panel kv-panel"><div class="rowhead"><h2>自定义参数</h2><button type="button" id="add-kv">＋ 添加参数</button></div><p class="help">参数键相对于 memory_api，值支持数值、布尔值和枚举。</p><datalist id="known-parameters"></datalist><div id="kv"></div></section>`
+        : `<section class="panel"><h2>${escapeHTML(meta.label)} 配置</h2><div class="native-fields">
+    ${field("cutoff", "检索深度 Top K", cfg.cutoff, "number", 'min="1" max="200"')}
+    ${Object.entries(meta.fields)
+      .map(([key, [label, min, max]]) =>
+        min === undefined
+          ? `<label class="native-toggle"><strong>${escapeHTML(label)}</strong><span class="memory-switch"><input type="checkbox" role="switch" name="${key}" ${cfg.system_params[key] ? "checked" : ""}><span aria-hidden="true"></span></span></label>`
+          : field(
+              key,
+              escapeHTML(label),
+              cfg.system_params[key],
+              "number",
+              `min="${min}" max="${max}"`,
+            ),
+      )
+      .join("")}</div></section>`
+    }`;
+    const kv = form.querySelector("#kv");
+    let editor;
+    if (agent) {
+      editor = mountMemoryEditor(
+        form.querySelector("#memory-editor"),
+        settings,
+        cfg,
+      );
+      form.querySelector("#known-parameters").innerHTML = [
+        ...editor.fields.values(),
+      ]
+        .filter((spec) => spec.key.includes("."))
+        .map((spec) => opt(spec.key, spec.label, ""))
+        .join("");
+      const addRow = (key = "", value = "") => {
+        const row = document.createElement("div");
+        row.className = "kv";
+        row.innerHTML = `<input aria-label="参数键" list="known-parameters" value="${escapeHTML(key)}" required placeholder="输入或选择参数路径" /><input aria-label="参数值" type="text" required value="${escapeHTML(value)}" placeholder="数值、布尔或枚举" /><button type="button">移除</button>`;
+        const select = row.querySelector('[aria-label="参数键"]');
+        row.querySelector("button").onclick = () => row.remove();
+        kv.append(row);
+        return select;
+      };
+      Object.entries(cfg.overrides).forEach(([k, v]) => {
+        if (!editor.fields.has(k)) addRow(k, v);
+      });
+      form.querySelector("#add-kv").onclick = () => addRow().focus();
+    }
+    const collectSample = mountSampleEditor(
+      form.querySelector("#sample-editor"),
+      settings,
+      cfg.sample,
+    );
+    form.onsubmit = async (ev) => {
+      ev.preventDefault();
+      const action = ev.submitter?.value || "save";
+      const msg = form.querySelector(".formerror");
+      msg.textContent = "";
+      const raw = new FormData(form),
+        config = { ...cfg };
+      config.cache = Object.fromEntries(
+        Object.keys(cacheLabels).map((key) => [key, raw.has("cache_" + key)]),
+      );
+      config.environment = Object.fromEntries(
+        ["machine", "python_env", "backend_image"].map((key) => [
+          key,
+          raw.get(key),
+        ]),
+      );
+      for (const key of Object.keys(cfg)) {
+        if (!raw.has(key)) continue;
+        config[key] =
+          typeof cfg[key] === "boolean"
+            ? raw.has(key)
+            : typeof cfg[key] === "number"
+              ? Number(raw.get(key))
+              : String(raw.get(key)).trim();
+      }
+      if (agent) {
+        config.overrides = Object.create(null);
+        editor.collect(config);
+      } else {
+        config.system_params = Object.fromEntries(
+          Object.entries(meta.fields).map(([k, spec]) => [
+            k,
+            spec.length === 1 ? raw.has(k) : Number(raw.get(k)),
+          ]),
+        );
+      }
+      try {
+        config.sample = collectSample();
+      } catch (err) {
+        msg.textContent = err.message;
+        notify(err.message);
+        return;
+      }
+      for (const row of kv?.children || []) {
+        const k = row.querySelector('[aria-label="参数键"]').value.trim();
+        if (Object.hasOwn(config.overrides, k)) {
+          msg.textContent = `参数重复：${k}`;
+          return;
+        }
+        const rawValue = row
+          .querySelector('[aria-label="参数值"]')
+          .value.trim();
+        try {
+          config.overrides[k] = JSON.parse(rawValue);
+        } catch {
+          config.overrides[k] = rawValue;
+        }
+      }
+      const buttons = [...main.querySelectorAll("button:not(:disabled)")];
+      buttons.forEach((b) => (b.disabled = true));
+      try {
+        const saved = await api(
+          taskId ? `/api/tasks/${taskId}/save` : "/api/tasks",
+          config,
+        );
+        taskId = saved.id;
+        if (action === "start") {
+          await api(`/api/tasks/${taskId}/start`, {
+            config,
+            key: String(raw.get("key") || ""),
+          });
+          form.elements.key.value = "";
+          notify("评测已启动");
+          location.hash = `/task/${taskId}`;
+        } else {
+          notify("草稿已保存");
+          location.hash = "/tasks";
+        }
+      } catch (err) {
+        msg.textContent = err.message;
+        if (taskId) history.replaceState(null, "", `#/config/${taskId}`);
+      } finally {
+        buttons.forEach((b) => (b.disabled = false));
+      }
+    };
+    return form;
+  }
+}
+async function detail(id, gen) {
+  const t = await api(`/api/tasks/${id}`);
+  if (gen !== generation) return;
+  const cfg = t.config;
+  const agent = subjectOf(cfg) === "agent_memory";
+  const revision = agent
+    ? t.sut_revision || settings.revision
+    : t.subject_revision ||
+      (t.status === "draft" && settings.subjects[cfg.subject_id].revision);
+  const env = cfg.environment;
+  main.innerHTML =
+    header(
+      cfg.name,
+      `${sampleLabel(cfg.sample, settings.samples)} · ${t.planned} 题 · ${cfg.model}`,
+      btn(
+        t.status === "draft" ? `#/config/${id}` : `#/copy/${id}`,
+        t.status === "draft" ? "编辑并启动" : "复制配置",
+      ) + (t.has_report ? reportLink(id) : "") + (hasStorage(t) ? storageLink(id) : ""),
+      "任务详情",
+    ) +
+    `<div class="metrics">${metric("任务状态", statusLabels[t.status])}${metric("执行成功率", percent(countRate(t)))}${metric("评测均分", percent(t.score))}${metric("执行耗时", duration(t))}</div>
+       <section class="panel"><div class="rowhead"><h2>本次执行</h2>${badge(t)}</div><dl class="meta">
+       <dt>任务 ID</dt><dd><code>${id}</code></dd><dt>开始 / 结束</dt><dd>${time(t.started)} / ${time(t.ended)}</dd><dt>完成题数</dt><dd>${t.completed ?? "—"} / ${t.planned}</dd>
+       ${env ? `<dt>配置环境</dt><dd>${escapeHTML(env.machine)} · ${escapeHTML(settings.environments.python_envs[env.python_env]?.name ?? env.python_env)} · ${escapeHTML(env.backend_image)}</dd>` : ""}
+       ${agent ? `<dt>记忆引擎</dt><dd>${escapeHTML(settings.memory_engines[cfg.engine].label)}</dd>` : ""}
+       <dt>缓存策略</dt><dd>${Object.entries(cacheLabels)
+         .map(([key, label]) => label + (cfg.cache[key] ? "开启" : "关闭"))
+         .join(" · ")}</dd>
+       ${t.launch_environment ? `<dt>实际启动节点</dt><dd>${escapeHTML(t.launch_environment.launch_node)} · Python ${escapeHTML(t.launch_environment.python_version || "版本未记录")}</dd>` : ""}
+       <dt>测试对象</dt><dd>${escapeHTML(subjectLabel(cfg))}${revision ? ` · <code>${escapeHTML(revision)}</code>` : ""}</dd><dt>运行配置</dt><dd>Top ${cfg.cutoff}${
+         agent
+           ? ` · ${cfg.classifier === "llm" ? "LLM" : "关键词"}分类 · 写入推理${cfg.infer ? "开启" : "关闭"} · 查询改写${cfg.rewrite ? "开启" : "关闭"}`
+           : Object.entries(cfg.system_params)
+               .map(
+                 ([k, v]) =>
+                   " · " +
+                   escapeHTML(settings.subjects[cfg.subject_id].fields[k][0]) +
+                   " " +
+                   escapeHTML(
+                     typeof v === "boolean" ? (v ? "开启" : "关闭") : v,
+                   ),
+               )
+               .join("")
+       }</dd>
+       ${
+         cfg.overrides && Object.keys(cfg.overrides).length
+           ? `<dt>自定义参数</dt><dd><code>${escapeHTML(
+               Object.entries(cfg.overrides)
+                 .map(([k, v]) => k + " = " + v)
+                 .join(" · "),
+             )}</code></dd>`
+           : ""
+       }
+       ${t.detail ? `<dt>执行说明</dt><dd>${escapeHTML(t.detail)}</dd>` : ""}</dl></section>`;
+  if (t.status === "running") timer = setTimeout(() => route(), 4000);
+}
+async function storagePage(gen, query) {
+  const catalog = await api("/api/explorer");
+  if (gen !== generation) return;
+  const sources = catalog.tasks.map(t => [t.id, t.id + " · " + t.name]);
+  if (catalog.mcp) sources.push(["mcp", "本机 MCP 运行时"]);
+  const params = new URLSearchParams(query);
+  const initial = params.get("task") || sources[0]?.[0];
+  if (initial && !sources.some(([id]) => id === initial)) {
+    main.innerHTML = header("存储浏览器", "指定任务没有可浏览的存储。", btn("#/tasks", "返回任务管理"));
+    return;
+  }
+  main.innerHTML = header("存储浏览器", "查看任务的记忆快照、检索结果与底层存储。") +
+    (sources.length ? `<div class="explorer-controls"><label>任务 ID / 数据来源<select id="explorer-task">${sources.map(([id, label]) => opt(id, label, initial)).join("")}</select></label>
+       <label>记忆范围<select id="explorer-store"></select></label></div><div id="explorer-view"></div>` :
+      empty("尚无可浏览的任务", "启动 Agent Memory 任务后，这里会显示任务日志和已生成的存储。"));
+  if (!sources.length) return;
+  const task = main.querySelector("#explorer-task"), store = main.querySelector("#explorer-store");
+  const view = main.querySelector("#explorer-view");
+  function frame() {
+    const args = new URLSearchParams({task:task.value});
+    if (task.value !== "mcp") args.set("store", store.value || "logs-only");
+    history.replaceState(null, "", "#/storage?" + args);
+    const iframe = document.createElement("iframe");
+    iframe.title = "记忆与存储浏览器";
+    iframe.className = "explorer-frame";
+    iframe.src = "/explorer?" + args;
+    view.replaceChildren(iframe);
+  }
+  async function loadStores(wanted) {
+    const source = task.value;
+    store.replaceChildren();
+    store.disabled = true;
+    store.parentElement.hidden = source === "mcp";
+    view.textContent = "正在读取存储范围…";
+    try {
+      const stores = source === "mcp" ? [] : await api(`/api/explorer/${source}/stores`);
+      if (gen !== generation || task.value !== source) return;
+      store.replaceChildren(...stores.map(s => new Option(s.name, s.id)));
+      if (stores.some(s => s.id === wanted)) store.value = wanted;
+      if (!stores.length) store.add(new Option("尚无记忆快照", ""));
+      store.disabled = stores.length < 2;
+      frame();
+    } catch (err) {
+      if (gen === generation && task.value === source) view.textContent = err.message;
+    }
+  }
+  task.onchange = () => loadStores(null);
+  store.onchange = frame;
+  await loadStores(params.get("store"));
+}
+
+async function route() {
+  clearTimeout(timer);
+  const gen = ++generation;
+  const [path, query] = location.hash.replace(/^#\/?/, "").split("?");
+  const [page = "tasks", id] = path.split("/");
+  if (page === "reports") history.replaceState(null, "", "#/tasks");
+  const active = ["configs", "config", "copy"].includes(page)
+        ? "config"
+        : ["environments", "storage"].includes(page)
+          ? page
+          : "tasks";
+  document.querySelectorAll("[data-nav]").forEach((a) => {
+    if (a.dataset.nav === active) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+  });
+  document.title = `${{ tasks: "任务管理", config: "配置管理", environments: "环境管理", storage: "存储浏览器" }[active]} · Agent Memory`;
+  main.setAttribute("aria-busy", "true");
+  try {
+    if (!settings) {
+      settings = await api("/api/defaults");
+    }
+    if (gen !== generation) return;
+    if (page === "storage") await storagePage(gen, query);
+    else if (page === "environments") await environmentPage();
+    else if (page === "configs") await configLibrary(gen);
+    else if (page === "config" || page === "copy")
+      await configPage(
+        id,
+        page === "copy",
+        gen,
+        new URLSearchParams(query).get("subject"),
+      );
+    else if (page === "task" && id) await detail(id, gen);
+    else await listPage(gen);
+  } catch (err) {
+    if (gen === generation)
+      main.innerHTML = empty(err.message, btn("#/tasks", "返回任务列表"));
+  } finally {
+    if (gen === generation) main.setAttribute("aria-busy", "false");
+  }
+}
+window.addEventListener("hashchange", () => {
+  window.scrollTo(0, 0);
+  route();
+});
+route();

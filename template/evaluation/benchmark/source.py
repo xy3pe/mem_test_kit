@@ -91,17 +91,25 @@ def select_source_bundle(
             f"requested context profile {request.context_profile_id!r} does not match "
             f"bundle profile {bundle.context_profile.profile_id!r}"
         )
-    return select_query_first(
-        bundle.histories,
-        bundle.queries,
-        request.family_query_quotas,
+    common = dict(
         source_id=bundle.source_id,
         source_version=bundle.source_version,
         mapping_version=bundle.mapping_version,
         context_profile=bundle.context_profile,
-        selection_key=request.selection_key,
         sampling_algorithm_version=sampling_algorithm_version,
     )
+    histories, queries = bundle.histories, bundle.queries
+    if "selection_pool" in request.options:
+        pool = request.options["selection_pool"]
+        if (not isinstance(pool, Mapping) or set(pool) != {"selection_key", "family_query_quotas"}
+                or not isinstance(pool["selection_key"], str) or not pool["selection_key"]
+                or not isinstance(pool["family_query_quotas"], Mapping) or not pool["family_query_quotas"]):
+            raise SourceRegistryError("selection_pool requires a selection_key and family_query_quotas")
+        baseline = select_query_first(histories, queries, pool["family_query_quotas"],
+                                      selection_key=pool["selection_key"], **common)
+        histories, queries = baseline.histories, baseline.queries
+    return select_query_first(histories, queries, request.family_query_quotas,
+                              selection_key=request.selection_key, **common)
 
 
 def parse_sampling_config(
