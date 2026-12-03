@@ -482,6 +482,23 @@ def _notify_webhook(
         return {"sent": False, "error": f"{type(exc).__name__}: {exc}"}
 
 
+def _is_report_official_main(subject_section: Mapping[str, Any]) -> bool:
+    """Delegate to template/evaluation/control/sut_source.is_report_official_main without heavy package imports."""
+    import importlib.util
+
+    sut_src_path = HERE.parent / "template" / "evaluation" / "control" / "sut_source.py"
+    mod = sys.modules.get("_mem2_sut_source_standalone")
+    if mod is None and sut_src_path.is_file():
+        spec = importlib.util.spec_from_file_location("_mem2_sut_source_standalone", sut_src_path)
+        if spec and spec.loader:
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            sys.modules["_mem2_sut_source_standalone"] = mod
+    if mod is not None and hasattr(mod, "is_report_official_main"):
+        return bool(mod.is_report_official_main(subject_section))
+    return not bool(subject_section.get("is_custom_branch"))
+
+
 def build_daily_trend(reports_root: Path) -> dict[str, Any]:
     """Aggregate all preserved daily subject reports across dates into a trend table."""
     root = Path(reports_root).resolve()
@@ -591,6 +608,11 @@ def build_daily_trend(reports_root: Path) -> dict[str, Any]:
                     le_net = le.get("net_seconds") if isinstance(le.get("net_seconds"), dict) else {}
                     md_path = run_dir / REPORT_FILENAMES[1]
                     html_path = run_dir / REPORT_FILENAMES[2]
+                    repo_url = str(s1.get("sut_repo") or s1.get("repository") or "").strip()
+                    sut_ref = str(s1.get("ref") or s1.get("sut_branch") or "").strip()
+                    sut_mr = str(s1.get("sut_mr") or "").strip()
+                    is_official_main = _is_report_official_main(s1)
+                    is_custom_branch = not is_official_main
                     rows.append(
                         {
                             "run_date": str(s1.get("run_date") or date_dir.name)[:10],
@@ -600,6 +622,11 @@ def build_daily_trend(reports_root: Path) -> dict[str, Any]:
                             "subject_id": str(s1.get("subject_id", "")),
                             "subject_name": str(s1.get("subject_name", "")),
                             "subject_type": str(s1.get("subject_type", "")),
+                            "repository": repo_url,
+                            "sut_ref": sut_ref,
+                            "sut_mr": sut_mr,
+                            "is_custom_branch": is_custom_branch,
+                            "is_official_main": not is_custom_branch,
                             "config_group": str(s2.get("config_group", "")),
                             "commit": str(s1.get("commit", ""))[:12],
                             "selection_key": selection_key,
@@ -665,7 +692,7 @@ def build_daily_trend(reports_root: Path) -> dict[str, Any]:
     latest_complete_idx_by_day_group: dict[tuple[str, str, str, str], int] = {}
     for idx, row in enumerate(rows):
         row.pop("_sort_ts", None)
-        if row["is_complete"]:
+        if row["is_complete"] and not row.get("is_custom_branch"):
             day_key = (
                 row["run_date"],
                 row["subject_id"],
@@ -697,9 +724,13 @@ def build_daily_trend(reports_root: Path) -> dict[str, Any]:
         else:
             row["delta_mean_score_percent"] = None
             row["is_primary_daily_run"] = False
-            row["archive_reason"] = (
-                "已被同日更新运行替代" if row["is_complete"] else "未完成/失败"
-            )
+            if row.get("is_custom_branch"):
+                label = row.get("sut_ref") or row.get("repository") or "自定义分支"
+                row["archive_reason"] = f"自定义分支/Fork（{label}）"
+            else:
+                row["archive_reason"] = (
+                    "已被同日更新运行替代" if row["is_complete"] else "未完成/失败"
+                )
             archived_rows.append(row)
 
     return {
@@ -889,7 +920,7 @@ def _evaluate_post_run_regressions(
                 (r for r in all_rows if isinstance(r, dict) and r.get("run_dir") == cur_rel),
                 None,
             )
-            if cur_row is None:
+            if cur_row is None or cur_row.get("is_custom_branch"):
                 continue
             group_key = (
                 str(cur_row.get("subject_id") or ""),
@@ -904,6 +935,7 @@ def _evaluate_post_run_regressions(
                 all_rows[i]
                 for i in range(cur_idx)
                 if isinstance(all_rows[i], dict)
+                and not all_rows[i].get("is_custom_branch")
                 and all_rows[i].get("run_dir") != cur_rel
                 and (
                     str(all_rows[i].get("subject_id") or ""),
@@ -2121,6 +2153,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=None,
         help="When MINI8_BACKEND_MODE=ephemeral-docker, flush and retain <run_dir>/backend-data after container removal",
     )
+    p_run.add_argument(
+        "--sut-repo",
+        default="",
+        help="Optional Agent Memory git repository URL (official or fork HTTPS URL)",
+    )
+    p_run.add_argument(
+        "--sut-branch",
+        "--sut-ref",
+        dest="sut_ref",
+        default="",
+        help="Optional Agent Memory branch, commit SHA, MR shorthand (!559/MR#559), or browser URL",
+    )
 
     p_update = sub.add_parser(
         "update",
@@ -2518,6 +2562,30 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0 if result["ok"] else 1
 
     if args.command == "run":
+        if getattr(args, "sut_repo", "") or getattr(args, "sut_ref", ""):
+            tpl_dir = str(HERE.parent / "template")
+            if tpl_dir not in sys.path:
+                sys.path.insert(0, tpl_dir)
+            from evaluation.control.sut_source import resolve_sut_source
+
+            bench_root = Path(
+                os.getenv("DAILY_BENCH_ROOT", "/Volumes/data1/agent-memory-daily-bench")
+            ).resolve()
+            resolved_sut = resolve_sut_source(
+                bench_root,
+                args.sut_repo,
+                args.sut_ref,
+                materialize=True,
+            )
+            os.environ["MINI8_SUT"] = resolved_sut["checkout_dir"]
+            os.environ["MINI8_SUT_REV"] = resolved_sut["commit"]
+            os.environ["MINI8_SUT_REPO"] = resolved_sut["repo_url"]
+            os.environ["MINI8_SUT_REF"] = resolved_sut["ref"]
+            os.environ["MINI8_SUT_BRANCH_LABEL"] = resolved_sut["sut_branch"]
+            os.environ["MINI8_SUT_MR"] = resolved_sut["sut_mr"]
+            os.environ["MINI8_SUT_NON_PRIMARY"] = (
+                "false" if resolved_sut["is_official_main"] else "true"
+            )
         raw_keep = os.getenv("DAILY_PRUNE_KEEP_DAYS", "").strip()
         prune_keep_days: int | None = None
         if raw_keep:

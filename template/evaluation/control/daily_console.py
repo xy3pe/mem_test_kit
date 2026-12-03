@@ -28,12 +28,13 @@ from .memory_overrides import (DEFAULT_ENGINE, ENGINES, FEATURES, PARAMETERS, RE
 from .console_sampling import catalog, sample_count, sampling_contract, validate_sample
 from . import console_environment as environments
 from . import console_sdk_profile as sdk
+from . import sut_source
 from ..storage.evaluation_jobs import EvaluationJobStore
 from ..storage.run_store import RunStore
 
 
 HISTORICAL_CACHE = {"llm": True, "embedding": True}
-CACHE_SCOPES = ("isolated", "shared")
+CACHE_SCOPES = ("isolated", "shared_ro", "shared")
 BACKEND_MODES = ("external", "ephemeral-docker")
 DEFAULT = {
     "subject_id": "agent_memory",
@@ -43,6 +44,7 @@ DEFAULT = {
     "cache": environments.profiles()["cache_defaults"],
     "cache_scope": "isolated",
     "backend_mode": "external",
+    "sut_source": dict(sut_source.EMPTY_SUT_SOURCE),
     "name": "Agent Memory 单题验证", "sample": "one",
     "endpoint": "http://113.46.219.251/v1", "model": "DeepSeek-V4.1-Flash-1017",
     "max_tokens": 4096, "workers": 1, "cutoff": 10, "infer": False,
@@ -120,7 +122,7 @@ def validate_cache(value):
 
 def validate_cache_scope(value):
     if not isinstance(value, str) or value not in CACHE_SCOPES:
-        raise ValueError("缓存目录策略必须为 isolated 或 shared")
+        raise ValueError("缓存目录策略必须为 isolated、shared_ro 或 shared")
     return value
 
 
@@ -130,7 +132,14 @@ def validate_backend_mode(value):
     return value
 
 
-def config_from_json(payload, bench=None, *, default_cache=None, default_engine=DEFAULT_ENGINE):
+def config_from_json(
+    payload,
+    bench=None,
+    *,
+    default_cache=None,
+    default_engine=DEFAULT_ENGINE,
+    allow_local_sut=False,
+):
     if not isinstance(payload, dict):
         raise ValueError("任务配置必须是对象")
     cfg = {"subject_id": "agent_memory", **payload}
@@ -146,6 +155,9 @@ def config_from_json(payload, bench=None, *, default_cache=None, default_engine=
             raise ValueError("MCP 服务需要插件画布配置")
         cfg["engine"] = validate_engine(cfg.get("engine", default_engine))
         cfg["backend_mode"] = validate_backend_mode(cfg.get("backend_mode", "external"))
+        cfg["sut_source"] = sut_source.normalize_sut_source(
+            cfg.get("sut_source"), allow_local=allow_local_sut
+        )
     cfg["environment"] = environments.validate_environment(
         cfg.get("environment", environments.default_environment(subject, bench)), subject)
     cfg["cache"] = validate_cache(cfg.get("cache", HISTORICAL_CACHE if default_cache is None else default_cache))
@@ -248,6 +260,7 @@ def read_task(folder):
         task["config"].setdefault("engine", "in_memory")
         task["config"].setdefault("access_mode", "sdk")
         task["config"].setdefault("backend_mode", "external")
+        task["config"].setdefault("sut_source", dict(sut_source.EMPTY_SUT_SOURCE))
     return task
 
 
@@ -257,8 +270,10 @@ def task_dir(root, ident):
     return root / ident
 
 
-def create(root, payload, bench=None, *, created_by=""):
-    cfg = config_from_json(payload, bench, default_cache=cache_defaults(root))
+def create(root, payload, bench=None, *, created_by="", allow_local_sut=False):
+    cfg = config_from_json(
+        payload, bench, default_cache=cache_defaults(root), allow_local_sut=allow_local_sut
+    )
     ident = uuid4().hex
     folder = root / ident
     folder.mkdir(mode=0o700)
@@ -313,13 +328,14 @@ def inspect_task(folder):
     return task
 
 
-def save(folder, payload, bench=None):
+def save(folder, payload, bench=None, *, allow_local_sut=False):
     with lock_task(folder):
         task = read_task(folder)
         if task["status"] != "draft":
             raise Conflict("任务已启动，配置已冻结")
         cfg = config_from_json(payload, bench, default_cache=task["config"]["cache"],
-                               default_engine=task["config"].get("engine", DEFAULT_ENGINE))
+                               default_engine=task["config"].get("engine", DEFAULT_ENGINE),
+                               allow_local_sut=allow_local_sut)
         task.update(config=cfg, planned=sample_count(cfg["sample"]))
         write_json(folder / "task.json", task)
     return task
@@ -346,11 +362,25 @@ def active_running_count(root, *, exclude_id=None):
     return count
 
 
-def start(folder, script, credential, bench, expected_config, sut, revision, *, service_keys=None, max_concurrent=0):
+def start(
+    folder,
+    script,
+    credential,
+    bench,
+    expected_config,
+    sut,
+    revision,
+    *,
+    service_keys=None,
+    max_concurrent=0,
+    allow_local_sut=False,
+):
     with lock_task(folder) as lock:
         task = read_json(folder / "task.json")
-        cfg = config_from_json(expected_config, bench)
-        if task["status"] != "draft" or config_from_json(task["config"], bench) != cfg:
+        cfg = config_from_json(expected_config, bench, allow_local_sut=allow_local_sut)
+        if task["status"] != "draft" or config_from_json(
+            task["config"], bench, allow_local_sut=allow_local_sut
+        ) != cfg:
             raise Conflict("任务状态或配置已变更，请刷新后确认")
         if max_concurrent and max_concurrent > 0:
             active = active_running_count(folder.parent, exclude_id=task["id"])
@@ -363,14 +393,45 @@ def start(folder, script, credential, bench, expected_config, sut, revision, *, 
                 credential = "no-auth"
         if not credential:
             raise ValueError("该模型地址需要 API Key")
-        if sut_revision(sut) != revision:
-            raise Conflict("SUT 源码已变更，请重新启动控制台确认版本")
+        src_cfg = cfg.get("sut_source") if cfg.get("subject_id", "agent_memory") == "agent_memory" else None
+        resolved_source = None
+        if sut_source.is_custom_sut_source(src_cfg):
+            resolved_source = sut_source.resolve_sut_source(
+                bench,
+                src_cfg["repo_url"],
+                src_cfg["ref"],
+                allow_local=allow_local_sut,
+                materialize=True,
+                base_sut=sut,
+            )
+            effective_sut = Path(resolved_source["checkout_dir"])
+            effective_revision = resolved_source["commit"]
+        else:
+            if sut_revision(sut) != revision:
+                raise Conflict("SUT 源码已变更，请重新启动控制台确认版本")
+            effective_sut = sut
+            effective_revision = revision
+
         python = environments.interpreter_info(bench, cfg["environment"]["python_env"])
         if not python["installed"] or not environments.python_path(bench, "daily").is_file():
             raise ValueError("本机依赖目录缺少所选环境或日评解释器")
-        task.update(status="running", started=now(), sut_revision=revision, config=cfg,
+        task.update(status="running", started=now(), sut_revision=effective_revision, config=cfg,
                     launch_environment={**cfg["environment"], "launch_node": socket.gethostname(),
                                         "python_version": python["version"]})
+        if resolved_source is not None:
+            task["sut_source_resolved"] = {
+                "repo_url": resolved_source["repo_url"],
+                "repo_label": resolved_source["repo_label"],
+                "ref": resolved_source["ref"],
+                "sut_branch": resolved_source["sut_branch"],
+                "sut_mr": resolved_source["sut_mr"],
+                "commit": resolved_source["commit"],
+                "short_commit": resolved_source["short_commit"],
+                "subject": resolved_source["subject"],
+                "is_official_main": resolved_source["is_official_main"],
+                "deps_changed": resolved_source["deps_changed"],
+                "deps_warning": resolved_source["deps_warning"],
+            }
         write_json(folder / "task.json", task)
         env = {k: v for k, v in os.environ.items()
                if k not in {"MINI8_PROVIDER_KEYS", "MINI8_PROVIDER_KEYS_FILE", "MINI8_RECOVERY_SOURCE", "MINI8_RECOVERY_HISTORIES"}}
@@ -383,7 +444,7 @@ def start(folder, script, credential, bench, expected_config, sut, revision, *, 
         try:
             with (folder / "execution.log").open("ab") as log:
                 proc = subprocess.Popen(
-                    [sys.executable, str(script), "worker", "--task-dir", str(folder), "--bench", str(bench), "--sut", str(sut)],
+                    [sys.executable, str(script), "worker", "--task-dir", str(folder), "--bench", str(bench), "--sut", str(effective_sut)],
                     env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                     start_new_session=True, pass_fds=(lock.fileno(),),
                 )
@@ -428,7 +489,9 @@ def write_suite(folder, kit, cfg, *, backend=None):
     subject = cfg.get("subject_id", "agent_memory")
     target = next(t for t in suite["targets"] if t["subject_id"] == subject and t["enabled"])
     cache = cfg.get("cache", HISTORICAL_CACHE)
-    target.setdefault("cache", {}).update({f"{key}_cache_mode": "read-write" if enabled else "bypass"
+    cache_scope = cfg.get("cache_scope", "isolated")
+    active_cache_mode = "read-only" if cache_scope == "shared_ro" else "read-write"
+    target.setdefault("cache", {}).update({f"{key}_cache_mode": active_cache_mode if enabled else "bypass"
                                           for key, enabled in cache.items()})
     sampling_path, document = sampling_contract(kit, cfg["sample"])
     if document is not None:
@@ -506,7 +569,7 @@ def execute(folder, kit, bench, sut):
     agent = cfg.get("subject_id", "agent_memory") == "agent_memory"
     frozen = run if agent else folder / "frozen"
     cache_scope = cfg.get("cache_scope", "isolated")
-    cache_dir = (bench / "cache") if cache_scope == "shared" else (folder / "cache")
+    cache_dir = (bench / "cache") if cache_scope in {"shared", "shared_ro"} else (folder / "cache")
     cache_dir.mkdir(parents=True, exist_ok=True)
     backend_mode = cfg.get("backend_mode", "external") if agent else "external"
     use_ephemeral = agent and backend_mode == "ephemeral-docker"
@@ -531,6 +594,15 @@ def execute(folder, kit, bench, sut):
         MINI8_WORK=str(bench / "env"), DAILY_BENCH_ROOT=str(bench), PYTHONUNBUFFERED="1",
         PYTHONPATH=os.pathsep.join(map(str, (kit / "local-mini8", kit / "template", sut))),
     )
+    resolved_src = task.get("sut_source_resolved")
+    if agent and isinstance(resolved_src, dict):
+        env.update(
+            MINI8_SUT_REPO=str(resolved_src.get("repo_url") or ""),
+            MINI8_SUT_REF=str(resolved_src.get("ref") or ""),
+            MINI8_SUT_BRANCH_LABEL=str(resolved_src.get("sut_branch") or ""),
+            MINI8_SUT_MR=str(resolved_src.get("sut_mr") or ""),
+            MINI8_SUT_NON_PRIMARY="false" if resolved_src.get("is_official_main") else "true",
+        )
     if agent and not use_ephemeral:
         env.update(REDIS_PORT=str(cfg["redis_port"]), ES_URL=f"http://127.0.0.1:{cfg['es_port']}",
                    ES_HOSTS=f"http://127.0.0.1:{cfg['es_port']}", MILVUS_LOW=f"http://127.0.0.1:{cfg['milvus_port']}",

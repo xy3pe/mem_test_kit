@@ -17,6 +17,8 @@ KIT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(KIT / "template"))
 from evaluation.control import daily_console as tasks
 from evaluation.control import console_explorer as explorer
+from evaluation.control import daily_trigger
+from evaluation.control import sut_source
 from evaluation.sut.explorer_backends import BackendError, local_url
 from daily_diff import diff_runs, render_daily_diff_html, render_daily_diff_markdown
 from daily_report import DATASET_LABELS, TASK_FAMILY_LABELS
@@ -118,12 +120,22 @@ def _daily_reports_catalog(reports_dir: Path) -> dict:
             lw = lp.get("write") if isinstance(lp.get("write"), dict) else {}
             le = lp.get("user_e2e") if isinstance(lp.get("user_e2e"), dict) else {}
             tot = s4.get("totals_by_stage") if isinstance(s4.get("totals_by_stage"), dict) else {}
+            repo_url = str(s1.get("sut_repo") or s1.get("repository") or "").strip()
+            sut_ref = str(s1.get("ref") or s1.get("sut_branch") or "").strip()
+            sut_mr = str(s1.get("sut_mr") or "").strip()
+            is_official_main = sut_source.is_report_official_main(s1)
             runs.append({
                 "date": day_dir.name,
                 "run_name": sub.name,
                 "run_dir": f"{day_dir.name}/{sub.name}",
+                "subject_id": str(s1.get("subject_id") or ""),
                 "subject_name": str(s1.get("subject_name") or sub.name),
                 "config_group": str(s2.get("config_group") or ""),
+                "repository": repo_url,
+                "repo_label": sut_source.short_repo_label(repo_url) if repo_url else "",
+                "sut_ref": sut_ref,
+                "sut_mr": sut_mr,
+                "is_official_main": is_official_main,
                 "commit": str(s1.get("commit") or "")[:12],
                 "selection_key": str(sel.get("selection_key") or ""),
                 "cutoff": s2.get("primary_cutoff") or s3.get("primary_cutoff"),
@@ -147,6 +159,81 @@ def _daily_reports_catalog(reports_dir: Path) -> dict:
     has_trend = (root / "daily-trend.html").is_file() or bool(days)
     return {"available": True, "reports_dir": str(root), "has_trend": has_trend, "days": days}
 
+
+def _match_daily_baseline(folder: Path, task: dict, daily_catalog: dict) -> dict | None:
+    """Find the latest official main daily report matching this completed task's selection & cutoff."""
+    if not task.get("has_report"):
+        return None
+    jpath = folder / "run" / "daily_eval_report.json"
+    if not jpath.is_file():
+        return None
+    try:
+        doc = json.loads(jpath.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    s1 = doc.get("1_test_subject") if isinstance(doc.get("1_test_subject"), dict) else {}
+    s2 = doc.get("2_config_group") if isinstance(doc.get("2_config_group"), dict) else {}
+    sel = s1.get("selection") if isinstance(s1.get("selection"), dict) else {}
+    task_sel = str(sel.get("selection_key") or "").strip()
+    task_cutoff = s2.get("primary_cutoff") or task.get("config", {}).get("cutoff")
+    task_subject = str(s1.get("subject_id") or task.get("config", {}).get("subject_id") or "agent_memory")
+
+    official_candidates = []
+    for day in daily_catalog.get("days") or ():
+        for run in day.get("runs") or ():
+            if not run.get("is_official_main", True):
+                continue
+            if not run.get("planned") or not run.get("succeeded"):
+                continue
+            official_candidates.append(run)
+
+    if not official_candidates:
+        return None
+
+    def _pick(predicate):
+        return next((r for r in official_candidates if predicate(r)), None)
+
+    matched = (
+        _pick(
+            lambda r: r.get("subject_id") == task_subject
+            and task_sel
+            and r.get("selection_key") == task_sel
+            and r.get("cutoff") == task_cutoff
+            and r.get("succeeded") == r.get("planned")
+        )
+        or _pick(
+            lambda r: r.get("subject_id") == task_subject
+            and task_sel
+            and r.get("selection_key") == task_sel
+            and r.get("cutoff") == task_cutoff
+        )
+        or _pick(
+            lambda r: r.get("subject_id") == task_subject
+            and task_sel
+            and r.get("selection_key") == task_sel
+        )
+        or _pick(
+            lambda r: r.get("subject_id") == task_subject
+            and r.get("config_group") == "baseline_top50"
+            and r.get("succeeded") == r.get("planned")
+        )
+        or _pick(lambda r: r.get("subject_id") == task_subject)
+    )
+    if matched is None:
+        return None
+    date_part = matched["date"]
+    run_part = matched["run_name"]
+    return {
+        "date": date_part,
+        "run_name": run_part,
+        "subject_name": matched["subject_name"],
+        "config_group": matched["config_group"],
+        "score": matched.get("score"),
+        "cutoff": matched.get("cutoff"),
+        "selection_key": matched.get("selection_key", ""),
+        "diff_url": f"/task-vs-daily-diff/{task['id']}/{date_part}/{run_part}",
+    }
+
 ASSETS = Path(__file__).with_name("console-ui")
 STATIC = {"/": ("index.html", "text/html"), "/console.css": ("console.css", "text/css"),
           "/console.js": ("console.js", "text/javascript"),
@@ -169,9 +256,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         csp = ("sandbox allow-scripts allow-downloads allow-popups; default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'"
-               if report else "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+               if report else "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
         if explorer_page:
-            csp = "default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'"
+            csp = "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'"
         self.send_header("Content-Security-Policy", csp)
         self.end_headers()
         self.wfile.write(data)
@@ -220,12 +307,112 @@ class Handler(BaseHTTPRequestHandler):
                                          "current_user": remote_user,
                                          "max_concurrent": getattr(self.server, "max_concurrent", 0)})
             if path == "/api/tasks":
+                allow_local_sut = bool(getattr(self.server, "allow_local_sut", False))
                 if post:
-                    return self.respond(201, tasks.create(root, body, self.server.bench, created_by=remote_user))
-                rows = [tasks.inspect_task(p.parent) for p in root.glob("*/task.json") if tasks.ID.fullmatch(p.parent.name)]
+                    return self.respond(
+                        201,
+                        tasks.create(
+                            root,
+                            body,
+                            self.server.bench,
+                            created_by=remote_user,
+                            allow_local_sut=allow_local_sut,
+                        ),
+                    )
+                daily_cat = _daily_reports_catalog(_daily_reports_root(self.server))
+                rows = []
+                for p in root.glob("*/task.json"):
+                    if not tasks.ID.fullmatch(p.parent.name):
+                        continue
+                    item = tasks.inspect_task(p.parent)
+                    matched = _match_daily_baseline(p.parent, item, daily_cat)
+                    if matched is not None:
+                        item["matched_daily_baseline"] = matched
+                    rows.append(item)
                 return self.respond(200, sorted(rows, key=lambda t: (t["created"], t["id"]), reverse=True))
             if not post and path == "/api/daily-reports":
                 return self.respond(200, _daily_reports_catalog(_daily_reports_root(self.server)))
+            if not post and path == "/api/daily/trigger-defaults":
+                return self.respond(
+                    200,
+                    daily_trigger.get_trigger_defaults(
+                        _daily_reports_root(self.server),
+                        self.server.bench,
+                        KIT,
+                        sut_revision_sha=self.server.revision,
+                    ),
+                )
+            if post and path == "/api/daily/resolve-ref":
+                return self.respond(
+                    200,
+                    daily_trigger.resolve_ref_preview(
+                        self.server.bench,
+                        body,
+                        allow_local=bool(getattr(self.server, "allow_local_sut", False)),
+                    ),
+                )
+            if not post and path == "/api/daily/runs/active":
+                return self.respond(
+                    200,
+                    daily_trigger.get_daily_run_status(
+                        _daily_reports_root(self.server),
+                        self.server.bench,
+                        KIT,
+                        sut_revision_sha=self.server.revision,
+                    ),
+                )
+            if post and path == "/api/daily/runs":
+                return self.respond(
+                    202,
+                    daily_trigger.start_daily_run(
+                        _daily_reports_root(self.server),
+                        self.server.bench,
+                        KIT,
+                        self.server.sut,
+                        body,
+                        triggered_by=remote_user or "console",
+                        credential=self.server.credential,
+                        allow_local=bool(getattr(self.server, "allow_local_sut", False)),
+                    ),
+                )
+            if post and path == "/api/daily/runs/stop":
+                return self.respond(
+                    200,
+                    daily_trigger.stop_daily_run(
+                        _daily_reports_root(self.server), self.server.bench, KIT
+                    ),
+                )
+            match = re.fullmatch(
+                r"/task-vs-daily-diff/([a-f0-9]{32})/(\d{4}-\d{2}-\d{2}(?:_\d{2}-\d{2}-\d{2})?)/([A-Za-z0-9][A-Za-z0-9._-]{0,160})(?:/daily_diff\.(html|json|md))?",
+                path,
+            )
+            if not post and match:
+                task_id, d_date, d_run, ext = match.groups()
+                ext = ext or "html"
+                folder = tasks.task_dir(root, task_id)
+                task = tasks.read_task(folder)
+                if not task["has_report"]:
+                    raise FileNotFoundError("任务尚未生成报告")
+                d_root = _daily_reports_root(self.server)
+                daily_dir = _safe_daily_child(d_root, d_date, d_run)
+                if not (daily_dir / "daily_eval_report.json").is_file():
+                    raise FileNotFoundError("日评报告不存在")
+                diff_doc = diff_runs(daily_dir, folder / "run")
+                if ext == "json":
+                    return self.respond(200, json.dumps(diff_doc, ensure_ascii=False, indent=2).encode(), "application/json", report=True)
+                if ext == "md":
+                    return self.respond(200, render_daily_diff_markdown(diff_doc).encode(), "text/plain", report=True)
+                html = render_daily_diff_html(
+                    diff_doc,
+                    console_tasks=[
+                        {"role": "正式日评基线", "id": f"{d_date}/{d_run}", "name": diff_doc["base"]["label"], "report_href": f"/daily-reports/{d_date}/{d_run}/daily_eval_report.html"},
+                        {"role": "当前任务", "id": task_id, "name": task["config"]["name"], "report_href": f"/reports/{task_id}/daily_eval_report.html"},
+                    ],
+                    back_href=f"/#/task/{task_id}",
+                    back_label="任务详情",
+                    export_base_href=f"/task-vs-daily-diff/{task_id}/{d_date}/{d_run}",
+                )
+                return self.respond(200, html.encode(), "text/html", report=True)
             match = re.fullmatch(r"/diffs/([a-f0-9]{32})/([a-f0-9]{32})(?:/daily_diff\.(html|json|md))?", path)
             if not post and match:
                 base_id, head_id, ext = match.groups()
@@ -325,14 +512,26 @@ class Handler(BaseHTTPRequestHandler):
             match = re.fullmatch(r"/api/tasks/([a-f0-9]{32})(?:/(save|start|stop))?", path)
             if match:
                 folder = tasks.task_dir(root, match[1])
+                allow_local_sut = bool(getattr(self.server, "allow_local_sut", False))
                 if not post and not match[2]:
-                    return self.respond(200, tasks.inspect_task(folder))
+                    item = tasks.inspect_task(folder)
+                    matched = _match_daily_baseline(
+                        folder, item, _daily_reports_catalog(_daily_reports_root(self.server))
+                    )
+                    if matched is not None:
+                        item["matched_daily_baseline"] = matched
+                    return self.respond(200, item)
                 if post and match[2] == "save":
-                    return self.respond(200, tasks.save(folder, body, self.server.bench))
+                    return self.respond(
+                        200,
+                        tasks.save(folder, body, self.server.bench, allow_local_sut=allow_local_sut),
+                    )
                 if post and match[2] == "stop":
                     return self.respond(200, tasks.stop(folder))
                 if post and match[2] == "start":
-                    config = tasks.config_from_json(body.get("config"), self.server.bench)
+                    config = tasks.config_from_json(
+                        body.get("config"), self.server.bench, allow_local_sut=allow_local_sut
+                    )
                     key = body.get("key") or ""
                     if not isinstance(key, str) or len(key) > 2048 or any(ord(c) < 32 for c in key):
                         raise ValueError("API Key 格式无效")
@@ -356,6 +555,7 @@ class Handler(BaseHTTPRequestHandler):
                             self.server.revision,
                             service_keys=keys,
                             max_concurrent=getattr(self.server, "max_concurrent", 0),
+                            allow_local_sut=allow_local_sut,
                         ),
                     )
             self.respond(404, {"error": "页面不存在"})
@@ -412,6 +612,7 @@ def main():
     parser.add_argument("--public-origin", help="Optional trusted reverse-proxy origin, e.g. https://113.47.11.30")
     parser.add_argument("--max-concurrent", type=int, default=2, help="Max simultaneously running console tasks (0 = unlimited)")
     parser.add_argument("--explorer-mcp-url", help="Optional loopback HTTP origin of an active upstream MCP Explorer")
+    parser.add_argument("--allow-local-sut-repos", action="store_true", help="Allow local filesystem git paths as custom SUT repositories (dev/test only)")
     args = parser.parse_args()
     bench = args.bench.resolve()
     sut = args.sut.resolve()
@@ -433,6 +634,7 @@ def main():
         http.daily_reports = args.daily_reports.resolve() if args.daily_reports else (bench / "reports").resolve()
         http.public_origin = pub_origin
         http.max_concurrent = max(0, int(args.max_concurrent))
+        http.allow_local_sut = bool(args.allow_local_sut_repos)
         http.tags = tasks.sut_tags(sut, revision)
         http.explorer_mcp = local_url(args.explorer_mcp_url, "http") if args.explorer_mcp_url else ""
         print(f"http://127.0.0.1:{http.server_port}/   Agent Memory {revision}", flush=True)

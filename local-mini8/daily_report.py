@@ -1415,6 +1415,36 @@ def build_daily_report(
             **({"access_mode": data.subject["access_mode"]} if data.subject.get("access_mode") else {}),
             **({"mcp_calls": data.subject["mcp_calls"]} if "mcp_calls" in data.subject else {}),
             "repository": str(data.subject.get("repository", "")),
+            **(
+                {"sut_repo": str(data.subject["sut_repo"])}
+                if data.subject.get("sut_repo")
+                else {}
+            ),
+            **(
+                {"ref": str(data.subject["ref"])}
+                if data.subject.get("ref")
+                else {}
+            ),
+            **(
+                {"sut_branch": str(data.subject["sut_branch"])}
+                if data.subject.get("sut_branch")
+                else {}
+            ),
+            **(
+                {"sut_mr": str(data.subject["sut_mr"])}
+                if data.subject.get("sut_mr")
+                else {}
+            ),
+            **(
+                {"is_custom_branch": True}
+                if data.subject.get("is_custom_branch")
+                else {}
+            ),
+            **(
+                {"is_official_main": bool(data.subject["is_official_main"])}
+                if "is_official_main" in data.subject
+                else {}
+            ),
             "commit": str(data.subject.get("commit", "")),
             "kit_commit": str(data.subject.get("kit_commit", "")),
             "run_id": data.run_id,
@@ -2006,6 +2036,11 @@ def render_daily_report_markdown(report: Mapping[str, Any]) -> str:
                 ],
                 *_mcp_report_rows(s1),
                 ["代码仓库", s1["repository"] or "—"],
+                *(
+                    [["代码分支 / 引用", f"`{s1['ref']}`"]]
+                    if s1.get("ref")
+                    else []
+                ),
                 ["被测代码版本", f"`{s1['commit']}`" if s1["commit"] else "—"],
                 [
                     "评测工具版本",
@@ -3197,6 +3232,11 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
             ],
             *_mcp_report_rows(s1),
             ["代码仓库", s1["repository"] or "—"],
+            *(
+                [["代码分支 / 引用", str(s1["ref"])]]
+                if s1.get("ref")
+                else []
+            ),
             [
                 "被测代码版本 / 评测工具版本",
                 f"{s1['commit'] or '—'} / {s1['kit_commit'] or '—'}",
@@ -5544,6 +5584,16 @@ def collect_agent_memory_run(
             or release_identity.get("kit_commit_sha")
             or "",
         }
+        for extra_key in (
+            "sut_repo",
+            "ref",
+            "sut_branch",
+            "sut_mr",
+            "is_custom_branch",
+            "is_official_main",
+        ):
+            if extra_key in spec_subject and spec_subject[extra_key] not in (None, ""):
+                subject_meta[extra_key] = spec_subject[extra_key]
 
     if spec_cg:
         config_group_meta = dict(spec_cg)

@@ -1093,6 +1093,30 @@ def main(argv=None) -> int:
         selection_key=manifest["selection_key"],
         cache_dir=os.environ.get("MINI8_CACHE_DIR", ""),
     )
+    sut_repo_override = os.getenv("MINI8_SUT_REPO", "").strip()
+    sut_ref_override = os.getenv("MINI8_SUT_REF", "").strip()
+    sut_branch_override = os.getenv("MINI8_SUT_BRANCH_LABEL", "").strip()
+    sut_mr_override = os.getenv("MINI8_SUT_MR", "").strip()
+    sut_non_primary = os.getenv("MINI8_SUT_NON_PRIMARY", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+    if sut_repo_override:
+        run_spec_base["subject"]["repository"] = sut_repo_override
+        run_spec_base["subject"]["sut_repo"] = sut_repo_override
+    if sut_ref_override:
+        run_spec_base["subject"]["ref"] = sut_ref_override
+    if sut_branch_override:
+        run_spec_base["subject"]["sut_branch"] = sut_branch_override
+    if sut_mr_override:
+        run_spec_base["subject"]["sut_mr"] = sut_mr_override
+    if sut_non_primary:
+        run_spec_base["subject"]["is_custom_branch"] = True
+        run_spec_base["subject"]["is_official_main"] = False
+    elif sut_repo_override or sut_ref_override:
+        run_spec_base["subject"]["is_official_main"] = True
 
     cmd = [
         sys.executable,
