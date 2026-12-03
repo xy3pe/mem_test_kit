@@ -172,13 +172,9 @@ async function listPage(gen) {
         actions.push(`<a href="${escapeHTML(b.diff_url)}" target="_blank" rel="noopener noreferrer" title="对比最新正式日评 ${escapeHTML(b.date)} ${escapeHTML(b.config_group)}">对比日评 Diff ↗</a>`);
       }
       if (hasStorage(t)) actions.push(storageLink(t.id));
-      const liveMeta =
-        matchesActiveDaily(t) && activeDailyParts.length
-          ? `<div class="live-inline-meta"><i class="live-dot" aria-hidden="true"></i><span>${escapeHTML(activeDailyParts.join(" · "))}</span></div>`
-          : "";
       return `<tr><td><div class="task-entry"><label class="compare-choice"><input type="checkbox" data-compare="${t.id}" aria-label="选择对比任务 ${t.id}"></label>
         <div><a href="#/task/${t.id}">${escapeHTML(t.config.name)}</a><code class="task-id">${t.id}</code>
-        <small>${escapeHTML(sampleLabel(t.config.sample, settings.samples))} · Top ${t.config.cutoff}${t.created_by ? ` · 创建人 ${escapeHTML(t.created_by)}` : ""}</small>${liveMeta}</div></div></td>
+        <small>${escapeHTML(sampleLabel(t.config.sample, settings.samples))} · Top ${t.config.cutoff}${t.created_by ? ` · 创建人 ${escapeHTML(t.created_by)}` : ""}</small></div></div></td>
         <td>${badge(t)}</td><td class="mono">${time(t.started)}</td><td class="num">${duration(t)}</td><td class="num">${percent(countRate(t))}<small>${t.completed ?? "—"} / ${t.planned} 题</small></td>
         <td class="num">${percent(t.score)}</td><td class="col-actions"><div class="task-links">${actions.join("")}</div></td></tr>`;
     }).join("");

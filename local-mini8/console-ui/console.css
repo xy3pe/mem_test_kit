@@ -600,21 +600,6 @@ label small,
 .compare-choice input { margin: 0; width: 16px; height: 16px; accent-color: var(--accent); }
 .compare-count { color: var(--muted); font-size: .85rem; }
 .task-links { display: inline-flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px 14px; }
-.live-inline-meta {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 5px 8px;
-  margin-top: 4px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--soft);
-  border: 1px solid var(--accent-border);
-  color: var(--accent);
-  font-size: 0.74rem;
-  font-weight: 540;
-}
-.live-inline-meta .live-dot { width: 6px; height: 6px; box-shadow: none; }
 .selected-task { background: var(--soft); }
 .task-id { background: transparent; padding: 0; color: var(--muted); }
 .loading {
