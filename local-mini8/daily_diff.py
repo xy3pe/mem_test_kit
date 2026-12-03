@@ -191,6 +191,16 @@ def _extract_run_meta(json_path: Path, doc: Mapping[str, Any]) -> dict[str, Any]
     }
 
 
+def _sanitize_json_value(value: Any) -> Any:
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, Mapping):
+        return {str(k): _sanitize_json_value(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_sanitize_json_value(item) for item in value]
+    return value
+
+
 def _md_cell(value: Any) -> str:
     return str(value if value is not None else "—").replace("|", "\\|").replace("\r", " ").replace("\n", " ")
 
@@ -325,6 +335,11 @@ def diff_runs(
 
     base_k, base_qs = _select_questions_by_cutoff(base_doc, cutoff=cutoff)
     head_k, head_qs = _select_questions_by_cutoff(head_doc, cutoff=cutoff)
+    if base_k != head_k:
+        raise ValueError(
+            f"Cutoff mismatch between base (Top {base_k}) and head (Top {head_k}); "
+            "pass --cutoff explicitly to compare at a common retrieval depth"
+        )
     all_keys = sorted(set(base_qs.keys()) | set(head_qs.keys()))
 
     paired_rows: list[dict[str, Any]] = []
@@ -554,7 +569,7 @@ def diff_runs(
 
     # Evaluate regression gate rules.
     triggered_rules: list[dict[str, Any]] = []
-    if paired_count == 0 and (len(all_keys) > 0 or cutoff is not None):
+    if paired_count == 0:
         triggered_rules.append(
             {
                 "rule": "no_paired_questions",
@@ -713,10 +728,16 @@ def diff_runs(
             "both_incomplete": both_incomplete,
         },
     }
+    doc = _sanitize_json_value(doc)
+    hashable_doc = {k: v for k, v in doc.items() if k != "generated_at"}
     doc["diff_content_sha256"] = hashlib.sha256(
-        json.dumps(doc, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode(
-            "utf-8"
-        )
+        json.dumps(
+            hashable_doc,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+            allow_nan=False,
+        ).encode("utf-8")
     ).hexdigest()
     return doc
 
@@ -757,17 +778,19 @@ def render_daily_diff_markdown(diff_doc: Mapping[str, Any]) -> str:
     ps = diff_doc["paired_summary"]
     gate = diff_doc["regression_gate"]
 
+    cutoff_info = diff_doc.get("cutoff") or {}
+    cutoff_k = cutoff_info.get("base", base.get("primary_cutoff", 50))
     lines = [
-        f"# 同题配对 Diff 报告：{base['label']} vs {head['label']}",
+        f"# 同题配对 Diff 报告：{_md_cell(base['label'])} vs {_md_cell(head['label'])}",
         "",
-        f"> 生成时间：{diff_doc['generated_at']} | 门禁结论：**{'通过 (PASS)' if gate['passed'] else '触发回归告警 (FAIL)'}**",
+        f"> 生成时间：{diff_doc['generated_at']} | 检索深度：**Top {cutoff_k}** | 门禁结论：**{'通过 (PASS)' if gate['passed'] else '触发回归告警 (FAIL)'}**",
         "",
         "## 1. 运行元信息与配对总览",
         "",
         "| 维度 | Base（基准） | Head（对比） | 变化 |",
         "| --- | --- | --- | --- |",
-        f"| 运行目录 | `{base['run_dir']}` | `{head['run_dir']}` | — |",
-        f"| 日期 / Commit | {base['run_date']} / `{base['commit'] or '—'}` | {head['run_date']} / `{head['commit'] or '—'}` | — |",
+        f"| 运行目录 | `{_md_cell(base['run_dir'])}` | `{_md_cell(head['run_dir'])}` | — |",
+        f"| 日期 / Commit | {_md_cell(base['run_date'])} / `{_md_cell(base['commit'] or '—')}` | {_md_cell(head['run_date'])} / `{_md_cell(head['commit'] or '—')}` | — |",
         f"| 原始完成题数 | {base['succeeded_questions']}/{base['planned_questions']} | {head['succeeded_questions']}/{head['planned_questions']} | 共同配对 **{ps['paired_count']}** 题 |",
         f"| **配对均分** | **{_fmt_pct(ps['base_mean_score_percent'])}** | **{_fmt_pct(ps['head_mean_score_percent'])}** | **{_fmt_pct(ps['delta_mean_score_percent'], signed=True)}** |",
         f"| 配对对错题正确率 | {_fmt_pct(ps['base_binary_accuracy_percent'])} | {_fmt_pct(ps['head_binary_accuracy_percent'])} | {_fmt_pct(ps['delta_binary_accuracy_percent'], signed=True)} |",
@@ -796,6 +819,23 @@ def render_daily_diff_markdown(diff_doc: Mapping[str, Any]) -> str:
         for row in diff_doc["by_dataset"]:
             lines.append(
                 f"| {_md_cell(row['dataset_name'])} | {row['paired_count']} | "
+                f"{_fmt_pct(row['base_mean_score_percent'])} | {_fmt_pct(row['head_mean_score_percent'])} | "
+                f"{_fmt_pct(row['delta_mean_score_percent'], signed=True)} | +{row['improved']} / -{row['regressed']} |"
+            )
+        lines.append("")
+
+    if diff_doc.get("by_family"):
+        lines.extend(
+            [
+                "## 2.5 分题型配对对比",
+                "",
+                "| 题型 | 配对题数 | Base 均分 | Head 均分 | 净变化 | 修复 / 退化 |",
+                "| --- | ---: | ---: | ---: | ---: | ---: |",
+            ]
+        )
+        for row in diff_doc["by_family"]:
+            lines.append(
+                f"| {_md_cell(row['family_label'])} | {row['paired_count']} | "
                 f"{_fmt_pct(row['base_mean_score_percent'])} | {_fmt_pct(row['head_mean_score_percent'])} | "
                 f"{_fmt_pct(row['delta_mean_score_percent'], signed=True)} | +{row['improved']} / -{row['regressed']} |"
             )
@@ -840,6 +880,35 @@ def render_daily_diff_markdown(diff_doc: Mapping[str, Any]) -> str:
             )
     else:
         lines.append("配对题目中无任何分数变化。")
+    unpaired = diff_doc.get("unpaired") or {}
+    unpaired_rows: list[tuple[str, Mapping[str, Any]]] = []
+    for bucket_label, key in (
+        ("仅 Base 完成", "base_only"),
+        ("仅 Head 完成", "head_only"),
+        ("双边均未完成", "both_incomplete"),
+    ):
+        for item in unpaired.get(key) or ():
+            if isinstance(item, Mapping):
+                unpaired_rows.append((bucket_label, item))
+    if unpaired_rows:
+        lines.extend(
+            [
+                "",
+                "<details>",
+                f"<summary>未进入配对交集的单边/未完成题目隔离清单（共 {len(unpaired_rows)} 题，点击展开）</summary>",
+                "",
+                "| 隔离分组 | 题目 ID | 数据集 | Base 状态 | Head 状态 |",
+                "| --- | --- | --- | --- | --- |",
+            ]
+        )
+        for bucket_label, item in unpaired_rows:
+            lines.append(
+                f"| {bucket_label} | `{_md_cell(item.get('query_id'))}` | "
+                f"{_md_cell(item.get('dataset_name') or item.get('source_id'))} | "
+                f"{_md_cell((item.get('base') or {}).get('status'))} | "
+                f"{_md_cell((item.get('head') or {}).get('status'))} |"
+            )
+        lines.extend(["", "</details>"])
     lines.append("")
     return "\n".join(lines)
 
@@ -857,6 +926,8 @@ def _score_badge_html(side: Mapping[str, Any]) -> str:
             return f'<span class="badge pass">满分 {v:.3f}</span>'
         if v > 1e-6:
             return f'<span class="badge warn">部分 {v:.3f}</span>'
+        if v < -1e-6:
+            return f'<span class="badge fail">负分 {v:.3f}</span>'
         return f'<span class="badge fail">零分 {v:.3f}</span>'
     return f'<span class="badge neutral">{escape(label)}</span>'
 
@@ -895,6 +966,21 @@ def render_daily_diff_html(diff_doc: Mapping[str, Any]) -> str:
         for r in diff_doc["by_dataset"]
     )
 
+    fam_rows_html = "".join(
+        "<tr>"
+        f'<td class="col-nowrap">{escape(str(r["family_label"]))}</td>'
+        f'<td class="num">{r["paired_count"]}</td>'
+        f'<td class="num">{escape(_fmt_pct(r["base_mean_score_percent"]))}</td>'
+        f'<td class="num">{escape(_fmt_pct(r["head_mean_score_percent"]))}</td>'
+        f'<td class="num">{_delta_badge_html(r["delta_mean_score_percent"])}</td>'
+        f'<td class="num">+{r["improved"]} / -{r["regressed"]}</td>'
+        "</tr>"
+        for r in (diff_doc.get("by_family") or ())
+    ) or '<tr><td colspan="6" class="muted">无配对题型</td></tr>'
+
+    cutoff_info = diff_doc.get("cutoff") or {}
+    cutoff_k = cutoff_info.get("base", base.get("primary_cutoff", 50))
+
     tr_rows_html = "".join(
         "<tr>"
         f"<td class='col-nowrap'><span class='badge {failure_tone(tr['from_code'])}'>{escape(tr['from_label'])}</span></td>"
@@ -924,7 +1010,7 @@ def render_daily_diff_html(diff_doc: Mapping[str, Any]) -> str:
             f'<tr class="q-row" data-change="{escape(change)}" data-ds="{escape(q["source_id"])}" '
             f'data-search="{escape(search_blob)}" data-target="{row_id}">'
             f'<td class="col-nowrap">{change_badge}</td>'
-            f'<td class="col-sticky"><code>{escape(q["query_id"])}</code></td>'
+            f'<td class="col-nowrap"><code>{escape(q["query_id"])}</code></td>'
             f'<td class="col-nowrap">{escape(q["dataset_name"])}</td>'
             f'<td class="col-nowrap">{escape(q["family_label"])}</td>'
             f'<td class="col-nowrap">{_score_badge_html(q["base"])} <span class="badge {failure_tone(q["base"]["diag_code"])}">{escape(q["base"]["diag_label"])}</span></td>'
@@ -944,6 +1030,38 @@ def render_daily_diff_html(diff_doc: Mapping[str, Any]) -> str:
             f'<pre>{escape(q["head"]["model_answer"] or "（无作答文本）")}</pre></div>'
             f"</div></div></td></tr>"
         )
+
+    unpaired = diff_doc.get("unpaired") or {}
+    unpaired_html_rows: list[str] = []
+    for bucket_label, key in (
+        ("仅 Base 完成", "base_only"),
+        ("仅 Head 完成", "head_only"),
+        ("双边均未完成", "both_incomplete"),
+    ):
+        for item in unpaired.get(key) or ():
+            if not isinstance(item, Mapping):
+                continue
+            unpaired_html_rows.append(
+                "<tr>"
+                f'<td class="col-nowrap"><span class="badge neutral">{escape(bucket_label)}</span></td>'
+                f'<td class="col-nowrap"><code>{escape(str(item.get("query_id") or ""))}</code></td>'
+                f'<td class="col-nowrap">{escape(str(item.get("dataset_name") or item.get("source_id") or ""))}</td>'
+                f'<td class="col-nowrap">{escape(str((item.get("base") or {}).get("status") or "—"))}</td>'
+                f'<td class="col-nowrap">{escape(str((item.get("head") or {}).get("status") or "—"))}</td>'
+                "</tr>"
+            )
+    unpaired_section_html = (
+        f'<details style="margin-top:18px"><summary style="cursor:pointer;font-weight:700;color:var(--accent)">'
+        f"未进入配对交集的单边/未完成题目隔离清单（共 {len(unpaired_html_rows)} 题，点击展开）</summary>"
+        '<div class="scroll" style="margin-top:10px"><table><thead><tr>'
+        '<th class="col-nowrap">隔离分组</th><th class="col-nowrap">题目 ID</th>'
+        '<th class="col-nowrap">数据集</th><th class="col-nowrap">Base 状态</th>'
+        '<th class="col-nowrap">Head 状态</th></tr></thead><tbody>'
+        + "".join(unpaired_html_rows)
+        + "</tbody></table></div></details>"
+        if unpaired_html_rows
+        else ""
+    )
 
     return f"""<!doctype html>
 <html lang="zh-CN">
@@ -1000,7 +1118,7 @@ code{{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;b
 <header>
   <div class="eyebrow">同题配对归因 Diff 报告</div>
   <h1>{escape(base["label"])} → {escape(head["label"])}</h1>
-  <p class="meta">Base：{escape(base["run_date"])} (<code>{escape(base["commit"] or "—")}</code>) · Head：{escape(head["run_date"])} (<code>{escape(head["commit"] or "—")}</code>) · 共同配对 {ps["paired_count"]} 题（Base 独有 {ps["unpaired_base_only_count"]} · Head 独有 {ps["unpaired_head_only_count"]}）</p>
+  <p class="meta">Base：{escape(base["run_date"])} (<code>{escape(base["commit"] or "—")}</code>) · Head：{escape(head["run_date"])} (<code>{escape(head["commit"] or "—")}</code>) · Top {escape(str(cutoff_k))} · 共同配对 {ps["paired_count"]} 题（Base 独有 {ps["unpaired_base_only_count"]} · Head 独有 {ps["unpaired_head_only_count"]}）</p>
 </header>
 <div class="{banner_cls}"><strong>{escape(banner_title)}</strong>{banner_body}</div>
 <div class="cards">
@@ -1009,8 +1127,9 @@ code{{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;b
   <div class="card"><div class="label">总耗时变化（秒）</div><div class="val">{escape(_fmt_num(diff_doc["cost_comparison"]["total_wall_seconds"]["delta"], digits=1))}</div><div class="sub">{escape(_fmt_num(base["total_wall_seconds"], digits=1))} → {escape(_fmt_num(head["total_wall_seconds"], digits=1))}</div></div>
   <div class="card"><div class="label">LLM Token 变化</div><div class="val">{escape(_fmt_num(diff_doc["cost_comparison"]["llm_total_tokens"]["delta"]))}</div><div class="sub">{escape(_fmt_num(base["llm_total_tokens"]))} → {escape(_fmt_num(head["llm_total_tokens"]))}</div></div>
 </div>
-<h2>1. 分数据集配对对比</h2>
+<h2>1. 分数据集与分题型配对对比</h2>
 <div class="scroll"><table><thead><tr><th class="col-nowrap">数据集</th><th class="num">配对题数</th><th class="num">Base 均分</th><th class="num">Head 均分</th><th class="num">净变化</th><th class="num">修复 / 退化</th></tr></thead><tbody>{ds_rows_html}</tbody></table></div>
+<div class="scroll" style="margin-top:12px"><table><thead><tr><th class="col-nowrap">题型</th><th class="num">配对题数</th><th class="num">Base 均分</th><th class="num">Head 均分</th><th class="num">净变化</th><th class="num">修复 / 退化</th></tr></thead><tbody>{fam_rows_html}</tbody></table></div>
 <h2>2. 根因迁移矩阵</h2>
 <div class="scroll"><table><thead><tr><th class="col-nowrap">Base 根因</th><th class="col-nowrap">→</th><th class="col-nowrap">Head 根因</th><th class="num">题数</th><th class="col-nowrap">方向</th></tr></thead><tbody>{tr_rows_html}</tbody></table></div>
 <h2>3. 逐题配对明细（点击任意行展开对比）</h2>
@@ -1022,7 +1141,8 @@ code{{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;b
   <select id="diff-ds" class="filter-input" aria-label="按数据集筛选"><option value="">全部数据集</option>{"".join(f'<option value="{escape(str(r["source_id"]))}">{escape(str(r["dataset_name"]))} ({r["paired_count"]})</option>' for r in diff_doc["by_dataset"])}</select>
   <input id="diff-search" class="filter-input" type="search" placeholder="搜索题目 ID 或题干…">
 </div>
-<div class="scroll"><table id="diff-table"><thead><tr><th class="col-nowrap">变化</th><th class="col-sticky">题目 ID</th><th class="col-nowrap">数据集</th><th class="col-nowrap">题型</th><th class="col-nowrap">Base 结果与根因</th><th class="col-nowrap">Head 结果与根因</th><th class="num">分差</th></tr></thead><tbody>{"".join(q_rows_parts)}</tbody></table></div>
+<div class="scroll"><table id="diff-table"><thead><tr><th class="col-nowrap">变化</th><th class="col-nowrap">题目 ID</th><th class="col-nowrap">数据集</th><th class="col-nowrap">题型</th><th class="col-nowrap">Base 结果与根因</th><th class="col-nowrap">Head 结果与根因</th><th class="num">分差</th></tr></thead><tbody>{"".join(q_rows_parts)}</tbody></table></div>
+{unpaired_section_html}
 </main>
 <script>
 (function(){{
@@ -1073,7 +1193,14 @@ def write_daily_diff(
     md_path = root / f"{stem}.md"
     html_path = root / f"{stem}.html"
     _atomic_write_text(
-        json_path, json.dumps(diff_doc, ensure_ascii=False, indent=2) + "\n"
+        json_path,
+        json.dumps(
+            _sanitize_json_value(diff_doc),
+            ensure_ascii=False,
+            indent=2,
+            allow_nan=False,
+        )
+        + "\n",
     )
     _atomic_write_text(md_path, render_daily_diff_markdown(diff_doc))
     _atomic_write_text(html_path, render_daily_diff_html(diff_doc))

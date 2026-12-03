@@ -270,7 +270,39 @@ class DailyDiffCliAndUpdateResilienceTests(unittest.TestCase):
             self.assertEqual(res_degraded["kit"]["new_sha"], kit_sha)
             self.assertEqual(len(res_degraded["warnings"]), 1)
 
-            # 2. Without allow_stale_non_sut (manual strict mode), kit fetch timeout fails closed
+            # 2. Deterministic fetch errors (missing ref / auth / 404) MUST NOT retry or degrade even with allow_stale_non_sut=True
+            det_attempts: list[int] = []
+
+            def _det_runner(cmd):
+                cmd_list = list(cmd)
+                if "fetch" in cmd_list:
+                    det_attempts.append(1)
+                    return subprocess.CompletedProcess(
+                        cmd_list,
+                        128,
+                        "",
+                        "fatal: couldn't find remote ref nonexistent-branch",
+                    )
+                return subprocess.run(cmd_list, capture_output=True, text=True, check=False)
+
+            res_bad_ref = update_repositories(
+                suite=suite,
+                reports_root=reports_root,
+                apply=False,
+                update_kit=True,
+                update_sut=False,
+                update_competitors=False,
+                kit_dir=kit_dir,
+                sut_dir=sut_dir,
+                kit_branch="nonexistent-branch",
+                allow_stale_non_sut=True,
+                run_cmd=_det_runner,
+            )
+            self.assertFalse(res_bad_ref["ok"])
+            self.assertEqual(len(det_attempts), 1)
+            self.assertTrue(any("couldn't find remote ref" in e for e in res_bad_ref["errors"]))
+
+            # 3. Without allow_stale_non_sut (manual strict mode), kit fetch timeout fails closed
             res_strict = update_repositories(
                 suite=suite,
                 reports_root=reports_root,
@@ -337,10 +369,12 @@ class DailyDiffCliAndUpdateResilienceTests(unittest.TestCase):
                     return subprocess.CompletedProcess(c, 1, "", "error: Failed to fetch https://pypi.org/simple/")
                 return subprocess.CompletedProcess(c, 0, "installed\n", "")
 
-            _reinstall_sut_in_venv(sut_dir, fake_py, run_cmd=_fake_uv)
+            warning = _reinstall_sut_in_venv(sut_dir, fake_py, run_cmd=_fake_uv)
             self.assertEqual(len(calls), 2)
             self.assertIn("--offline", calls[1])
             self.assertIn("--no-deps", calls[1])
+            self.assertIsNotNone(warning)
+            self.assertIn("--offline --no-deps", warning or "")
 
 
 if __name__ == "__main__":

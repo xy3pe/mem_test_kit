@@ -47,6 +47,6 @@
 
 ## 4. 实现与验证记录
 
-- `tests/unit/local_mini8`：**38/38 通过**（含 `test_daily_diff_and_trend_html.py` 与 `test_setup_sh_copies_all_local_imported_modules`）；
+- `tests/unit/local_mini8`：**39/39 通过**（含 `test_daily_diff_and_trend_html.py` 与 `test_setup_sh_copies_all_local_imported_modules`）；
 - `tests/integration/local_mini8`：**34/34 通过**（含 `test_daily_diff_cli_and_update_resilience.py`）；
 - 全仓与 `local-mini8/*.sh` `bash -n` 语法检查：**全部通过**。

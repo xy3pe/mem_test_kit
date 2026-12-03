@@ -183,7 +183,7 @@ footer{{margin-top:28px;padding-top:12px;border-top:1px solid var(--line);color:
   var incEl = document.getElementById('show-incomplete');
   var hiddenSeries = {{}};
 
-  function esc(s){{ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }}
+  function esc(s){{ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }}
   function fmtPct(v, signed){{ if (typeof v !== 'number' || !isFinite(v)) return '—'; return (signed && v > 0 ? '+' : '') + v.toFixed(2) + '%'; }}
   function fmtNum(v, d){{ if (typeof v !== 'number' || !isFinite(v)) return '—'; return d ? v.toFixed(d) : Math.round(v).toLocaleString(); }}
   function deltaBadge(v){{
@@ -202,7 +202,7 @@ footer{{margin-top:28px;padding-top:12px;border-top:1px solid var(--line);color:
   function safeRelHref(raw){{
     if (typeof raw !== 'string') return '';
     var s = raw.trim();
-    if (!s || s.indexOf(':') !== -1 || s.indexOf('//') === 0 || s.indexOf('\\\\') !== -1 || /[\u0000-\u001f\u007f]/.test(s)) return '';
+    if (!s || s.charAt(0) === '/' || s.indexOf(':') !== -1 || s.indexOf('//') !== -1 || s.indexOf('\\\\') !== -1 || /(?:^|\\/)\\.\\.(?:\\/|$)/.test(s) || /[?#]/.test(s) || /[\\u0000-\\u001f\\u007f]/.test(s)) return '';
     return s;
   }}
   function fmtDone(r){{
@@ -250,15 +250,25 @@ footer{{margin-top:28px;padding-top:12px;border-top:1px solid var(--line);color:
     var svg = document.getElementById('trend-svg');
     var tip = document.getElementById('chart-tip');
     var seriesMap = {{}};
-    var datesSet = {{}};
+    var xSet = {{}};
+    var useBatchAxis = inc;
+    if (!useBatchAxis) {{
+      var seenSeriesDate = {{}};
+      chartRows.forEach(function(r){{
+        var sd = (r.subject_name || r.subject_id) + '|' + r.config_group + '|' + r.run_date;
+        if (seenSeriesDate[sd]) useBatchAxis = true;
+        seenSeriesDate[sd] = true;
+      }});
+    }}
+    var xKeyOf = function(r){{ return useBatchAxis ? String(r.date_dir || r.batch_id || r.run_date || '') : String(r.run_date || ''); }};
     chartRows.forEach(function(r){{
       if (typeof r.overall_mean_score_percent !== 'number' || !isFinite(r.overall_mean_score_percent)) return;
       var s = (r.subject_name || r.subject_id) + ' (' + r.config_group + ')';
       if (!seriesMap[s]) seriesMap[s] = [];
       seriesMap[s].push(r);
-      datesSet[r.run_date] = true;
+      xSet[xKeyOf(r)] = true;
     }});
-    var dates = Object.keys(datesSet).sort();
+    var dates = Object.keys(xSet).sort();
     var seriesNames = Object.keys(seriesMap).sort();
 
     document.getElementById('chart-legend').innerHTML = seriesNames.map(function(name, idx){{
@@ -296,16 +306,18 @@ footer{{margin-top:28px;padding-top:12px;border-top:1px solid var(--line);color:
         if (hiddenSeries[name]) return;
         var col = COLORS[idx % COLORS.length];
         var pts = seriesMap[name];
-        var dAttr = pts.map(function(r, i){{ return (i === 0 ? 'M' : 'L') + xOf(r.run_date).toFixed(1) + ',' + yOf(r.overall_mean_score_percent).toFixed(1); }}).join(' ');
+        var dAttr = pts.map(function(r, i){{ return (i === 0 ? 'M' : 'L') + xOf(xKeyOf(r)).toFixed(1) + ',' + yOf(r.overall_mean_score_percent).toFixed(1); }}).join(' ');
         parts.push('<path d="' + dAttr + '" fill="none" stroke="' + col + '" stroke-width="2.4"/>');
         var prevCommit = null;
         pts.forEach(function(r, pIdx){{
-          var cx = xOf(r.run_date), cy = yOf(r.overall_mean_score_percent);
+          var xk = xKeyOf(r);
+          var cx = xOf(xk), cy = yOf(r.overall_mean_score_percent);
           if (r.commit && prevCommit && r.commit !== prevCommit) {{
             parts.push('<line x1="' + cx + '" y1="' + padT + '" x2="' + cx + '" y2="' + (H - padB) + '" stroke="' + col + '" stroke-dasharray="3,3" opacity="0.45"/>');
           }}
           if (r.commit) prevCommit = r.commit;
-          var info = name + ' | ' + r.run_date + ' | 均分 ' + fmtPct(r.overall_mean_score_percent) + ' | Commit ' + (r.commit || '—') + ' | 完成 ' + fmtDone(r) + ' | Token ' + fmtNum(r.llm_total_tokens);
+          var batchLabel = r.date_dir || r.batch_id || r.run_date;
+          var info = name + ' | ' + batchLabel + ' | 均分 ' + fmtPct(r.overall_mean_score_percent) + ' | Commit ' + (r.commit || '—') + ' | 完成 ' + fmtDone(r) + ' | Token ' + fmtNum(r.llm_total_tokens);
           var href = safeRelHref(r.report_html);
           parts.push('<circle cx="' + cx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="4.5" fill="' + col + '" stroke="#fff" stroke-width="1.5" style="cursor:pointer" data-info="' + esc(info) + '" data-href="' + esc(href) + '"/>');
         }});
@@ -337,13 +349,14 @@ footer{{margin-top:28px;padding-top:12px;border-top:1px solid var(--line);color:
 
     document.getElementById('archived-summary').textContent = '同日历史重跑与未完成/8h 兜底记录归档（共 ' + arch.length + ' 条）';
     document.getElementById('archived-tbody').innerHTML = arch.slice().reverse().map(function(r){{
+      var reason = r.completion_reason === 'time_boxed' ? '8h 兜底截断 (time_boxed)' : (r.archive_reason || '—');
       return '<tr>'
         + '<td class="col-nowrap">' + esc(r.date_dir || r.batch_id || r.run_date) + '</td>'
         + '<td class="col-nowrap">' + esc((r.subject_name || r.subject_id) + ' (' + r.config_group + ')') + '</td>'
         + '<td class="col-nowrap"><code>' + esc(r.commit || '—') + '</code></td>'
         + '<td class="num">' + esc(fmtDone(r)) + '</td>'
         + '<td class="num">' + esc(fmtPct(r.overall_mean_score_percent)) + '</td>'
-        + '<td class="col-nowrap">' + esc(r.archive_reason || '—') + '</td>'
+        + '<td class="col-nowrap">' + esc(reason) + '</td>'
         + '<td class="num">' + esc(fmtNum(r.llm_total_tokens)) + '</td>'
         + '<td class="col-nowrap">' + reportLinks(r) + '</td>'
         + '</tr>';

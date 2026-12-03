@@ -92,6 +92,61 @@ def _git(
     return run_cmd(["git", "-C", str(repo), *args])
 
 
+_DETERMINISTIC_FETCH_ERROR_PATTERNS = (
+    "couldn't find remote ref",
+    "could not find remote ref",
+    "authentication failed",
+    "permission denied",
+    "repository not found",
+    "not a git repository",
+    "does not appear to be a git repository",
+    "could not read username",
+    "invalid username or password",
+    "terminal prompts disabled",
+    "the requested url returned error: 401",
+    "the requested url returned error: 403",
+    "the requested url returned error: 404",
+)
+
+_TRANSIENT_FETCH_ERROR_PATTERNS = (
+    "failed to connect",
+    "couldn't connect to server",
+    "could not connect to server",
+    "timed out",
+    "timeout",
+    "could not resolve host",
+    "temporary failure in name resolution",
+    "connection reset",
+    "connection refused",
+    "connection closed",
+    "network is unreachable",
+    "no route to host",
+    "low speed",
+    "less than",
+    "early eof",
+    "unexpected disconnect",
+    "recv failure",
+    "broken pipe",
+    "http2 framing layer",
+    "ssl",
+    "tls",
+    "gnutls",
+    "the requested url returned error: 500",
+    "the requested url returned error: 502",
+    "the requested url returned error: 503",
+    "the requested url returned error: 504",
+)
+
+
+def _is_transient_fetch_error(proc: subprocess.CompletedProcess[str]) -> bool:
+    if proc.returncode == 124:
+        return True
+    detail = f"{proc.stderr or ''}\n{proc.stdout or ''}".lower()
+    if any(pat in detail for pat in _DETERMINISTIC_FETCH_ERROR_PATTERNS):
+        return False
+    return any(pat in detail for pat in _TRANSIENT_FETCH_ERROR_PATTERNS)
+
+
 def _git_fetch_with_retry(
     repo: Path,
     *fetch_args: str,
@@ -118,6 +173,8 @@ def _git_fetch_with_retry(
         if proc.returncode == 0:
             return proc
         last = proc
+        if not _is_transient_fetch_error(proc):
+            return proc
         if idx < attempts:
             time.sleep(min(5, idx * 2))
     assert last is not None
@@ -159,7 +216,9 @@ def _git_head_sha(
 def _require_fetch_ok(proc: subprocess.CompletedProcess[str], label: str) -> str:
     if proc.returncode != 0:
         detail = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()
-        raise _RemoteFetchError(f"{label} failed: {detail}")
+        if _is_transient_fetch_error(proc):
+            raise _RemoteFetchError(f"{label} failed: {detail}")
+        raise RuntimeError(f"{label} failed: {detail}")
     return (proc.stdout or "").strip()
 
 
@@ -370,7 +429,7 @@ def _reinstall_sut_in_venv(
     venv_python: Path,
     *,
     run_cmd: Callable[..., subprocess.CompletedProcess[str]],
-) -> None:
+) -> str | None:
     if not venv_python.is_file():
         raise RuntimeError(
             f"Virtualenv python not found at {venv_python}; run `bash local-mini8/setup.sh install` first"
@@ -430,8 +489,12 @@ def _reinstall_sut_in_venv(
             ]
             offline_proc = run_cmd(offline_cmd)
             if offline_proc.returncode == 0:
-                return
+                return (
+                    "sut venv reinstall fell back to --offline --no-deps after transient PyPI error: "
+                    + (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()[:200]
+                )
     _require_ok(proc, "reinstall JiuwenMemory into venv")
+    return None
 
 
 def update_repositories(
@@ -561,10 +624,14 @@ def update_repositories(
                 sut_res["venv_reinstalled"] = False
                 if apply and (sut_res["updated"] or force_reinstall):
                     venv_python = resolved_work / "venv" / "bin" / "python"
-                    _reinstall_sut_in_venv(
+                    reinstall_warning = _reinstall_sut_in_venv(
                         resolved_sut, venv_python, run_cmd=exec_cmd
                     )
                     sut_res["venv_reinstalled"] = True
+                    if reinstall_warning:
+                        sut_res["venv_reinstall_mode"] = "offline_no_deps_fallback"
+                        sut_res["warning"] = reinstall_warning
+                        summary["warnings"].append(f"sut: {reinstall_warning}")
                 summary["sut"] = sut_res
             except Exception as exc:
                 summary["ok"] = False

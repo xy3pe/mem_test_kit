@@ -210,6 +210,10 @@ class DailyDiffTests(unittest.TestCase):
 
             md_text = render_daily_diff_markdown(diff_doc)
             self.assertIn("q1\\|pipe line", md_text)
+            self.assertIn("Top 50", md_text)
+            self.assertIn("分题型配对对比", md_text)
+            self.assertIn("单边/未完成题目隔离清单", md_text)
+            self.assertIn("`q4`", md_text)
 
             out_dir = root / "diff-out"
             paths = write_daily_diff(diff_doc, out_dir)
@@ -222,6 +226,8 @@ class DailyDiffTests(unittest.TestCase):
             self.assertIn('id="diff-ds"', html_text)
             self.assertIn("HaluMem", html_text)
             self.assertIn("Base 独有 1", html_text)
+            self.assertIn("单边/未完成题目隔离清单", html_text)
+            self.assertIn("<code>q4</code>", html_text)
             self.assertEqual(
                 [item["query_id"] for item in diff_doc["unpaired"]["base_only"]],
                 ["q4"],
@@ -295,6 +301,62 @@ class DailyDiffTests(unittest.TestCase):
                 diff_runs(base_dir, head_dir, max_regressed_count=-1)
             with self.assertRaises(ValueError):
                 diff_runs(base_dir, head_dir, max_root_cause_spike=-2)
+
+    def test_cross_cutoff_mismatch_empty_runs_negative_badge_deterministic_sha_and_nan(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            top50_dir = root / "top50"
+            top20_dir = root / "top20"
+            empty_a = root / "empty_a"
+            empty_b = root / "empty_b"
+            for d in (top50_dir, top20_dir, empty_a, empty_b):
+                d.mkdir()
+
+            doc50 = _make_report_doc(
+                run_date="2026-12-01",
+                commit="a1",
+                primary_cutoff=50,
+                questions=[
+                    _make_q("locomo_refined", "q1", score=-0.333, passed=False, diag_code="retrieval_miss", top_k=50),
+                ],
+            )
+            doc50["1_test_subject"]["total_wall_seconds"] = float("nan")
+            doc20 = _make_report_doc(
+                run_date="2026-12-02",
+                commit="b2",
+                primary_cutoff=20,
+                questions=[
+                    _make_q("locomo_refined", "q1", score=1.0, passed=True, diag_code="passed", top_k=20),
+                ],
+            )
+            (top50_dir / "daily_eval_report.json").write_text(json.dumps(doc50), encoding="utf-8")
+            (top20_dir / "daily_eval_report.json").write_text(json.dumps(doc20), encoding="utf-8")
+
+            # Cross-cutoff mismatch without --cutoff must fail closed
+            with self.assertRaises(ValueError):
+                diff_runs(top50_dir, top20_dir)
+
+            # Negative continuous score renders "负分" badge and NaN metadata is sanitized cleanly
+            d1 = diff_runs(top50_dir, top50_dir)
+            d2 = diff_runs(top50_dir, top50_dir)
+            self.assertEqual(d1["diff_content_sha256"], d2["diff_content_sha256"])
+            self.assertIsNone(d1["base"]["total_wall_seconds"])
+            paths = write_daily_diff(d1, root / "neg-out")
+            json_text = Path(paths["json_path"]).read_text(encoding="utf-8")
+            self.assertNotIn("NaN", json_text)
+            html_text = Path(paths["html_path"]).read_text(encoding="utf-8")
+            self.assertIn("负分 -0.333", html_text)
+
+            # Two empty runs (0 questions, no --cutoff) must NOT silently pass gate!
+            empty_doc = _make_report_doc(run_date="2026-12-01", commit="e1", questions=[], planned=0)
+            (empty_a / "daily_eval_report.json").write_text(json.dumps(empty_doc), encoding="utf-8")
+            (empty_b / "daily_eval_report.json").write_text(json.dumps(empty_doc), encoding="utf-8")
+            d_zero = diff_runs(empty_a, empty_b)
+            self.assertFalse(d_zero["regression_gate"]["passed"])
+            self.assertEqual(
+                d_zero["regression_gate"]["triggered_rules"][0]["rule"],
+                "no_paired_questions",
+            )
 
 
 class DailyTrendHtmlTests(unittest.TestCase):
@@ -373,6 +435,17 @@ class DailyTrendHtmlTests(unittest.TestCase):
         self.assertNotIn("<script>alert(1)", html_text)
         self.assertIn("\\u003c!--\\u003c/script\\u003e", html_text)
         self.assertNotIn(":NaN", html_text)
+        # Critical regression guard: rendered HTML must NEVER contain raw NUL or ASCII control chars
+        bad_ctrl = [
+            ord(ch)
+            for ch in html_text
+            if (ord(ch) < 0x20 and ch not in ("\t", "\r", "\n")) or ord(ch) == 0x7F
+        ]
+        self.assertEqual(bad_ctrl, [])
+        self.assertIn("[\\u0000-\\u001f\\u007f]", html_text)
+        self.assertIn("s.charAt(0) === '/'", html_text)
+        self.assertIn("useBatchAxis", html_text)
+        self.assertIn("8h 兜底截断 (time_boxed)", html_text)
 
 
 if __name__ == "__main__":

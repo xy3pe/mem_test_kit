@@ -1456,6 +1456,7 @@ def run_daily_suite(
             prev_sigterm = signal.signal(signal.SIGTERM, signal.SIG_IGN)
         except (ValueError, OSError):
             pass
+        regression_alerts: list[dict[str, Any]] = []
         try:
             _summary_doc, summary_paths = generate_daily_summary(
                 date_dir, run_date=run_date
@@ -1465,21 +1466,22 @@ def run_daily_suite(
                 date_dir, run_date=run_date, entries=merged_entries
             )
             trend_paths = write_daily_trend(reports_root)
+            if not interrupted_by_signal:
+                regression_drop_threshold = _env_nonneg_float(
+                    "DAILY_REGRESSION_DROP_THRESHOLD_PCT", 2.0
+                )
+                regression_alerts = _evaluate_post_run_regressions(
+                    reports_root,
+                    date_dir,
+                    entries,
+                    max_score_drop_pct=regression_drop_threshold,
+                )
         finally:
             if prev_sigterm is not None:
                 try:
                     signal.signal(signal.SIGTERM, prev_sigterm)
                 except (ValueError, OSError):
                     pass
-        regression_drop_threshold = _env_nonneg_float(
-            "DAILY_REGRESSION_DROP_THRESHOLD_PCT", 2.0
-        )
-        regression_alerts = _evaluate_post_run_regressions(
-            reports_root,
-            date_dir,
-            entries,
-            max_score_drop_pct=regression_drop_threshold,
-        )
         result_summary: dict[str, Any] = {
             "run_date": run_date,
             "date_dir": str(date_dir),
