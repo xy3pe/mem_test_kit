@@ -103,30 +103,31 @@ async function listPage(gen) {
   for (const id of selectedReports) if (!available.has(id)) selectedReports.delete(id);
   let activeDailyBanner = "";
   const activeBatchId = dailyActive?.batch_id || "";
-  const alreadyInTaskList =
-    Boolean(activeBatchId) &&
-    items.some(
-      (t) =>
-        t.status === "running" &&
-        (t.daily_batch_id === activeBatchId ||
-          String(t.detail || "").includes(activeBatchId)),
-    );
-  if (dailyActive?.active && !alreadyInTaskList) {
+  const matchesActiveDaily = (t) =>
+    Boolean(dailyActive?.active && activeBatchId) &&
+    t.status === "running" &&
+    (t.daily_batch_id === activeBatchId ||
+      String(t.detail || "").includes(activeBatchId));
+  const alreadyInTaskList = items.some(matchesActiveDaily);
+  const activeDailyParts = [];
+  if (dailyActive?.active) {
     const t0 = (dailyActive.targets || [])[0];
     const hb = t0?.jobs?.history_build;
     const qe = t0?.jobs?.query_eval;
-    const progParts = [];
-    if (hb?.total) progParts.push(`构建历史 ${hb.succeeded}/${hb.total}`);
-    if (qe?.total) progParts.push(`问答评测 ${qe.succeeded}/${qe.total}`);
-    if (dailyActive.cache?.llm) progParts.push(`LLM 缓存 ${dailyActive.cache.llm.hit_rate_percent}%`);
-    if (dailyActive.cache?.embedding) progParts.push(`Embedding 缓存 ${dailyActive.cache.embedding.hit_rate_percent}%`);
+    if (hb?.total) activeDailyParts.push(`构建历史 ${hb.succeeded}/${hb.total}`);
+    if (qe?.total) activeDailyParts.push(`问答评测 ${qe.succeeded}/${qe.total}`);
+    if (dailyActive.cache?.llm) activeDailyParts.push(`LLM 缓存 ${dailyActive.cache.llm.hit_rate_percent}%`);
+    if (dailyActive.cache?.embedding) activeDailyParts.push(`Embedding 缓存 ${dailyActive.cache.embedding.hit_rate_percent}%`);
+  }
+  if (dailyActive?.active && !alreadyInTaskList) {
+    const t0 = (dailyActive.targets || [])[0];
     activeDailyBanner = `<section class="daily-banner-compact" aria-label="运行中的每日例行">
       <div class="daily-banner-compact-info">
         <i class="live-dot" aria-hidden="true"></i>
         <strong>每日例行运行中</strong>
         ${dailyActive.batch_id ? `<code>${escapeHTML(dailyActive.batch_id)}</code>` : ""}
         ${t0?.config_group ? `<span>${escapeHTML(t0.subject_name)}（${escapeHTML(t0.config_group)}）</span>` : ""}
-        ${progParts.length ? `<span>${escapeHTML(progParts.join(" · "))}</span>` : ""}
+        ${activeDailyParts.length ? `<span>${escapeHTML(activeDailyParts.join(" · "))}</span>` : ""}
       </div>
       <a class="btn" href="#/daily">查看实时进度 →</a>
     </section>`;
@@ -171,14 +172,18 @@ async function listPage(gen) {
         actions.push(`<a href="${escapeHTML(b.diff_url)}" target="_blank" rel="noopener noreferrer" title="对比最新正式日评 ${escapeHTML(b.date)} ${escapeHTML(b.config_group)}">对比日评 Diff ↗</a>`);
       }
       if (hasStorage(t)) actions.push(storageLink(t.id));
+      const liveMeta =
+        matchesActiveDaily(t) && activeDailyParts.length
+          ? `<div class="live-inline-meta"><i class="live-dot" aria-hidden="true"></i><span>${escapeHTML(activeDailyParts.join(" · "))}</span></div>`
+          : "";
       return `<tr><td><div class="task-entry"><label class="compare-choice"><input type="checkbox" data-compare="${t.id}" aria-label="选择对比任务 ${t.id}"></label>
         <div><a href="#/task/${t.id}">${escapeHTML(t.config.name)}</a><code class="task-id">${t.id}</code>
-        <small>${escapeHTML(sampleLabel(t.config.sample, settings.samples))} · Top ${t.config.cutoff}${t.created_by ? ` · 创建人 ${escapeHTML(t.created_by)}` : ""}</small></div></div></td>
-        <td>${badge(t)}</td><td class="mono">${time(t.started)}</td><td>${duration(t)}</td><td>${percent(countRate(t))}<small>${t.completed ?? "—"} / ${t.planned} 题</small></td>
-        <td>${percent(t.score)}</td><td><div class="task-links">${actions.join("")}</div></td></tr>`;
+        <small>${escapeHTML(sampleLabel(t.config.sample, settings.samples))} · Top ${t.config.cutoff}${t.created_by ? ` · 创建人 ${escapeHTML(t.created_by)}` : ""}</small>${liveMeta}</div></div></td>
+        <td>${badge(t)}</td><td class="mono">${time(t.started)}</td><td class="num">${duration(t)}</td><td class="num">${percent(countRate(t))}<small>${t.completed ?? "—"} / ${t.planned} 题</small></td>
+        <td class="num">${percent(t.score)}</td><td class="col-actions"><div class="task-links">${actions.join("")}</div></td></tr>`;
     }).join("");
     rows.innerHTML = table
-      ? `<div class="tablewrap"><table class="task-table"><thead><tr>${["任务名称 / ID", "状态", "开始时间（上海）", "执行耗时", "执行成功率", "评测均分", "操作"].map(s => `<th>${s}</th>`).join("")}</tr></thead><tbody>${table}</tbody></table></div>`
+      ? `<div class="tablewrap"><table class="task-table"><thead><tr><th>任务名称 / ID</th><th>状态</th><th>开始时间（上海）</th><th class="num">执行耗时</th><th class="num">执行成功率</th><th class="num">评测均分</th><th class="col-actions">操作</th></tr></thead><tbody>${table}</tbody></table></div>`
       : items.length ? empty("没有匹配的任务", "调整搜索条件后即可查看。") : empty("还没有评测任务", btn("#/config", "配置第一个任务"));
     syncSelection();
   }
@@ -414,14 +419,14 @@ async function configLibrary(gen) {
         const isDraft = t.status === "draft";
         const targetHref = isDraft ? `#/config/${t.id}` : `#/task/${t.id}`;
         const actionsHtml = isDraft
-          ? btn(`#/config/${t.id}`, "编辑草稿")
-          : `<div class="task-links"><a href="#/task/${t.id}">查看配置</a>${btn(`#/copy/${t.id}`, "复制为新任务")}</div>`;
-        return `<tr><td><a href="${targetHref}"><strong>${escapeHTML(cfg.name)}</strong></a><small>${time(t.created)}</small></td><td>${escapeHTML(cfg.model)}</td><td>${t.planned} 题 · Top ${cfg.cutoff}</td><td>${badge(t)}</td><td>${actionsHtml}</td></tr>`;
+          ? `<div class="task-links"><a href="#/config/${t.id}">编辑草稿</a></div>`
+          : `<div class="task-links"><a href="#/task/${t.id}">查看配置</a><a href="#/copy/${t.id}">复制为新任务</a></div>`;
+        return `<tr><td><a href="${targetHref}"><strong>${escapeHTML(cfg.name)}</strong></a><small>${time(t.created)}</small></td><td>${escapeHTML(cfg.model)}</td><td>${t.planned} 题 · Top ${cfg.cutoff}</td><td>${badge(t)}</td><td class="col-actions">${actionsHtml}</td></tr>`;
       })
       .join("");
     panel.innerHTML =
       subjectVersion(subject) +
-      `<section class="panel"><div class="rowhead"><h2>任务配置</h2>${btn("#/config?subject=" + subject, "+ 新建配置", true)}</div>${rows ? `<div class="tablewrap"><table><thead><tr>${["配置名称", "LLM 模型", "评测范围", "任务状态", "操作"].map((v) => `<th>${v}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div>` : empty("暂无任务配置")}</section>`;
+      `<section class="panel"><div class="rowhead"><h2>任务配置</h2>${btn("#/config?subject=" + subject, "+ 新建配置", true)}</div>${rows ? `<div class="tablewrap"><table><thead><tr><th>配置名称</th><th>LLM 模型</th><th>评测范围</th><th>任务状态</th><th class="col-actions">操作</th></tr></thead><tbody>${rows}</tbody></table></div>` : empty("暂无任务配置")}</section>`;
   });
 }
 
@@ -755,7 +760,10 @@ async function configPage(id, copy, gen, requestedSubject) {
   }
 }
 async function detail(id, gen) {
-  const t = await api(`/api/tasks/${id}`);
+  const [t, dailyActive] = await Promise.all([
+    api(`/api/tasks/${id}`),
+    api("/api/daily/runs/active").catch(() => null),
+  ]);
   if (gen !== generation) return;
   const cfg = t.config;
   const agent = subjectOf(cfg) === "agent_memory";
@@ -768,6 +776,16 @@ async function detail(id, gen) {
   const dailyDiffBtn = t.matched_daily_baseline?.diff_url
     ? `<a class="btn primary" href="${escapeHTML(t.matched_daily_baseline.diff_url)}" target="_blank" rel="noopener noreferrer" title="对比最新正式日评 ${escapeHTML(t.matched_daily_baseline.date)} ${escapeHTML(t.matched_daily_baseline.config_group)}">对比最新日评 Diff ↗</a>`
     : "";
+  const reportBtn = t.has_report
+    ? `<a class="btn" href="${reportUrl(id)}" target="_blank" rel="noopener">查看报告 ↗</a>`
+    : "";
+  const storageBtn = hasStorage(t) ? btn(`#/storage?task=${id}`, "浏览存储") : "";
+  const activeBatchId = dailyActive?.batch_id || "";
+  const showLiveDaily =
+    Boolean(dailyActive?.active && activeBatchId) &&
+    t.status === "running" &&
+    (t.daily_batch_id === activeBatchId ||
+      String(t.detail || "").includes(activeBatchId));
   main.innerHTML =
     header(
       cfg.name,
@@ -775,11 +793,12 @@ async function detail(id, gen) {
       btn(
         t.status === "draft" ? `#/config/${id}` : `#/copy/${id}`,
         t.status === "draft" ? "编辑并启动" : "复制配置",
-      ) + (t.status === "running" ? '<button type="button" id="stop-task">停止任务</button>' : "") + dailyDiffBtn + (t.has_report ? reportLink(id) : "") + (hasStorage(t) ? storageLink(id) : ""),
+      ) + (t.status === "running" ? '<button type="button" id="stop-task" class="danger-btn">停止任务</button>' : "") + dailyDiffBtn + reportBtn + storageBtn,
       "任务详情",
     ) +
-    `<div class="metrics">${metric("任务状态", statusLabels[t.status])}${metric("执行成功率", percent(countRate(t)))}${metric("评测均分", percent(t.score))}${metric("执行耗时", duration(t))}</div>
-       <section class="panel"><div class="rowhead"><h2>本次执行</h2>${badge(t)}</div><dl class="meta">
+    `<div class="metrics">${metric("任务状态", statusLabels[t.status])}${metric("执行成功率", percent(countRate(t)))}${metric("评测均分", percent(t.score))}${metric("执行耗时", duration(t))}</div>` +
+    (showLiveDaily ? renderDailyLiveBar(dailyActive) : "") +
+    `<section class="panel"><div class="rowhead"><h2>本次执行</h2>${badge(t)}</div><dl class="meta">
        <dt>任务 ID</dt><dd><code>${id}</code></dd>${t.created_by ? `<dt>创建人</dt><dd>${escapeHTML(t.created_by)}</dd>` : ""}<dt>开始 / 结束</dt><dd>${time(t.started)} / ${time(t.ended)}</dd><dt>完成题数</dt><dd>${t.completed ?? "—"} / ${t.planned}</dd>
        ${env ? `<dt>配置环境</dt><dd>${escapeHTML(env.machine)} · ${escapeHTML(settings.environments.python_envs[env.python_env]?.name ?? env.python_env)} · ${escapeHTML(env.backend_image)}</dd>` : ""}
        ${agent && resolvedSrc ? `<dt>代码来源</dt><dd><code>${escapeHTML(resolvedSrc.repo_label || resolvedSrc.repo_url || "官方仓")}</code>${resolvedSrc.ref ? ` @ <code>${escapeHTML(resolvedSrc.ref)}</code>` : ""}${resolvedSrc.short_commit ? ` · <code>${escapeHTML(resolvedSrc.short_commit)}</code>` : ""}${resolvedSrc.deps_warning ? `<br><small class="formerror">${escapeHTML(resolvedSrc.deps_warning)}</small>` : ""}</dd>` : ""}
@@ -836,6 +855,20 @@ async function detail(id, gen) {
       } catch (err) {
         notify(`停止失败：${err.message}`);
         stopBtn.disabled = false;
+      }
+    };
+  }
+  const dailyStopBtn = main.querySelector("#daily-stop-btn");
+  if (dailyStopBtn) {
+    dailyStopBtn.onclick = async () => {
+      dailyStopBtn.disabled = true;
+      try {
+        await api("/api/daily/runs/stop", {});
+        notify("已发送优雅停止信号，正在生成阶段报告并清理临时容器");
+        route();
+      } catch (err) {
+        notify(`停止失败：${err.message}`);
+        dailyStopBtn.disabled = false;
       }
     };
   }
@@ -1447,12 +1480,12 @@ async function dailyPage(gen, query) {
               <td class="num">${fmtMs(r.write_p50_ms)}</td>
               <td class="num">${fmtSec(r.e2e_p50_s)}</td>
               <td class="num">${escapeHTML(tokTxt)}</td>
-              <td>${r.has_html ? `<a href="${rUrl}" target="_blank" rel="noopener noreferrer">查看报告 ↗</a>` : '<span class="muted">仅 JSON</span>'}</td>
+              <td class="col-actions">${r.has_html ? `<a href="${rUrl}" target="_blank" rel="noopener noreferrer">查看报告 ↗</a>` : '<span class="muted">仅 JSON</span>'}</td>
             </tr>`;
           })
           .join("");
         return `<details class="daily-batch"${isOpen}><summary class="daily-batch-head"><span class="daily-batch-title"><strong>${escapeHTML(fmtBatchTime(day.date))}</strong><span class="badge">${runs.length} 份报告</span></span>${summaryLink}</summary>
-          <div class="tablewrap"><table class="daily-table"><thead><tr><th>对象 / 配置组</th><th class="num">综合均分</th><th class="num">检索 P50/P95</th><th class="num">写入 P50</th><th class="num">用户 E2E P50</th><th class="num">LLM Token (实际/等效)</th><th>操作</th></tr></thead><tbody>${rowsHtml}</tbody></table></div></details>`;
+          <div class="tablewrap"><table class="daily-table"><thead><tr><th>对象 / 配置组</th><th class="num">综合均分</th><th class="num">检索 P50/P95</th><th class="num">写入 P50</th><th class="num">用户 E2E P50</th><th class="num">LLM Token (实际/等效)</th><th class="col-actions">操作</th></tr></thead><tbody>${rowsHtml}</tbody></table></div></details>`;
       })
       .join("");
     batchesEl.querySelectorAll(".daily-batch-head a").forEach((link) => {
