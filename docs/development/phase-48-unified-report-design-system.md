@@ -36,7 +36,7 @@
 | `local-mini8/daily_summary.py` | 接入 `report_theme.py` 与统一 Topbar，移除重复内联 CSS |
 | `local-mini8/daily_report.py` | 接入 `report_theme.py`、统一 Topbar 与错因堆叠占比条，移除重复内联 CSS |
 | `local-mini8/setup.sh` | 复制列表新增 `report_theme.py` |
-| `tests/unit/local_mini8/test_daily_diff_and_trend_html.py` | 补充共享主题、深浅色切换、微可视化组件、无控制字符与全部 4 页 JS 合法性测试 |
+| `tests/unit/local_mini8/test_daily_diff_and_trend_html.py` | 补充共享主题、深浅色切换、微可视化组件、打印/冻结列 CSS 契约、旧 summary 兼容与 4 页无非法控制字符测试 |
 | `docs/development/README.md` | 索引 Phase 48 |
 
 ## 4. 实现与验证记录

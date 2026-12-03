@@ -32,6 +32,7 @@ from daily_summary import build_daily_summary, render_daily_summary_html  # noqa
 from daily_trend_html import render_daily_trend_html  # noqa: E402
 from report_theme import (  # noqa: E402
     REPORT_THEME_CSS,
+    THEME_INIT_SCRIPT,
     render_delta_bar_html,
     render_score_bar_html,
     render_stacked_bar_html,
@@ -473,6 +474,7 @@ class DailyTrendHtmlTests(unittest.TestCase):
         self.assertIn("8h 兜底截断 (time_boxed)", html_text)
         self.assertIn("chart-popover", html_text)
         self.assertIn('id="grad-', html_text)
+        self.assertIn("pop.style.display = 'none';", html_text)
 
 
 class UnifiedReportThemeTests(unittest.TestCase):
@@ -480,6 +482,19 @@ class UnifiedReportThemeTests(unittest.TestCase):
         self.assertIn(':root[data-theme="dark"]', REPORT_THEME_CSS)
         self.assertIn(".warn-banner{", REPORT_THEME_CSS)
         self.assertNotIn("\n.warn{", REPORT_THEME_CSS)
+        # Dark-mode sticky open row must use opaque background so scrolled text cannot bleed through
+        self.assertIn("--surface-open:#17253e;", REPORT_THEME_CSS)
+        # Only rows with data-target (expandable) get pointer cursor
+        self.assertIn("tr.q-row[data-target]{cursor:pointer}", REPORT_THEME_CSS)
+        self.assertNotIn(",tr.q-row{cursor:pointer}", REPORT_THEME_CSS)
+        # Print media must reset dark-mode tokens to light ink and avoid break-inside:avoid on long .scroll tables
+        print_block = REPORT_THEME_CSS.split("@media print{", 1)[1]
+        self.assertIn(':root,:root[data-theme="dark"]{', print_block)
+        self.assertIn("--ink:#0f172a;", print_block)
+        self.assertIn(".scroll,details{box-shadow:none;overflow:visible}", print_block)
+        self.assertNotIn(".card,.scroll,", print_block)
+        # Theme init script validates persisted localStorage values
+        self.assertIn("t!=='dark'&&t!=='light'", THEME_INIT_SCRIPT)
 
         topbar = render_topbar_html(
             breadcrumbs=[("首页", "../"), ("<script>x</script>", None)],
@@ -654,6 +669,11 @@ class UnifiedReportThemeTests(unittest.TestCase):
             report_html = render_daily_report_html(head_doc)
             summary_doc = build_daily_summary(date_dir)
             summary_html = render_daily_summary_html(summary_doc)
+            # Legacy summary JSON omitting active_subject_runs must fall back cleanly
+            legacy_summary = dict(summary_doc)
+            legacy_summary.pop("active_subject_runs", None)
+            legacy_summary_html = render_daily_summary_html(legacy_summary)
+            self.assertIn(f"{summary_doc['total_subject_runs']} 个对象", legacy_summary_html)
             trend_html = render_daily_trend_html(
                 {
                     "schema_version": 1,

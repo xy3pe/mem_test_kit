@@ -21,7 +21,7 @@ THEME_INIT_SCRIPT = (
     "<script>"
     "(function(){try{"
     "var t=localStorage.getItem('mem2-report-theme');"
-    "if(!t){t=window.matchMedia&&window.matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light';}"
+    "if(t!=='dark'&&t!=='light'){t=window.matchMedia&&window.matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light';}"
     "document.documentElement.setAttribute('data-theme',t);"
     "}catch(e){}})();"
     "</script>"
@@ -49,9 +49,8 @@ THEME_TOGGLE_SCRIPT = (
     "</script>"
 )
 
-# Single unified stylesheet (Light + Dark CSS variables, zero external CDN).
-REPORT_THEME_CSS = """
-:root{
+# Light-mode design tokens (shared between default :root and @media print reset).
+_LIGHT_THEME_VARS = """
   --bg:#f4f6f9;
   --surface:#ffffff;
   --surface-2:#f8fafc;
@@ -91,13 +90,20 @@ REPORT_THEME_CSS = """
   --topbar-bg:rgba(255,255,255,.86);
   --radius:12px;
   --radius-sm:8px;
-}
+""".strip("\n")
+
+# Single unified stylesheet (Light + Dark CSS variables, zero external CDN).
+REPORT_THEME_CSS = (
+    ":root{\n"
+    + _LIGHT_THEME_VARS
+    + "\n}\n"
+    + """
 :root[data-theme="dark"]{
   --bg:#0b1120;
   --surface:#111827;
   --surface-2:#172033;
   --surface-hover:#1e293b;
-  --surface-open:rgba(59,130,246,.16);
+  --surface-open:#17253e;
   --ink:#f1f5f9;
   --ink-2:#cbd5e1;
   --muted:#94a3b8;
@@ -271,7 +277,7 @@ th.col-qinfo,td.col-qinfo{min-width:260px}
 .q-tag{display:inline-block;padding:1px 6px;border-radius:5px;background:var(--surface-2);border:1px solid var(--line);color:var(--muted);font-size:11.5px;white-space:nowrap}
 .q-text-preview{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.4;color:var(--ink)}
 td.col-subj-cell{min-width:130px}
-tr.diag-sum-row,tr.q-failed,tr.diff-row,tr.q-row{cursor:pointer}
+tr.diag-sum-row,tr.q-failed,tr.diff-row,tr.q-row[data-target]{cursor:pointer}
 tr.q-row.is-open,tr.diff-row.is-open{background:var(--surface-open) !important}
 button.diag-toggle{border:none;cursor:pointer;font-family:inherit;display:inline-flex;align-items:center;gap:4px}
 button.diag-toggle:hover{filter:brightness(.96)}
@@ -315,12 +321,21 @@ footer{margin-top:32px;padding-top:14px;border-top:1px solid var(--line);color:v
   header.page-head,header{padding:16px}
 }
 @media print{
+  :root,:root[data-theme="dark"]{
+"""
+    + _LIGHT_THEME_VARS
+    + """
+  --bg:#ffffff;
+  }
   .topbar,.theme-btn,nav,.toolbar,.q-toolbar{display:none !important}
-  body{background:#fff;color:#000}
+  body{background:#fff;color:var(--ink)}
   main{padding:0;max-width:none}
-  .card,.scroll,.panel,header,details{box-shadow:none;break-inside:avoid}
+  .card,.panel,header{box-shadow:none;break-inside:avoid}
+  .scroll,details{box-shadow:none;overflow:visible}
+  table.wide-table th.col-sticky,table.wide-table td.col-sticky{position:static;box-shadow:none}
 }
 """.strip()
+)
 
 
 def render_topbar_html(

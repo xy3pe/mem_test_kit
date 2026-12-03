@@ -943,14 +943,6 @@ def _score_badge_html(side: Mapping[str, Any]) -> str:
     return f'<span class="badge neutral">{escape(label)}</span>'
 
 
-def _delta_badge_html(delta_pct: Any) -> str:
-    if not _is_finite_number(delta_pct):
-        return '<span class="badge neutral">—</span>'
-    v = float(delta_pct)
-    cls = "pass" if v > 1e-6 else ("fail" if v < -1e-6 else "neutral")
-    return f'<span class="badge {cls}">{_fmt_pct(v, signed=True)}</span>'
-
-
 def render_daily_diff_html(diff_doc: Mapping[str, Any]) -> str:
     base = diff_doc["base"]
     head = diff_doc["head"]

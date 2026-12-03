@@ -2438,7 +2438,7 @@ def render_daily_summary_html(summary: Mapping[str, Any]) -> str:
             (f"当日汇总 · {summary['run_date']}", None),
         ],
         badges=[
-            (f"{summary['active_subject_runs']} 个对象", "info"),
+            (f"{active_cnt} 个对象", "info"),
             (f"{summary['selection_group_count']} 个样本集", "neutral"),
         ],
     )

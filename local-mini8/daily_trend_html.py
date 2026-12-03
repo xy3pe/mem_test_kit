@@ -251,6 +251,7 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
     var tip = document.getElementById('chart-tip');
     var pop = document.getElementById('chart-popover');
     var wrap = document.getElementById('chart-wrap');
+    pop.style.display = 'none';
     var seriesMap = {{}};
     var xSet = {{}};
     var useBatchAxis = inc;
