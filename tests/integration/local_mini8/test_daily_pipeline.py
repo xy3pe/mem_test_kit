@@ -1274,6 +1274,14 @@ class DailyPipelineIntegrationTests(unittest.TestCase):
                 self.assertEqual(
                     digest, "remote:https://api.jina.ai/v1|jina-embeddings-v3"
                 )
+                # A self-hosted OpenAI-compatible embedding service can omit
+                # both the optional model listing and Ollama-specific routes.
+                with patch.dict(os.environ, {
+                    "EMBED_BASE_URL": "http://localhost:8812/v1",
+                    "MINI8_EMBED_DIGEST": "", "MINI8_SDK_PROFILE": "1",
+                }):
+                    run_mod.ensure_embedding(Path(tmp), expected_dimensions=4)
+                    self.assertEqual(run_mod.configure_cache(), "remote:http://localhost:8812/v1|jina-embeddings-v3")
         self.assertEqual(
             captured_reqs[0],
             (

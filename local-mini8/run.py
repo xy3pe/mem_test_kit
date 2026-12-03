@@ -309,6 +309,15 @@ def check_storage() -> None:
             client.close()
 
 
+def _managed_embedding_service(base_url: str) -> bool:
+    from response_transport import is_loopback_url
+    from urllib.parse import urlsplit
+
+    return is_loopback_url(base_url) and (
+        os.getenv("MINI8_SDK_PROFILE") != "1" or urlsplit(base_url).port == 11434
+    )
+
+
 def ensure_embedding(out: Path, *, expected_dimensions: int = 1024) -> None:
     if (
         os.getenv("MINI8_EMBED_CACHE_MODE", "read-write").strip().lower()
@@ -318,9 +327,10 @@ def ensure_embedding(out: Path, *, expected_dimensions: int = 1024) -> None:
     ):
         return
     import httpx
-    from response_transport import is_loopback_url, should_trust_env
+    from response_transport import should_trust_env
 
     endpoint = os.environ["EMBED_BASE_URL"].rstrip("/")
+    managed = _managed_embedding_service(endpoint)
     embed_key = os.getenv("EMBED_API_KEY", "").strip()
     headers = {"Authorization": f"Bearer {embed_key}"} if embed_key else {}
     with httpx.Client(
@@ -328,7 +338,7 @@ def ensure_embedding(out: Path, *, expected_dimensions: int = 1024) -> None:
     ) as client:
         try:
             models_resp = client.get(endpoint + "/models")
-            if models_resp.status_code not in {404, 405} or is_loopback_url(endpoint):
+            if models_resp.status_code not in {404, 405} or managed:
                 models_resp.raise_for_status()
         except httpx.ConnectError:
             launcher_path = Path(
@@ -337,7 +347,7 @@ def ensure_embedding(out: Path, *, expected_dimensions: int = 1024) -> None:
                     "/Volumes/data1/agent-memory/bin/start-embedding",
                 )
             )
-            if is_loopback_url(endpoint) and launcher_path.is_file():
+            if managed and launcher_path.is_file():
                 with (out / "embedding-service.log").open("ab") as log:
                     subprocess.Popen(
                         [str(launcher_path)],
@@ -374,13 +384,13 @@ def configure_cache() -> str:
     import httpx
     from response_transport import (
         init_vectors,
-        is_loopback_url,
         llm_store,
         should_trust_env,
     )
 
     embed_base = os.environ["EMBED_BASE_URL"].rstrip("/")
     endpoint = embed_base.removesuffix("/v1")
+    managed = _managed_embedding_service(endpoint)
     model_name = os.environ["EMBED_MODEL_NAME"]
     digest = os.getenv("MINI8_EMBED_DIGEST", "").strip()
     if not digest:
@@ -407,20 +417,20 @@ def configure_cache() -> str:
                             None,
                         )
                         if matched is None:
-                            if is_loopback_url(endpoint):
+                            if managed:
                                 raise RuntimeError(
                                     f"Embedding model {model_name!r} not found at {endpoint}/api/tags"
                                 )
                         elif matched.get("digest"):
                             digest = str(matched["digest"])
-                        elif is_loopback_url(endpoint):
+                        elif managed:
                             raise RuntimeError(
                                 f"Embedding model {model_name!r} missing digest at {endpoint}/api/tags"
                             )
-                elif is_loopback_url(endpoint):
+                elif managed:
                     tags.raise_for_status()
         except (httpx.HTTPError, ValueError):
-            if is_loopback_url(endpoint):
+            if managed:
                 raise
         if not digest:
             digest = f"remote:{embed_base}|{model_name}"

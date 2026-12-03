@@ -63,7 +63,7 @@ function mountMemoryEditor(panel, settings, cfg, sdk = false) {
         `<label class="engine-choice"><input type="radio" name="${sdk ? "sdk-engine" : "engine"}" required value="${escapeHTML(id)}"${id === cfg.engine ? " checked" : ""}><span>${escapeHTML(spec.label)}</span></label>`,
     )
     .join("");
-  panel.innerHTML = `<div class="rowhead"><div class="map-title"><h2>Agent Memory 配置</h2><span>${Object.keys(settings.memory_engines).length} 种引擎 · ${fields.size} 项对话参数</span></div><button type="button" class="tree-expand">全部展开</button></div>
+  panel.innerHTML = `<div class="rowhead"><div class="map-title"><h2>Agent Memory 配置</h2><span>${Object.keys(settings.memory_engines).length} 种引擎 · ${fields.size} 项${sdk ? " SDK 配置" : "对话参数"}</span></div><button type="button" class="tree-expand">全部展开</button></div>
     <div class="map-viewport" tabindex="0" role="region" aria-label="Agent Memory 配置思维导图">
       <div class="map-canvas"><div class="map-item map-root">
         <div class="map-node engine-root">
@@ -394,7 +394,7 @@ function mountMemoryModes(form, settings, cfg, sdkYaml) {
     try {
       const input = apply ? {yaml: box.value} : {profile: readProfile().profile};
       const result = await api("/api/memory-profile/convert", input);
-      if (apply) tree.apply(treeConfig(result.profile, readProfile().engine));
+      if (apply) tree.apply(treeConfig(result.profile, form.elements["sdk-engine"].value));
       showText(result.yaml);
       status.textContent = apply ? "YAML 已应用到配置树。" : "已从配置树生成 YAML。";
     } catch (err) {

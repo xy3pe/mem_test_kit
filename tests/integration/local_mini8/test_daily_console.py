@@ -58,6 +58,13 @@ class ConsoleTests(unittest.TestCase):
         self.assertEqual(m["reranker"]["default"]["params"]["reranker_model"], "local-rerank")
         self.assertEqual(m["fulltext_store"]["schema_entities"]["params"]["index"], "${ES_FULLTEXT_INDEX_L0}")
         self.assertEqual(m["entity_store"]["default"]["params"]["index"], "${ES_FULLTEXT_INDEX_L1}")
+        anonymous = deepcopy(profile)
+        anonymous["globals"].update(llm_api_key="", embedder_api_key="")
+        anonymous["reranker"]["default"]["params"]["reranker_api_key"] = ""
+        built = sdk.assemble(base["memory_api"], anonymous, public["bindings"], target, self.root)["memory_api"]
+        self.assertEqual(built["globals"]["llm_api_key"], "no-auth")
+        self.assertEqual(built["globals"]["embedder_api_key"], "no-auth")
+        self.assertEqual(built["reranker"]["default"]["params"]["reranker_api_key"], "no-auth")
         for key, bad in [("globals.llm_api_key", "raw-credential"), ("globals.embedder_model", "${PATH}"),
                          ("vector_store.default.params.dim", 16), ("globals.vector_enabled", 1)]:
             broken = deepcopy(profile)

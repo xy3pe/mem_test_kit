@@ -40,6 +40,23 @@ LABELS = {
     "source_max_chars": "原文字符上限", "property_rerank_enabled": "属性精排",
     "direct_property_rerank_enabled": "直接属性精排", "entity_rerank_enabled": "实体精排",
 }
+HELP = {
+    "vector_enabled": "为写入的记忆构建向量索引。", "graph_enabled": "为记忆构建图索引。",
+    "layers_index_enabled": "将不同层级的记忆分别写入索引。", "rerank_enabled": "对召回的候选记忆重新评分。",
+    "schema_enabled": "按照实体 Schema 从对话中抽取结构化事实。", "entity_enabled": "建立实体索引，供关联召回使用。",
+    "schema_temporal_enabled": "允许查询使用实体属性及其时间信息。", "schema_temporal_force_enabled": "为每一道评测查询请求时序检索。",
+    "enable_schema_selection": "抽取前先选择与输入内容相关的 Schema 类型。", "schema_path": "选择当前 Agent Memory 版本自带的实体 Schema。",
+    "schema_validation_attempts": "限制实体抽取结果的 Schema 校验尝试次数。", "log_level": "选择 SDK 写入日志的最低级别。",
+    "target": "选择此组件使用的 SDK 实现。", "index": "为当前任务分配的 ES 索引添加名称前缀。",
+    "collection": "为当前任务分配的 Milvus 集合添加名称前缀。", "hosts": "指定此全文或实体索引的 Elasticsearch 服务。",
+    "uri": "指定托管此集合的 Milvus 服务。", "url": "指定 Redis 服务和数据库编号。",
+    "dim": "设置集合的向量维度，需与 Embedding 输出一致。", "metric_type": "选择比较向量时使用的距离度量。",
+    "consistency_level": "选择查询可见的 Milvus 写入一致性级别。", "refresh": "选择 ES 写入后何时让文档可被检索。",
+    "number_of_shards": "设置创建实体索引时的主分片数。", "rewrite_enabled": "调用 LLM 将问题改写为检索文本。",
+    "auto_enabled": "允许检索器根据查询判断是否启用时序分支。", "formatting_enabled": "将命中的时序属性格式化为查询上下文。",
+    "source_fallback_enabled": "按照原文补充策略回查消息。", "property_rerank_enabled": "对命中的时序属性重新评分。",
+    "direct_property_rerank_enabled": "对直接召回的属性候选重新评分。", "entity_rerank_enabled": "对时序检索召回的实体重新评分。",
+}
 TARGETS = {
     "llm": ["openai"], "embedder": ["openai"], "reranker": ["api", "overlap"],
     "tokenizer": ["jieba", "whitespace"], "extractor": ["entity_schema", "llm"],
@@ -100,16 +117,24 @@ def spec(path, default):
     bounds = PARAMETERS.get(path, {})
     low = bounds.get("min", 0 if key in {"min_results", "recall_max"} or kind == "number" else 1)
     high = bounds.get("max", 1 if key.endswith("_ratio") else 1000000)
-    name = LABELS.get(key.removeprefix("schema_temporal_"), LABELS.get(key, key))
+    short = key.removeprefix("schema_temporal_")
+    name = LABELS.get(short, LABELS.get(key, key))
+    help_text = bounds.get("help") or HELP.get(key) or HELP.get(short)
     for role, label in (("embedder_", "Embedding"), ("reranker_", "精排"), ("llm_", "LLM")):
         suffix = {"dim": "维度", "model": "模型", "base_url": "地址", "api_key": "凭据引用",
                   "timeout": "超时（秒）", "temperature": "温度", "ssl_verify": "验证 TLS",
                   "max_batch": "批大小", "max_tokens": "输出上限", "dialect": "协议"}
         if key.startswith(role) and key[len(role):] in suffix:
             name = label + " " + suffix[key[len(role):]]
+            if key.endswith("_ssl_verify"):
+                help_text = "要求此服务使用带证书验证的 HTTPS 连接。"
+            elif key.endswith("_api_key"):
+                help_text = "引用本次启动时提供的服务凭据。"
+            else:
+                help_text = "设置" + label + "服务的" + suffix[key[len(role):]] + "。"
     return dict(key=path, label=bounds.get("label", name), type="enum" if choices else kind,
                 choices={v: v or "无凭据" for v in choices} if choices else None,
-                default=default, min=low, max=high, help=path)
+                default=default, min=low, max=high, help=help_text or path)
 
 
 SPECS = {p: spec(p, v) for p, v in BASE.items()}
@@ -279,12 +304,12 @@ def assemble(base, doc, bindings, target, sut):
     args["schema_path"] = str(schema)
     if memory["extractor"]["default"]["target"] == "entity_schema":
         args["schema_batch_size"] = args.pop("extract_batch_size")
-    g.update(llm_model=target.llm.model, llm_base_url="${API_BASE}", llm_api_key="${API_KEY}" if g["llm_api_key"] else "",
+    g.update(llm_model=target.llm.model, llm_base_url="${API_BASE}", llm_api_key="${API_KEY}" if g["llm_api_key"] else "no-auth",
              llm_temperature=target.llm.temperature, llm_max_tokens=target.llm.max_tokens,
              llm_reasoning_effort=target.llm.reasoning_effort, llm_thinking_enabled=target.llm.thinking_enabled,
              llm_token_limit_enabled=doc["globals"]["llm_max_tokens"] is not None,
              embedder_model=target.embedding.model, embedder_base_url="${EMBED_BASE_URL}",
-             embedder_api_key="${EMBED_API_KEY}" if g["embedder_api_key"] else "",
+             embedder_api_key="${EMBED_API_KEY}" if g["embedder_api_key"] else "no-auth",
              embedder_send_dimensions=False, add_infer=target.system_params["infer"])
     # Reuse the stage-specific model transport, cache, and attempts used by this workbench.
     g.update({k: v for k, v in base["globals"].items() if any(k.startswith(r) for r in
@@ -299,7 +324,7 @@ def assemble(base, doc, bindings, target, sut):
     # references only; the worker receives the selected role's key at launch.
     for d in (g, rank):
         d.update(bindings["rank"])
-        d["reranker_api_key"] = "${MINI8_RERANK_KEY}" if d["reranker_api_key"] else ""
+        d["reranker_api_key"] = "${MINI8_RERANK_KEY}" if d["reranker_api_key"] else "no-auth"
     for path, var in {**PORTS, **NAMES}.items():
         put(memory, path, "${" + var + "}")
     if not g["schema_enabled"] and memory["extractor"]["default"]["target"] == "llm":

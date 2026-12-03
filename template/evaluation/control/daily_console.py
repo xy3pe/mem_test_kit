@@ -293,14 +293,16 @@ def start(folder, script, credential, bench, expected_config, sut, revision, *, 
         cfg = config_from_json(expected_config, bench)
         if task["status"] != "draft" or config_from_json(task["config"], bench) != cfg:
             raise Conflict("任务状态或配置已变更，请刷新后确认")
+        profile = cfg.get("sdk_profile")
+        if profile:
+            sdk.bind(profile, cfg, os.environ)
+            if not profile["globals"]["llm_api_key"]:
+                credential = "no-auth"
         if not credential:
             raise ValueError("该模型地址需要 API Key")
-        if cfg.get("sdk_profile"):
-            sdk.bind(cfg["sdk_profile"], cfg, os.environ)
         if sut_revision(sut) != revision:
             raise Conflict("SUT 源码已变更，请重新启动控制台确认版本")
-        profile = cfg["environment"]["python_env"]
-        python = environments.interpreter_info(bench, profile)
+        python = environments.interpreter_info(bench, cfg["environment"]["python_env"])
         if not python["installed"] or not environments.python_path(bench, "daily").is_file():
             raise ValueError("本机依赖目录缺少所选环境或日评解释器")
         task.update(status="running", started=now(), sut_revision=revision, config=cfg,
@@ -310,10 +312,11 @@ def start(folder, script, credential, bench, expected_config, sut, revision, *, 
         env = {k: v for k, v in os.environ.items()
                if k not in {"MINI8_PROVIDER_KEYS", "MINI8_PROVIDER_KEYS_FILE", "MINI8_RECOVERY_SOURCE", "MINI8_RECOVERY_HISTORIES"}}
         env.update(API_KEY=credential, JUDGE_API_KEY=credential, MINI8_PROVIDER_KEY=credential)
-        if cfg.get("sdk_profile"):
+        if profile:
             service_keys = service_keys or {}
-            env["EMBED_API_KEY"] = service_keys.get("embedding") or "no-auth"
-            env["MINI8_RERANK_KEY"] = service_keys.get("reranker") or "no-auth"
+            env["EMBED_API_KEY"] = (service_keys.get("embedding") if profile["globals"]["embedder_api_key"] else None) or "no-auth"
+            rank_params = profile["reranker"]["default"]["params"]
+            env["MINI8_RERANK_KEY"] = (service_keys.get("reranker") if rank_params["reranker_api_key"] else None) or "no-auth"
         try:
             with (folder / "execution.log").open("ab") as log:
                 proc = subprocess.Popen(
