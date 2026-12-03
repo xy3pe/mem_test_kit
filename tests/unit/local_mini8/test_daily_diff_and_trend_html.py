@@ -213,7 +213,7 @@ class DailyDiffTests(unittest.TestCase):
             self.assertIn("Top 50", md_text)
             self.assertIn("分题型配对对比", md_text)
             self.assertIn("单边/未完成题目隔离清单", md_text)
-            self.assertIn("`q4`", md_text)
+            self.assertIn("| 仅 Base 完成 | `q4` | BEAM | succeeded | missing |", md_text)
 
             out_dir = root / "diff-out"
             paths = write_daily_diff(diff_doc, out_dir)
@@ -227,7 +227,10 @@ class DailyDiffTests(unittest.TestCase):
             self.assertIn("HaluMem", html_text)
             self.assertIn("Base 独有 1", html_text)
             self.assertIn("单边/未完成题目隔离清单", html_text)
-            self.assertIn("<code>q4</code>", html_text)
+            self.assertIn(
+                '<code>q4</code></td><td class="col-nowrap">BEAM</td><td class="col-nowrap">succeeded</td><td class="col-nowrap">missing</td>',
+                html_text,
+            )
             self.assertEqual(
                 [item["query_id"] for item in diff_doc["unpaired"]["base_only"]],
                 ["q4"],

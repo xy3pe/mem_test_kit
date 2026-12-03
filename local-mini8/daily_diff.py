@@ -902,11 +902,13 @@ def render_daily_diff_markdown(diff_doc: Mapping[str, Any]) -> str:
             ]
         )
         for bucket_label, item in unpaired_rows:
+            base_st = item.get("base_status") or (item.get("base") or {}).get("status")
+            head_st = item.get("head_status") or (item.get("head") or {}).get("status")
             lines.append(
                 f"| {bucket_label} | `{_md_cell(item.get('query_id'))}` | "
                 f"{_md_cell(item.get('dataset_name') or item.get('source_id'))} | "
-                f"{_md_cell((item.get('base') or {}).get('status'))} | "
-                f"{_md_cell((item.get('head') or {}).get('status'))} |"
+                f"{_md_cell(base_st)} | "
+                f"{_md_cell(head_st)} |"
             )
         lines.extend(["", "</details>"])
     lines.append("")
@@ -1041,13 +1043,15 @@ def render_daily_diff_html(diff_doc: Mapping[str, Any]) -> str:
         for item in unpaired.get(key) or ():
             if not isinstance(item, Mapping):
                 continue
+            base_st = item.get("base_status") or (item.get("base") or {}).get("status") or "—"
+            head_st = item.get("head_status") or (item.get("head") or {}).get("status") or "—"
             unpaired_html_rows.append(
                 "<tr>"
                 f'<td class="col-nowrap"><span class="badge neutral">{escape(bucket_label)}</span></td>'
                 f'<td class="col-nowrap"><code>{escape(str(item.get("query_id") or ""))}</code></td>'
                 f'<td class="col-nowrap">{escape(str(item.get("dataset_name") or item.get("source_id") or ""))}</td>'
-                f'<td class="col-nowrap">{escape(str((item.get("base") or {}).get("status") or "—"))}</td>'
-                f'<td class="col-nowrap">{escape(str((item.get("head") or {}).get("status") or "—"))}</td>'
+                f'<td class="col-nowrap">{escape(str(base_st))}</td>'
+                f'<td class="col-nowrap">{escape(str(head_st))}</td>'
                 "</tr>"
             )
     unpaired_section_html = (
