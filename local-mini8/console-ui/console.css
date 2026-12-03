@@ -4,11 +4,14 @@
   --muted: #86868b;
   --line: #e5e5ea;
   --line-strong: #d1d1d6;
-  --accent: #1d1d1f;
-  --accent-hover: #3a3a3c;
-  --link: #1d1d1f;
-  --soft: #ececf0;
-  --accent-border: #c7c7cc;
+  --accent: #334c82;
+  --accent-hover: #223663;
+  --link: #334c82;
+  --tint-bg: #eef1f8;
+  --tint-bg-hover: #e2e8f5;
+  --tint-border: #d3dcf0;
+  --soft: #eef1f8;
+  --accent-border: #c5d1eb;
   --bg: #f5f5f7;
   --paper: #ffffff;
   --surface-2: #f5f5f7;
@@ -81,14 +84,15 @@ button:hover,
   text-decoration: none;
 }
 .primary {
-  background: var(--ink);
-  border-color: var(--ink);
-  color: #ffffff;
+  background: var(--tint-bg);
+  border-color: var(--tint-border);
+  color: var(--accent);
+  font-weight: 600;
 }
 .primary:hover {
-  background: var(--accent-hover);
-  border-color: var(--accent-hover);
-  color: #ffffff;
+  background: var(--tint-bg-hover);
+  border-color: var(--accent-border);
+  color: var(--accent-hover);
 }
 button:disabled {
   cursor: not-allowed;
@@ -140,7 +144,7 @@ button:disabled {
 .mark b {
   width: 4px;
   height: 19px;
-  background: var(--ink);
+  background: #3f4b66;
   border-radius: 2px;
 }
 .mark b:nth-child(2) {
@@ -384,14 +388,15 @@ td:first-child {
 }
 td a {
   font-weight: 580;
-  color: var(--ink);
+  color: var(--accent);
   padding: 3px 8px;
   margin: -3px -8px;
   border-radius: 6px;
-  transition: background 0.14s ease;
+  transition: background 0.14s ease, color 0.14s ease;
 }
 td a:hover {
-  background: var(--soft);
+  background: var(--tint-bg);
+  color: var(--accent-hover);
   text-decoration: none;
 }
 td small {
@@ -919,13 +924,13 @@ label small,
 }
 .daily-report-chip:hover em { color: var(--ink); }
 .daily-report-chip-summary {
-  background: var(--ink); border-color: var(--ink); color: #ffffff; font-weight: 600;
+  background: var(--tint-bg); border-color: var(--tint-border); color: var(--accent); font-weight: 600;
 }
-.daily-report-chip-summary em { color: rgba(255, 255, 255, 0.75); }
+.daily-report-chip-summary em { color: var(--accent); opacity: 0.78; }
 .daily-report-chip-summary:hover {
-  background: var(--accent-hover); border-color: var(--accent-hover); color: #ffffff;
+  background: var(--tint-bg-hover); border-color: var(--accent-border); color: var(--accent-hover);
 }
-.daily-report-chip-summary:hover em { color: #ffffff; }
+.daily-report-chip-summary:hover em { color: var(--accent-hover); opacity: 1; }
 .daily-batch {
   border: 1px solid var(--line); border-radius: 12px;
   background: var(--paper); margin-bottom: 12px; overflow: hidden;

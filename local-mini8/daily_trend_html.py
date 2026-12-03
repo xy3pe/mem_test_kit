@@ -108,10 +108,10 @@ html.is-embed{{
   --muted:#86868b;
   --line:#e5e5ea;
   --line-strong:#d1d1d6;
-  --accent:#1d1d1f;
-  --accent-hover:#3a3a3c;
-  --accent-soft:#ececf0;
-  --accent-border:#c7c7cc;
+  --accent:#334c82;
+  --accent-hover:#223663;
+  --accent-soft:#eef1f8;
+  --accent-border:#cdd7ee;
   --code-bg:#f2f2f5;
   --code-ink:#1d1d1f;
   --shadow-sm:0 1px 2px rgba(0,0,0,.04),0 0 0 1px rgba(0,0,0,.04);
@@ -128,7 +128,8 @@ html.is-embed h2{{margin:20px 0 10px;font-size:15px;font-weight:650}}
 html.is-embed h2::before{{display:none}}
 html.is-embed .chart-wrap{{margin:0 0 16px}}
 html.is-embed .scroll{{margin:0 0 16px}}
-html.is-embed .chip.active{{background:#1d1d1f;border-color:#1d1d1f;color:#ffffff}}
+html.is-embed .chip.active{{background:#eef1f8;border-color:#c5d1eb;color:#334c82;font-weight:600}}
+html.is-embed .card .val.val-accent{{color:#1d1d1f}}
 .card-actions{{display:flex;align-items:center;gap:10px;margin-top:10px;padding-top:9px;border-top:1px solid var(--line);font-size:12px;font-weight:600}}
 .card-actions a{{color:var(--accent)}}
 th.col-sticky-r,td.col-sticky-r{{position:sticky;right:0;z-index:2;white-space:nowrap;box-shadow:-1px 0 0 var(--line)}}
@@ -229,7 +230,7 @@ tbody tr:hover td.col-sticky-r{{background:var(--surface-hover)}}
 <script>
 (function(){{
   var DATA = {embedded_json};
-  var COLORS = ['#1d1d1f','#10b981','#f59e0b','#ef4444','#8b5cf6','#0891b2','#64748b'];
+  var COLORS = ['#4b6399','#10b981','#f59e0b','#ef4444','#8b5cf6','#0891b2','#64748b'];
   var selEl = document.getElementById('sel-filter');
   var incEl = document.getElementById('show-incomplete');
   var metricTabs = document.getElementById('metric-tabs');
