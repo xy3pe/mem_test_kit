@@ -970,8 +970,153 @@ label small,
 .storage-ports-disabled { opacity: 0.52; }
 .storage-mode-row { display: grid; grid-template-columns: minmax(220px, 340px) 1fr; gap: 10px 16px; align-items: end; margin-bottom: 10px; }
 .storage-mode-row small { color: var(--muted); font-size: 0.82rem; padding-bottom: 7px; }
+
+/* SUT source selector (#/config) */
+.sut-source-box {
+  margin-bottom: 10px; padding: 11px 13px;
+  border: 1px solid var(--line); border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+.sut-source-head {
+  display: flex; align-items: center; justify-content: space-between;
+  flex-wrap: wrap; gap: 8px 12px; margin-bottom: 8px;
+}
+.sut-source-head strong { font-size: 0.85rem; color: var(--ink); }
+.sut-mode-tabs {
+  display: inline-flex; gap: 3px; padding: 2px;
+  background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius-sm);
+}
+.sut-mode-tabs button {
+  background: transparent; border: 1px solid transparent;
+  padding: 3px 10px; font-size: 0.8rem; font-weight: 540; color: var(--muted);
+}
+.sut-mode-tabs button[aria-pressed="true"] {
+  background: var(--paper); border-color: var(--line-strong); color: var(--ink); font-weight: 600;
+}
+.sut-source-fields {
+  display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr) auto;
+  gap: 8px 10px; align-items: end;
+}
+.sut-source-fields.mr-only { grid-template-columns: minmax(0, 1fr) auto; }
+.sut-resolve-result {
+  margin: 8px 0 0; font-size: 0.8rem; color: var(--muted);
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px;
+}
+.sut-resolve-result.ok { color: var(--pass-ink); }
+.sut-resolve-result.err { color: var(--fail-ink); }
+.sut-resolve-result:empty { display: none; }
+
+/* Daily trigger panel & live status bar (#/daily) */
+.daily-live-card {
+  background: var(--paper); border: 1px solid var(--accent-border);
+  border-radius: var(--radius); padding: 14px 18px; margin-bottom: 16px;
+}
+.daily-live-head {
+  display: flex; align-items: center; justify-content: space-between;
+  flex-wrap: wrap; gap: 10px 14px; margin-bottom: 10px;
+}
+.daily-live-title {
+  display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  font-size: 0.88rem; color: var(--ink);
+}
+.live-dot {
+  width: 8px; height: 8px; border-radius: 50%; background: var(--accent);
+  display: inline-block; flex-shrink: 0;
+  box-shadow: 0 0 0 3px rgba(194, 65, 12, 0.16);
+}
+.daily-live-meta {
+  display: flex; flex-wrap: wrap; gap: 6px 16px;
+  font-size: 0.82rem; color: var(--muted); margin-bottom: 10px;
+}
+.daily-live-meta strong { color: var(--ink); font-weight: 600; }
+.daily-live-targets { display: grid; gap: 8px; }
+.daily-live-target {
+  padding: 9px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+.daily-live-target-row {
+  display: flex; align-items: center; justify-content: space-between;
+  flex-wrap: wrap; gap: 6px 12px; font-size: 0.82rem;
+}
+.daily-progress-track {
+  height: 6px; background: var(--surface-2); border-radius: 999px;
+  overflow: hidden; margin-top: 6px;
+}
+.daily-progress-fill {
+  height: 100%; background: var(--accent); border-radius: 999px;
+  transition: width 0.25s ease;
+}
+.daily-live-log {
+  margin-top: 10px; font-size: 0.8rem; color: var(--muted);
+}
+.daily-live-log summary { cursor: pointer; user-select: none; }
+.daily-live-log pre {
+  margin: 8px 0 0; padding: 10px 12px; max-height: 220px; overflow: auto;
+  background: #18181b; color: #f4f4f5; border-radius: var(--radius-sm);
+  font-family: var(--mono); font-size: 0.76rem; line-height: 1.45; white-space: pre-wrap;
+}
+.daily-trigger-panel {
+  background: var(--paper); border: 1px solid var(--line);
+  border-radius: var(--radius); padding: 18px 20px; margin-bottom: 16px;
+}
+.daily-trigger-grid {
+  display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 16px 22px; margin-top: 12px;
+}
+.daily-target-list {
+  display: grid; gap: 6px; margin-top: 8px;
+}
+.daily-target-item {
+  display: flex; flex-direction: row; align-items: flex-start; gap: 8px;
+  padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-sm);
+  background: var(--bg); cursor: pointer; font-weight: 500; font-size: 0.84rem;
+}
+.daily-target-item:has(:checked) {
+  background: var(--paper); border-color: var(--accent-border);
+}
+.daily-target-item input { width: 15px; height: 15px; margin-top: 2px; accent-color: var(--accent); }
+.daily-target-item small { display: block; color: var(--muted); font-size: 0.76rem; font-weight: 400; }
+.quick-chips {
+  display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 8px;
+}
+.quick-chip {
+  padding: 2px 9px; font-size: 0.77rem; font-weight: 520;
+  border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line);
+  color: var(--ink-2);
+}
+.quick-chip:hover {
+  background: var(--soft); border-color: var(--accent-border); color: var(--accent);
+}
+.daily-trigger-options {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; margin-top: 10px;
+}
+.daily-trigger-foot {
+  display: flex; align-items: center; justify-content: space-between;
+  flex-wrap: wrap; gap: 10px; margin-top: 14px; padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.branch-pill {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 1px 7px; border-radius: 999px; font-size: 0.74rem; font-weight: 580;
+  background: var(--soft); color: var(--accent); border: 1px solid var(--accent-border);
+  font-family: var(--mono);
+}
+.branch-pill.official {
+  background: var(--pass-bg); color: var(--pass-ink); border-color: var(--pass-border);
+}
+.danger-btn {
+  color: var(--fail-ink); border-color: var(--fail-border); background: var(--fail-bg);
+}
+.danger-btn:hover {
+  background: #fee2e2; border-color: #fca5a5; color: var(--fail-ink);
+}
+@media (max-width: 960px) {
+  .daily-trigger-grid { grid-template-columns: 1fr; }
+  .sut-source-fields { grid-template-columns: 1fr; }
+}
 @media (max-width: 700px) {
   .storage-mode-row { grid-template-columns: 1fr; }
+  .daily-trigger-options { grid-template-columns: 1fr; }
   .map-viewport { --stem: 10px; }
   .map-canvas { padding: 9px; }
   .map-root > .engine-root { width: 154px; }

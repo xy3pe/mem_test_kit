@@ -42,6 +42,8 @@ function mountSampleEditor(panel, settings, initial) {
         <button type="button" data-view="dimension">按测试维度</button>
       </div>
       <div class="sample-actions"><span></span>
+        ${presets.mini ? '<button type="button" data-preset="mini" title="4 数据集 × 2 题最小冒烟集">8 题冒烟</button>' : ""}
+        ${presets.extended ? '<button type="button" data-preset="extended" title="422 题日评标准同题池">422 题日评池</button>' : ""}
         <button type="button" data-all="true">全选</button><button type="button" data-all="false">清空</button></div>
     </div>
     <div class="sample-list"></div>`;
@@ -108,6 +110,16 @@ function mountSampleEditor(panel, settings, initial) {
       (b.onclick = () => {
         view = b.dataset.view;
         buildList();
+      }),
+  );
+  panel.querySelectorAll("[data-preset]").forEach(
+    (b) =>
+      (b.onclick = () => {
+        const key = b.dataset.preset;
+        if (presets[key]) {
+          quotas = structuredClone(presets[key].quotas);
+          sync();
+        }
       }),
   );
   panel.querySelectorAll("[data-all]").forEach(
