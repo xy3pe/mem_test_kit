@@ -30,11 +30,15 @@ from ..storage.run_store import RunStore
 
 
 HISTORICAL_CACHE = {"llm": True, "embedding": True}
+CACHE_SCOPES = ("isolated", "shared")
+BACKEND_MODES = ("external", "ephemeral-docker")
 DEFAULT = {
     "subject_id": "agent_memory",
     "engine": DEFAULT_ENGINE,
     "environment": environments.default_environment("agent_memory"),
     "cache": environments.profiles()["cache_defaults"],
+    "cache_scope": "isolated",
+    "backend_mode": "external",
     "name": "Agent Memory 单题验证", "sample": "one",
     "endpoint": "http://113.46.219.251/v1", "model": "DeepSeek-V4.1-Flash-1017",
     "max_tokens": 4096, "workers": 1, "cutoff": 10, "infer": False,
@@ -43,7 +47,7 @@ DEFAULT = {
 }
 ID = re.compile(r"[0-9a-f]{32}")
 SUITE = Path(__file__).resolve().parents[3] / "local-mini8/daily_suite.yml"
-COMMON = ("endpoint", "model", "max_tokens", "sample", "cache")
+COMMON = ("endpoint", "model", "max_tokens", "sample", "cache", "cache_scope")
 COMPETITOR_FIELDS = {
     "resurface": {
         "batch_size": ("写入批大小", 1, 256),
@@ -110,6 +114,18 @@ def validate_cache(value):
     return dict(value)
 
 
+def validate_cache_scope(value):
+    if not isinstance(value, str) or value not in CACHE_SCOPES:
+        raise ValueError("缓存目录策略必须为 isolated 或 shared")
+    return value
+
+
+def validate_backend_mode(value):
+    if not isinstance(value, str) or value not in BACKEND_MODES:
+        raise ValueError("后端模式必须为 external 或 ephemeral-docker")
+    return value
+
+
 def config_from_json(payload, bench=None, *, default_cache=None, default_engine=DEFAULT_ENGINE):
     if not isinstance(payload, dict):
         raise ValueError("任务配置必须是对象")
@@ -119,9 +135,11 @@ def config_from_json(payload, bench=None, *, default_cache=None, default_engine=
         raise ValueError("未知的测试对象")
     if subject == "agent_memory":
         cfg["engine"] = validate_engine(cfg.get("engine", default_engine))
+        cfg["backend_mode"] = validate_backend_mode(cfg.get("backend_mode", "external"))
     cfg["environment"] = environments.validate_environment(
         cfg.get("environment", environments.default_environment(subject, bench)), subject)
     cfg["cache"] = validate_cache(cfg.get("cache", HISTORICAL_CACHE if default_cache is None else default_cache))
+    cfg["cache_scope"] = validate_cache_scope(cfg.get("cache_scope", "isolated"))
     if set(cfg) != set(subject_catalog()[subject]["config"]):
         raise ValueError("任务配置字段不完整或包含未知字段")
     for field in ("name", "model", "endpoint"):
@@ -201,8 +219,10 @@ def cache_usage(root, bench):
 def read_task(folder):
     task = read_json(folder / "task.json")
     task["config"].setdefault("cache", dict(HISTORICAL_CACHE))
+    task["config"].setdefault("cache_scope", "isolated")
     if task["config"].get("subject_id", "agent_memory") == "agent_memory":
         task["config"].setdefault("engine", "in_memory")
+        task["config"].setdefault("backend_mode", "external")
     return task
 
 
@@ -358,21 +378,37 @@ def sut_tags(sut, revision):
     ).splitlines()
 
 
+def _load_ephemeral_backend(kit):
+    local_dir = str(kit / "local-mini8")
+    if local_dir not in sys.path:
+        sys.path.insert(0, local_dir)
+    from backend_container import ephemeral_backend
+
+    return ephemeral_backend
+
+
 def execute(folder, kit, bench, sut):
+    from contextlib import nullcontext
+
     task = read_json(folder / "task.json")
     cfg = task["config"]
     run = folder / "run"
     agent = cfg.get("subject_id", "agent_memory") == "agent_memory"
     frozen = run if agent else folder / "frozen"
+    cache_scope = cfg.get("cache_scope", "isolated")
+    cache_dir = (bench / "cache") if cache_scope == "shared" else (folder / "cache")
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    backend_mode = cfg.get("backend_mode", "external") if agent else "external"
+    use_ephemeral = agent and backend_mode == "ephemeral-docker"
     env = dict(os.environ)
     env.update(
         MINI8_KIT=str(kit), MINI8_SUT=str(sut), MINI8_DATA=str(bench / "datasets"),
         MINI8_SUT_REV=task["sut_revision"],
-        MINI8_CACHE_DIR=str(folder / "cache"), MINI8_BACKEND_MODE="external",
+        MINI8_CACHE_DIR=str(cache_dir), MINI8_BACKEND_MODE="external",
         MINI8_WORK=str(bench / "env"), DAILY_BENCH_ROOT=str(bench), PYTHONUNBUFFERED="1",
         PYTHONPATH=os.pathsep.join(map(str, (kit / "local-mini8", kit / "template", sut))),
     )
-    if agent:
+    if agent and not use_ephemeral:
         env.update(REDIS_PORT=str(cfg["redis_port"]), ES_URL=f"http://127.0.0.1:{cfg['es_port']}",
                    ES_HOSTS=f"http://127.0.0.1:{cfg['es_port']}", MILVUS_LOW=f"http://127.0.0.1:{cfg['milvus_port']}",
                    MILVUS_HIGH=f"http://127.0.0.1:{cfg['milvus_port']}")
@@ -386,32 +422,51 @@ def execute(folder, kit, bench, sut):
         python = str(environments.python_path(bench, "daily"))
         runner = [python, "-B", str(local / "run.py")]
         options = ["--suite-config", str(suite_path), "--target"]
-        stages = [("prepare", [*runner, "prepare", str(frozen), *options, "console" if agent else "fixtures"])]
-        if agent:
-            stages.append(("run", [*runner, "run", str(run), *options, "console"]))
-        else:
-            native_python = environments.python_path(bench, selected["python_env"])
-            args = [*options, "console", "--frozen-dir", str(frozen), "--out", str(run)]
-            stages.extend([
-                ("检索", [str(native_python), "-B",
-                        str(local / "competitors/memory_run.py"), *args]),
-                ("评分", [python, "-B", str(local / "competitors/score.py"), *args]),
-            ])
-        for mode, cmd in stages:
-            stage_env = env
-            if mode == "检索" and selected["python_env"] != "daily":
-                # The bench keeps native extensions in a second venv of the same Python version.
-                base_lib = Path(python).parents[1] / "lib"
-                shared = [p for p in base_lib.glob("python*/site-packages")
-                          if (native_python.parents[1] / "lib" / p.relative_to(base_lib)).is_dir()]
-                stage_env = {**env, "PYTHONPATH": os.pathsep.join([env["PYTHONPATH"], *map(str, shared)])}
-            result = subprocess.run(cmd, cwd=kit, env=stage_env, check=False)
-            if result.returncode:
-                break
-            if mode == "prepare":
-                manifest = read_json(frozen / "mini8-selection-manifest.json")
-                if sum(s["query_count"] for s in manifest["sources"].values()) != task["planned"]:
-                    raise ValueError("冻结题量与任务配置不同")
+        prep_cmd = [*runner, "prepare", str(frozen), *options, "console" if agent else "fixtures"]
+        mode = "prepare"
+        result = subprocess.run(prep_cmd, cwd=kit, env=env, check=False)
+        if result.returncode == 0:
+            manifest = read_json(frozen / "mini8-selection-manifest.json")
+            if sum(s["query_count"] for s in manifest["sources"].values()) != task["planned"]:
+                raise ValueError("冻结题量与任务配置不同")
+            if agent:
+                run_stages = [("run", [*runner, "run", str(run), *options, "console"])]
+            else:
+                native_python = environments.python_path(bench, selected["python_env"])
+                args = [*options, "console", "--frozen-dir", str(frozen), "--out", str(run)]
+                run_stages = [
+                    ("检索", [str(native_python), "-B",
+                            str(local / "competitors/memory_run.py"), *args]),
+                    ("评分", [python, "-B", str(local / "competitors/score.py"), *args]),
+                ]
+            backend_ctx = (
+                _load_ephemeral_backend(kit)(
+                    run,
+                    target_id=f"console-{task['id'][:8]}",
+                    image=selected.get("backend_image") or None,
+                )
+                if use_ephemeral
+                else nullcontext(None)
+            )
+            ephemeral_entered = False
+            try:
+                with backend_ctx as ep:
+                    ephemeral_entered = use_ephemeral
+                    run_env = {**env, **ep.env_overrides()} if ep is not None else env
+                    for mode, cmd in run_stages:
+                        stage_env = run_env
+                        if mode == "检索" and selected["python_env"] != "daily":
+                            # The bench keeps native extensions in a second venv of the same Python version.
+                            base_lib = Path(python).parents[1] / "lib"
+                            shared = [p for p in base_lib.glob("python*/site-packages")
+                                      if (native_python.parents[1] / "lib" / p.relative_to(base_lib)).is_dir()]
+                            stage_env = {**run_env, "PYTHONPATH": os.pathsep.join([run_env["PYTHONPATH"], *map(str, shared)])}
+                        result = subprocess.run(cmd, cwd=kit, env=stage_env, check=False)
+                        if result.returncode:
+                            break
+            finally:
+                if ephemeral_entered:
+                    task["ephemeral_backend_destroyed"] = True
         report_path = run / "daily_eval_report.json"
         if report_path.is_file():
             report = read_json(report_path)
@@ -424,7 +479,15 @@ def execute(folder, kit, bench, sut):
         task.update(status="succeeded" if complete else "failed",
                     detail="" if complete else f"{mode} 阶段未完成（退出码 {result.returncode}），请查看本次任务的 execution.log。")
     except Exception as exc:
-        task.update(status="failed", detail=f"本地执行失败（{type(exc).__name__}），请查看 execution.log。")
+        err_msg = str(exc).strip()
+        task.update(
+            status="failed",
+            detail=(
+                f"本地执行失败（{type(exc).__name__}：{err_msg[:180]}），请查看 execution.log。"
+                if err_msg
+                else f"本地执行失败（{type(exc).__name__}），请查看 execution.log。"
+            ),
+        )
         import traceback
         traceback.print_exc()
     finally:
