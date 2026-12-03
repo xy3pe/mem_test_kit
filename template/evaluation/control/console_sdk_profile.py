@@ -161,6 +161,24 @@ def catalog():
     return {"example": EXAMPLE, "tree": tree, "yaml": yaml.safe_dump(EXAMPLE, allow_unicode=True, sort_keys=False)}
 
 
+def valid_address(path, value):
+    if not isinstance(value, str):
+        return False
+    try:
+        url = urlsplit(value)
+        port = url.port
+    except ValueError:
+        return False
+    redis = path.startswith("kv_store.")
+    return bool(
+        url.scheme in (("redis",) if redis else ("http", "https"))
+        and url.hostname and port != 0
+        and url.username is None and url.password is None
+        and not (url.query or url.fragment or "$" in value)
+        and (not redis or re.fullmatch(r"/?(?:[0-9]|1[0-5])?", url.path))
+    )
+
+
 def validate(doc):
     values = dict(flatten(doc))
     if values.keys() != BASE.keys():
@@ -180,14 +198,7 @@ def validate(doc):
                      (type(value) in ((int, float) if kind in ("number", "temperature") else (int,))
                       and math.isfinite(value) and (0 if kind == "temperature" else f["min"]) <= value <= (2 if kind == "temperature" else f["max"])))
         elif path in PORTS or path.endswith("_base_url"):
-            if not isinstance(value, str):
-                raise ValueError(f"{path} 需要地址")
-            url = urlsplit(value)
-            valid = (url.scheme in (("redis",) if path.startswith("kv_store") else ("http", "https"))
-                     and url.hostname and not (url.username or url.password or url.query or url.fragment or "$" in value)
-                     and url.port != 0)
-            if valid and path.startswith("kv_store"):
-                valid = bool(re.fullmatch(r"/?(?:[0-9]|1[0-5])?", url.path))
+            valid = valid_address(path, value)
         elif path in NAMES:
             valid = isinstance(value, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,31}", value)
         else:
@@ -283,6 +294,8 @@ def bind(doc, cfg, env):
                "ES_HOSTS": f"http://127.0.0.1:{cfg['es_port']}", "MEM2_MILVUS_URI": f"http://127.0.0.1:{cfg['milvus_port']}"}
     for path, var in PORTS.items():
         storage[var] = get(path, storage[var])
+        if not valid_address(path, storage[var]):
+            raise ValueError(f"{path} 需要无凭据的服务地址")
     prefixes = {var: get(path, "") for path, var in NAMES.items()}
     if any(v and not re.fullmatch(r"[a-z][a-z0-9_]{0,40}", v) for v in prefixes.values()):
         raise ValueError("索引和集合前缀需要小写字母、数字或下划线")

@@ -71,6 +71,8 @@ class ConsoleTests(unittest.TestCase):
             sdk.put(broken, key, bad)
             with self.subTest(key=key), self.assertRaises(ValueError):
                 sdk.validate(broken)
+        with self.assertRaisesRegex(ValueError, "kv_store"):
+            sdk.bind(profile, cfg, {"AML_REDIS_URL": "redis://user:password@redis.example/0"})
         with self.assertRaises(ValueError):
             sdk.convert({"yaml": original + "\nglobals: {}\n"})
 
