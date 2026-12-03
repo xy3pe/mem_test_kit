@@ -285,7 +285,9 @@ button.diag-toggle[aria-expanded="true"] .caret{transform:rotate(180deg)}
 .caret{display:inline-block;transition:transform .15s ease}
 tr.diag-row>td,tr.detail-row>td{padding:0;background:var(--surface-2);border-bottom:2px solid var(--accent);vertical-align:top}
 .diag-body,.detail-box{padding:16px 20px;font-size:13px}
-.q-perf-strip{display:flex;flex-wrap:wrap;gap:6px 14px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-sm);padding:8px 12px;margin-bottom:10px;font-size:12px;color:var(--ink-2)}
+.q-perf-strip{display:flex;flex-direction:column;gap:5px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-sm);padding:8px 12px;margin-bottom:10px;font-size:12px;color:var(--ink-2)}
+.q-perf-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px}
+.q-perf-label{display:inline-block;padding:1px 6px;border-radius:4px;background:var(--surface-2);border:1px solid var(--line);color:var(--muted);font-size:11px;font-weight:700;letter-spacing:.02em}
 .q-perf-strip span{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
 .q-perf-strip strong{color:var(--ink);font-variant-numeric:tabular-nums}
 .q-pager{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin:10px 0 18px;padding:8px 12px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-sm);font-size:12.5px;color:var(--muted)}
@@ -293,7 +295,8 @@ tr.diag-row>td,tr.detail-row>td{padding:0;background:var(--surface-2);border-bot
 .q-pager button.chip:disabled{opacity:.45;cursor:not-allowed}
 .jump-btn{border:1px solid var(--accent-border);background:var(--accent-soft);color:var(--accent);border-radius:999px;padding:3px 10px;font-size:12px;font-weight:600;cursor:pointer;font-family:inherit;margin-left:8px;vertical-align:middle}
 .jump-btn:hover{background:var(--accent);color:#fff}
-.hotspot-qid{cursor:pointer;color:var(--accent);text-decoration:underline;text-underline-offset:2px}
+.hotspot-qid{background:none;border:none;padding:0;font:inherit;cursor:pointer;color:var(--accent);text-decoration:underline;text-underline-offset:2px}
+.hotspot-qid:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:3px}
 .diag-reason,.sub-reason{background:var(--warn-bg);border-left:3px solid var(--warn-bar);color:var(--warn-ink);padding:8px 12px;border-radius:6px;margin-bottom:10px;font-size:13px}
 .kv-grid{display:flex;flex-direction:column;gap:7px;margin-bottom:12px}
 .kv-row{display:grid;grid-template-columns:86px 1fr;gap:10px;font-size:13px}

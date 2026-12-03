@@ -488,12 +488,29 @@ class DailyReportTests(unittest.TestCase):
         self.assertEqual(total_llm, 2840)
         allocated_sum = sum(r["allocated_llm_total_tokens"] for r in s4["questions"])
         self.assertAlmostEqual(allocated_sum, total_llm, places=2)
+        total_llm_logical = s4["totals_by_stage"]["all_llm"]["logical_total_tokens"]
+        # logical = actual (2840) + saved (400 dedup + 110 q1 judge) = 3350
+        self.assertEqual(total_llm_logical, 3350)
+        allocated_logical_sum = sum(
+            r["allocated_llm_logical_total_tokens"] for r in s4["questions"]
+        )
+        self.assertAlmostEqual(allocated_logical_sum, total_llm_logical, places=2)
         q1_tok = next(r for r in s4["questions"] if r["query_id"] == "q1")
         self.assertEqual(q1_tok["history_shared_by"], 2)
         self.assertEqual(q1_tok["stages"]["history_build_raw"]["total_tokens"], 1000)
+        self.assertEqual(
+            q1_tok["stages"]["history_build_raw"]["logical_total_tokens"], 1400
+        )
         self.assertAlmostEqual(
             q1_tok["stages"]["history_build_allocated"]["total_tokens"], 500.0
         )
+        self.assertAlmostEqual(
+            q1_tok["stages"]["history_build_allocated"]["logical_total_tokens"], 700.0
+        )
+        self.assertEqual(q1_tok["stages"]["judge"]["total_tokens"], 0)
+        self.assertEqual(q1_tok["stages"]["judge"]["logical_total_tokens"], 110)
+        self.assertEqual(q1_tok["query_llm_total_tokens"], 230)
+        self.assertEqual(q1_tok["query_llm_logical_total_tokens"], 340)
 
         # Embedding tokens reconcile too (120 + 20 = 140)
         total_embed = s4["totals_by_stage"]["all_embedding"]["total_tokens"]
@@ -540,6 +557,11 @@ class DailyReportTests(unittest.TestCase):
         total_llm = s4["totals_by_stage"]["all_llm"]["total_tokens"]
         allocated_sum = sum(r["allocated_llm_total_tokens"] for r in s4["questions"])
         self.assertAlmostEqual(allocated_sum, total_llm, places=2)
+        total_llm_logical = s4["totals_by_stage"]["all_llm"]["logical_total_tokens"]
+        allocated_logical_sum = sum(
+            r["allocated_llm_logical_total_tokens"] for r in s4["questions"]
+        )
+        self.assertAlmostEqual(allocated_logical_sum, total_llm_logical, places=2)
         self.assertEqual(
             len(
                 report["3_question_results_and_accuracy"]["overall_accuracy"][

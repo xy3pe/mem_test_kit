@@ -844,10 +844,14 @@ def build_daily_report(
     write_modes_seen: set[str] = set()
     write_granularities_seen: set[str] = set()
     write_reused_histories = 0
+    write_incomplete_histories = 0
 
     for h in sorted(data.histories, key=lambda item: (item.source_id, item.history_id)):
         if h.write_reused:
             write_reused_histories += 1
+            continue
+        if str(h.status or "").strip().lower() in {"failed", "blocked", "cancelled"}:
+            write_incomplete_histories += 1
             continue
         if h.build_seconds is not None:
             stage_duration_samples["history_build"].append(float(h.build_seconds))
@@ -975,19 +979,34 @@ def build_daily_report(
                 "prompt_tokens": round(h_tok["prompt_tokens"] / hist_div, 2),
                 "completion_tokens": round(h_tok["completion_tokens"] / hist_div, 2),
                 "total_tokens": round(h_tok["total_tokens"] / hist_div, 2),
+                "logical_total_tokens": round(
+                    h_tok["logical_total_tokens"] / hist_div, 2
+                ),
                 "embedding_tokens": round(h_tok["embedding_tokens"] / hist_div, 2),
             }
             r_alloc = {
                 "prompt_tokens": round(r_tok["prompt_tokens"] / num_cutoffs, 2),
                 "completion_tokens": round(r_tok["completion_tokens"] / num_cutoffs, 2),
                 "total_tokens": round(r_tok["total_tokens"] / num_cutoffs, 2),
+                "logical_total_tokens": round(
+                    r_tok["logical_total_tokens"] / num_cutoffs, 2
+                ),
                 "embedding_tokens": round(r_tok["embedding_tokens"] / num_cutoffs, 2),
             }
             query_llm_total = round(
                 r_alloc["total_tokens"] + a_tok["total_tokens"] + j_tok["total_tokens"],
                 2,
             )
+            query_llm_logical_total = round(
+                r_alloc["logical_total_tokens"]
+                + a_tok["logical_total_tokens"]
+                + j_tok["logical_total_tokens"],
+                2,
+            )
             allocated_llm_total = round(h_alloc["total_tokens"] + query_llm_total, 2)
+            allocated_llm_logical_total = round(
+                h_alloc["logical_total_tokens"] + query_llm_logical_total, 2
+            )
             allocated_embed_total = round(
                 h_alloc["embedding_tokens"] + r_alloc["embedding_tokens"], 2
             )
@@ -1005,6 +1024,7 @@ def build_daily_report(
                             "prompt_tokens": h_tok["prompt_tokens"],
                             "completion_tokens": h_tok["completion_tokens"],
                             "total_tokens": h_tok["total_tokens"],
+                            "logical_total_tokens": h_tok["logical_total_tokens"],
                             "embedding_tokens": h_tok["embedding_tokens"],
                         },
                         "history_build_allocated": h_alloc,
@@ -1012,21 +1032,26 @@ def build_daily_report(
                             "prompt_tokens": r_alloc["prompt_tokens"],
                             "completion_tokens": r_alloc["completion_tokens"],
                             "total_tokens": r_alloc["total_tokens"],
+                            "logical_total_tokens": r_alloc["logical_total_tokens"],
                             "embedding_tokens": r_alloc["embedding_tokens"],
                         },
                         "answer": {
                             "prompt_tokens": a_tok["prompt_tokens"],
                             "completion_tokens": a_tok["completion_tokens"],
                             "total_tokens": a_tok["total_tokens"],
+                            "logical_total_tokens": a_tok["logical_total_tokens"],
                         },
                         "judge": {
                             "prompt_tokens": j_tok["prompt_tokens"],
                             "completion_tokens": j_tok["completion_tokens"],
                             "total_tokens": j_tok["total_tokens"],
+                            "logical_total_tokens": j_tok["logical_total_tokens"],
                         },
                     },
                     "query_llm_total_tokens": query_llm_total,
+                    "query_llm_logical_total_tokens": query_llm_logical_total,
                     "allocated_llm_total_tokens": allocated_llm_total,
+                    "allocated_llm_logical_total_tokens": allocated_llm_logical_total,
                     "allocated_embedding_tokens": allocated_embed_total,
                 }
             )
@@ -1274,6 +1299,7 @@ def build_daily_report(
             "write_granularity": write_granularity_overall,
             "histories_count": len(stage_duration_samples["history_build"]),
             "reused_histories_count": write_reused_histories,
+            "incomplete_histories_count": write_incomplete_histories,
             "turns_count": write_total_turns,
             "add_ack_ms": compute_distribution(write_ack_samples_ms, digits=2),
             "first_turn_ack_ms": compute_distribution(write_first_turn_ms, digits=2),
@@ -2174,7 +2200,20 @@ def render_daily_report_markdown(report: Mapping[str, Any]) -> str:
         for r in (s5.get("questions") or ())
         if isinstance(r, Mapping)
     }
-    lines.extend(["", "### 每道题统一明细（结果 + 检索耗时 + 用户 E2E + Token）", ""])
+    lines.extend(["", "### 每道题统一明细（结果 + 检索耗时 + 用户 E2E + Token 实际/等效）", ""])
+    def _fmt_md_ret_cell(drow: Mapping[str, Any]) -> str:
+        rm = _row_ret_ms(drow)
+        if rm is None:
+            return "—"
+        parts = []
+        ctag = _fmt_ret_cache_tag(drow.get("retrieval_cache_state"))
+        if ctag:
+            parts.append(ctag)
+        if is_finite_number(drow.get("retrieval_local_ms")):
+            parts.append(f"本地 {_fmt_num(drow.get('retrieval_local_ms'), digits=1)}ms")
+        extra = f"（{' · '.join(parts)}）" if parts else ""
+        return f"{_fmt_num(rm, digits=1)}{extra}"
+
     lines.extend(
         _md_table(
             [
@@ -2189,9 +2228,10 @@ def render_daily_report_markdown(report: Mapping[str, Any]) -> str:
                 "结果",
                 "召回条数",
                 "证据命中",
-                "检索 (ms)",
+                "检索耗时 (ms)",
                 "用户 E2E (s)",
-                "查询 / 均摊 Token",
+                "单题查询 Token（实际 / 等效）",
+                "单题均摊总 Token（实际 / 等效）",
                 "错因定位",
                 "错误",
             ],
@@ -2209,19 +2249,29 @@ def render_daily_report_markdown(report: Mapping[str, Any]) -> str:
                         row["result_label"],
                         _fmt_num(row["actual_k"]),
                         _fmt_evidence_hit(row.get("evidence_check")),
-                        _fmt_num(
-                            drow.get("retrieval_ms")
-                            if drow.get("retrieval_ms") is not None
-                            else (
-                                float((drow.get("stages_seconds") or {}).get("retrieval")) * 1000.0
-                                if is_finite_number((drow.get("stages_seconds") or {}).get("retrieval"))
-                                else None
-                            ),
-                            digits=1,
-                        ),
-                        _fmt_num(drow.get("user_e2e_seconds"), digits=2),
+                        _fmt_md_ret_cell(drow),
+                        _fmt_num(_row_user_e2e_s(drow), digits=2),
                         (
-                            f"{_fmt_num(trow.get('query_llm_total_tokens'))} / {_fmt_num(trow.get('allocated_llm_total_tokens'))}"
+                            _fmt_actual_logical(
+                                _tok_actual_val(trow, "query_llm_total_tokens"),
+                                _tok_logical_val(
+                                    trow,
+                                    "query_llm_logical_total_tokens",
+                                    "query_llm_total_tokens",
+                                ),
+                            )
+                            if trow
+                            else "—"
+                        ),
+                        (
+                            _fmt_actual_logical(
+                                _tok_actual_val(trow, "allocated_llm_total_tokens"),
+                                _tok_logical_val(
+                                    trow,
+                                    "allocated_llm_logical_total_tokens",
+                                    "allocated_llm_total_tokens",
+                                ),
+                            )
                             if trow
                             else "—"
                         ),
@@ -2296,16 +2346,13 @@ def render_daily_report_markdown(report: Mapping[str, Any]) -> str:
     )
     top_tok_rows_md = sorted(
         s4["questions"],
-        key=lambda r: (
-            int(r.get("query_llm_total_tokens") or 0),
-            int(r.get("allocated_llm_total_tokens") or 0),
-        ),
+        key=_top_token_sort_key,
         reverse=True,
     )[:10]
     lines.extend(
         [
             "",
-            f"### Top {len(top_tok_rows_md)} 最高 Token 消耗题目（完整逐题 Token 见第 3 节统一明细表及 `daily_eval_report.json`）",
+            f"### Top {len(top_tok_rows_md)} 最高 Token 消耗题目（按单题查询含缓存等效 Token 排序；完整逐题见第 3 节统一明细表及 `daily_eval_report.json`）",
             "",
         ]
     )
@@ -2316,12 +2363,12 @@ def render_daily_report_markdown(report: Mapping[str, Any]) -> str:
                 "题目 ID",
                 "Top K",
                 "同历史题数",
-                "记忆构建（均摊）",
-                "记忆检索（LLM）",
-                "答案生成（总）",
-                "自动判分（总）",
-                "单题查询 Token",
-                "单题均摊总 Token",
+                "记忆构建均摊（实际 / 等效）",
+                "记忆检索（实际 / 等效）",
+                "答案生成（实际 / 等效）",
+                "自动判分（实际 / 等效）",
+                "单题查询 Token（实际 / 等效）",
+                "单题均摊总 Token（实际 / 等效）",
                 "均摊 Embedding",
             ],
             [
@@ -2330,12 +2377,38 @@ def render_daily_report_markdown(report: Mapping[str, Any]) -> str:
                     f"`{row['query_id']}`",
                     row["top_k"],
                     row["history_shared_by"],
-                    _fmt_num(row["stages"]["history_build_allocated"]["total_tokens"]),
-                    _fmt_num(row["stages"]["retrieval"]["total_tokens"]),
-                    _fmt_num(row["stages"]["answer"]["total_tokens"]),
-                    _fmt_num(row["stages"]["judge"]["total_tokens"]),
-                    _fmt_num(row["query_llm_total_tokens"]),
-                    _fmt_num(row["allocated_llm_total_tokens"]),
+                    _fmt_actual_logical(
+                        _tok_actual_val(row["stages"]["history_build_allocated"]),
+                        _tok_logical_val(row["stages"]["history_build_allocated"]),
+                    ),
+                    _fmt_actual_logical(
+                        _tok_actual_val(row["stages"]["retrieval"]),
+                        _tok_logical_val(row["stages"]["retrieval"]),
+                    ),
+                    _fmt_actual_logical(
+                        _tok_actual_val(row["stages"]["answer"]),
+                        _tok_logical_val(row["stages"]["answer"]),
+                    ),
+                    _fmt_actual_logical(
+                        _tok_actual_val(row["stages"]["judge"]),
+                        _tok_logical_val(row["stages"]["judge"]),
+                    ),
+                    _fmt_actual_logical(
+                        _tok_actual_val(row, "query_llm_total_tokens"),
+                        _tok_logical_val(
+                            row,
+                            "query_llm_logical_total_tokens",
+                            "query_llm_total_tokens",
+                        ),
+                    ),
+                    _fmt_actual_logical(
+                        _tok_actual_val(row, "allocated_llm_total_tokens"),
+                        _tok_logical_val(
+                            row,
+                            "allocated_llm_logical_total_tokens",
+                            "allocated_llm_total_tokens",
+                        ),
+                    ),
                     _fmt_num(row["allocated_embedding_tokens"]),
                 ]
                 for row in top_tok_rows_md
@@ -2459,13 +2532,7 @@ def render_daily_report_markdown(report: Mapping[str, Any]) -> str:
         )
     top_slow_rows_md = sorted(
         s5["questions"],
-        key=lambda r: float(
-            r.get("retrieval_ms")
-            if is_finite_number(r.get("retrieval_ms"))
-            else (
-                float((r.get("stages_seconds") or {}).get("retrieval") or 0.0) * 1000.0
-            )
-        ),
+        key=lambda r: _row_ret_ms(r) if _row_ret_ms(r) is not None else -1.0,
         reverse=True,
     )[:10]
     lines.extend(
@@ -2478,36 +2545,29 @@ def render_daily_report_markdown(report: Mapping[str, Any]) -> str:
     lines.extend(
         _md_table(
             [
-                "数据集",
                 "题目 ID",
+                "数据集",
                 "Top K",
-                "记忆构建（均摊，秒）",
-                "记忆检索（ms）",
+                "检索耗时（ms）",
                 "本地引擎（ms）",
+                "检索冷暖",
                 "答案生成（秒）",
                 "用户 E2E（秒）",
                 "自动判分（秒）",
+                "记忆构建（均摊，秒）",
             ],
             [
                 [
-                    row["dataset_name"],
                     f"`{row['query_id']}`",
+                    row["dataset_name"],
                     row["top_k"],
-                    _fmt_num(row["stages_seconds"]["history_build_allocated"], digits=2),
-                    _fmt_num(
-                        row.get("retrieval_ms")
-                        if row.get("retrieval_ms") is not None
-                        else (
-                            float(row["stages_seconds"]["retrieval"]) * 1000.0
-                            if is_finite_number(row["stages_seconds"].get("retrieval"))
-                            else None
-                        ),
-                        digits=1,
-                    ),
+                    _fmt_num(_row_ret_ms(row), digits=1),
                     _fmt_num(row.get("retrieval_local_ms"), digits=1),
+                    _fmt_ret_cache_label(row.get("retrieval_cache_state")),
                     _fmt_num(row["stages_seconds"]["answer"], digits=2),
-                    _fmt_num(row.get("user_e2e_seconds"), digits=2),
+                    _fmt_num(_row_user_e2e_s(row), digits=2),
                     _fmt_num(row["stages_seconds"]["judge"], digits=2),
+                    _fmt_num(row["stages_seconds"]["history_build_allocated"], digits=2),
                 ]
                 for row in top_slow_rows_md
             ],
@@ -2756,6 +2816,81 @@ def _fmt_ret_cache_tag(state: Any) -> str:
     return ""
 
 
+def _fmt_ret_cache_label(state: Any) -> str:
+    s = str(state or "").strip()
+    if s == "cold":
+        return "冷请求"
+    if s == "warm":
+        return "命中缓存"
+    if s == "local_only":
+        return "纯本地"
+    return "未知"
+
+
+def _row_ret_ms(drow: Mapping[str, Any] | None) -> float | None:
+    if not isinstance(drow, Mapping):
+        return None
+    if is_finite_number(drow.get("retrieval_ms")):
+        return float(drow["retrieval_ms"])
+    st = drow.get("stages_seconds") if isinstance(drow.get("stages_seconds"), Mapping) else {}
+    if is_finite_number(st.get("retrieval")):
+        return float(st["retrieval"]) * 1000.0
+    return None
+
+
+def _row_user_e2e_s(drow: Mapping[str, Any] | None) -> float | None:
+    if not isinstance(drow, Mapping):
+        return None
+    if is_finite_number(drow.get("user_e2e_seconds")):
+        return float(drow["user_e2e_seconds"])
+    st = drow.get("stages_seconds") if isinstance(drow.get("stages_seconds"), Mapping) else {}
+    if is_finite_number(st.get("retrieval")) and is_finite_number(st.get("answer")):
+        return float(st["retrieval"]) + float(st["answer"])
+    return None
+
+
+def _tok_logical_val(
+    mapping: Mapping[str, Any] | None,
+    logical_key: str = "logical_total_tokens",
+    fallback_key: str = "total_tokens",
+) -> float:
+    if not isinstance(mapping, Mapping):
+        return 0.0
+    if is_finite_number(mapping.get(logical_key)):
+        return float(mapping[logical_key])
+    if is_finite_number(mapping.get(fallback_key)):
+        return float(mapping[fallback_key])
+    return 0.0
+
+
+def _tok_actual_val(
+    mapping: Mapping[str, Any] | None,
+    key: str = "total_tokens",
+) -> float:
+    if not isinstance(mapping, Mapping):
+        return 0.0
+    if is_finite_number(mapping.get(key)):
+        return float(mapping[key])
+    return 0.0
+
+
+def _fmt_actual_logical(actual: Any, logical: Any) -> str:
+    return f"{_fmt_num(actual)} / {_fmt_num(logical)}"
+
+
+def _top_token_sort_key(row: Mapping[str, Any]) -> tuple[float, float, float, float]:
+    return (
+        _tok_logical_val(
+            row, "query_llm_logical_total_tokens", "query_llm_total_tokens"
+        ),
+        _tok_actual_val(row, "query_llm_total_tokens"),
+        _tok_logical_val(
+            row, "allocated_llm_logical_total_tokens", "allocated_llm_total_tokens"
+        ),
+        _tok_actual_val(row, "allocated_llm_total_tokens"),
+    )
+
+
 def _render_question_detail_body_html(
     q: Mapping[str, Any],
     *,
@@ -2770,50 +2905,62 @@ def _render_question_detail_body_html(
     q_text = str(q.get("question") or "")
     refs = q.get("reference_answers") or []
     rubrics = q.get("rubric_items") or []
-    perf_items: list[str] = []
+    perf_rows_html: list[str] = []
     if isinstance(dur_row, Mapping):
         st = dur_row.get("stages_seconds") if isinstance(dur_row.get("stages_seconds"), Mapping) else {}
-        ret_ms = dur_row.get("retrieval_ms")
-        if not is_finite_number(ret_ms) and is_finite_number(st.get("retrieval")):
-            ret_ms = float(st["retrieval"]) * 1000.0
+        ret_ms = _row_ret_ms(dur_row)
         loc_ms = dur_row.get("retrieval_local_ms")
-        c_tag = _fmt_ret_cache_tag(dur_row.get("retrieval_cache_state"))
-        ret_extra = []
-        if c_tag:
-            ret_extra.append(c_tag)
+        c_label = _fmt_ret_cache_label(dur_row.get("retrieval_cache_state"))
+        ret_extra = [c_label]
         if is_finite_number(loc_ms):
-            ret_extra.append(f"本地 {_fmt_num(loc_ms, digits=1)}ms")
-        ret_note = f"（{' · '.join(ret_extra)}）" if ret_extra else ""
-        perf_items.append(
-            f"<span>检索 <strong>{_fmt_num(ret_ms, digits=1)} ms</strong>{escape(ret_note)}</span>"
-        )
-        perf_items.append(
-            f"<span>作答 <strong>{_fmt_num(st.get('answer'), digits=2)} s</strong></span>"
-        )
-        perf_items.append(
-            f"<span>用户 E2E <strong>{_fmt_num(dur_row.get('user_e2e_seconds'), digits=2)} s</strong></span>"
-        )
-        perf_items.append(
-            f"<span>判分 <strong>{_fmt_num(st.get('judge'), digits=2)} s</strong></span>"
-        )
-        perf_items.append(
-            f"<span>建库均摊 <strong>{_fmt_num(st.get('history_build_allocated'), digits=2)} s</strong>"
-            f"（原始 {_fmt_num(st.get('history_build_raw'), digits=2)} s / {escape(str(dur_row.get('history_shared_by', 1)))} 题共享）</span>"
-        )
+            ret_extra.append(f"本地引擎 {_fmt_num(loc_ms, digits=1)} ms")
+        ret_note = f"（{' · '.join(ret_extra)}）"
+        dur_items = [
+            '<span class="q-perf-label">耗时</span>',
+            f"<span>检索耗时 <strong>{_fmt_num(ret_ms, digits=1)} ms</strong>{escape(ret_note)}</span>",
+            f"<span>答案生成 <strong>{_fmt_num(st.get('answer'), digits=2)} s</strong></span>",
+            f"<span>用户 E2E <strong>{_fmt_num(_row_user_e2e_s(dur_row), digits=2)} s</strong></span>",
+            f"<span>自动判分 <strong>{_fmt_num(st.get('judge'), digits=2)} s</strong></span>",
+            f"<span>单题评测总计 <strong>{_fmt_num(st.get('query_total'), digits=2)} s</strong></span>",
+            (
+                f"<span>记忆构建均摊 <strong>{_fmt_num(st.get('history_build_allocated'), digits=2)} s</strong>"
+                f"（原始 {_fmt_num(st.get('history_build_raw'), digits=2)} s / {escape(str(dur_row.get('history_shared_by', 1)))} 题共享）</span>"
+            ),
+        ]
+        perf_rows_html.append(f'<div class="q-perf-row">{"".join(dur_items)}</div>')
     if isinstance(tok_row, Mapping):
         tst = tok_row.get("stages") if isinstance(tok_row.get("stages"), Mapping) else {}
-        perf_items.append(
-            f"<span>查询 Token <strong>{_fmt_num(tok_row.get('query_llm_total_tokens'))}</strong>"
-            f"（检索 {_fmt_num((tst.get('retrieval') or {}).get('total_tokens'))}"
-            f" · 作答 {_fmt_num((tst.get('answer') or {}).get('total_tokens'))}"
-            f" · 判分 {_fmt_num((tst.get('judge') or {}).get('total_tokens'))}）</span>"
+        h_raw_s = tst.get("history_build_raw") if isinstance(tst.get("history_build_raw"), Mapping) else {}
+        h_alloc_s = tst.get("history_build_allocated") if isinstance(tst.get("history_build_allocated"), Mapping) else {}
+        r_s = tst.get("retrieval") if isinstance(tst.get("retrieval"), Mapping) else {}
+        a_s = tst.get("answer") if isinstance(tst.get("answer"), Mapping) else {}
+        j_s = tst.get("judge") if isinstance(tst.get("judge"), Mapping) else {}
+        q_act = _tok_actual_val(tok_row, "query_llm_total_tokens")
+        q_log = _tok_logical_val(
+            tok_row, "query_llm_logical_total_tokens", "query_llm_total_tokens"
         )
-        perf_items.append(
-            f"<span>建库均摊 <strong>{_fmt_num((tst.get('history_build_allocated') or {}).get('total_tokens'))}</strong>"
-            f" · Emb 均摊 <strong>{_fmt_num(tok_row.get('allocated_embedding_tokens'))}</strong></span>"
+        al_act = _tok_actual_val(tok_row, "allocated_llm_total_tokens")
+        al_log = _tok_logical_val(
+            tok_row, "allocated_llm_logical_total_tokens", "allocated_llm_total_tokens"
         )
+        tok_items = [
+            '<span class="q-perf-label">Token（实际 / 含缓存等效）</span>',
+            (
+                f"<span>单题查询 <strong>{escape(_fmt_actual_logical(q_act, q_log))}</strong>"
+                f"（检索 {escape(_fmt_actual_logical(_tok_actual_val(r_s), _tok_logical_val(r_s)))}"
+                f" · 作答 {escape(_fmt_actual_logical(_tok_actual_val(a_s), _tok_logical_val(a_s)))}"
+                f" · 判分 {escape(_fmt_actual_logical(_tok_actual_val(j_s), _tok_logical_val(j_s)))}）</span>"
+            ),
+            (
+                f"<span>记忆构建均摊 <strong>{escape(_fmt_actual_logical(_tok_actual_val(h_alloc_s), _tok_logical_val(h_alloc_s)))}</strong>"
+                f"（原始 {escape(_fmt_actual_logical(_tok_actual_val(h_raw_s), _tok_logical_val(h_raw_s)))}）</span>"
+            ),
+            f"<span>单题均摊总计 <strong>{escape(_fmt_actual_logical(al_act, al_log))}</strong></span>",
+            f"<span>均摊 Embedding <strong>{_fmt_num(tok_row.get('allocated_embedding_tokens'))}</strong></span>",
+        ]
+        perf_rows_html.append(f'<div class="q-perf-row">{"".join(tok_items)}</div>')
     perf_strip_html = (
-        f'<div class="q-perf-strip">{"".join(perf_items)}</div>' if perf_items else ""
+        f'<div class="q-perf-strip">{"".join(perf_rows_html)}</div>' if perf_rows_html else ""
     )
     q_time_tag = (
         f' <span class="muted">（{_question_time_label(str(q.get("source_id") or ""))}：<code>{escape(str(q["question_time"]))}</code>）</span>'
@@ -3003,7 +3150,7 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
         (
             "LLM 实际消耗 Token",
             _fmt_num(tot["all_llm"]["total_tokens"]),
-            f"Embedding {_fmt_num(tot['all_embedding']['total_tokens'])}",
+            f"含缓存等效 {_fmt_num(tot['all_llm']['logical_total_tokens'])} · Embedding {_fmt_num(tot['all_embedding']['total_tokens'])}",
         ),
         (
             "整轮总耗时",
@@ -3227,22 +3374,20 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
         if isinstance(r, Mapping)
     }
     lp_for_p95 = s5.get("latency_profile") if isinstance(s5.get("latency_profile"), Mapping) else {}
-    slow_ret_threshold_ms = ((lp_for_p95.get("retrieval") or {}).get("net_ms") or {}).get("p95")
+    # Match threshold scale 1-to-1 with row display (_row_ret_ms = raw retrieval_ms, including admission wait)
+    # so high-throttling runs never mark 100% of rows as slow against a net_ms threshold.
+    slow_ret_threshold_ms = ((lp_for_p95.get("retrieval") or {}).get("all_ms") or {}).get("p95")
     if not is_finite_number(slow_ret_threshold_ms):
         ret_ms_fallback = [
-            float(dr["retrieval_ms"])
+            rm
             for dr in dur_by_key_html.values()
-            if is_finite_number(dr.get("retrieval_ms"))
+            if (rm := _row_ret_ms(dr)) is not None
         ]
-        slow_ret_threshold_ms = compute_distribution(ret_ms_fallback, digits=1).get("p95") if ret_ms_fallback else None
-
-    def _row_ret_ms(drow: Mapping[str, Any]) -> float | None:
-        if is_finite_number(drow.get("retrieval_ms")):
-            return float(drow["retrieval_ms"])
-        st = drow.get("stages_seconds") if isinstance(drow.get("stages_seconds"), Mapping) else {}
-        if is_finite_number(st.get("retrieval")):
-            return float(st["retrieval"]) * 1000.0
-        return None
+        slow_ret_threshold_ms = (
+            compute_distribution(ret_ms_fallback, digits=1).get("p95")
+            if ret_ms_fallback
+            else None
+        )
 
     failed_count_all = sum(
         1
@@ -3296,18 +3441,22 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
         '<option value="default">排序：默认顺序</option>'
         '<option value="ret_desc">排序：检索最慢 ↓</option>'
         '<option value="e2e_desc">排序：用户 E2E 最慢 ↓</option>'
-        '<option value="tok_desc">排序：查询 Token 最多 ↓</option>'
-        '<option value="alloc_tok_desc">排序：均摊 Token 最多 ↓</option>'
+        '<option value="tok_logical_desc">排序：查询含缓存等效 Token 最多 ↓</option>'
+        '<option value="tok_desc">排序：查询实际 Token 最多 ↓</option>'
+        '<option value="alloc_tok_logical_desc">排序：均摊含缓存等效 Token 最多 ↓</option>'
+        '<option value="alloc_tok_desc">排序：均摊实际 Token 最多 ↓</option>'
         '<option value="score_asc">排序：得分最低 ↑</option>'
         "</select>"
     )
     expand_btns = (
         '<span class="toolbar-actions">'
-        '<button type="button" class="chip ghost" data-bulk="expand">展开当前页错题</button>'
-        '<button type="button" class="chip ghost" data-bulk="collapse">全部收起</button>'
-        "</span>"
-        if failed_count_all
-        else ""
+        + (
+            '<button type="button" class="chip ghost" data-bulk="expand">展开当前页错题</button>'
+            if failed_count_all
+            else ""
+        )
+        + '<button type="button" class="chip ghost" data-bulk="collapse">全部收起</button>'
+        + "</span>"
     )
     search_html = '<input id="q-search" class="filter-input" type="search" placeholder="搜索题目 ID 或题干…" aria-label="搜索题目">'
     sec3_toolbar_html = (
@@ -3315,7 +3464,7 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
         f'<div class="chip-group">{"".join(filter_chips)}</div>'
         f"{ds_select_html}{sort_select_html}{search_html}{expand_btns}"
         f"</div>"
-        f'<p class="note">提示：点击任意题目行可就地展开分阶段耗时、分阶段 Token、标准答案、模型作答与召回证据；超过 50 题自动分页，支持按耗时/Token/得分一键排序。</p>'
+        f'<p class="note">提示：点击任意题目行可就地展开分阶段耗时、分阶段 Token（含缓存等效）、标准答案、模型作答与召回证据；超过 50 题自动分页，支持按耗时 / 含缓存等效 Token / 得分一键排序。</p>'
     )
 
     has_any_error = any(bool(r.get("error")) for r in all_q_rows)
@@ -3328,9 +3477,10 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
         ("状态", "col-nowrap"),
         ("得分", "num"),
         ("结果", "col-nowrap"),
-        ("检索耗时\n（ms）", "num"),
+        ("检索耗时\n（ms · 冷暖/本地）", "num"),
         ("用户 E2E\n（秒）", "num"),
-        ("查询 / 均摊\nToken", "num"),
+        ("单题查询 Token\n（实际 / 等效）", "num"),
+        ("单题均摊总 Token\n（实际 / 等效）", "num"),
         ("召回\n条数", "num"),
         ("证据\n命中", "col-nowrap"),
         ("错因 / 详情", "col-nowrap"),
@@ -3349,20 +3499,16 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
         tok_row = tok_by_key_html.get(qkey)
         dur_row = dur_by_key_html.get(qkey)
         ret_ms_val = _row_ret_ms(dur_row) if dur_row else None
-        e2e_s_val = (
-            float(dur_row["user_e2e_seconds"])
-            if (dur_row and is_finite_number(dur_row.get("user_e2e_seconds")))
-            else None
+        e2e_s_val = _row_user_e2e_s(dur_row) if dur_row else None
+        q_tok_val = _tok_actual_val(tok_row, "query_llm_total_tokens")
+        q_tok_logical_val = _tok_logical_val(
+            tok_row, "query_llm_logical_total_tokens", "query_llm_total_tokens"
         )
-        q_tok_val = (
-            int(tok_row["query_llm_total_tokens"])
-            if (tok_row and is_finite_number(tok_row.get("query_llm_total_tokens")))
-            else 0
-        )
-        alloc_tok_val = (
-            float(tok_row["allocated_llm_total_tokens"])
-            if (tok_row and is_finite_number(tok_row.get("allocated_llm_total_tokens")))
-            else 0.0
+        alloc_tok_val = _tok_actual_val(tok_row, "allocated_llm_total_tokens")
+        alloc_tok_logical_val = _tok_logical_val(
+            tok_row,
+            "allocated_llm_logical_total_tokens",
+            "allocated_llm_total_tokens",
         )
         score_sort_val = (
             float(row["score"]) if is_finite_number(row.get("score")) else -999.0
@@ -3376,7 +3522,7 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
         diag = row.get("diagnosis") if isinstance(row.get("diagnosis"), Mapping) else {}
         diag_code = str(diag.get("code") or "")
         is_failed_row = bool(diag_code and diag_code != "passed")
-        row_id = f"diag-row-{row['index']}"
+        row_id = f"diag-row-{orig_pos + 1}"
         q_search_blob = f"{row['query_id']} {row.get('question', '')}".lower()
         metric_tip = _fmt_metric_name(row["metric_name"])
         if is_failed_row:
@@ -3398,6 +3544,7 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
         tr_attrs = (
             f' class="{tr_cls}" data-orig-idx="{orig_pos}" '
             f'data-qid="{escape(str(row["query_id"]))}" '
+            f'data-topk="{escape(str(row["top_k"]))}" '
             f'data-diag="{escape(diag_code or "passed")}" '
             f'data-ds="{escape(str(row["source_id"]))}" '
             f'data-search="{escape(q_search_blob)}" '
@@ -3405,20 +3552,37 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
             f'data-slow="{"1" if is_slow_row else "0"}" '
             f'data-ret-ms="{ret_ms_val if ret_ms_val is not None else -1:.2f}" '
             f'data-e2e-s="{e2e_s_val if e2e_s_val is not None else -1:.4f}" '
-            f'data-q-tok="{q_tok_val}" '
+            f'data-q-tok="{q_tok_val:.2f}" '
+            f'data-q-tok-logical="{q_tok_logical_val:.2f}" '
             f'data-alloc-tok="{alloc_tok_val:.2f}" '
+            f'data-alloc-tok-logical="{alloc_tok_logical_val:.2f}" '
             f'data-score="{score_sort_val:.6f}" '
             f'data-target="{row_id}"'
         )
         ret_tag = _fmt_ret_cache_tag((dur_row or {}).get("retrieval_cache_state"))
+        ret_loc_ms = (dur_row or {}).get("retrieval_local_ms")
+        ret_meta_parts: list[str] = []
+        if ret_tag:
+            ret_meta_parts.append(ret_tag)
+        if is_finite_number(ret_loc_ms):
+            ret_meta_parts.append(f"本地 {_fmt_num(ret_loc_ms, digits=1)}ms")
+        ret_meta_html = (
+            f' <span class="muted">（{escape(" · ".join(ret_meta_parts))}）</span>'
+            if ret_meta_parts
+            else ""
+        )
         ret_cell_txt = (
-            f'{_fmt_num(ret_ms_val, digits=1)}'
-            + (f' <span class="muted">{escape(ret_tag)}</span>' if ret_tag else "")
+            f"{_fmt_num(ret_ms_val, digits=1)}{ret_meta_html}"
             if ret_ms_val is not None
             else "—"
         )
-        tok_cell_txt = (
-            f"{_fmt_num(q_tok_val)} / {_fmt_num(alloc_tok_val)}"
+        q_tok_cell_txt = (
+            _fmt_actual_logical(q_tok_val, q_tok_logical_val)
+            if tok_row is not None
+            else "—"
+        )
+        alloc_tok_cell_txt = (
+            _fmt_actual_logical(alloc_tok_val, alloc_tok_logical_val)
             if tok_row is not None
             else "—"
         )
@@ -3440,7 +3604,8 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
             f'<td class="col-nowrap">{_result_badge_html(row["result_label"], score=row.get("score"), status=row.get("status"))}</td>'
             f'<td class="num col-nowrap">{ret_cell_txt}</td>'
             f'<td class="num">{escape(_fmt_num(e2e_s_val, digits=2))}</td>'
-            f'<td class="num col-nowrap">{escape(tok_cell_txt)}</td>'
+            f'<td class="num col-nowrap" title="实际消耗 / 含缓存等效">{escape(q_tok_cell_txt)}</td>'
+            f'<td class="num col-nowrap" title="实际消耗 / 含缓存等效">{escape(alloc_tok_cell_txt)}</td>'
             f'<td class="num">{escape(_fmt_num(row["actual_k"]))}</td>'
             f'<td class="col-nowrap">{escape(_fmt_evidence_hit(row.get("evidence_check")))}</td>'
             f'<td class="col-nowrap">{diag_cell}</td>'
@@ -3514,34 +3679,31 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
     )
     top_tok_rows_html = sorted(
         s4["questions"],
-        key=lambda r: (
-            int(r.get("query_llm_total_tokens") or 0),
-            int(r.get("allocated_llm_total_tokens") or 0),
-        ),
+        key=_top_token_sort_key,
         reverse=True,
     )[:10]
     sec4_top_trs = "".join(
         "<tr>"
-        f'<td class="col-sticky"><code class="hotspot-qid" data-jump-qid="{escape(str(r["query_id"]))}" title="跳转到统一明细表查看该题">{escape(str(r["query_id"]))}</code></td>'
+        f'<td class="col-sticky"><button type="button" class="hotspot-qid" data-jump-ds="{escape(str(r["source_id"]))}" data-jump-qid="{escape(str(r["query_id"]))}" data-jump-topk="{escape(str(r["top_k"]))}" title="跳转到统一明细表查看该题"><code>{escape(str(r["query_id"]))}</code></button></td>'
         f'<td class="col-nowrap">{escape(str(r["dataset_name"]))}</td>'
         f'<td class="num">{escape(str(r["top_k"]))}</td>'
-        f'<td class="num">{escape(_fmt_num(r["stages"]["history_build_allocated"]["total_tokens"]))}</td>'
-        f'<td class="num">{escape(_fmt_num(r["stages"]["retrieval"]["total_tokens"]))}</td>'
-        f'<td class="num">{escape(_fmt_num(r["stages"]["answer"]["total_tokens"]))}</td>'
-        f'<td class="num">{escape(_fmt_num(r["stages"]["judge"]["total_tokens"]))}</td>'
-        f'<td class="num"><strong>{escape(_fmt_num(r["query_llm_total_tokens"]))}</strong></td>'
-        f'<td class="num">{escape(_fmt_num(r["allocated_llm_total_tokens"]))}</td>'
+        f'<td class="num col-nowrap">{escape(_fmt_actual_logical(_tok_actual_val(r["stages"]["history_build_allocated"]), _tok_logical_val(r["stages"]["history_build_allocated"])))}</td>'
+        f'<td class="num col-nowrap">{escape(_fmt_actual_logical(_tok_actual_val(r["stages"]["retrieval"]), _tok_logical_val(r["stages"]["retrieval"])))}</td>'
+        f'<td class="num col-nowrap">{escape(_fmt_actual_logical(_tok_actual_val(r["stages"]["answer"]), _tok_logical_val(r["stages"]["answer"])))}</td>'
+        f'<td class="num col-nowrap">{escape(_fmt_actual_logical(_tok_actual_val(r["stages"]["judge"]), _tok_logical_val(r["stages"]["judge"])))}</td>'
+        f'<td class="num col-nowrap"><strong>{escape(_fmt_actual_logical(_tok_actual_val(r, "query_llm_total_tokens"), _tok_logical_val(r, "query_llm_logical_total_tokens", "query_llm_total_tokens")))}</strong></td>'
+        f'<td class="num col-nowrap">{escape(_fmt_actual_logical(_tok_actual_val(r, "allocated_llm_total_tokens"), _tok_logical_val(r, "allocated_llm_logical_total_tokens", "allocated_llm_total_tokens")))}</td>'
         f'<td class="num">{escape(_fmt_num(r["allocated_embedding_tokens"]))}</td>'
         "</tr>"
         for r in top_tok_rows_html
     )
     sec4_q = (
-        f'<h3>Top {len(top_tok_rows_html)} 最高 Token 消耗题目'
-        f'<button type="button" class="jump-btn" data-jump-sort="tok_desc">在统一明细表中按 Token 排序查看全部 ({len(s4["questions"])} 题) →</button></h3>'
+        f'<h3>Top {len(top_tok_rows_html)} 最高 Token 消耗题目（按含缓存等效查询 Token 排序）'
+        f'<button type="button" class="jump-btn" data-jump-sort="tok_logical_desc">在统一明细表中按含缓存等效 Token 排序查看全部 ({len(s4["questions"])} 题) →</button></h3>'
         '<div class="scroll"><table class="wide-table"><thead><tr>'
         '<th class="col-sticky">题目 ID（点击定位）</th><th class="col-nowrap">数据集</th><th class="num">Top K</th>'
-        '<th class="num">记忆构建<br>（均摊）</th><th class="num">记忆检索</th><th class="num">答案生成</th>'
-        '<th class="num">自动判分</th><th class="num">单题查询<br>Token</th><th class="num">单题均摊<br>总 Token</th>'
+        '<th class="num">记忆构建均摊<br>（实际 / 等效）</th><th class="num">记忆检索<br>（实际 / 等效）</th><th class="num">答案生成<br>（实际 / 等效）</th>'
+        '<th class="num">自动判分<br>（实际 / 等效）</th><th class="num">单题查询 Token<br>（实际 / 等效）</th><th class="num">单题均摊总 Token<br>（实际 / 等效）</th>'
         '<th class="num">均摊<br>Embedding</th>'
         f"</tr></thead><tbody>{sec4_top_trs}</tbody></table></div>"
         if top_tok_rows_html
@@ -3699,14 +3861,14 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
     )[:10]
     sec5_top_trs = "".join(
         "<tr>"
-        f'<td class="col-sticky"><code class="hotspot-qid" data-jump-qid="{escape(str(r["query_id"]))}" title="跳转到统一明细表查看该题">{escape(str(r["query_id"]))}</code></td>'
+        f'<td class="col-sticky"><button type="button" class="hotspot-qid" data-jump-ds="{escape(str(r["source_id"]))}" data-jump-qid="{escape(str(r["query_id"]))}" data-jump-topk="{escape(str(r["top_k"]))}" title="跳转到统一明细表查看该题"><code>{escape(str(r["query_id"]))}</code></button></td>'
         f'<td class="col-nowrap">{escape(str(r["dataset_name"]))}</td>'
         f'<td class="num">{escape(str(r["top_k"]))}</td>'
         f'<td class="num"><strong>{escape(_fmt_num(_row_ret_ms(r), digits=1))}</strong></td>'
         f'<td class="num">{escape(_fmt_num(r.get("retrieval_local_ms"), digits=1))}</td>'
-        f'<td class="col-nowrap">{escape("冷请求" if r.get("retrieval_cache_state") == "cold" else ("命中缓存" if r.get("retrieval_cache_state") == "warm" else ("纯本地" if r.get("retrieval_cache_state") == "local_only" else "未知")))}</td>'
+        f'<td class="col-nowrap">{escape(_fmt_ret_cache_label(r.get("retrieval_cache_state")))}</td>'
         f'<td class="num">{escape(_fmt_num(r["stages_seconds"]["answer"], digits=2))}</td>'
-        f'<td class="num">{escape(_fmt_num(r.get("user_e2e_seconds"), digits=2))}</td>'
+        f'<td class="num">{escape(_fmt_num(_row_user_e2e_s(r), digits=2))}</td>'
         f'<td class="num">{escape(_fmt_num(r["stages_seconds"]["judge"], digits=2))}</td>'
         f'<td class="num">{escape(_fmt_num(r["stages_seconds"]["history_build_allocated"], digits=2))}</td>'
         "</tr>"
@@ -3936,8 +4098,15 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
     pairs.sort(function(a, b) {{
       if (mode === 'ret_desc') return numAttr(b.row, 'data-ret-ms') - numAttr(a.row, 'data-ret-ms');
       if (mode === 'e2e_desc') return numAttr(b.row, 'data-e2e-s') - numAttr(a.row, 'data-e2e-s');
-      if (mode === 'tok_desc') return numAttr(b.row, 'data-q-tok') - numAttr(a.row, 'data-q-tok');
-      if (mode === 'alloc_tok_desc') return numAttr(b.row, 'data-alloc-tok') - numAttr(a.row, 'data-alloc-tok');
+      if (mode === 'tok_logical_desc') {{
+        return (numAttr(b.row, 'data-q-tok-logical') - numAttr(a.row, 'data-q-tok-logical'))
+          || (numAttr(b.row, 'data-q-tok') - numAttr(a.row, 'data-q-tok'))
+          || (numAttr(b.row, 'data-alloc-tok-logical') - numAttr(a.row, 'data-alloc-tok-logical'))
+          || (numAttr(b.row, 'data-alloc-tok') - numAttr(a.row, 'data-alloc-tok'));
+      }}
+      if (mode === 'tok_desc') return (numAttr(b.row, 'data-q-tok') - numAttr(a.row, 'data-q-tok')) || (numAttr(b.row, 'data-q-tok-logical') - numAttr(a.row, 'data-q-tok-logical'));
+      if (mode === 'alloc_tok_logical_desc') return (numAttr(b.row, 'data-alloc-tok-logical') - numAttr(a.row, 'data-alloc-tok-logical')) || (numAttr(b.row, 'data-alloc-tok') - numAttr(a.row, 'data-alloc-tok'));
+      if (mode === 'alloc_tok_desc') return (numAttr(b.row, 'data-alloc-tok') - numAttr(a.row, 'data-alloc-tok')) || (numAttr(b.row, 'data-alloc-tok-logical') - numAttr(a.row, 'data-alloc-tok-logical'));
       if (mode === 'score_asc') return numAttr(a.row, 'data-score') - numAttr(b.row, 'data-score');
       return numAttr(a.row, 'data-orig-idx') - numAttr(b.row, 'data-orig-idx');
     }});
@@ -4037,6 +4206,9 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
   document.querySelectorAll('tr.diag-sum-row').forEach(function(r) {{
     r.addEventListener('click', function() {{
       var code = r.getAttribute('data-jump-diag');
+      state.ds = ''; state.q = ''; state.page = 1;
+      var dsEl = document.getElementById('q-ds-filter'); if (dsEl) dsEl.value = '';
+      var qEl = document.getElementById('q-search'); if (qEl) qEl.value = '';
       var chip = null;
       document.querySelectorAll('#q-toolbar .chip[data-filter-diag]').forEach(function(c) {{
         if (!chip && c.getAttribute('data-filter-diag') === code) chip = c;
@@ -4061,20 +4233,36 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
   }});
   document.querySelectorAll('.hotspot-qid[data-jump-qid]').forEach(function(el) {{
     el.addEventListener('click', function() {{
+      var ds = el.getAttribute('data-jump-ds') || '';
       var qid = el.getAttribute('data-jump-qid') || '';
+      var topk = el.getAttribute('data-jump-topk') || '';
       var allChip = document.querySelector('#q-toolbar .chip[data-filter-mode="all"]');
       if (allChip) setActiveChip(allChip);
-      state.mode = 'all'; state.diag = ''; state.ds = ''; state.q = qid.toLowerCase(); state.page = 1;
+      state.mode = 'all'; state.diag = ''; state.ds = ''; state.q = '';
       var dsEl = document.getElementById('q-ds-filter'); if (dsEl) dsEl.value = '';
-      var qEl = document.getElementById('q-search'); if (qEl) qEl.value = qid;
+      var qEl = document.getElementById('q-search'); if (qEl) qEl.value = '';
+      var matchIdx = -1;
+      for (var i = 0; i < pairs.length; i++) {{
+        var r = pairs[i].row;
+        if (r.getAttribute('data-qid') === qid && (!ds || r.getAttribute('data-ds') === ds) && (!topk || r.getAttribute('data-topk') === topk)) {{
+          matchIdx = i;
+          break;
+        }}
+      }}
+      if (matchIdx === -1) {{
+        for (var j = 0; j < pairs.length; j++) {{
+          if (pairs[j].row.getAttribute('data-qid') === qid) {{ matchIdx = j; break; }}
+        }}
+      }}
+      state.page = (matchIdx >= 0 && state.pageSize > 0) ? (Math.floor(matchIdx / state.pageSize) + 1) : 1;
       applyFilters();
-      var exact = null;
-      table.querySelectorAll('tr.q-row:not([hidden])').forEach(function(r) {{
-        if (!exact && r.getAttribute('data-qid') === qid) exact = r;
-      }});
-      var targetRow = exact || table.querySelector('tr.q-row:not([hidden])');
-      if (targetRow) toggleRow(targetRow, true);
-      (document.getElementById('q-toolbar') || table).scrollIntoView({{behavior: 'smooth', block: 'start'}});
+      var targetRow = matchIdx >= 0 ? pairs[matchIdx].row : null;
+      if (targetRow) {{
+        toggleRow(targetRow, true);
+        targetRow.scrollIntoView({{behavior: 'smooth', block: 'center'}});
+      }} else {{
+        (document.getElementById('q-toolbar') || table).scrollIntoView({{behavior: 'smooth', block: 'start'}});
+      }}
     }});
   }});
   applyFilters();
@@ -4879,7 +5067,6 @@ def collect_agent_memory_run(
 
             add_metrics_doc: dict[str, Any] = {}
             if kind == "history_build":
-                history_status[hid] = status
                 folder_wall_sec: float | None = None
                 folder_ack_ms: list[float] = []
                 folder_ready_ms: list[float] = []
@@ -4928,16 +5115,18 @@ def collect_agent_memory_run(
                 if not folder_reused and folder_wall_sec is None and claimed_dt and ended_dt:
                     folder_wall_sec = max(0.0, (ended_dt - claimed_dt).total_seconds())
 
-                # Never concatenate failed/partial attempts with a succeeded retry attempt.
-                # Priority: non-reused succeeded (3) > reused succeeded (2) > other non-reused (1).
+                # Never concatenate failed/partial attempts with a succeeded retry attempt,
+                # and never let a later failed attempt overwrite a succeeded attempt's status.
+                # Priority: non-reused succeeded (3) > reused succeeded (2) > failed/incomplete (1).
                 cand_priority = (
                     3
                     if (status == "succeeded" and not folder_reused)
-                    else (2 if folder_reused else 1)
+                    else (2 if (status == "succeeded" and folder_reused) else 1)
                 )
                 prev_priority = history_selected_priority.get(hid, 0)
                 if cand_priority >= prev_priority:
                     history_selected_priority[hid] = cand_priority
+                    history_status[hid] = status
                     history_write_reused[hid] = folder_reused
                     if folder_reused:
                         history_build_seconds.pop(hid, None)

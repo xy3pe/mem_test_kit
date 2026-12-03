@@ -576,16 +576,37 @@ class TransportAndPipelineLatencyTests(unittest.TestCase):
                 history_id="h1",
                 query_id=f"wq-{i:03d}",
                 top_k=50,
-                raw={
-                    "stage": "answer",
-                    "upstream": 1,
-                    "lookups": 1,
-                    "hits": 0,
-                    "misses": 1,
-                    "status": 200,
-                    "wall_ms": 1000.0,
-                    "usage": {"prompt_tokens": 100 + i * 10, "completion_tokens": 20, "total_tokens": 120 + i * 10},
-                },
+                raw=(
+                    {
+                        "stage": "answer",
+                        "upstream": 0,
+                        "lookups": 1,
+                        "hits": 1,
+                        "misses": 0,
+                        "status": 200,
+                        "wall_ms": 5.0,
+                        "cached_usage": {
+                            "prompt_tokens": 9000,
+                            "completion_tokens": 999,
+                            "total_tokens": 9999,
+                        },
+                    }
+                    if i == 58
+                    else {
+                        "stage": "answer",
+                        "upstream": 1,
+                        "lookups": 1,
+                        "hits": 0,
+                        "misses": 1,
+                        "status": 200,
+                        "wall_ms": 1000.0,
+                        "usage": {
+                            "prompt_tokens": 100 + i * 10,
+                            "completion_tokens": 20,
+                            "total_tokens": 120 + i * 10,
+                        },
+                    }
+                ),
             )
             for i in range(n)
         )
@@ -607,15 +628,22 @@ class TransportAndPipelineLatencyTests(unittest.TestCase):
                 events=events,
             )
         )
-        # JSON keeps all 60 items in sections 3, 4, 5 untouched
+        # JSON keeps all 60 items in sections 3, 4, 5 untouched, with logical tokens populated
         self.assertEqual(len(rep["3_question_results_and_accuracy"]["questions"]), n)
         self.assertEqual(len(rep["4_question_token_usage_by_stage"]["questions"]), n)
         self.assertEqual(len(rep["5_question_duration_by_stage"]["questions"]), n)
+        tok_58 = next(
+            r for r in rep["4_question_token_usage_by_stage"]["questions"] if r["query_id"] == "wq-058"
+        )
+        self.assertEqual(tok_58["query_llm_total_tokens"], 0)
+        self.assertEqual(tok_58["query_llm_logical_total_tokens"], 9999)
 
         html = render_daily_report_html(rep)
         md = render_daily_report_markdown(rep)
         # Unified workbench controls & per-question perf strip for BOTH failed and passed rows
         self.assertIn('id="q-sort"', html)
+        self.assertIn('value="tok_logical_desc"', html)
+        self.assertIn('value="tok_desc"', html)
         self.assertIn('id="q-pager"', html)
         self.assertIn('id="q-page-size"', html)
         self.assertIn('data-filter-mode="slow"', html)
@@ -623,18 +651,193 @@ class TransportAndPipelineLatencyTests(unittest.TestCase):
         # Section 4 and 5 render Top 10 hotspots ONLY (10 each = 20 hotspot links), NOT 60+60 duplicate rows
         self.assertIn("Top 10 最高 Token 消耗题目", html)
         self.assertIn("Top 10 最慢检索题目", html)
-        self.assertIn('data-jump-sort="tok_desc"', html)
+        self.assertIn('data-jump-sort="tok_logical_desc"', html)
         self.assertIn('data-jump-sort="ret_desc"', html)
         self.assertEqual(html.count('class="hotspot-qid"'), 20)
         self.assertIn("Top 10 最高 Token 消耗题目", md)
         self.assertIn("Top 10 最慢检索题目", md)
-        # Fastest/cheapest item wq-000 should not appear in Section 4/5 Top-10 tables
+        # Fully-cached heavy item wq-058 (actual=0, logical=9999) MUST appear consistently in Section 3 & Section 4 Top-10!
+        s3_part = html.split('<section id="s3">', 1)[1].split('<section id="s4">', 1)[0]
         s4_part = html.split('<section id="s4">', 1)[1].split('<section id="s5">', 1)[0]
         s5_part = html.split('<section id="s5">', 1)[1].split('<section id="s6">', 1)[0]
+        self.assertIn("0 / 9,999", s3_part)
+        self.assertIn("0 / 9,999", s4_part)
+        self.assertIn("0 / 9,999", md)
+        self.assertIn("wq-058", s4_part)
         self.assertIn("wq-059", s4_part)
         self.assertNotIn("wq-000", s4_part)
         self.assertIn("wq-059", s5_part)
         self.assertNotIn("wq-000", s5_part)
+        # Accessible button hotspot with exact (ds, qid, topk) jump attributes & row data-topk
+        self.assertIn('<button type="button" class="hotspot-qid"', html)
+        self.assertIn('data-jump-ds="longmemeval"', html)
+        self.assertIn('data-jump-topk="50"', html)
+        self.assertIn('data-topk="50"', html)
+
+    def test_review_guards_slow_chip_scale_legacy_fallback_failed_history_and_diff_basis(self) -> None:
+        # 1) High admission throttling: slow chip threshold MUST align with all_ms P95 (not net_ms P95),
+        #    so only top ~5% are marked data-slow="1" instead of 100%.
+        n = 20
+        questions = tuple(
+            QuestionInfo(
+                query_id=f"sq-{i:02d}",
+                source_id="longmemeval",
+                history_id="h_ok",
+                canonical_family="single_fact_recall",
+                raw_family="single",
+                question=f"Slow test {i}?",
+                reference_answers=("ok",),
+            )
+            for i in range(n)
+        )
+        outcomes = tuple(
+            CutoffOutcome(
+                query_id=f"sq-{i:02d}",
+                source_id="longmemeval",
+                history_id="h_ok",
+                top_k=50,
+                status="succeeded",
+                metric_name="longmemeval_judge_pass_rate",
+                score=1.0,
+                passed=True,
+                actual_k=5,
+                model_answer="ok",
+                judge_rationale="ok",
+                retrieval_seconds=(600.0 + i * 10.0) / 1000.0,  # 600..790ms raw (with 500ms admission wait!)
+                answer_seconds=1.0,
+                judge_seconds=0.5,
+            )
+            for i in range(n)
+        )
+        events = tuple(
+            TelemetryEvent(
+                stage="embedding",
+                phase="retrieval",
+                source_id="longmemeval",
+                history_id="h_ok",
+                query_id=f"sq-{i:02d}",
+                raw={
+                    "stage": "embedding",
+                    "upstream": 1,
+                    "lookups": 1,
+                    "hits": 0,
+                    "misses": 1,
+                    "status": 200,
+                    "wall_ms": 550.0,
+                    "upstream_http_ms": 50.0,
+                    "admission_wait_ms": 500.0,  # net_ms is 100..290ms, raw is 600..790ms
+                },
+            )
+            for i in range(n)
+        )
+        rep = build_daily_report(
+            SubjectRunData(
+                subject={"subject_id": "agent_memory", "subject_name": "Agent Memory", "subject_type": "agent_memory", "repository": "", "commit": "abc", "kit_commit": "def"},
+                config_group={"name": "baseline_top50", "description": "", "method_fingerprint": "fp", "deployment_id": "dep", "cutoffs": [50], "primary_cutoff": 50, "workers": 4, "llm": {}, "embedding": {}, "system_params": {}, "cache_policy": {}},
+                selection={"selection_key": "daily-422", "selection_digest": "sel"},
+                run_id="slow-1",
+                run_date="2026-12-03",
+                started_at="2026-12-03T00:00:00+08:00",
+                finished_at="2026-12-03T00:01:00+08:00",
+                total_wall_seconds=60.0,
+                cutoffs=(50,),
+                primary_cutoff=50,
+                histories=(
+                    HistoryInfo("h_ok", "longmemeval", 50, 5.0, "succeeded", turn_ack_ms=(100.0,) * 50),
+                    # Partial failed history (2 turns of 200 in 1.0s) MUST be excluded from write stats!
+                    HistoryInfo("h_fail", "longmemeval", 200, 1.0, "failed", turn_ack_ms=(500.0, 500.0)),
+                ),
+                questions=questions,
+                outcomes=outcomes,
+                events=events,
+            )
+        )
+        lw = rep["5_question_duration_by_stage"]["latency_profile"]["write"]
+        self.assertEqual(lw["histories_count"], 1)
+        self.assertEqual(lw["incomplete_histories_count"], 1)
+        self.assertAlmostEqual(lw["effective_turn_ms"]["p50"], 100.0, places=1)
+        html = render_daily_report_html(rep)
+        # Only ~1-2 slowest rows should have data-slow="1", NEVER all 20!
+        slow_marked = html.count('data-slow="1"')
+        self.assertGreaterEqual(slow_marked, 1)
+        self.assertLessEqual(slow_marked, 3)
+        # 0-failed run still renders "全部收起"
+        self.assertIn('data-bulk="collapse"', html)
+
+        # 2) Legacy pre-Phase-49 report (no latency_profile, no retrieval_ms, no user_e2e_seconds)
+        legacy_rep = json.loads(json.dumps(rep))
+        legacy_rep["5_question_duration_by_stage"].pop("latency_profile", None)
+        for qr in legacy_rep["5_question_duration_by_stage"]["questions"]:
+            qr.pop("retrieval_ms", None)
+            qr.pop("user_e2e_seconds", None)
+        # Also inject untrusted row index to verify safe DOM id sanitization
+        legacy_rep["3_question_results_and_accuracy"]["questions"][0]["index"] = '1" onclick="alert(1)'
+        legacy_html = render_daily_report_html(legacy_rep)
+        self.assertIn('data-filter-mode="slow"', legacy_html)
+        self.assertIn("1.60", legacy_html)  # retrieval 0.6s + answer 1.0s fallback
+        self.assertIn('id="diag-row-1"', legacy_html)
+        self.assertNotIn('onclick="alert(1)', legacy_html)
+
+        # 3) Later failed attempt must NOT overwrite an earlier succeeded attempt's history_status
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            a1 = root / "attempt1"
+            a2 = root / "attempt2"
+            for d in (a1, a2):
+                (d / "artifacts/canonical/histories").mkdir(parents=True)
+                (d / "artifacts/canonical/queries").mkdir(parents=True)
+                (d / "artifacts/canonical/histories/h1.json").write_text(
+                    json.dumps({"source_id": "longmemeval", "history": {"history_id": "h1", "events": [{"event_id": str(i), "content": "hi"} for i in range(4)]}}),
+                    encoding="utf-8",
+                )
+                (d / "artifacts/canonical/queries/q1.json").write_text(
+                    json.dumps({"source_id": "longmemeval", "query": {"query_id": "q1", "history_id": "h1", "question": "Q1", "reference_answers": ["A"]}}),
+                    encoding="utf-8",
+                )
+            # attempt1 succeeded first
+            (a1 / "runtime/jobs").mkdir(parents=True)
+            (a1 / "runtime/jobs/j_ok.json").write_text(
+                json.dumps({"job": {"job_id": "j_ok", "kind": "history_build", "history_id": "h1", "status": "succeeded"}}),
+                encoding="utf-8",
+            )
+            (a1 / "canonical-worker/history_build/j_ok").mkdir(parents=True)
+            (a1 / "canonical-worker/history_build/j_ok/add_metrics.json").write_text(
+                json.dumps({"wall_ms": 400.0, "turns": [{"wall_ms": 100.0}] * 4}),
+                encoding="utf-8",
+            )
+            # attempt2 failed later
+            (a2 / "runtime/jobs").mkdir(parents=True)
+            (a2 / "runtime/jobs/j_fail.json").write_text(
+                json.dumps({"job": {"job_id": "j_fail", "kind": "history_build", "history_id": "h1", "status": "failed"}}),
+                encoding="utf-8",
+            )
+            (a2 / "canonical-worker/history_build/j_fail").mkdir(parents=True)
+            (a2 / "canonical-worker/history_build/j_fail/add_metrics.json").write_text(
+                json.dumps({"wall_ms": 50.0, "turns": [{"wall_ms": 50.0}]}),
+                encoding="utf-8",
+            )
+            data_ord = collect_agent_memory_run(a1, include=(a2,))
+            h1_ord = next(h for h in data_ord.histories if h.history_id == "h1")
+            self.assertEqual(h1_ord.status, "succeeded")
+            self.assertEqual(len(h1_ord.turn_ack_ms), 4)
+
+        # 4) daily_diff renders explicit latency gate basis even when gate PASSES
+        with tempfile.TemporaryDirectory() as tmp_d:
+            d_root = Path(tmp_d)
+            bd = d_root / "2026-12-01" / "base"
+            hd = d_root / "2026-12-02" / "head"
+            bd.mkdir(parents=True)
+            hd.mkdir(parents=True)
+            (bd / "daily_eval_report.json").write_text(json.dumps(rep), encoding="utf-8")
+            (hd / "daily_eval_report.json").write_text(json.dumps(rep), encoding="utf-8")
+            diff_doc = diff_runs(bd, hd)
+            self.assertTrue(diff_doc["regression_gate"]["passed"])
+            diff_md = render_daily_diff_markdown(diff_doc)
+            diff_html = render_daily_diff_html(diff_doc)
+            self.assertIn("检索门禁口径：", diff_md)
+            self.assertIn("写入门禁口径：", diff_md)
+            self.assertIn("检索门禁口径：", diff_html)
+            self.assertIn("写入门禁口径：", diff_html)
 
 
 if __name__ == "__main__":

@@ -1031,6 +1031,36 @@ def build_regression_webhook_payload(
     }
 
 
+_RET_GATE_BASIS_LABELS: dict[str, str] = {
+    "paired_both_cold_net_ms": "同题冷请求净耗时 P95",
+    "paired_both_warm_net_ms": "同题暖缓存净耗时 P95",
+    "paired_local_engine_ms": "本地引擎检索 P95（冷暖占比不可比，自动降级至本地引擎）",
+    "paired_all_net_ms": "配对检索净耗时 P95",
+}
+
+_WRITE_GATE_BASIS_LABELS: dict[str, str] = {
+    "per_turn_add_ack_ms": "同步单轮写入接口 P95（add_ack_ms）",
+    "per_turn_add_ready_ms": "异步单轮写入就绪 P95（add_ready_ms）",
+    "per_history_effective_turn_ms": "按历史均摊写入 P95（含异步排空 effective_turn_ms）",
+}
+
+
+def _fmt_latency_gate_basis_note(lat_cmp: Mapping[str, Any]) -> str:
+    parts: list[str] = []
+    ret_basis = str(lat_cmp.get("retrieval_gate_basis") or "").strip()
+    if ret_basis:
+        parts.append(
+            f"检索门禁口径：{_RET_GATE_BASIS_LABELS.get(ret_basis, ret_basis)}"
+        )
+    lw = lat_cmp.get("write") if isinstance(lat_cmp.get("write"), Mapping) else {}
+    w_basis = str(lw.get("gate_basis") or "").strip()
+    if w_basis:
+        parts.append(
+            f"写入门禁口径：{_WRITE_GATE_BASIS_LABELS.get(w_basis, w_basis)}"
+        )
+    return " · ".join(parts)
+
+
 def render_daily_diff_markdown(diff_doc: Mapping[str, Any]) -> str:
     base = diff_doc["base"]
     head = diff_doc["head"]
@@ -1121,10 +1151,12 @@ def render_daily_diff_markdown(diff_doc: Mapping[str, Any]) -> str:
         lr = lat_cmp.get("retrieval_paired_net_ms") or {}
         ll = lat_cmp.get("retrieval_paired_local_ms") or {}
         le = lat_cmp.get("user_e2e_paired_seconds") or {}
+        ret_basis_note = _fmt_latency_gate_basis_note(lat_cmp)
         lines.extend(
             [
                 "## 配对时延对比（写入 / 检索 / 用户侧 E2E）",
                 "",
+                *([] if not ret_basis_note else [f"> {ret_basis_note}", ""]),
                 "| 指标 | 样本数 | Base | Head | 相对变化 |",
                 "| --- | ---: | ---: | ---: | ---: |",
                 f"| 写入单轮 P50 / P95（ms/turn） | — | {_fmt_num(lw.get('base_ack_p50_ms'), digits=1)} / {_fmt_num(lw.get('base_ack_p95_ms'), digits=1)} | {_fmt_num(lw.get('head_ack_p50_ms'), digits=1)} / {_fmt_num(lw.get('head_ack_p95_ms'), digits=1)} | {_fmt_pct(lw.get('delta_ack_p95_pct'), signed=True)} (P95) |",
@@ -1418,8 +1450,15 @@ def render_daily_diff_html(diff_doc: Mapping[str, Any]) -> str:
             f'<td class="num">{render_delta_bar_html(pct, max_abs=50.0, lower_is_better=True, unit="%", digits=1)}</td></tr>'
             for lbl, cnt, b_txt, h_txt, pct in lat_rows
         )
+        lat_basis_note = _fmt_latency_gate_basis_note(lat_cmp)
+        lat_basis_html = (
+            f'<p class="note">{escape(lat_basis_note)}</p>'
+            if lat_basis_note
+            else ""
+        )
         lat_section_html = (
             '<h2>配对时延对比（下降为绿 / 上升为红）</h2>'
+            f'{lat_basis_html}'
             '<div class="scroll"><table><thead><tr>'
             '<th class="col-nowrap">时延指标</th><th class="num">配对样本</th>'
             '<th class="num">Base (P50 / P95)</th><th class="num">Head (P50 / P95)</th>'

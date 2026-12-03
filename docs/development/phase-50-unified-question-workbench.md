@@ -15,8 +15,10 @@
 | 文件 | 变更 |
 | --- | --- |
 | `local-mini8/report_theme.py` | 新增 `.q-perf-strip`、`.q-pager`、`.jump-btn`、`.hotspot-qid` 样式及打印隐藏规则 |
-| `local-mini8/daily_report.py` | 第 3 节合并逐题结果/耗时/Token 并支持排序/慢题筛选/分页与全行展开；第 4/5 节改为汇总 + Top-10 热点榜（HTML + Markdown） |
-| `tests/unit/local_mini8/test_latency_observability.py` | 新增 60 题工作台回归测试（分页/排序/慢检索芯片/全行展开 `.q-perf-strip`/第 4/5 节仅渲染 Top-10 且 JSON 全量保真） |
+| `local-mini8/daily_report.py` | 第 3 节合并逐题结果/耗时/Token（含缓存等效）并支持排序/慢题筛选/分页与全行展开；第 4/5 节改为汇总 + Top-10 热点榜（HTML + Markdown） |
+| `local-mini8/README.md` | 更新单对象报告工作台与 Top-10 热点榜说明 |
+| `tests/unit/local_mini8/test_daily_report.py` | 补齐逐题含缓存等效 Token 严格对账断言 |
+| `tests/unit/local_mini8/test_latency_observability.py` | 新增 60 题工作台回归测试（分页/排序/慢检索芯片/全行展开 `.q-perf-strip`/含缓存等效 Token 对齐/热点精确跳转/失败历史隔离） |
 | `docs/development/README.md` | 索引 Phase 50 |
 
 ## 3. 验证记录
