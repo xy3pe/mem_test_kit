@@ -49,22 +49,22 @@ THEME_TOGGLE_SCRIPT = (
     "</script>"
 )
 
-# Light-mode design tokens (shared between default :root and @media print reset).
+# Light-mode design tokens (Anthropic Warm White Research palette, shared with console.css).
 _LIGHT_THEME_VARS = """
-  --bg:#f4f6f9;
+  --bg:#faf9f5;
   --surface:#ffffff;
-  --surface-2:#f8fafc;
-  --surface-hover:#f1f5f9;
-  --surface-open:#eff6ff;
-  --ink:#0f172a;
-  --ink-2:#334155;
-  --muted:#64748b;
-  --line:#e2e8f0;
-  --line-strong:#cbd5e1;
-  --accent:#2563eb;
-  --accent-hover:#1d4ed8;
-  --accent-soft:#eff6ff;
-  --accent-border:#bfdbfe;
+  --surface-2:#f4f2ec;
+  --surface-hover:#eeece4;
+  --surface-open:#fff5ee;
+  --ink:#18181b;
+  --ink-2:#3f3f46;
+  --muted:#71717a;
+  --line:#e6e4dd;
+  --line-strong:#d4d1c7;
+  --accent:#c2410c;
+  --accent-hover:#9a3412;
+  --accent-soft:#fff5ee;
+  --accent-border:#f2cbb0;
   --pass-bg:#ecfdf5;
   --pass-ink:#047857;
   --pass-border:#a7f3d0;
@@ -77,19 +77,19 @@ _LIGHT_THEME_VARS = """
   --warn-ink:#b45309;
   --warn-border:#fde68a;
   --warn-bar:#f59e0b;
-  --info-bg:#eff6ff;
-  --info-ink:#1d4ed8;
-  --info-border:#bfdbfe;
-  --neutral-bg:#f1f5f9;
-  --neutral-ink:#475569;
-  --code-bg:#f1f5f9;
-  --code-ink:#0f172a;
+  --info-bg:#f4f2ec;
+  --info-ink:#3f3f46;
+  --info-border:#d4d1c7;
+  --neutral-bg:#f4f2ec;
+  --neutral-ink:#52525b;
+  --code-bg:#f4f2ec;
+  --code-ink:#18181b;
   --gold-bg:#ecfdf5;
-  --shadow-sm:0 1px 2px rgba(15,23,42,.05);
-  --shadow-md:0 6px 20px rgba(15,23,42,.07);
-  --topbar-bg:rgba(255,255,255,.86);
-  --radius:12px;
-  --radius-sm:8px;
+  --shadow-sm:0 1px 2px rgba(24,24,27,.04);
+  --shadow-md:0 6px 20px rgba(24,24,27,.08);
+  --topbar-bg:rgba(255,255,255,.92);
+  --radius:8px;
+  --radius-sm:6px;
 """.strip("\n")
 
 # Single unified stylesheet (Light + Dark CSS variables, zero external CDN).
@@ -99,20 +99,20 @@ REPORT_THEME_CSS = (
     + "\n}\n"
     + """
 :root[data-theme="dark"]{
-  --bg:#0b1120;
-  --surface:#111827;
-  --surface-2:#172033;
-  --surface-hover:#1e293b;
+  --bg:#141413;
+  --surface:#1c1b19;
+  --surface-2:#242320;
+  --surface-hover:#2d2b27;
   --surface-open:#17253e;
-  --ink:#f1f5f9;
-  --ink-2:#cbd5e1;
-  --muted:#94a3b8;
-  --line:#1f2937;
-  --line-strong:#334155;
-  --accent:#60a5fa;
-  --accent-hover:#93c5fd;
-  --accent-soft:rgba(59,130,246,.16);
-  --accent-border:rgba(96,165,250,.35);
+  --ink:#f4f3ef;
+  --ink-2:#d4d2c9;
+  --muted:#a19f96;
+  --line:#2e2c28;
+  --line-strong:#3f3d37;
+  --accent:#ea580c;
+  --accent-hover:#fb923c;
+  --accent-soft:rgba(234,88,12,.16);
+  --accent-border:rgba(251,146,60,.36);
   --pass-bg:rgba(16,185,129,.16);
   --pass-ink:#34d399;
   --pass-border:rgba(52,211,153,.32);
@@ -125,17 +125,17 @@ REPORT_THEME_CSS = (
   --warn-ink:#fbbf24;
   --warn-border:rgba(251,191,36,.32);
   --warn-bar:#f59e0b;
-  --info-bg:rgba(59,130,246,.16);
-  --info-ink:#60a5fa;
-  --info-border:rgba(96,165,250,.32);
-  --neutral-bg:#1e293b;
-  --neutral-ink:#94a3b8;
-  --code-bg:#1e293b;
-  --code-ink:#e2e8f0;
+  --info-bg:rgba(255,255,255,.07);
+  --info-ink:#d4d2c9;
+  --info-border:#3f3d37;
+  --neutral-bg:#242320;
+  --neutral-ink:#a19f96;
+  --code-bg:#242320;
+  --code-ink:#f4f3ef;
   --gold-bg:rgba(16,185,129,.14);
   --shadow-sm:0 1px 2px rgba(0,0,0,.35);
   --shadow-md:0 10px 28px rgba(0,0,0,.45);
-  --topbar-bg:rgba(17,24,39,.86);
+  --topbar-bg:rgba(28,27,25,.9);
 }
 *{box-sizing:border-box}
 html{scroll-behavior:smooth}
@@ -346,6 +346,7 @@ footer{margin-top:32px;padding-top:14px;border-top:1px solid var(--line);color:v
     + _LIGHT_THEME_VARS
     + """
   --bg:#ffffff;
+  --ink:#0f172a;
   }
   .topbar,.theme-btn,nav,.toolbar,.q-toolbar,.q-pager,.jump-btn{display:none !important}
   body{background:#fff;color:var(--ink)}

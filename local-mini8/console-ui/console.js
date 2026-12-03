@@ -774,6 +774,12 @@ async function dailyPage(gen, query) {
   const fmtMs = (v) => (v == null ? "—" : `${Number(v).toFixed(1)} ms`);
   const fmtSec = (v) => (v == null ? "—" : `${Number(v).toFixed(2)} s`);
   const fmtNum = (v) => (v == null ? "—" : Number(v).toLocaleString("zh-CN"));
+  const fmtBatchTime = (v) =>
+    String(v || "").replace(
+      /^(\d{4}-\d{2}-\d{2})_(\d{2})-(\d{2})-(\d{2})$/,
+      "$1 $2:$3:$4",
+    );
+  const latestLabel = fmtBatchTime(latestDate);
   const latestHtmlRuns = (latestDay.runs || []).filter((r) => r.has_html);
   const latestChips = latestHtmlRuns
     .map((r) => {
@@ -789,7 +795,7 @@ async function dailyPage(gen, query) {
   const latestBarHtml =
     latestChips || latestSummaryChip
       ? `<section class="daily-latest-bar" aria-label="最新批次报告直达">
-           <div class="daily-latest-meta"><strong>最新报告直达</strong><code>${escapeHTML(latestDate)}</code></div>
+           <div class="daily-latest-meta"><strong>最新报告直达</strong><code>${escapeHTML(latestLabel)}</code></div>
            <div class="daily-latest-links">${latestSummaryChip}${latestChips}</div>
          </section>`
       : "";
@@ -797,7 +803,7 @@ async function dailyPage(gen, query) {
     `<div class="head daily-head">
        <div>
          <h1>日评趋势</h1>
-         <small title="日评归档目录：${escapeHTML(catalog.reports_dir)}">${days.length} 个归档批次 · ${totalRuns} 份报告 · 最新批次 ${escapeHTML(latestDate)}</small>
+         <small title="日评归档目录：${escapeHTML(catalog.reports_dir)}">${days.length} 个归档批次 · ${totalRuns} 份报告 · 最新批次 ${escapeHTML(latestLabel)}</small>
        </div>
        <div class="actions">
          <div class="daily-tabs" role="tablist" aria-label="日评视图">
@@ -918,7 +924,7 @@ async function dailyPage(gen, query) {
             </tr>`;
           })
           .join("");
-        return `<details class="daily-batch"${isOpen}><summary class="daily-batch-head"><span class="daily-batch-title"><strong>${escapeHTML(day.date)}</strong><span class="badge">${runs.length} 份报告</span></span>${summaryLink}</summary>
+        return `<details class="daily-batch"${isOpen}><summary class="daily-batch-head"><span class="daily-batch-title"><strong>${escapeHTML(fmtBatchTime(day.date))}</strong><span class="badge">${runs.length} 份报告</span></span>${summaryLink}</summary>
           <div class="tablewrap"><table class="daily-table"><thead><tr><th>对象 / 配置组</th><th class="num">综合均分</th><th class="num">检索 P50/P95</th><th class="num">写入 P50</th><th class="num">用户 E2E P50</th><th class="num">LLM Token (实际/等效)</th><th>操作</th></tr></thead><tbody>${rowsHtml}</tbody></table></div></details>`;
       })
       .join("");

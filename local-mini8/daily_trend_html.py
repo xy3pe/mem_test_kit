@@ -99,37 +99,19 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
 {REPORT_THEME_CSS}
 html.is-embed{{
   --bg:transparent;
-  --surface:#ffffff;
-  --surface-2:#f5f5f7;
-  --surface-hover:#efeff4;
-  --surface-open:#ececf0;
-  --ink:#1d1d1f;
-  --ink-2:#424245;
-  --muted:#86868b;
-  --line:#e5e5ea;
-  --line-strong:#d1d1d6;
-  --accent:#334c82;
-  --accent-hover:#223663;
-  --accent-soft:#eef1f8;
-  --accent-border:#cdd7ee;
-  --code-bg:#f2f2f5;
-  --code-ink:#1d1d1f;
-  --shadow-sm:0 1px 2px rgba(0,0,0,.04),0 0 0 1px rgba(0,0,0,.04);
-  --radius:14px;
-  --radius-sm:10px;
+  --shadow-sm:none;
 }}
-html.is-embed body{{background:transparent;overflow-x:hidden;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif}}
+html.is-embed body{{background:transparent;overflow-x:hidden}}
 html.is-embed .topbar,html.is-embed header.page-head,html.is-embed footer{{display:none!important}}
-html.is-embed main{{max-width:none;margin:0;padding:1px 1px 10px}}
-html.is-embed .toolbar{{margin:0 0 14px;background:var(--surface);border:0;border-radius:var(--radius);box-shadow:var(--shadow-sm);padding:12px 16px}}
+html.is-embed main{{max-width:none;margin:0;padding:0 0 8px}}
+html.is-embed .toolbar{{margin:0 0 14px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:11px 14px}}
 html.is-embed .cards{{margin:0 0 16px}}
-html.is-embed .card,html.is-embed .chart-wrap,html.is-embed .scroll,html.is-embed details{{border:0;box-shadow:var(--shadow-sm)}}
 html.is-embed h2{{margin:20px 0 10px;font-size:15px;font-weight:650}}
 html.is-embed h2::before{{display:none}}
 html.is-embed .chart-wrap{{margin:0 0 16px}}
 html.is-embed .scroll{{margin:0 0 16px}}
-html.is-embed .chip.active{{background:#eef1f8;border-color:#c5d1eb;color:#334c82;font-weight:600}}
-html.is-embed .card .val.val-accent{{color:#1d1d1f}}
+html.is-embed .chip.active{{background:#18181b;border-color:#18181b;color:#ffffff;font-weight:600}}
+html.is-embed .card .val.val-accent{{color:var(--ink)}}
 .card-actions{{display:flex;align-items:center;gap:10px;margin-top:10px;padding-top:9px;border-top:1px solid var(--line);font-size:12px;font-weight:600}}
 .card-actions a{{color:var(--accent)}}
 th.col-sticky-r,td.col-sticky-r{{position:sticky;right:0;z-index:2;white-space:nowrap;box-shadow:-1px 0 0 var(--line)}}
@@ -230,7 +212,7 @@ tbody tr:hover td.col-sticky-r{{background:var(--surface-hover)}}
 <script>
 (function(){{
   var DATA = {embedded_json};
-  var COLORS = ['#4b6399','#10b981','#f59e0b','#ef4444','#8b5cf6','#0891b2','#64748b'];
+  var COLORS = ['#c2410c','#0f766e','#b45309','#3f3f46','#7c3aed','#0369a1','#71717a'];
   var selEl = document.getElementById('sel-filter');
   var incEl = document.getElementById('show-incomplete');
   var metricTabs = document.getElementById('metric-tabs');
@@ -254,6 +236,7 @@ tbody tr:hover td.col-sticky-r{{background:var(--surface-hover)}}
   function esc(s){{ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }}
   function fmtPct(v, signed){{ if (typeof v !== 'number' || !isFinite(v)) return '—'; return (signed && v > 0 ? '+' : '') + v.toFixed(2) + '%'; }}
   function fmtNum(v, d){{ if (typeof v !== 'number' || !isFinite(v)) return '—'; return d ? v.toFixed(d) : Math.round(v).toLocaleString(); }}
+  function fmtBatch(v){{ return String(v == null ? '' : v).replace(/^(\d{{4}}-\d{{2}}-\d{{2}})_(\d{{2}})-(\d{{2}})-(\d{{2}})$/, '$1 $2:$3:$4'); }}
   function deltaBadge(v){{
     if (typeof v !== 'number' || !isFinite(v)) return '<span class="badge flat">—</span>';
     var cls = v > 1e-6 ? 'up' : (v < -1e-6 ? 'down' : 'flat');
@@ -454,7 +437,7 @@ tbody tr:hover td.col-sticky-r{{background:var(--surface-hover)}}
             parts.push('<text x="' + cx + '" y="' + (padT - 8) + '" text-anchor="middle" fill="' + col + '" font-size="10" font-family="ui-monospace,monospace">' + esc(String(r.commit).slice(0, 7)) + '</text>');
           }}
           if (r.commit) prevCommit = r.commit;
-          var batchLabel = r.date_dir || r.batch_id || r.run_date;
+          var batchLabel = fmtBatch(r.date_dir || r.batch_id || r.run_date);
           var mDisp = fmtMetric(mVal, cfg);
           var info = name + ' | ' + batchLabel + ' | ' + cfg.label + ' ' + mDisp + ' | Commit ' + (r.commit || '—') + ' | 完成 ' + fmtDone(r);
           var href = safeRelHref(r.report_html);
@@ -529,7 +512,7 @@ tbody tr:hover td.col-sticky-r{{background:var(--surface-hover)}}
     document.getElementById('archived-tbody').innerHTML = arch.slice().reverse().map(function(r){{
       var reason = r.completion_reason === 'time_boxed' ? '8h 兜底截断 (time_boxed)' : (r.archive_reason || '—');
       return '<tr>'
-        + '<td class="col-nowrap">' + esc(r.date_dir || r.batch_id || r.run_date) + '</td>'
+        + '<td class="col-nowrap">' + esc(fmtBatch(r.date_dir || r.batch_id || r.run_date)) + '</td>'
         + '<td class="col-nowrap">' + subjectCell(r, false) + '</td>'
         + '<td class="col-nowrap"><code>' + esc(r.commit || '—') + '</code></td>'
         + '<td class="num">' + esc(fmtDone(r)) + '</td>'
