@@ -475,6 +475,14 @@ class DailyTrendHtmlTests(unittest.TestCase):
         self.assertIn("chart-popover", html_text)
         self.assertIn('id="grad-', html_text)
         self.assertIn("pop.style.display = 'none';", html_text)
+        # Report/summary/footer links must open in a new tab and embed mode must strip nested chrome + sync height
+        self.assertIn('target="_blank" rel="noopener noreferrer">报告 ↗</a>', html_text)
+        self.assertIn('target="_blank" rel="noopener noreferrer">汇总 ↗</a>', html_text)
+        self.assertIn('href="daily-trend.json" target="_blank" rel="noopener noreferrer"', html_text)
+        self.assertIn("html.is-embed .topbar,html.is-embed header.page-head,html.is-embed footer{display:none!important}", html_text)
+        self.assertIn("mem2-daily-trend-height", html_text)
+        self.assertIn("col-sticky-r", html_text)
+        self.assertIn('target="_blank" rel="noopener noreferrer">查看报告 ↗</a>', html_text)
 
 
 class UnifiedReportThemeTests(unittest.TestCase):
@@ -663,6 +671,7 @@ class UnifiedReportThemeTests(unittest.TestCase):
             head_doc = _build_real_doc("2026-12-03", "bbbb2222", q1_ok=False, q2_ok=True)
             (base_dir / "daily_eval_report.json").write_text(json.dumps(base_doc), encoding="utf-8")
             (head_dir / "daily_eval_report.json").write_text(json.dumps(head_doc), encoding="utf-8")
+            (head_dir / "daily_eval_report.html").write_text("<html></html>", encoding="utf-8")
 
             diff_doc = diff_runs(base_dir, head_dir)
             diff_html = render_daily_diff_html(diff_doc)
@@ -735,6 +744,7 @@ class UnifiedReportThemeTests(unittest.TestCase):
             self.assertIn("side-regressed", diff_html)
             self.assertIn("side-improved", diff_html)
             self.assertIn("stacked-bar", report_html)
+            self.assertIn('target="_blank" rel="noopener noreferrer">HTML</a>', summary_html)
 
 
 if __name__ == "__main__":

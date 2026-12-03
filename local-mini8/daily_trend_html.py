@@ -85,8 +85,42 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>每日评测历史趋势看板</title>
 {THEME_INIT_SCRIPT}
+<script>
+(function(){{try{{
+  var inFrame=false;
+  try{{inFrame=window.self!==window.top;}}catch(e){{inFrame=true;}}
+  if(inFrame||/[?&]embed=1(?:&|$)/.test(location.search)){{
+    document.documentElement.classList.add('is-embed');
+    document.documentElement.setAttribute('data-theme','light');
+  }}
+}}catch(e){{}}}})();
+</script>
 <style>
 {REPORT_THEME_CSS}
+html.is-embed{{
+  --bg:transparent;
+  --shadow-sm:none;
+}}
+html.is-embed body{{background:transparent;overflow-x:hidden}}
+html.is-embed .topbar,html.is-embed header.page-head,html.is-embed footer{{display:none!important}}
+html.is-embed main{{max-width:none;margin:0;padding:0 0 8px}}
+html.is-embed .toolbar{{margin:0 0 14px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:11px 14px}}
+html.is-embed .cards{{margin:0 0 16px}}
+html.is-embed h2{{margin:20px 0 10px;font-size:15px;font-weight:650}}
+html.is-embed h2::before{{display:none}}
+html.is-embed .chart-wrap{{margin:0 0 16px}}
+html.is-embed .scroll{{margin:0 0 16px}}
+html.is-embed .chip.active{{background:#18181b;border-color:#18181b;color:#ffffff;font-weight:600}}
+html.is-embed .card .val.val-accent{{color:var(--ink)}}
+.card-actions{{display:flex;align-items:center;gap:10px;margin-top:10px;padding-top:9px;border-top:1px solid var(--line);font-size:12px;font-weight:600}}
+.card-actions a{{color:var(--accent)}}
+th.col-sticky-r,td.col-sticky-r{{position:sticky;right:0;z-index:2;white-space:nowrap;box-shadow:-1px 0 0 var(--line)}}
+th.col-sticky-r{{background:var(--surface-2);z-index:3}}
+tbody tr td.col-sticky-r{{background:var(--surface)}}
+tbody tr:nth-child(even) td.col-sticky-r{{background:var(--surface-2)}}
+tbody tr:hover td.col-sticky-r{{background:var(--surface-hover)}}
+.subj-link{{color:var(--ink);font-weight:600}}
+.subj-link:hover{{color:var(--accent)}}
 </style>
 </head>
 <body>
@@ -142,7 +176,7 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
         <th class="num">LLM Token</th>
         <th class="num">总耗时（秒）</th>
         <th class="num">LLM / Emb 缓存</th>
-        <th class="col-nowrap">报告链接</th>
+        <th class="col-nowrap col-sticky-r">报告链接</th>
       </tr>
     </thead>
     <tbody id="primary-tbody"></tbody>
@@ -162,7 +196,7 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
           <th class="num">综合均分</th>
           <th class="col-nowrap">归档原因</th>
           <th class="num">LLM Token</th>
-          <th class="col-nowrap">报告链接</th>
+          <th class="col-nowrap col-sticky-r">报告链接</th>
         </tr>
       </thead>
       <tbody id="archived-tbody"></tbody>
@@ -171,14 +205,14 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
 </details>
 
 <footer>
-  <a href="daily-trend.json">趋势数据 (JSON)</a> · <a href="daily-trend.md">Markdown 版本</a> · <a href="./">全部报告目录</a>
+  <a href="daily-trend.json" target="_blank" rel="noopener noreferrer">趋势数据 (JSON)</a> · <a href="daily-trend.md" target="_blank" rel="noopener noreferrer">Markdown 版本</a> · <a href="./" target="_blank" rel="noopener noreferrer">全部报告目录</a>
 </footer>
 </main>
 {THEME_TOGGLE_SCRIPT}
 <script>
 (function(){{
   var DATA = {embedded_json};
-  var COLORS = ['#2563eb','#10b981','#f59e0b','#ef4444','#8b5cf6','#06b6d4','#64748b'];
+  var COLORS = ['#c2410c','#0f766e','#b45309','#3f3f46','#7c3aed','#0369a1','#71717a'];
   var selEl = document.getElementById('sel-filter');
   var incEl = document.getElementById('show-incomplete');
   var metricTabs = document.getElementById('metric-tabs');
@@ -202,6 +236,7 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
   function esc(s){{ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }}
   function fmtPct(v, signed){{ if (typeof v !== 'number' || !isFinite(v)) return '—'; return (signed && v > 0 ? '+' : '') + v.toFixed(2) + '%'; }}
   function fmtNum(v, d){{ if (typeof v !== 'number' || !isFinite(v)) return '—'; return d ? v.toFixed(d) : Math.round(v).toLocaleString(); }}
+  function fmtBatch(v){{ return String(v == null ? '' : v).replace(/^(\\d{{4}}-\\d{{2}}-\\d{{2}})_(\\d{{2}})-(\\d{{2}})-(\\d{{2}})$/, '$1 $2:$3:$4'); }}
   function deltaBadge(v){{
     if (typeof v !== 'number' || !isFinite(v)) return '<span class="badge flat">—</span>';
     var cls = v > 1e-6 ? 'up' : (v < -1e-6 ? 'down' : 'flat');
@@ -237,10 +272,30 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
   function reportLinks(r){{
     var links = [];
     var rh = safeRelHref(r.report_html);
-    if (rh) links.push('<a href="' + esc(rh) + '" rel="noopener noreferrer">报告</a>');
+    if (rh) links.push('<a href="' + esc(rh) + '" target="_blank" rel="noopener noreferrer">报告 ↗</a>');
     var dd = safeRelHref(r.date_dir || r.batch_id || '');
-    if (dd) links.push('<a href="' + esc(dd + '/daily-summary.html') + '" rel="noopener noreferrer">汇总</a>');
+    if (dd) links.push('<a href="' + esc(dd + '/daily-summary.html') + '" target="_blank" rel="noopener noreferrer">汇总 ↗</a>');
     return links.join(' · ') || '—';
+  }}
+  function subjectCell(r, bold){{
+    var label = (r.subject_name || r.subject_id) + ' (' + r.config_group + ')';
+    var inner = bold ? '<strong>' + esc(label) + '</strong>' : esc(label);
+    var rh = safeRelHref(r.report_html);
+    if (!rh) return inner;
+    return '<a class="subj-link" href="' + esc(rh) + '" target="_blank" rel="noopener noreferrer">' + inner + '</a>';
+  }}
+
+  function notifyEmbedHeight(){{
+    if (!document.documentElement.classList.contains('is-embed')) return;
+    try {{
+      var mainEl = document.querySelector('main');
+      if (!mainEl) return;
+      var h = Math.ceil(mainEl.offsetTop + mainEl.offsetHeight + 16);
+      if (h > 0 && window.parent && window.parent !== window) {{
+        var targetOrigin = (location.origin && location.origin !== 'null') ? location.origin : '*';
+        window.parent.postMessage({{ type: 'mem2-daily-trend-height', height: h }}, targetOrigin);
+      }}
+    }} catch (e) {{}}
   }}
 
   function render(){{
@@ -268,10 +323,17 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
       var pct = typeof r.overall_mean_score_percent === 'number' && isFinite(r.overall_mean_score_percent) ? r.overall_mean_score_percent : null;
       var barW = pct == null ? 0 : Math.max(0, Math.min(100, pct));
       var barCls = pct == null ? 'lo' : (pct >= 75 ? 'hi' : (pct >= 45 ? 'mid' : 'lo'));
+      var cardActs = [];
+      var rh = safeRelHref(r.report_html);
+      if (rh) cardActs.push('<a href="' + esc(rh) + '" target="_blank" rel="noopener noreferrer">查看报告 ↗</a>');
+      var dd = safeRelHref(r.date_dir || r.batch_id || '');
+      if (dd) cardActs.push('<a href="' + esc(dd + '/daily-summary.html') + '" target="_blank" rel="noopener noreferrer">当日汇总 ↗</a>');
       return '<div class="card"><div class="label">' + esc(k) + '</div>'
         + '<div class="val val-accent">' + esc(fmtPct(pct)) + '</div>'
         + '<div style="margin:2px 0 8px"><span class="score-track" style="width:100%"><span class="score-fill ' + barCls + '" style="width:' + barW.toFixed(1) + '%"></span></span></div>'
-        + '<div class="sub">' + esc(r.run_date) + ' · ' + deltaBadge(r.delta_mean_score_percent) + ' · <code>' + esc(r.commit || '—') + '</code></div></div>';
+        + '<div class="sub">' + esc(r.run_date) + ' · ' + deltaBadge(r.delta_mean_score_percent) + ' · <code>' + esc(r.commit || '—') + '</code></div>'
+        + (cardActs.length ? '<div class="card-actions">' + cardActs.join('<span class="muted">·</span>') + '</div>' : '')
+        + '</div>';
     }}).join('') || '<div class="card"><div class="label">当前样本集暂无完整记录</div><div class="val">—</div></div>';
     document.getElementById('kpi-cards').innerHTML = cardsHtml;
 
@@ -375,7 +437,7 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
             parts.push('<text x="' + cx + '" y="' + (padT - 8) + '" text-anchor="middle" fill="' + col + '" font-size="10" font-family="ui-monospace,monospace">' + esc(String(r.commit).slice(0, 7)) + '</text>');
           }}
           if (r.commit) prevCommit = r.commit;
-          var batchLabel = r.date_dir || r.batch_id || r.run_date;
+          var batchLabel = fmtBatch(r.date_dir || r.batch_id || r.run_date);
           var mDisp = fmtMetric(mVal, cfg);
           var info = name + ' | ' + batchLabel + ' | ' + cfg.label + ' ' + mDisp + ' | Commit ' + (r.commit || '—') + ' | 完成 ' + fmtDone(r);
           var href = safeRelHref(r.report_html);
@@ -430,7 +492,7 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
       }}
       return '<tr>'
         + '<td class="col-nowrap">' + esc(r.run_date) + '</td>'
-        + '<td class="col-nowrap"><strong>' + esc((r.subject_name || r.subject_id) + ' (' + r.config_group + ')') + '</strong></td>'
+        + '<td class="col-nowrap">' + subjectCell(r, true) + '</td>'
         + '<td class="col-nowrap"><code>' + esc(r.commit || '—') + '</code></td>'
         + '<td class="num">' + esc(fmtDone(r)) + '</td>'
         + '<td class="num">' + scoreBar(r.overall_mean_score_percent) + '</td>'
@@ -442,7 +504,7 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
         + '<td class="num">' + esc(fmtNum(r.llm_total_tokens)) + '</td>'
         + '<td class="num">' + esc(fmtNum(r.total_wall_seconds, 1)) + '</td>'
         + '<td class="num col-nowrap">' + esc(fmtCache(r)) + '</td>'
-        + '<td class="col-nowrap">' + reportLinks(r) + '</td>'
+        + '<td class="col-nowrap col-sticky-r">' + reportLinks(r) + '</td>'
         + '</tr>';
     }}).join('') || '<tr><td colspan="14" class="meta">暂无完整运行记录。</td></tr>';
 
@@ -450,16 +512,18 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
     document.getElementById('archived-tbody').innerHTML = arch.slice().reverse().map(function(r){{
       var reason = r.completion_reason === 'time_boxed' ? '8h 兜底截断 (time_boxed)' : (r.archive_reason || '—');
       return '<tr>'
-        + '<td class="col-nowrap">' + esc(r.date_dir || r.batch_id || r.run_date) + '</td>'
-        + '<td class="col-nowrap">' + esc((r.subject_name || r.subject_id) + ' (' + r.config_group + ')') + '</td>'
+        + '<td class="col-nowrap">' + esc(fmtBatch(r.date_dir || r.batch_id || r.run_date)) + '</td>'
+        + '<td class="col-nowrap">' + subjectCell(r, false) + '</td>'
         + '<td class="col-nowrap"><code>' + esc(r.commit || '—') + '</code></td>'
         + '<td class="num">' + esc(fmtDone(r)) + '</td>'
         + '<td class="num">' + scoreBar(r.overall_mean_score_percent) + '</td>'
         + '<td class="col-nowrap">' + esc(reason) + '</td>'
         + '<td class="num">' + esc(fmtNum(r.llm_total_tokens)) + '</td>'
-        + '<td class="col-nowrap">' + reportLinks(r) + '</td>'
+        + '<td class="col-nowrap col-sticky-r">' + reportLinks(r) + '</td>'
         + '</tr>';
     }}).join('') || '<tr><td colspan="8" class="meta">暂无归档记录。</td></tr>';
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(notifyEmbedHeight);
+    else notifyEmbedHeight();
   }}
 
   selEl.addEventListener('change', render);
@@ -474,6 +538,13 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
       }});
       render();
     }});
+  }}
+  var archBox = document.getElementById('archived-box');
+  if (archBox) archBox.addEventListener('toggle', notifyEmbedHeight);
+  window.addEventListener('resize', notifyEmbedHeight);
+  if (typeof ResizeObserver === 'function') {{
+    var mainNode = document.querySelector('main');
+    if (mainNode) new ResizeObserver(notifyEmbedHeight).observe(mainNode);
   }}
   render();
 }})();
