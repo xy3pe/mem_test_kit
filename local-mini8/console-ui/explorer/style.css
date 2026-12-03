@@ -95,6 +95,7 @@ h3 { font-size: 0.88rem; font-weight: 620; }
   border-bottom: 2px solid transparent; margin-bottom: -1px; font-weight: 550;
 }
 .tabs button:hover:not(:disabled) { background: var(--raised); color: var(--text); }
+.tabs button:focus-visible { outline: none; background: var(--raised); }
 .tabs button[aria-pressed="true"] { color: var(--text); font-weight: 620; border-bottom-color: var(--accent); background: transparent; }
 .status { min-height: 1.85rem; padding: 0.38rem 0.1rem; overflow-wrap: anywhere; }
 .workspace { display: grid; grid-template-columns: minmax(0, 1.14fr) minmax(0, 1fr); gap: 0.9rem; align-items: start; }
@@ -108,9 +109,10 @@ h3 { font-size: 0.88rem; font-weight: 620; }
 .filter select { min-height: 32px; }
 .table-wrap { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; text-align: left; font-size: 0.85rem; }
-th, td { padding: 0.62rem 0.65rem; border-bottom: 1px solid var(--stroke); }
+th, td { padding: 0.65rem 0.75rem; border-bottom: 1px solid var(--stroke); vertical-align: middle; }
 th { background: var(--raised); color: var(--muted); font-size: 0.77rem; font-weight: 600; }
-tbody tr:hover { background: var(--hover); }
+tbody tr:last-child td { border-bottom: 0; }
+tbody tr:hover { background: #f8f7f3; }
 th:first-child, td:first-child { padding-left: 1rem; }
 th:last-child, td:last-child { padding-right: 1rem; }
 tr.selected { background: var(--accent-wash); }

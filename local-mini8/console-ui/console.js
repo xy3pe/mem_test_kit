@@ -225,11 +225,11 @@ async function listPage(gen) {
       return `<tr><td><div class="task-entry"><label class="compare-choice"><input type="checkbox" data-compare="${t.id}" aria-label="选择对比任务 ${t.id}"></label>
         <div><a href="#/task/${t.id}">${escapeHTML(t.config.name)}</a>
         <small title="任务 ID：${escapeHTML(t.id)}">${escapeHTML(metaParts.join(" · "))} · <span class="mono">${escapeHTML(idChip)}</span></small></div></div></td>
-        <td>${badge(t)}</td><td class="mono">${time(t.started)}</td><td class="num"${liveStartAttr}>${duration(t)}</td><td class="num">${progressCell}</td>
-        <td class="num">${percent(t.score)}</td><td class="col-actions"><div class="task-links">${actions.join("")}</div></td></tr>`;
+        <td class="col-fit">${badge(t)}</td><td class="col-fit mono">${time(t.started)}</td><td class="col-fit num"${liveStartAttr}>${duration(t)}</td><td class="col-fit">${progressCell}</td>
+        <td class="col-fit col-center">${percent(t.score)}</td><td class="col-fit col-actions"><div class="task-links">${actions.join("")}</div></td></tr>`;
     }).join("");
     rows.innerHTML = table
-      ? `<div class="tablewrap"><table class="task-table"><thead><tr><th>任务名称</th><th>状态</th><th>开始时间（上海）</th><th class="num">执行耗时</th><th class="num">执行进度</th><th class="num">评测均分</th><th class="col-actions">操作</th></tr></thead><tbody>${table}</tbody></table></div>`
+      ? `<div class="tablewrap"><table class="task-table"><thead><tr><th>任务名称</th><th class="col-fit">状态</th><th class="col-fit">开始时间（上海）</th><th class="col-fit num">执行耗时</th><th class="col-fit">执行进度</th><th class="col-fit col-center">评测均分</th><th class="col-fit col-actions">操作</th></tr></thead><tbody>${table}</tbody></table></div>`
       : items.length ? empty("没有匹配的任务", "调整搜索条件后即可查看。") : empty("还没有评测任务", btn("#/config", "配置第一个任务"));
     syncSelection();
     startLiveClockTicker();
@@ -315,32 +315,32 @@ async function environmentPage() {
   const pythons = Object.values(catalog.python_envs)
     .map(
       (p) =>
-        `<tr><th scope="row">${escapeHTML(p.name)}</th><td>${escapeHTML(p.version || "未读取")}</td><td><code>${escapeHTML(p.executable)}</code></td><td>${p.installed ? "已安装" : "未安装"}</td></tr>`,
+        `<tr><th scope="row" class="col-fit">${escapeHTML(p.name)}</th><td class="col-fit">${escapeHTML(p.version || "未读取")}</td><td><code>${escapeHTML(p.executable)}</code></td><td class="col-fit col-actions"><span class="badge ${p.installed ? "succeeded" : ""}">${p.installed ? "已安装" : "未安装"}</span></td></tr>`,
     )
     .join("");
   const backends = Object.entries(catalog.backends)
     .filter(([, b]) => b.components.length)
     .map(
       ([id, b]) => `
-    <div class="rowhead"><h2>检索后端镜像</h2><code>${escapeHTML(id)}</code></div><div class="tablewrap"><table><thead><tr><th>组件</th><th>镜像版本</th><th>基础镜像</th></tr></thead><tbody>
-    ${b.components.map((c) => `<tr><th scope="row">${escapeHTML(c.name)}</th><td>${escapeHTML(c.version)}</td><td><code>${escapeHTML(c.image)}</code></td></tr>`).join("")}</tbody></table></div>`,
+    <div class="rowhead"><h2>检索后端镜像</h2><code>${escapeHTML(id)}</code></div><div class="tablewrap"><table><thead><tr><th class="col-fit">组件</th><th class="col-fit">镜像版本</th><th>基础镜像</th></tr></thead><tbody>
+    ${b.components.map((c) => `<tr><th scope="row" class="col-fit">${escapeHTML(c.name)}</th><td class="col-fit">${escapeHTML(c.version)}</td><td><code>${escapeHTML(c.image)}</code></td></tr>`).join("")}</tbody></table></div>`,
     )
     .join("");
   main.innerHTML =
     header("环境管理", "查看登记的执行机，以及本地评测依赖和镜像构建版本。") +
     `<div class="env-host"><label>执行机<select>${machineOptions(catalog.machines[0])}</select></label><small>任务由当前控制台所在节点启动。</small></div>
-    <div class="env-panels"><section class="panel"><div class="rowhead"><h2>Python 执行环境</h2></div><div class="tablewrap"><table><thead><tr><th>环境</th><th>Python 版本</th><th>解释器路径</th><th>本地状态</th></tr></thead><tbody>${pythons}</tbody></table></div>
+    <div class="env-panels"><section class="panel"><div class="rowhead"><h2>Python 执行环境</h2></div><div class="tablewrap"><table><thead><tr><th class="col-fit">环境</th><th class="col-fit">Python 版本</th><th>解释器路径</th><th class="col-fit col-actions">本地状态</th></tr></thead><tbody>${pythons}</tbody></table></div>
     <p class="help">路径相对于本机评测依赖目录。竞品检索可使用独立环境，准备与评分使用日评环境。</p></section>
     <section class="panel">${backends}<p class="help">Agent Memory 使用此镜像组合。Resurface 和 mnemotree 使用任务独立的 SQLite。</p></section>
     <section class="panel cache-panel"><div class="rowhead"><h2>缓存管理</h2><button type="button" id="refresh-cache">刷新统计</button></div>
-    <div class="tablewrap"><table><thead><tr><th>缓存类型</th><th>日评共享缓存</th><th>控制台任务缓存</th><th>新任务默认</th></tr></thead><tbody>
+    <div class="tablewrap"><table><thead><tr><th>缓存类型</th><th class="col-fit num">日评共享缓存</th><th class="col-fit num">控制台任务缓存</th><th class="col-fit col-actions">新任务默认</th></tr></thead><tbody>
     ${Object.entries(cacheLabels)
       .map(
         ([
           key,
           label,
         ]) => `<tr><th scope="row">${label}<small>${cacheHelp[key]}</small></th>
-    <td data-usage="shared-${key}">读取中…</td><td data-usage="tasks-${key}">读取中…</td><td data-policy="${key}">读取中…</td></tr>`,
+    <td class="col-fit num" data-usage="shared-${key}">读取中…</td><td class="col-fit num" data-usage="tasks-${key}">读取中…</td><td class="col-fit col-actions" data-policy="${key}">读取中…</td></tr>`,
       )
       .join("")}
     </tbody></table></div>
@@ -468,12 +468,12 @@ async function configLibrary(gen) {
         const actionsHtml = isDraft
           ? `<div class="task-links"><a href="#/config/${t.id}">编辑草稿</a></div>`
           : `<div class="task-links"><a href="#/task/${t.id}">查看配置</a><a href="#/copy/${t.id}">复制为新任务</a></div>`;
-        return `<tr><td><a href="${targetHref}"><strong>${escapeHTML(cfg.name)}</strong></a><small>${time(t.created)}</small></td><td>${escapeHTML(cfg.model)}</td><td>${t.planned} 题 · Top ${cfg.cutoff}</td><td>${badge(t)}</td><td class="col-actions">${actionsHtml}</td></tr>`;
+        return `<tr><td><a href="${targetHref}"><strong>${escapeHTML(cfg.name)}</strong></a><small>${time(t.created)}</small></td><td class="col-fit">${escapeHTML(cfg.model)}</td><td class="col-fit">${t.planned} 题 · Top ${cfg.cutoff}</td><td class="col-fit">${badge(t)}</td><td class="col-fit col-actions">${actionsHtml}</td></tr>`;
       })
       .join("");
     panel.innerHTML =
       subjectVersion(subject) +
-      `<section class="panel"><div class="rowhead"><h2>任务配置</h2>${btn("#/config?subject=" + subject, "+ 新建配置", true)}</div>${rows ? `<div class="tablewrap"><table><thead><tr><th>配置名称</th><th>LLM 模型</th><th>评测范围</th><th>任务状态</th><th class="col-actions">操作</th></tr></thead><tbody>${rows}</tbody></table></div>` : empty("暂无任务配置")}</section>`;
+      `<section class="panel"><div class="rowhead"><h2>任务配置</h2>${btn("#/config?subject=" + subject, "+ 新建配置", true)}</div>${rows ? `<div class="tablewrap"><table><thead><tr><th>配置名称</th><th class="col-fit">LLM 模型</th><th class="col-fit">评测范围</th><th class="col-fit">任务状态</th><th class="col-fit col-actions">操作</th></tr></thead><tbody>${rows}</tbody></table></div>` : empty("暂无任务配置")}</section>`;
   });
 }
 
@@ -1538,17 +1538,17 @@ async function dailyPage(gen, query) {
               <td><div class="task-entry"><label class="compare-choice"><input type="checkbox" data-daily-diff="${escapeHTML(r.run_dir)}" aria-label="选择日评报告 ${escapeHTML(r.run_dir)}"></label>
                 <div><strong>${escapeHTML(r.subject_name)}</strong>${r.config_group ? ` <small>（${escapeHTML(r.config_group)}）</small>` : ""}${branchTag}<code class="task-id">${escapeHTML(r.run_name)}</code>
                 <small>${escapeHTML(r.selection_key || "—")} · Top ${escapeHTML(r.cutoff ?? "—")}${r.commit ? ` · ${escapeHTML(r.commit)}` : ""}</small></div></div></td>
-              <td class="num">${percent(r.score)}<small>${r.succeeded ?? "—"} / ${r.planned ?? "—"} 题</small></td>
-              <td class="num">${fmtMs(r.ret_p50_ms)} / ${fmtMs(r.ret_p95_ms)}</td>
-              <td class="num">${fmtMs(r.write_p50_ms)}</td>
-              <td class="num">${fmtSec(r.e2e_p50_s)}</td>
-              <td class="num">${escapeHTML(tokTxt)}</td>
-              <td class="col-actions">${r.has_html ? `<a href="${rUrl}" target="_blank" rel="noopener noreferrer">查看报告 ↗</a>` : '<span class="muted">仅 JSON</span>'}</td>
+              <td class="col-fit num">${percent(r.score)}<small>${r.succeeded ?? "—"} / ${r.planned ?? "—"} 题</small></td>
+              <td class="col-fit num">${fmtMs(r.ret_p50_ms)} / ${fmtMs(r.ret_p95_ms)}</td>
+              <td class="col-fit num">${fmtMs(r.write_p50_ms)}</td>
+              <td class="col-fit num">${fmtSec(r.e2e_p50_s)}</td>
+              <td class="col-fit num">${escapeHTML(tokTxt)}</td>
+              <td class="col-fit col-actions">${r.has_html ? `<a href="${rUrl}" target="_blank" rel="noopener noreferrer">查看报告 ↗</a>` : '<span class="muted">仅 JSON</span>'}</td>
             </tr>`;
           })
           .join("");
         return `<details class="daily-batch"${isOpen}><summary class="daily-batch-head"><span class="daily-batch-title"><strong>${escapeHTML(fmtBatchTime(day.date))}</strong><span class="badge">${runs.length} 份报告</span></span>${summaryLink}</summary>
-          <div class="tablewrap"><table class="daily-table"><thead><tr><th>对象 / 配置组</th><th class="num">综合均分</th><th class="num">检索 P50/P95</th><th class="num">写入 P50</th><th class="num">用户 E2E P50</th><th class="num">LLM Token (实际/等效)</th><th class="col-actions">操作</th></tr></thead><tbody>${rowsHtml}</tbody></table></div></details>`;
+          <div class="tablewrap"><table class="daily-table"><thead><tr><th>对象 / 配置组</th><th class="col-fit num">综合均分</th><th class="col-fit num">检索 P50/P95</th><th class="col-fit num">写入 P50</th><th class="col-fit num">用户 E2E P50</th><th class="col-fit num">LLM Token (实际/等效)</th><th class="col-fit col-actions">操作</th></tr></thead><tbody>${rowsHtml}</tbody></table></div></details>`;
       })
       .join("");
     batchesEl.querySelectorAll(".daily-batch-head a").forEach((link) => {

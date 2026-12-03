@@ -402,7 +402,7 @@ th {
 }
 td,
 th {
-  padding: 11px 14px;
+  padding: 11px 16px;
   border-bottom: 1px solid var(--line);
   vertical-align: middle;
 }
@@ -424,6 +424,15 @@ td.num,
 th.col-actions,
 td.col-actions {
   text-align: right;
+}
+th.col-fit,
+td.col-fit {
+  width: 1%;
+  white-space: nowrap;
+}
+th.col-center,
+td.col-center {
+  text-align: center;
 }
 td a:not(.btn) {
   font-weight: 560;
@@ -599,12 +608,12 @@ label small,
 .compare-choice { display: inline-flex; padding: 3px; cursor: pointer; }
 .compare-choice input { margin: 0; width: 16px; height: 16px; accent-color: var(--accent); }
 .compare-count { color: var(--muted); font-size: .85rem; }
-.task-links { display: inline-flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px 14px; }
+.task-links { display: inline-flex; align-items: center; justify-content: flex-end; flex-wrap: nowrap; gap: 14px; white-space: nowrap; }
 .progress-cell {
   display: inline-flex;
   flex-direction: column;
   gap: 5px;
-  min-width: 126px;
+  width: 148px;
   vertical-align: middle;
 }
 .progress-head {
@@ -738,9 +747,11 @@ label small,
   }
   .task-table td {
     display: block;
+    width: auto;
     min-width: 0;
     padding: 0;
     border: 0;
+    text-align: left;
     white-space: normal;
     overflow-wrap: anywhere;
   }
@@ -752,10 +763,12 @@ label small,
   }
   .task-table td:nth-child(3)::before { content: "开始时间（上海）"; }
   .task-table td:nth-child(4)::before { content: "执行耗时"; }
-  .task-table td:nth-child(5)::before { content: "执行成功率"; }
+  .task-table td:nth-child(5)::before { content: "执行进度"; }
   .task-table td:nth-child(6)::before { content: "评测均分"; }
   .task-table td:nth-child(5) small { display: inline; margin-left: 6px; }
   .task-table td:last-child { grid-column: 1 / -1; }
+  .task-table .task-links { flex-wrap: wrap; justify-content: flex-start; }
+  .task-table .progress-cell { width: min(220px, 100%); }
 }
 
 
