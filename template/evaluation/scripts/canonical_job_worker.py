@@ -10,7 +10,7 @@ import os
 import sys
 import time
 import traceback
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from time import perf_counter
 from typing import Any, Mapping
@@ -128,13 +128,35 @@ def _load_memory_config(path: str | Path) -> tuple[Config, Mapping[str, Any]]:
     return config, payload
 
 
+DATELESS_OBSERVATION_DATE = "2024-01-01"
+_EXTRA_DATE_FORMATS = (
+    "%B-%d-%Y",
+    "%b-%d-%Y",
+    "%Y/%m/%d",
+    "%Y/%m/%d %H:%M",
+    "%Y/%m/%d %H:%M:%S",
+)
+
+
 def _parse_datetime(value: object) -> datetime | None:
     if not isinstance(value, str) or not value.strip():
         return None
+    text = value.strip()
+    parsed: datetime | None = None
     try:
-        return datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
     except ValueError:
+        for fmt in _EXTRA_DATE_FORMATS:
+            try:
+                parsed = datetime.strptime(text, fmt)
+                break
+            except ValueError:
+                continue
+    if parsed is None:
         return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed
 
 
 def _runtime_scope(payload: Mapping[str, Any]) -> Scope:
@@ -184,6 +206,7 @@ def _seeds_from_history(
             for key, value in event.metadata.items()
             if key not in {"infer", "middle", "middle_interval", "procedural"}
         }
+        occurred_at = _parse_datetime(event.timestamp)
         metadata.update(
             {
                 "session_id": event.session_id,
@@ -192,6 +215,12 @@ def _seeds_from_history(
                 "infer": infer,
             }
         )
+        if not str(metadata.get("observation_date") or "").strip():
+            metadata["observation_date"] = (
+                occurred_at.date().isoformat()
+                if occurred_at is not None
+                else DATELESS_OBSERVATION_DATE
+            )
         seeds.append(
             MemorySeed(
                 key=event.event_id,
@@ -199,7 +228,7 @@ def _seeds_from_history(
                 scope=scope,
                 tags=[event.session_id],
                 metadata=metadata,
-                occurred_at=_parse_datetime(event.timestamp),
+                occurred_at=occurred_at,
                 source_session_id=event.session_id,
                 answer_session_ids=answer_sessions,
                 question_type=str(

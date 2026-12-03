@@ -45,6 +45,7 @@ from template.evaluation.storage.evaluation_jobs import EvaluationJobStore
 from template.evaluation.storage.run_store import RunStore
 from template.evaluation.sut.observer import snapshot_value
 from template.evaluation.scripts.canonical_job_worker import (
+    DATELESS_OBSERVATION_DATE,
     _cleanup_failed_job,
     _collect_query_usage,
     _history_job,
@@ -962,6 +963,98 @@ class CanonicalLauncherTests(unittest.TestCase):
         self.assertNotIn("procedural", raw_seeds[0].metadata)
         self.assertNotIn("middle", raw_seeds[0].metadata)
         self.assertEqual(raw_seeds[0].content, seeds[0].content)
+        self.assertEqual(seeds[0].metadata["observation_date"], DATELESS_OBSERVATION_DATE)
+
+    def test_seeds_from_history_normalizes_timestamps_and_freezes_observation_date(self):
+        payload = {
+            "history": {
+                "history_id": "history-dates",
+                "dataset_id": "multi",
+                "source_version": "multi-v1",
+                "context_profile_id": "full",
+                "scope_org": "multi",
+                "scope_user": "history-dates",
+                "events": [
+                    {
+                        "event_id": "e-beam",
+                        "turn_id": "t1",
+                        "session_id": "s1",
+                        "role": "user",
+                        "content": "beam event",
+                        "timestamp": "March-03-2024",
+                        "metadata": {},
+                    },
+                    {
+                        "event_id": "e-naive",
+                        "turn_id": "t2",
+                        "session_id": "s1",
+                        "role": "user",
+                        "content": "halumem/locomo naive iso",
+                        "timestamp": "2025-09-04T06:02:20",
+                        "metadata": {},
+                    },
+                    {
+                        "event_id": "e-aware",
+                        "turn_id": "t3",
+                        "session_id": "s1",
+                        "role": "user",
+                        "content": "timlmembench aware iso",
+                        "timestamp": "2025-05-08T10:12:00+08:00",
+                        "metadata": {},
+                    },
+                    {
+                        "event_id": "e-explicit",
+                        "turn_id": "t4",
+                        "session_id": "s1",
+                        "role": "user",
+                        "content": "longmemeval explicit obs_date",
+                        "timestamp": "2023-06-07T14:20:00",
+                        "metadata": {"observation_date": "2023-06-06"},
+                    },
+                    {
+                        "event_id": "e-dateless",
+                        "turn_id": "t5",
+                        "session_id": "s1",
+                        "role": "user",
+                        "content": "personamem/perltqa dateless",
+                        "timestamp": None,
+                        "metadata": {},
+                    },
+                ],
+                "metadata": {},
+            },
+            "queries": [],
+        }
+        seeds = {
+            s.key: s
+            for s in _seeds_from_history(
+                payload, Scope(org="run", user="history-dates"), infer=True
+            )
+        }
+
+        self.assertIsNotNone(seeds["e-beam"].occurred_at)
+        self.assertIsNotNone(seeds["e-beam"].occurred_at.utcoffset())
+        self.assertEqual(seeds["e-beam"].metadata["observation_date"], "2024-03-03")
+
+        self.assertIsNotNone(seeds["e-naive"].occurred_at)
+        self.assertIsNotNone(seeds["e-naive"].occurred_at.utcoffset())
+        self.assertEqual(seeds["e-naive"].metadata["observation_date"], "2025-09-04")
+
+        self.assertIsNotNone(seeds["e-aware"].occurred_at)
+        self.assertEqual(
+            seeds["e-aware"].occurred_at.utcoffset().total_seconds(), 8 * 3600
+        )
+        self.assertEqual(seeds["e-aware"].metadata["observation_date"], "2025-05-08")
+
+        self.assertIsNotNone(seeds["e-explicit"].occurred_at)
+        self.assertIsNotNone(seeds["e-explicit"].occurred_at.utcoffset())
+        self.assertEqual(seeds["e-explicit"].metadata["observation_date"], "2023-06-06")
+
+        self.assertIsNone(seeds["e-dateless"].occurred_at)
+        self.assertEqual(
+            seeds["e-dateless"].metadata["observation_date"],
+            DATELESS_OBSERVATION_DATE,
+        )
 
     def test_ranked_sessions_align_with_deduplicated_events(self):
         events, sessions = _ranked_event_sessions(

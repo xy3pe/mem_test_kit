@@ -19,7 +19,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from contextlib import nullcontext
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 from zoneinfo import ZoneInfo
@@ -47,6 +47,28 @@ SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 DEFAULT_SUITE = HERE / "daily_suite.yml"
 _DATE_DIR_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:_\d{2}-\d{2}-\d{2})?$")
 _RUN_TAG_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]*$")
+_CLOCK_HHMM_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+
+
+def resolve_deadline_at_epoch(
+    deadline_at: str,
+    *,
+    now_epoch: float,
+    tz: ZoneInfo = SHANGHAI_TZ,
+) -> float:
+    """Resolve the next occurrence of a daily wall-clock HH:MM cutoff in `tz`."""
+    raw = str(deadline_at or "").strip()
+    match = _CLOCK_HHMM_RE.fullmatch(raw)
+    if not match:
+        raise ValueError(
+            f"Invalid DAILY_DEADLINE_AT / --deadline-at value {deadline_at!r}; expected HH:MM (00:00..23:59)"
+        )
+    hour, minute = int(match.group(1)), int(match.group(2))
+    now_dt = datetime.fromtimestamp(now_epoch, tz=tz)
+    target_dt = now_dt.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if target_dt <= now_dt:
+        target_dt = target_dt + timedelta(days=1)
+    return target_dt.timestamp()
 
 
 def _is_strict_int(value: Any) -> bool:
@@ -550,6 +572,23 @@ def build_daily_trend(reports_root: Path) -> dict[str, Any]:
                         if isinstance(cache.get("embedding_cache"), dict)
                         else {}
                     )
+                    s5 = (
+                        report.get("5_question_duration_by_stage")
+                        if isinstance(report.get("5_question_duration_by_stage"), dict)
+                        else {}
+                    )
+                    lp = (
+                        s5.get("latency_profile")
+                        if isinstance(s5.get("latency_profile"), dict)
+                        else {}
+                    )
+                    lw = lp.get("write") if isinstance(lp.get("write"), dict) else {}
+                    lr = lp.get("retrieval") if isinstance(lp.get("retrieval"), dict) else {}
+                    le = lp.get("user_e2e") if isinstance(lp.get("user_e2e"), dict) else {}
+                    lw_ack = lw.get("add_ack_ms") if isinstance(lw.get("add_ack_ms"), dict) else {}
+                    lr_net = lr.get("net_ms") if isinstance(lr.get("net_ms"), dict) else {}
+                    lr_loc = lr.get("local_engine_ms") if isinstance(lr.get("local_engine_ms"), dict) else {}
+                    le_net = le.get("net_seconds") if isinstance(le.get("net_seconds"), dict) else {}
                     md_path = run_dir / REPORT_FILENAMES[1]
                     html_path = run_dir / REPORT_FILENAMES[2]
                     rows.append(
@@ -584,6 +623,15 @@ def build_daily_trend(reports_root: Path) -> dict[str, Any]:
                             "llm_total_tokens": all_llm.get("total_tokens"),
                             "embedding_total_tokens": all_embed.get("total_tokens"),
                             "total_wall_seconds": s1.get("total_wall_seconds"),
+                            "write_mode": lw.get("write_mode"),
+                            "add_turn_p50_ms": lw_ack.get("p50"),
+                            "add_turn_p95_ms": lw_ack.get("p95"),
+                            "add_effective_turn_ms": lw.get("weighted_effective_turn_ms"),
+                            "retrieval_p50_ms": lr_net.get("p50"),
+                            "retrieval_p95_ms": lr_net.get("p95"),
+                            "retrieval_local_p95_ms": lr_loc.get("p95"),
+                            "user_e2e_p50_s": le_net.get("p50"),
+                            "user_e2e_p95_s": le_net.get("p95"),
                             "llm_cache_hit_rate_percent": llm_cache.get(
                                 "hit_rate_percent"
                             ),
@@ -714,8 +762,28 @@ def write_daily_trend(reports_root: Path) -> dict[str, str]:
             cells.append(str(row.get("archive_reason") or "—"))
         else:
             cells.append(_fmt(row.get("delta_mean_score_percent"), "%", signed=True))
+        ret_pair = (
+            f"{_fmt(row.get('retrieval_p50_ms'))} / {_fmt(row.get('retrieval_p95_ms'))}"
+            if (row.get("retrieval_p50_ms") is not None or row.get("retrieval_p95_ms") is not None)
+            else "—"
+        )
+        write_cell = (
+            (
+                f"{_fmt(row.get('add_turn_p50_ms'))} / 均摊 {_fmt(row.get('add_effective_turn_ms'))} (异步)"
+                if row.get("write_mode") == "async"
+                else _fmt(row.get("add_turn_p50_ms"))
+            )
+            if row.get("add_turn_p50_ms") is not None
+            else (
+                f"均摊 {_fmt(row.get('add_effective_turn_ms'))}"
+                if row.get("add_effective_turn_ms") is not None
+                else "—"
+            )
+        )
         cells.extend(
             [
+                ret_pair,
+                write_cell,
                 _fmt(row.get("llm_total_tokens")),
                 _fmt(row.get("total_wall_seconds")),
                 _fmt(row.get("llm_cache_hit_rate_percent"), "%"),
@@ -737,8 +805,8 @@ def write_daily_trend(reports_root: Path) -> dict[str, str]:
     if primary_rows:
         lines.extend(
             [
-                "| 评测日期 | 测试对象 | 配置组 | 样本集 | 代码版本 | 完成题数 | 总正确率 | 较上次变化 | LLM Token | 总耗时（秒） | LLM 缓存 | Embedding 缓存 | 详细报告 |",
-                "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+                "| 评测日期 | 测试对象 | 配置组 | 样本集 | 代码版本 | 完成题数 | 总正确率 | 较上次变化 | 检索 P50/P95 (ms) | 写入 P50 (ms/turn) | LLM Token | 总耗时（秒） | LLM 缓存 | Embedding 缓存 | 详细报告 |",
+                "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
             ]
         )
         for row in reversed(primary_rows):
@@ -755,8 +823,8 @@ def write_daily_trend(reports_root: Path) -> dict[str, str]:
                 "<details>",
                 f"<summary>历史重跑与未完成/失败记录归档（共 {len(archived_rows)} 条，点击展开）</summary>",
                 "",
-                "| 评测日期 | 测试对象 | 配置组 | 样本集 | 代码版本 | 完成题数 | 总正确率 | 归档原因 | LLM Token | 总耗时（秒） | LLM 缓存 | Embedding 缓存 | 详细报告 |",
-                "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+                "| 评测日期 | 测试对象 | 配置组 | 样本集 | 代码版本 | 完成题数 | 总正确率 | 归档原因 | 检索 P50/P95 (ms) | 写入 P50 (ms/turn) | LLM Token | 总耗时（秒） | LLM 缓存 | Embedding 缓存 | 详细报告 |",
+                "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
             ]
         )
         for row in reversed(archived_rows):
@@ -1017,6 +1085,7 @@ def run_daily_suite(
     retry_failed: bool = False,
     frozen_dir_override: Path | None = None,
     max_wall_hours: float | None = None,
+    deadline_at: str | None = None,
     target_max_wall_hours: float | None = None,
     timebox_grace_seconds: float | None = None,
     keep_backend_data: bool | None = None,
@@ -1063,6 +1132,11 @@ def run_daily_suite(
             if max_wall_hours is not None
             else float(os.getenv("DAILY_MAX_WALL_HOURS", "0") or "0")
         )
+        effective_deadline_at = (
+            str(deadline_at).strip()
+            if deadline_at is not None
+            else os.getenv("DAILY_DEADLINE_AT", "").strip()
+        )
         effective_target_max_hours = (
             float(target_max_wall_hours)
             if target_max_wall_hours is not None
@@ -1073,18 +1147,34 @@ def run_daily_suite(
             if timebox_grace_seconds is not None
             else float(os.getenv("DAILY_TIMEBOX_GRACE_SECONDS", "300") or "300")
         )
-        time_limit_seconds: float | None = (
-            effective_max_hours * 3600.0 if effective_max_hours > 0 else None
-        )
         target_time_limit_seconds: float | None = (
             effective_target_max_hours * 3600.0
             if effective_target_max_hours > 0
             else None
         )
         suite_started_epoch = time.time()
+        suite_tz = ZoneInfo(suite.timezone) if suite.timezone else SHANGHAI_TZ
+        max_hours_deadline: float | None = (
+            suite_started_epoch + effective_max_hours * 3600.0
+            if effective_max_hours > 0
+            else None
+        )
+        clock_deadline: float | None = (
+            resolve_deadline_at_epoch(
+                effective_deadline_at, now_epoch=suite_started_epoch, tz=suite_tz
+            )
+            if effective_deadline_at
+            else None
+        )
+        deadline_candidates = [
+            d for d in (max_hours_deadline, clock_deadline) if d is not None
+        ]
         hard_deadline: float | None = (
-            suite_started_epoch + time_limit_seconds
-            if time_limit_seconds is not None
+            min(deadline_candidates) if deadline_candidates else None
+        )
+        time_limit_seconds: float | None = (
+            max(0.0, hard_deadline - suite_started_epoch)
+            if hard_deadline is not None
             else None
         )
         soft_deadline: float | None = (
@@ -2015,6 +2105,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Soft suite wall-clock limit in hours (0 = unlimited; defaults to DAILY_MAX_WALL_HOURS)",
     )
     p_run.add_argument(
+        "--deadline-at",
+        default=None,
+        help="Daily wall-clock cutoff time HH:MM in suite timezone (e.g. 08:00; empty = disabled; defaults to DAILY_DEADLINE_AT)",
+    )
+    p_run.add_argument(
         "--target-max-hours",
         type=float,
         default=None,
@@ -2124,6 +2219,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     p_diff.add_argument("--max-regressed-count", type=int, default=None)
     p_diff.add_argument("--max-root-cause-spike", type=int, default=None)
+    p_diff.add_argument(
+        "--max-retrieval-p95-increase-pct",
+        type=float,
+        default=None,
+        help="Trigger latency gate when paired retrieval P95 increases beyond this percentage (requires n>=20 and >=50ms delta)",
+    )
+    p_diff.add_argument(
+        "--max-add-turn-p95-increase-pct",
+        type=float,
+        default=None,
+        help="Trigger latency gate when per-turn write P95 increases beyond this percentage (requires turns>=20 and >=50ms delta)",
+    )
     p_diff.add_argument(
         "--fail-on-regression",
         action="store_true",
@@ -2327,6 +2434,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 max_score_drop_pct=args.max_score_drop_pct,
                 max_regressed_count=args.max_regressed_count,
                 max_root_cause_spike=args.max_root_cause_spike,
+                max_retrieval_p95_increase_pct=args.max_retrieval_p95_increase_pct,
+                max_add_turn_p95_increase_pct=args.max_add_turn_p95_increase_pct,
             )
         except (OSError, ValueError) as exc:
             print(f"Error: {exc}", file=sys.stderr)
@@ -2429,6 +2538,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             retry_failed=args.retry_failed,
             frozen_dir_override=args.frozen_dir,
             max_wall_hours=args.max_hours,
+            deadline_at=args.deadline_at,
             target_max_wall_hours=args.target_max_hours,
             keep_backend_data=args.keep_backend_data,
             prune_keep_days=prune_keep_days,

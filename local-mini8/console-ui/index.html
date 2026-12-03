@@ -14,19 +14,35 @@
   </head>
   <body>
     <header class="mast">
-      <a class="brand" href="#/tasks"
-        ><i class="mark" aria-hidden="true"><b></b><b></b><b></b></i> Agent
-        Memory <span>评测工作台</span></a
-      >
+      <a class="brand" href="#/tasks">
+        <svg class="brand-mark" width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          <rect x="2.5" y="3" width="3.2" height="14" rx="1.2" fill="currentColor" />
+          <rect x="8.4" y="8" width="3.2" height="9" rx="1.2" fill="var(--accent)" />
+          <rect x="14.3" y="5.5" width="3.2" height="11.5" rx="1.2" fill="currentColor" />
+        </svg>
+        Agent Memory <span>评测工作台</span>
+      </a>
       <nav aria-label="工作台导航">
-        <a href="#/tasks" data-nav="tasks"><i class="icon list"></i>任务管理</a>
-        <a href="#/configs" data-nav="config"
-          ><i class="icon sliders"></i>配置管理</a
-        >
-        <a href="#/environments" data-nav="environments"
-          ><i class="icon server"></i>环境管理</a
-        >
-        <a href="#/storage" data-nav="storage"><i class="icon server"></i>存储浏览器</a>
+        <a href="#/tasks" data-nav="tasks">
+          <svg class="nav-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="6" height="6" rx="1"/><path d="m3 17 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/></svg>
+          任务管理
+        </a>
+        <a href="#/configs" data-nav="config">
+          <svg class="nav-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg>
+          配置管理
+        </a>
+        <a href="#/environments" data-nav="environments">
+          <svg class="nav-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></svg>
+          环境管理
+        </a>
+        <a href="#/storage" data-nav="storage">
+          <svg class="nav-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg>
+          存储浏览器
+        </a>
+        <a href="#/daily" data-nav="daily">
+          <svg class="nav-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>
+          日评趋势
+        </a>
       </nav>
       <div class="instance"><i></i> 本地实例</div>
     </header>

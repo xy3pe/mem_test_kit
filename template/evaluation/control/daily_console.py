@@ -6,10 +6,12 @@ import fcntl
 import json
 import os
 import re
+import signal
 import socket
 import sqlite3
 import subprocess
 import sys
+import time
 from copy import deepcopy
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -31,12 +33,16 @@ from ..storage.run_store import RunStore
 
 
 HISTORICAL_CACHE = {"llm": True, "embedding": True}
+CACHE_SCOPES = ("isolated", "shared")
+BACKEND_MODES = ("external", "ephemeral-docker")
 DEFAULT = {
     "subject_id": "agent_memory",
     "engine": DEFAULT_ENGINE,
     "access_mode": "sdk",
     "environment": environments.default_environment("agent_memory"),
     "cache": environments.profiles()["cache_defaults"],
+    "cache_scope": "isolated",
+    "backend_mode": "external",
     "name": "Agent Memory 单题验证", "sample": "one",
     "endpoint": "http://113.46.219.251/v1", "model": "DeepSeek-V4.1-Flash-1017",
     "max_tokens": 4096, "workers": 1, "cutoff": 10, "infer": False,
@@ -45,7 +51,7 @@ DEFAULT = {
 }
 ID = re.compile(r"[0-9a-f]{32}")
 SUITE = Path(__file__).resolve().parents[3] / "local-mini8/daily_suite.yml"
-COMMON = ("endpoint", "model", "max_tokens", "sample", "cache")
+COMMON = ("endpoint", "model", "max_tokens", "sample", "cache", "cache_scope")
 COMPETITOR_FIELDS = {
     "resurface": {
         "batch_size": ("写入批大小", 1, 256),
@@ -112,6 +118,18 @@ def validate_cache(value):
     return dict(value)
 
 
+def validate_cache_scope(value):
+    if not isinstance(value, str) or value not in CACHE_SCOPES:
+        raise ValueError("缓存目录策略必须为 isolated 或 shared")
+    return value
+
+
+def validate_backend_mode(value):
+    if not isinstance(value, str) or value not in BACKEND_MODES:
+        raise ValueError("后端模式必须为 external 或 ephemeral-docker")
+    return value
+
+
 def config_from_json(payload, bench=None, *, default_cache=None, default_engine=DEFAULT_ENGINE):
     if not isinstance(payload, dict):
         raise ValueError("任务配置必须是对象")
@@ -127,9 +145,11 @@ def config_from_json(payload, bench=None, *, default_cache=None, default_engine=
         if cfg["access_mode"] == "mcp" and sdk_profile is None:
             raise ValueError("MCP 服务需要插件画布配置")
         cfg["engine"] = validate_engine(cfg.get("engine", default_engine))
+        cfg["backend_mode"] = validate_backend_mode(cfg.get("backend_mode", "external"))
     cfg["environment"] = environments.validate_environment(
         cfg.get("environment", environments.default_environment(subject, bench)), subject)
     cfg["cache"] = validate_cache(cfg.get("cache", HISTORICAL_CACHE if default_cache is None else default_cache))
+    cfg["cache_scope"] = validate_cache_scope(cfg.get("cache_scope", "isolated"))
     if set(cfg) != set(subject_catalog()[subject]["config"]):
         raise ValueError("任务配置字段不完整或包含未知字段")
     for field in ("name", "model", "endpoint"):
@@ -221,10 +241,13 @@ def cache_usage(root, bench):
 
 def read_task(folder):
     task = read_json(folder / "task.json")
+    task.setdefault("created_by", "")
     task["config"].setdefault("cache", dict(HISTORICAL_CACHE))
+    task["config"].setdefault("cache_scope", "isolated")
     if task["config"].get("subject_id", "agent_memory") == "agent_memory":
         task["config"].setdefault("engine", "in_memory")
         task["config"].setdefault("access_mode", "sdk")
+        task["config"].setdefault("backend_mode", "external")
     return task
 
 
@@ -234,13 +257,13 @@ def task_dir(root, ident):
     return root / ident
 
 
-def create(root, payload, bench=None):
+def create(root, payload, bench=None, *, created_by=""):
     cfg = config_from_json(payload, bench, default_cache=cache_defaults(root))
     ident = uuid4().hex
     folder = root / ident
     folder.mkdir(mode=0o700)
-    task = dict(id=ident, config=cfg, status="draft", created=now(), started=None,
-                ended=None, completed=None, planned=sample_count(cfg["sample"]), score=None,
+    task = dict(id=ident, config=cfg, status="draft", created=now(), created_by=str(created_by or ""),
+                started=None, ended=None, completed=None, planned=sample_count(cfg["sample"]), score=None,
                 has_report=False, detail="")
     write_json(folder / "task.json", task)
     return task
@@ -302,12 +325,37 @@ def save(folder, payload, bench=None):
     return task
 
 
-def start(folder, script, credential, bench, expected_config, sut, revision, *, service_keys=None):
+def active_running_count(root, *, exclude_id=None):
+    count = 0
+    for task_file in root.glob("*/task.json"):
+        ident = task_file.parent.name
+        if not ID.fullmatch(ident) or ident == exclude_id:
+            continue
+        try:
+            task = read_json(task_file)
+        except (OSError, ValueError):
+            continue
+        if task.get("status") != "running":
+            continue
+        try:
+            lock = lock_task(task_file.parent)
+        except Conflict:
+            count += 1
+        else:
+            lock.close()
+    return count
+
+
+def start(folder, script, credential, bench, expected_config, sut, revision, *, service_keys=None, max_concurrent=0):
     with lock_task(folder) as lock:
         task = read_json(folder / "task.json")
         cfg = config_from_json(expected_config, bench)
         if task["status"] != "draft" or config_from_json(task["config"], bench) != cfg:
             raise Conflict("任务状态或配置已变更，请刷新后确认")
+        if max_concurrent and max_concurrent > 0:
+            active = active_running_count(folder.parent, exclude_id=task["id"])
+            if active >= max_concurrent:
+                raise Conflict(f"当前已有 {active} 个任务正在运行（并发上限 {max_concurrent}），请等待完成后再启动")
         profile = cfg.get("sdk_profile")
         if profile:
             sdk.bind(profile, cfg, os.environ)
@@ -339,6 +387,8 @@ def start(folder, script, credential, bench, expected_config, sut, revision, *, 
                     env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                     start_new_session=True, pass_fds=(lock.fileno(),),
                 )
+            task["worker_pid"] = proc.pid
+            write_json(folder / "task.json", task)
             Thread(target=proc.wait, daemon=True).start()
         except OSError:
             task.update(status="failed", ended=now(), detail="本机无法启动评测进程")
@@ -347,7 +397,32 @@ def start(folder, script, credential, bench, expected_config, sut, revision, *, 
     return task
 
 
-def write_suite(folder, kit, cfg):
+def stop(folder):
+    task = read_task(folder)
+    if task.get("status") != "running":
+        raise Conflict("仅运行中的任务可以停止")
+    pid = task.get("worker_pid")
+    if type(pid) is not int or pid <= 1:
+        raise Conflict("未记录运行进程 ID，请稍后刷新查看状态")
+    try:
+        os.killpg(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    except PermissionError as exc:
+        raise Conflict("无法向任务进程发送停止信号") from exc
+    deadline = time.monotonic() + 2.0
+    while time.monotonic() < deadline:
+        try:
+            lock = lock_task(folder)
+        except Conflict:
+            time.sleep(0.1)
+        else:
+            lock.close()
+            break
+    return inspect_task(folder)
+
+
+def write_suite(folder, kit, cfg, *, backend=None):
     local = kit / "local-mini8"
     suite = yaml.safe_load((local / "daily_suite.yml").read_text())
     subject = cfg.get("subject_id", "agent_memory")
@@ -375,6 +450,12 @@ def write_suite(folder, kit, cfg):
         if cfg.get("sdk_profile"):
             doc = cfg["sdk_profile"]
             llm, embedding, bindings = sdk.bind(doc, cfg, os.environ)
+            if backend is not None:
+                bindings["storage"] = {
+                    "REDIS_URL": f"redis://127.0.0.1:{backend.redis_port}",
+                    "ES_HOSTS": f"http://127.0.0.1:{backend.es_port}",
+                    "MEM2_MILVUS_URI": f"http://127.0.0.1:{backend.milvus_port}",
+                }
             target.update(llm=llm, embedding=embedding)
             target["system_params"].pop("memory_overrides")
             public_profile = {"profile": doc, "bindings": bindings}
@@ -407,21 +488,50 @@ def sut_tags(sut, revision):
     ).splitlines()
 
 
+def _load_ephemeral_backend(kit):
+    local_dir = str(kit / "local-mini8")
+    if local_dir not in sys.path:
+        sys.path.insert(0, local_dir)
+    from backend_container import ephemeral_backend
+
+    return ephemeral_backend
+
+
 def execute(folder, kit, bench, sut):
+    from contextlib import nullcontext
+
     task = read_json(folder / "task.json")
     cfg = task["config"]
     run = folder / "run"
     agent = cfg.get("subject_id", "agent_memory") == "agent_memory"
     frozen = run if agent else folder / "frozen"
+    cache_scope = cfg.get("cache_scope", "isolated")
+    cache_dir = (bench / "cache") if cache_scope == "shared" else (folder / "cache")
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    backend_mode = cfg.get("backend_mode", "external") if agent else "external"
+    use_ephemeral = agent and backend_mode == "ephemeral-docker"
+    stopped_by_user = False
+
+    def _handle_sigterm(_signum, _frame):
+        nonlocal stopped_by_user
+        stopped_by_user = True
+        raise KeyboardInterrupt("任务已收到停止信号")
+
+    prev_sigterm = signal.getsignal(signal.SIGTERM)
+    if threading_is_main := (os.getpid() > 0):
+        try:
+            signal.signal(signal.SIGTERM, _handle_sigterm)
+        except ValueError:
+            prev_sigterm = None
     env = dict(os.environ)
     env.update(
         MINI8_KIT=str(kit), MINI8_SUT=str(sut), MINI8_DATA=str(bench / "datasets"),
         MINI8_SUT_REV=task["sut_revision"],
-        MINI8_CACHE_DIR=str(folder / "cache"), MINI8_BACKEND_MODE="external",
+        MINI8_CACHE_DIR=str(cache_dir), MINI8_BACKEND_MODE="external",
         MINI8_WORK=str(bench / "env"), DAILY_BENCH_ROOT=str(bench), PYTHONUNBUFFERED="1",
         PYTHONPATH=os.pathsep.join(map(str, (kit / "local-mini8", kit / "template", sut))),
     )
-    if agent:
+    if agent and not use_ephemeral:
         env.update(REDIS_PORT=str(cfg["redis_port"]), ES_URL=f"http://127.0.0.1:{cfg['es_port']}",
                    ES_HOSTS=f"http://127.0.0.1:{cfg['es_port']}", MILVUS_LOW=f"http://127.0.0.1:{cfg['milvus_port']}",
                    MILVUS_HIGH=f"http://127.0.0.1:{cfg['milvus_port']}")
@@ -429,38 +539,57 @@ def execute(folder, kit, bench, sut):
     env.setdefault("EMBED_MODEL_NAME", "bge-m3:567m")
     env.setdefault("EMBED_API_KEY", "ollama")
     try:
-        suite_path = write_suite(folder, kit, cfg)
-        local = kit / "local-mini8"
         selected = cfg.get("environment", environments.default_environment(cfg.get("subject_id", "agent_memory"), bench))
-        python = str(environments.python_path(bench, "daily"))
-        runner = [python, "-B", str(local / "run.py")]
-        options = ["--suite-config", str(suite_path), "--target"]
-        stages = [("prepare", [*runner, "prepare", str(frozen), *options, "console" if agent else "fixtures"])]
-        if agent:
-            stages.append(("run", [*runner, "run", str(run), *options, "console"]))
-        else:
-            native_python = environments.python_path(bench, selected["python_env"])
-            args = [*options, "console", "--frozen-dir", str(frozen), "--out", str(run)]
-            stages.extend([
-                ("检索", [str(native_python), "-B",
-                        str(local / "competitors/memory_run.py"), *args]),
-                ("评分", [python, "-B", str(local / "competitors/score.py"), *args]),
-            ])
-        for mode, cmd in stages:
-            stage_env = env
-            if mode == "检索" and selected["python_env"] != "daily":
-                # The bench keeps native extensions in a second venv of the same Python version.
-                base_lib = Path(python).parents[1] / "lib"
-                shared = [p for p in base_lib.glob("python*/site-packages")
-                          if (native_python.parents[1] / "lib" / p.relative_to(base_lib)).is_dir()]
-                stage_env = {**env, "PYTHONPATH": os.pathsep.join([env["PYTHONPATH"], *map(str, shared)])}
-            result = subprocess.run(cmd, cwd=kit, env=stage_env, check=False)
-            if result.returncode:
-                break
-            if mode == "prepare":
-                manifest = read_json(frozen / "mini8-selection-manifest.json")
-                if sum(s["query_count"] for s in manifest["sources"].values()) != task["planned"]:
-                    raise ValueError("冻结题量与任务配置不同")
+        backend_ctx = (
+            _load_ephemeral_backend(kit)(
+                run,
+                target_id=f"console-{task['id'][:8]}",
+                image=selected.get("backend_image") or None,
+            )
+            if use_ephemeral
+            else nullcontext(None)
+        )
+        ephemeral_entered = False
+        try:
+            with backend_ctx as ep:
+                ephemeral_entered = use_ephemeral
+                run_env = {**env, **ep.env_overrides()} if ep is not None else env
+                suite_path = write_suite(folder, kit, cfg, backend=ep)
+                local = kit / "local-mini8"
+                python = str(environments.python_path(bench, "daily"))
+                runner = [python, "-B", str(local / "run.py")]
+                options = ["--suite-config", str(suite_path), "--target"]
+                prep_cmd = [*runner, "prepare", str(frozen), *options, "console" if agent else "fixtures"]
+                mode = "prepare"
+                result = subprocess.run(prep_cmd, cwd=kit, env=run_env, check=False)
+                if result.returncode == 0:
+                    manifest = read_json(frozen / "mini8-selection-manifest.json")
+                    if sum(s["query_count"] for s in manifest["sources"].values()) != task["planned"]:
+                        raise ValueError("冻结题量与任务配置不同")
+                    if agent:
+                        run_stages = [("run", [*runner, "run", str(run), *options, "console"])]
+                    else:
+                        native_python = environments.python_path(bench, selected["python_env"])
+                        args = [*options, "console", "--frozen-dir", str(frozen), "--out", str(run)]
+                        run_stages = [
+                            ("检索", [str(native_python), "-B",
+                                    str(local / "competitors/memory_run.py"), *args]),
+                            ("评分", [python, "-B", str(local / "competitors/score.py"), *args]),
+                        ]
+                    for mode, cmd in run_stages:
+                        stage_env = run_env
+                        if mode == "检索" and selected["python_env"] != "daily":
+                            # The bench keeps native extensions in a second venv of the same Python version.
+                            base_lib = Path(python).parents[1] / "lib"
+                            shared = [p for p in base_lib.glob("python*/site-packages")
+                                      if (native_python.parents[1] / "lib" / p.relative_to(base_lib)).is_dir()]
+                            stage_env = {**run_env, "PYTHONPATH": os.pathsep.join([run_env["PYTHONPATH"], *map(str, shared)])}
+                        result = subprocess.run(cmd, cwd=kit, env=stage_env, check=False)
+                        if result.returncode:
+                            break
+        finally:
+            if ephemeral_entered:
+                task["ephemeral_backend_destroyed"] = True
         report_path = run / "daily_eval_report.json"
         if report_path.is_file():
             report = read_json(report_path)
@@ -472,11 +601,29 @@ def execute(folder, kit, bench, sut):
         complete = result.returncode == 0 and task["has_report"] and task["planned"] == task["completed"]
         task.update(status="succeeded" if complete else "failed",
                     detail="" if complete else f"{mode} 阶段未完成（退出码 {result.returncode}），请查看本次任务的 execution.log。")
+    except KeyboardInterrupt:
+        task.update(
+            status="interrupted",
+            detail="任务已手动停止，相关临时容器已清理。" if stopped_by_user else "任务已中断。",
+        )
     except Exception as exc:
-        task.update(status="failed", detail=f"本地执行失败（{type(exc).__name__}），请查看 execution.log。")
+        err_msg = str(exc).strip()
+        task.update(
+            status="failed",
+            detail=(
+                f"本地执行失败（{type(exc).__name__}：{err_msg[:180]}），请查看 execution.log。"
+                if err_msg
+                else f"本地执行失败（{type(exc).__name__}），请查看 execution.log。"
+            ),
+        )
         import traceback
         traceback.print_exc()
     finally:
+        if prev_sigterm is not None:
+            try:
+                signal.signal(signal.SIGTERM, prev_sigterm)
+            except ValueError:
+                pass
         task["ended"] = now()
         write_json(folder / "task.json", task)
     return 0 if task["status"] == "succeeded" else 1

@@ -1,8 +1,8 @@
-# Phase 59 插件流程画布
+# Phase 61 插件流程画布
 
 状态：implemented
 
-沿用[最终架构](../architecture/longmemeval-final-architecture.md)、[实施计划](../architecture/longmemeval-implementation-plan.md)和[工程结构](../architecture/engineering-structure.md)。Phase 58 已提供完整 SDK 配置校验、YAML 转换和运行装配。
+沿用[最终架构](../architecture/longmemeval-final-architecture.md)、[实施计划](../architecture/longmemeval-implementation-plan.md)和[工程结构](../architecture/engineering-structure.md)。Phase 60 已提供完整 SDK 配置校验、YAML 转换和运行装配。
 
 ## 入口与行为
 

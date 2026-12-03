@@ -12,19 +12,20 @@ git clone --depth 1 --branch mem2.0 https://gitcode.com/openJiuwen/agent-memory.
   --sut work/console-sut --ask-key
 ```
 
-打开 `http://127.0.0.1:8744/`。可用 `--port` 更换监听端口，`--bench` 指定包含 `env/venv` 和 `datasets` 的本地依赖目录，`--root` 更换任务目录（默认 `work/console-tasks`）。`--ask-key` 在终端隐藏输入，只向默认模型地址提供这份凭据。其他模型地址在配置页启动时输入自己的 Key。任务文件、报告和配置副本只保存公开配置。
+打开 `http://127.0.0.1:8744/`。可用 `--port` 更换监听端口，`--bench` 指定包含 `env/venv` 和 `datasets` 的本地依赖目录，`--root` 更换任务目录（默认 `work/console-tasks`），`--daily-reports` 指定定时日评报告目录（默认 `<bench>/reports`），`--max-concurrent` 限制同时运行的任务数（默认 `2`）。多人通过 HTTPS 反向代理（如 Nginx Basic Auth）共享访问时，追加 `--public-origin https://<host>` 显式放行精确来源并记录代理透传的 `X-Remote-User` 作为任务创建人；`--ask-key` 或 `--credential-env <VAR>` 只向默认模型地址提供凭据（不下发到浏览器），其他模型地址在配置页启动时输入自己的 Key。运行中的任务可在详情页点击“停止任务”终止进程组并回收临时容器。任务文件、报告和配置副本只保存公开配置。
 
 - **任务管理**提供状态、开始时间、耗时、执行成功率及评测均分。执行成功率按成功执行题数除以计划题数计算，均分来自现有日报的已评分题。
 - **评测样本配置**提供按数据集和按测试维度两种列表，两种视图共用同一选区。组内有已选题时拨片开启，旁边显示已选题数和总题数。关闭清空该组，重新开启选入整组。新建任务默认选一题，旧草稿保留其题量。自选范围从全量日评各来源的已选题池物化，具体题目 ID 随任务冻结在 `mini8-selection-manifest.json`。
 - **Agent Memory 配置**的第一级单选 InMemoryEngine（默认）、CloudEngine 或 AgentEngine，右侧按写入与构建、查询解析、召回与融合、过滤与排序配置对话评测。切换引擎保留当前参数。三种实现均接入任务选择的存储组件：Redis 保存记忆记录，Elasticsearch 提供全文检索，Milvus 提供向量检索。AgentEngine 的这一评测配置使用 KV 写入，文档模式还需 Markdown 存储与影子索引。选定引擎随任务配置保存并写入日报。点击树节点可展开或收起下级功能，每个圆拨片配有一句功能说明。关闭父项会保留草稿中的子项设置，运行时仅注入激活分支。四种融合算法各有独立参数。精排成功后可以启用重要度与时效性排序。图下方可展开查看其他能力的接入条件。
 - **日评 JSON 纯文本配置**位于日评参数树上方。“图形转文本”将当前引擎、开关、树参数和自定义 KV 写入 JSON 文本框。“文本转图形”校验并应用编辑。可直接修改 `defaults` 中的数值或开关，应用后会移入 `overrides`。删除覆盖项可恢复该参数的默认行为。保存草稿或启动前，先应用编辑好的文本。
 - **配置管理**按 Agent Memory、Resurface 和 mnemotree 分页，可保存、编辑和复制各自的草稿。Agent Memory 页首显示本机源码的完整提交号和指向该提交的标签。该页可配置存储端口、并发和相对于 `memory_api` 的 KV 参数。Resurface 可配置重排、英语词干、相邻候选、向量并发与写入批大小。mnemotree 可配置分块大小、重叠长度与写入批大小。两个竞品使用各自的原生适配器和任务独享的 SQLite 存储，检索深度、样本与模型按所选标签保存。
-- 在**任务管理**中可按完整或部分任务 ID 搜索。“查看报告”在新标签页打开该任务的原生日报，“浏览存储”按同一个 ID 定位记忆。依次勾选两个已有报告的任务并点击“报告对比”，即可查看汇总、得分矩阵、耗时与 Token、缓存和逐题差异。先选的任务是基线；样本集不同时分组展示。
+- 在**任务管理**中可按完整或部分任务 ID 搜索。“查看报告”在新标签页打开该任务的原生日报，“浏览存储”按同一个 ID 定位记忆。依次勾选两个已有报告的任务后，既可点击“报告对比”查看横向汇总矩阵（`daily_summary.py`），也可点击“配对 Diff”查看同题交集配对归因、根因迁移矩阵与配对时延退化门禁（`daily_diff.py`），两个对比页之间支持一键互跳。先选的任务是基线。
+- **日评趋势**位于一级导航（`#/daily`），只读接入定时日评报告目录（默认 `<bench>/reports`，可用 `--daily-reports` 指定），提供跨天趋势看板（`daily-trend.html`）内嵌与新标签页预览，以及按日期归档的历史报告列表，支持勾选任意两份历史日评报告发起跨日或同日“配对 Diff”。
 - **存储浏览器**位于一级导航（`/#/storage`）。选择 Agent Memory 任务和对话历史后，可查看写入阶段封存的记忆记录、实时检索轨迹、Redis 键、Elasticsearch 文档、Milvus 向量和任务日志。Elasticsearch 与 Milvus 支持切换 L0 摘要、L1 概览和 L2 正文。任务内的即时检索走 L2 全文索引，命中项可打开关联记忆，日志可向前翻阅或实时跟随。只有执行日志的任务也可打开日志页。
 
   如需原生多通道检索及其轨迹，可在启动控制台时追加 `--explorer-mcp-url http://127.0.0.1:8139`（端口取自实际 MCP 服务），再在数据来源中选择“本机 MCP 运行时”。该服务须使用 HTTP 传输并启用 `MCP_EXPLORER=1`，提供 agent-memory `951df80b` 的 Explorer 接口。可用诊断后端和服务日志取决于其配置。
-- **环境管理**列出登记的执行机、bench 依赖目录中的 Python 解释器及检索镜像的组件版本。三个对象的基本配置均可保存执行机、Python 环境和检索后端的选择，竞品页首从其本机适配器 checkout 读取完整提交号。当前目录登记 `113.47.11.30`，控制台按原方式在本机启动任务，详情单独记录实际启动节点。镜像版本来自构建清单，远端部署状态需在执行机核实。
-- **缓存管理**在环境页分别显示 LLM 响应库和 Embedding 向量库的数量、文件占用（含 SQLite WAL 和 SHM），可刷新日评共享目录及各控制台任务的合计。两个拨片设置新任务默认值，首次均开启。每个对象的基本配置可以单独覆盖。开启允许读写，关闭让该任务绕过对应缓存，已有数据保留。编辑或复制任务时沿用该任务保存的设置。
+- **环境管理与后端/缓存策略**列出登记的执行机、bench 依赖目录中的 Python 解释器及检索镜像的组件版本。三个对象的基本配置均可保存执行机、Python 环境和检索后端镜像的选择，竞品页首从其本机适配器 checkout 读取完整提交号。Agent Memory 存储后端支持两种启动模式：`external`（默认，连接本机已启动端口）与 `ephemeral-docker`（按任务自动拉起所选后端镜像并分配随机回环端口，任务结束后自动回收容器与卷，记忆快照与日志仍保留于存储浏览器）。
+- **缓存管理**在环境页分别显示 LLM 响应库和 Embedding 向量库的数量、文件占用（含 SQLite WAL 和 SHM），可刷新日评共享目录及各控制台任务的合计。两个拨片设置新任务默认值，首次均开启；每个对象的基本配置还可选择**缓存目录策略**：`任务独立缓存`（默认，写至 `work/console-tasks/<task_id>/cache` 互不干扰）或 `复用日评共享缓存`（直接复用 `<bench>/cache` 历史大缓存以节省 Token 与耗时）。编辑或复制任务时沿用该任务保存的设置。
 
 新建 Agent Memory 配置默认打开“插件流程画布 · SDK YAML”。画布下方可导出或导入完整 YAML。该模式使用整份检查后的 SDK 配置。引擎、评测 Top K 和样本属于任务本身。Schema 文件随 SUT 版本解析，选择实体 Schema 时同步开启写入推理。全局模型与地址的占位符沿用所选任务及部署环境，外部精排需填写实际地址和模型。凭据框仅在启动时提交。ES 索引和 Milvus 集合接受前缀，执行器添加任务及历史标识并记录实际名称。原生 OpenAI 兼容模型通过日评适配器调用，保留现有业务重试、缓存与用量统计。
 
@@ -50,9 +51,9 @@ git clone --depth 1 --branch mem2.0 https://gitcode.com/openJiuwen/agent-memory.
 
 1. **测试对象（`1_test_subject`）**：对象名称、`subject_id`、类型（`agent_memory` / `competitor`）、代码仓库与 commit、评测工具 commit、`run_id`、测试日期、起止与墙钟耗时、固定样本集信息。
 2. **配置组（`2_config_group`）**：配置组名称与说明、检索深度档位（`cutoffs` 与 `primary_cutoff`）、LLM 与 Embedding 模型参数、系统参数（`infer` / `classifier` / `query_rewrite` / 竞品原生参数）、缓存策略、方法指纹。
-3. **每道题的结果与总正确率（`3_question_results_and_accuracy`）**：主评与全档位总正确率（综合均分、对错题正确率、按点打分题均分、按数据集评分汇总）、**错题根因分布与金标证据召回率**、逐题结果明细以及**行内就地展开**的错题根因详情（顶部直接对比标准答案与提取后的模型最终答案，支持按错因/数据集/题干筛选，并折叠展示完整推理、标准证据核查与 Top K 召回片段）。
-4. **每道题的 Token 消耗（分阶段）（`4_question_token_usage_by_stage`）**：按 `history_build`（原始值与多题共享历史均摊值）、`retrieval`、`answer`、`judge` 统计每道题的 LLM 输入/输出/总 Token 及 Embedding Token，同时汇总全轮分阶段总消耗（均摊之和与全轮真实消耗严格对账，零重复计数）。
-5. **每道题的执行时间（分阶段）（`5_question_duration_by_stage`）**：按 `history_build`（原始与均摊）、`retrieval`、`answer`、`judge` 统计每道题各阶段执行耗时与总耗时，以及各阶段均值/P50/P90/最大值。
+3. **每道题的结果与总正确率（`3_question_results_and_accuracy`）**：主评与全档位总正确率（综合均分、对错题正确率、按点打分题均分、按数据集评分汇总）、**错题根因分布与金标证据召回率**，以及**唯一统一逐题工作台**（每行融合结果/根因、检索耗时与冷暖、用户 E2E 与查询/均摊 Token，支持默认每页 50 条分页、按耗时/Token/得分排序、`仅看慢检索 (>=P95)`/错因/数据集/搜索筛选，点击任意行就地展开分阶段耗时/Token 拆解条、标准答案、模型作答与召回证据）。
+4. **每道题的 Token 消耗（分阶段）（`4_question_token_usage_by_stage`）**：JSON 保留全量逐题明细并按 `history_build`（原始值与均摊值）、`retrieval`、`answer`、`judge` 严格对账；HTML/MD 展示分阶段总消耗与可点击跳转的 **Top-10 最高 Token 消耗热点榜**。
+5. **每道题的执行时间（分阶段）（`5_question_duration_by_stage`）**：JSON 保留全量逐题耗时与结构化 `latency_profile`（`P50/P90/P95/P99`、同步/异步写入双口径、冷暖与本地引擎拆解、不含判分的用户侧 E2E）；HTML/MD 展示检索耗时构成堆叠条、可比性能画像、分阶段统计与可点击跳转的 **Top-10 最慢检索热点榜**。
 6. **LLM 缓存与 Embedding 缓存命中率统计（`6_cache_hit_rate_stats`）**：
    - LLM 响应缓存：查库数、命中数、未命中数、绕过数、命中率、上游实发请求、节省请求与节省 Token（总体 + 分 stage + 分 phase + 分数据集）。
    - Embedding 向量缓存：按文本条数命中率（`item_hits / item_lookups`）与按批次整批命中率（`fully_cached_batches / batch_lookups`）、部分命中批数、上游提交文本数（总体 + 分 phase + 分数据集）。
@@ -73,6 +74,7 @@ git clone --depth 1 --branch mem2.0 https://gitcode.com/openJiuwen/agent-memory.
 | `daily_suite.yml` | 声明式每日测试矩阵（所有测试对象与配置组、模型/深度/缓存策略，配合 `local.env.example` 默认 422 题 daily 采样） |
 | `suite_config.py` | 配置解析与强校验（fail-closed） |
 | `daily_runner.py` | 每日编排 CLI（`plan` / `preflight` / `update` / `run` / `report` / `summary` / `trend` / `diff` / `prune`），全局跨天互斥锁、共享冻结样本、隔离单对象失败、永久留存与自动回归告警 |
+| `latency_stats.py` | 可比时延统计引擎（`P50/P90/P95/P99`、同步/异步写入 `Ack` vs `Ready/Effective` 双口径、历史长度分桶与防抖时延回归门禁） |
 | `report_theme.py` | 四类每日 HTML 报告共享的零 CDN 统一视觉设计系统（Light/Dark 主题切换、毛玻璃顶栏面包屑、内联进度条、双向 Delta 条与堆叠比例条） |
 | `daily_diff.py` | 严格配对交集 Diff 与回归门禁引擎（支持 8h 截断不完整运行隔离、根因迁移矩阵、Webhook 告警、输出 `daily-diff.{json,md,html}`，触发门禁可返回退出码 `4`） |
 | `daily_trend_html.py` | 零 CDN 跨天趋势交互式 HTML/SVG 看板渲染器（准确率曲线、SUT commit 变更锚点、金标召回、根因分布与缓存命中率） |
