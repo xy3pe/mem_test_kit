@@ -600,3 +600,74 @@ class ConsoleTests(unittest.TestCase):
         self.assertEqual(get("/daily-reports/2026-12-01/agent_memory__baseline_top50/runtime.sqlite3")[0], 404)
         self.assertEqual(get("/daily-reports/../task.json")[0], 404)
         self.assertEqual(get("/daily-diffs/2026-12-01/../2026-12-02/agent_memory__baseline_top50")[0], 404)
+
+    def test_public_origin_remote_user_max_concurrent_and_stop(self):
+        # Validate --public-origin parser
+        self.assertEqual(console._parse_public_origin("https://113.47.11.30/"), ("https://113.47.11.30", "113.47.11.30"))
+        with self.assertRaises(ValueError):
+            console._parse_public_origin("https://113.47.11.30/subpath")
+
+        server = console.ThreadingHTTPServer(("127.0.0.1", 0), console.Handler)
+        server.task_root = server.sut = server.bench = self.root
+        server.revision, server.credential = "a" * 40, "tok"
+        server.tags = []
+        server.public_origin = ("https://113.47.11.30", "113.47.11.30")
+        server.max_concurrent = 1
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        def req(method, path, payload=None, *, host="113.47.11.30", origin="https://113.47.11.30", user="admin"):
+            with closing(http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)) as conn:
+                headers = {"Host": host, "Content-Type": "application/json"}
+                if origin is not None:
+                    headers["Origin"] = origin
+                if user is not None:
+                    headers["X-Remote-User"] = user
+                conn.request(method, path, None if payload is None else json.dumps(payload), headers)
+                resp = conn.getresponse()
+                return resp.status, resp.read()
+
+        # Spoofed Host / Origin rejected
+        self.assertEqual(req("GET", "/api/defaults", host="evil.example")[0], 403)
+        self.assertEqual(req("POST", "/api/tasks", self.cfg, origin="https://evil.example")[0], 403)
+
+        # Trusted public origin passes and records X-Remote-User
+        code, body = req("GET", "/api/defaults")
+        self.assertEqual(code, 200)
+        defaults_doc = json.loads(body)
+        self.assertEqual(defaults_doc["current_user"], "admin")
+        self.assertEqual(defaults_doc["max_concurrent"], 1)
+
+        code, body = req("POST", "/api/tasks", self.cfg, user="alice")
+        self.assertEqual(code, 201)
+        t1 = json.loads(body)
+        self.assertEqual(t1["created_by"], "alice")
+
+        code, body = req("POST", "/api/tasks", self.cfg, user="bob")
+        self.assertEqual(code, 201)
+        t2 = json.loads(body)
+        self.assertEqual(t2["created_by"], "bob")
+
+        # Simulate t1 holding lock as a live running task -> t2 start hits max_concurrent=1 (409)
+        t1_dir = self.root / t1["id"]
+        with tasks.lock_task(t1_dir):
+            t1_doc = tasks.read_json(t1_dir / "task.json")
+            t1_doc["status"] = "running"
+            tasks.write_json(t1_dir / "task.json", t1_doc)
+            self.assertEqual(tasks.active_running_count(self.root), 1)
+            code, body = req("POST", f"/api/tasks/{t2['id']}/start", {"config": self.cfg})
+            self.assertEqual(code, 409)
+            self.assertIn("并发上限 1", json.loads(body)["error"])
+
+        # Spawn a real sleeping child in its own session to verify POST /api/tasks/<id>/stop terminates it cleanly
+        sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
+        self.addCleanup(lambda: (sleeper.kill(), sleeper.wait()) if sleeper.poll() is None else None)
+        t1_doc = tasks.read_json(t1_dir / "task.json")
+        t1_doc.update(status="running", worker_pid=sleeper.pid)
+        tasks.write_json(t1_dir / "task.json", t1_doc)
+        code, body = req("POST", f"/api/tasks/{t1['id']}/stop", {})
+        self.assertEqual(code, 200)
+        self.assertIsNotNone(sleeper.wait(timeout=5))
+        self.assertEqual(json.loads(body)["status"], "interrupted")

@@ -6,10 +6,12 @@ import fcntl
 import json
 import os
 import re
+import signal
 import socket
 import sqlite3
 import subprocess
 import sys
+import time
 from copy import deepcopy
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -218,6 +220,7 @@ def cache_usage(root, bench):
 
 def read_task(folder):
     task = read_json(folder / "task.json")
+    task.setdefault("created_by", "")
     task["config"].setdefault("cache", dict(HISTORICAL_CACHE))
     task["config"].setdefault("cache_scope", "isolated")
     if task["config"].get("subject_id", "agent_memory") == "agent_memory":
@@ -232,13 +235,13 @@ def task_dir(root, ident):
     return root / ident
 
 
-def create(root, payload, bench=None):
+def create(root, payload, bench=None, *, created_by=""):
     cfg = config_from_json(payload, bench, default_cache=cache_defaults(root))
     ident = uuid4().hex
     folder = root / ident
     folder.mkdir(mode=0o700)
-    task = dict(id=ident, config=cfg, status="draft", created=now(), started=None,
-                ended=None, completed=None, planned=sample_count(cfg["sample"]), score=None,
+    task = dict(id=ident, config=cfg, status="draft", created=now(), created_by=str(created_by or ""),
+                started=None, ended=None, completed=None, planned=sample_count(cfg["sample"]), score=None,
                 has_report=False, detail="")
     write_json(folder / "task.json", task)
     return task
@@ -292,12 +295,37 @@ def save(folder, payload, bench=None):
     return task
 
 
-def start(folder, script, credential, bench, expected_config, sut, revision):
+def active_running_count(root, *, exclude_id=None):
+    count = 0
+    for task_file in root.glob("*/task.json"):
+        ident = task_file.parent.name
+        if not ID.fullmatch(ident) or ident == exclude_id:
+            continue
+        try:
+            task = read_json(task_file)
+        except (OSError, ValueError):
+            continue
+        if task.get("status") != "running":
+            continue
+        try:
+            lock = lock_task(task_file.parent)
+        except Conflict:
+            count += 1
+        else:
+            lock.close()
+    return count
+
+
+def start(folder, script, credential, bench, expected_config, sut, revision, *, max_concurrent=0):
     with lock_task(folder) as lock:
         task = read_json(folder / "task.json")
         cfg = config_from_json(expected_config, bench)
         if task["status"] != "draft" or config_from_json(task["config"], bench) != cfg:
             raise Conflict("任务状态或配置已变更，请刷新后确认")
+        if max_concurrent and max_concurrent > 0:
+            active = active_running_count(folder.parent, exclude_id=task["id"])
+            if active >= max_concurrent:
+                raise Conflict(f"当前已有 {active} 个任务正在运行（并发上限 {max_concurrent}），请等待完成后再启动")
         if not credential:
             raise ValueError("该模型地址需要 API Key")
         if sut_revision(sut) != revision:
@@ -320,12 +348,39 @@ def start(folder, script, credential, bench, expected_config, sut, revision):
                     env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                     start_new_session=True, pass_fds=(lock.fileno(),),
                 )
+            task["worker_pid"] = proc.pid
+            write_json(folder / "task.json", task)
             Thread(target=proc.wait, daemon=True).start()
         except OSError:
             task.update(status="failed", ended=now(), detail="本机无法启动评测进程")
             write_json(folder / "task.json", task)
             raise
     return task
+
+
+def stop(folder):
+    task = read_task(folder)
+    if task.get("status") != "running":
+        raise Conflict("仅运行中的任务可以停止")
+    pid = task.get("worker_pid")
+    if type(pid) is not int or pid <= 1:
+        raise Conflict("未记录运行进程 ID，请稍后刷新查看状态")
+    try:
+        os.killpg(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    except PermissionError as exc:
+        raise Conflict("无法向任务进程发送停止信号") from exc
+    deadline = time.monotonic() + 2.0
+    while time.monotonic() < deadline:
+        try:
+            lock = lock_task(folder)
+        except Conflict:
+            time.sleep(0.1)
+        else:
+            lock.close()
+            break
+    return inspect_task(folder)
 
 
 def write_suite(folder, kit, cfg):
@@ -400,6 +455,19 @@ def execute(folder, kit, bench, sut):
     cache_dir.mkdir(parents=True, exist_ok=True)
     backend_mode = cfg.get("backend_mode", "external") if agent else "external"
     use_ephemeral = agent and backend_mode == "ephemeral-docker"
+    stopped_by_user = False
+
+    def _handle_sigterm(_signum, _frame):
+        nonlocal stopped_by_user
+        stopped_by_user = True
+        raise KeyboardInterrupt("任务已收到停止信号")
+
+    prev_sigterm = signal.getsignal(signal.SIGTERM)
+    if threading_is_main := (os.getpid() > 0):
+        try:
+            signal.signal(signal.SIGTERM, _handle_sigterm)
+        except ValueError:
+            prev_sigterm = None
     env = dict(os.environ)
     env.update(
         MINI8_KIT=str(kit), MINI8_SUT=str(sut), MINI8_DATA=str(bench / "datasets"),
@@ -478,6 +546,11 @@ def execute(folder, kit, bench, sut):
         complete = result.returncode == 0 and task["has_report"] and task["planned"] == task["completed"]
         task.update(status="succeeded" if complete else "failed",
                     detail="" if complete else f"{mode} 阶段未完成（退出码 {result.returncode}），请查看本次任务的 execution.log。")
+    except KeyboardInterrupt:
+        task.update(
+            status="interrupted",
+            detail="任务已手动停止，相关临时容器已清理。" if stopped_by_user else "任务已中断。",
+        )
     except Exception as exc:
         err_msg = str(exc).strip()
         task.update(
@@ -491,6 +564,11 @@ def execute(folder, kit, bench, sut):
         import traceback
         traceback.print_exc()
     finally:
+        if prev_sigterm is not None:
+            try:
+                signal.signal(signal.SIGTERM, prev_sigterm)
+            except ValueError:
+                pass
         task["ended"] = now()
         write_json(folder / "task.json", task)
     return 0 if task["status"] == "succeeded" else 1
