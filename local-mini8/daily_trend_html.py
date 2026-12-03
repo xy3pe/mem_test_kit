@@ -236,7 +236,7 @@ tbody tr:hover td.col-sticky-r{{background:var(--surface-hover)}}
   function esc(s){{ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }}
   function fmtPct(v, signed){{ if (typeof v !== 'number' || !isFinite(v)) return '—'; return (signed && v > 0 ? '+' : '') + v.toFixed(2) + '%'; }}
   function fmtNum(v, d){{ if (typeof v !== 'number' || !isFinite(v)) return '—'; return d ? v.toFixed(d) : Math.round(v).toLocaleString(); }}
-  function fmtBatch(v){{ return String(v == null ? '' : v).replace(/^(\d{{4}}-\d{{2}}-\d{{2}})_(\d{{2}})-(\d{{2}})-(\d{{2}})$/, '$1 $2:$3:$4'); }}
+  function fmtBatch(v){{ return String(v == null ? '' : v).replace(/^(\\d{{4}}-\\d{{2}}-\\d{{2}})_(\\d{{2}})-(\\d{{2}})-(\\d{{2}})$/, '$1 $2:$3:$4'); }}
   function deltaBadge(v){{
     if (typeof v !== 'number' || !isFinite(v)) return '<span class="badge flat">—</span>';
     var cls = v > 1e-6 ? 'up' : (v < -1e-6 ? 'down' : 'flat');
