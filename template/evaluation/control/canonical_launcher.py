@@ -1191,7 +1191,7 @@ class CanonicalLauncher:
             if int(digest[:2], 16) % 2 == 0
             else os.getenv("MILVUS_HIGH", "")
         )
-        return {
+        environment = {
             "REDIS_URL": f"redis://127.0.0.1:{redis_port}/{int(digest[2:4], 16) % 16}",
             "ES_HOSTS": es_hosts,
             "ES_URL": es_hosts,
@@ -1206,6 +1206,17 @@ class CanonicalLauncher:
             "CANONICAL_SAMPLE_ID": str(sample_id),
             "CANONICAL_HISTORY_ID": history_id,
         }
+        if os.getenv("MINI8_SDK_PROFILE") == "1":
+            from urllib.parse import urlsplit
+            redis_base = urlsplit(os.environ["MINI8_SDK_REDIS"])
+            database = redis_base.path.strip("/") or str(int(digest[2:4], 16) % 16)
+            environment["REDIS_URL"] = f"{redis_base.scheme}://{redis_base.netloc}/{database}"
+            for key in ("ES_FULLTEXT_INDEX", "ES_FULLTEXT_INDEX_L0", "ES_FULLTEXT_INDEX_L1",
+                        "MEM2_MILVUS_COLLECTION", "MEM2_MILVUS_COLLECTION_L0"):
+                prefix = os.getenv("MINI8_PREFIX_" + key)
+                if prefix:
+                    environment[key] = prefix + "_" + environment[key]
+        return environment
 
     def _collect_evaluations(self) -> list[QueryEvaluation]:
         comparison_cutoffs = self._comparison_cutoffs()

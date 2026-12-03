@@ -79,7 +79,8 @@ def query_job(args) -> int:
     schema_enabled = (
         memory_payload.get("globals", {}).get("schema_temporal_enabled") is True
     )
-    extensions = temporal_extensions(query.question, enabled=schema_enabled)
+    extensions = temporal_extensions(query.question, enabled=schema_enabled,
+                                     force=memory_payload.get("globals", {}).get("schema_temporal_force_enabled") is True)
     call_context = ModelCallContext.from_environment(
         query_id=query.query_id,
         metadata={"history_id": history.history_id, "source_id": source_id},

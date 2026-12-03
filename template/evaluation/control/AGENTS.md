@@ -50,6 +50,7 @@
 - `daily_console.py` 管理本地日评任务草稿、进程锁与配置冻结，校验所选测试对象的配置，读取 RunStore 进度及单组报告。Agent Memory 和竞品分别委派给对应的日评执行器。
 - 纯文本配置转换复用草稿的 Agent Memory 参数校验，接口只返回引擎、对话参数和覆盖项。
 - `memory_overrides.py` 定义有来源的配置树、父子激活关系与参数边界，在方法身份计算前组装有效 Jiuwen 配置。
+- `console_sdk_profile.py` 校验完整开源 SDK 文档并将其绑定到任务的模型、Schema 与隔离存储。
 - 控制台选择的引擎属于任务方法配置。装配时校验工厂名、绑定同一套评测组件，存储后端由任务环境另行提供。
 - `console_sampling.py` 从日评 YAML 读取样本目录，校验所选来源和维度的配额，并构造独立的子集抽样契约。
 - `console_environment.py` 读取控制台部署目录、解释器元信息和竞品 checkout，校验任务的执行机、Python 环境与后端组合。

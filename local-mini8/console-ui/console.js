@@ -372,6 +372,9 @@ async function configPage(id, copy, gen, requestedSubject) {
     id ? api(`/api/tasks/${id}`) : null,
     api("/api/cache-defaults"),
   ]);
+  const sdkYaml = task?.config.sdk_profile
+    ? (await api("/api/memory-profile/convert", {profile: task.config.sdk_profile})).yaml
+    : null;
   if (gen !== generation) return;
   if (task && !copy && task.status !== "draft") {
     location.hash = `/task/${id}`;
@@ -447,14 +450,22 @@ async function configPage(id, copy, gen, requestedSubject) {
     </div>
     ${
       agent
-        ? `<section class="panel memory-text-panel" aria-labelledby="memory-text-title">
+        ? `<div class="sdk-mode"><label>Agent Memory 配置方式 <select id="memory-mode"><option value="daily">日评参数 · JSON</option><option value="sdk">开源 SDK 完整配置 · YAML</option></select></label></div>
+    <fieldset id="daily-fields"><section class="panel memory-text-panel" aria-labelledby="memory-text-title">
       <div class="rowhead"><h2 id="memory-text-title"><label for="memory-text">Agent Memory 纯文本配置</label></h2>
         <div class="actions"><button type="button" data-memory-action="export">↑ 图形转文本</button><button type="button" data-memory-action="apply">↓ 文本转图形</button></div>
       </div><p class="help" id="memory-text-help">使用 JSON 编辑。修改 defaults 中的默认值会生成覆盖项，删除 overrides 中的参数可恢复默认值。</p>
       <textarea id="memory-text" rows="7" spellcheck="false" autocapitalize="off" aria-describedby="memory-text-help memory-text-status"></textarea>
       <p id="memory-text-status" role="status" aria-live="polite"></p>
     </section><section class="panel" id="memory-editor"></section>
-    <section class="panel kv-panel"><div class="rowhead"><h2>自定义参数</h2><button type="button" id="add-kv">＋ 添加参数</button></div><p class="help">参数键相对于 memory_api，值支持数值、布尔值和枚举。</p><datalist id="known-parameters"></datalist><div id="kv"></div></section>`
+    <section class="panel kv-panel"><div class="rowhead"><h2>自定义参数</h2><button type="button" id="add-kv">＋ 添加参数</button></div><p class="help">参数键相对于 memory_api，值支持数值、布尔值和枚举。</p><datalist id="known-parameters"></datalist><div id="kv"></div></section></fieldset>
+    <fieldset id="sdk-fields" hidden disabled><section class="panel memory-text-panel"><div class="rowhead"><h2><label for="sdk-text">开源 SDK 纯文本配置</label></h2><div class="actions"><button type="button" id="sdk-export">↑ 图形转 YAML</button><button type="button" id="sdk-apply">↓ YAML 转图形</button></div></div>
+    <textarea id="sdk-text" rows="8" spellcheck="false" aria-describedby="sdk-status"></textarea><p id="sdk-status" role="status"></p></section>
+    <section class="panel" id="sdk-editor"></section><section class="panel"><h2>本次评测</h2><div class="native-fields">
+    ${field("sdk-cutoff","检索深度 Top K",cfg.cutoff,"number",'min="1" max="200"')}
+    <label>Embedding API Key<input type="password" name="embedding-key" autocomplete="off" placeholder="可选，仅用于本次启动"></label>
+    <label>精排 API Key<input type="password" name="reranker-key" autocomplete="off" placeholder="可选，仅用于本次启动"></label>
+    </div></section></fieldset>`
         : `<section class="panel"><h2>${escapeHTML(meta.label)} 配置</h2><div class="native-fields">
     ${field("cutoff", "检索深度 Top K", cfg.cutoff, "number", 'min="1" max="200"')}
     ${Object.entries(meta.fields)
@@ -471,7 +482,7 @@ async function configPage(id, copy, gen, requestedSubject) {
       )
       .join("")}</div></section>`
     }`;
-    const collectMemory = agent ? mountMemoryConfig(form, settings, cfg) : null;
+    const collectMemory = agent ? mountMemoryModes(form, settings, cfg, sdkYaml) : null;
     const collectSample = mountSampleEditor(
       form.querySelector("#sample-editor"),
       settings,
@@ -530,6 +541,7 @@ async function configPage(id, copy, gen, requestedSubject) {
           await api(`/api/tasks/${taskId}/start`, {
             config,
             key: String(raw.get("key") || ""),
+            service_keys: {embedding: raw.get("embedding-key") || "", reranker: raw.get("reranker-key") || ""},
           });
           form.elements.key.value = "";
           notify("评测已启动");

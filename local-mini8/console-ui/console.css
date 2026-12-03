@@ -770,3 +770,11 @@ label small,
   .map-domain > .map-node { width: 120px; }
   .map-node { width: 154px; }
 }
+#config-form fieldset { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; gap: 12px; }
+#config-form fieldset[hidden], #sdk-editor .feature-notes { display: none; }
+.sdk-mode label { flex-direction: row; align-items: center; gap: 12px; }
+#sdk-editor .map-fields { width: clamp(380px, 55vw, 1170px); max-width: 100%; }
+#sdk-editor .map-field input, #sdk-editor .map-field select { width: 135px; max-width: 100%; }
+#sdk-editor .map-field small { overflow-wrap: anywhere; }
+#sdk-status { margin: 6px 0 0; color: var(--accent); overflow-wrap: anywhere; }
+#sdk-text[aria-invalid=true] + #sdk-status { color: #9b3923; }

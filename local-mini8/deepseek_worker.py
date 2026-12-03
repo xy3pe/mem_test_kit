@@ -68,7 +68,7 @@ class DailyLLMCall(LLMCall):
             reasoning_effort = request.reasoning_effort
         effective = replace(
             request,
-            max_tokens=_effective_max_tokens(),
+            max_tokens=request.max_tokens if _env_bool("MINI8_SDK_UNCAPPED", False) and history_job else _effective_max_tokens(),
             reasoning_effort=reasoning_effort,
             extra=extra,
         )

@@ -25,6 +25,7 @@ from .memory_overrides import (DEFAULT_ENGINE, ENGINES, FEATURES, PARAMETERS, RE
                                active_overrides, validate_engine, validate_overrides)
 from .console_sampling import catalog, sample_count, sampling_contract, validate_sample
 from . import console_environment as environments
+from . import console_sdk_profile as sdk
 from ..storage.evaluation_jobs import EvaluationJobStore
 from ..storage.run_store import RunStore
 
@@ -118,6 +119,7 @@ def config_from_json(payload, bench=None, *, default_cache=None, default_engine=
     if not isinstance(subject, str) or subject not in subject_catalog():
         raise ValueError("未知的测试对象")
     if subject == "agent_memory":
+        sdk_profile = cfg.pop("sdk_profile", None)
         cfg["engine"] = validate_engine(cfg.get("engine", default_engine))
     cfg["environment"] = environments.validate_environment(
         cfg.get("environment", environments.default_environment(subject, bench)), subject)
@@ -160,6 +162,11 @@ def config_from_json(payload, bench=None, *, default_cache=None, default_engine=
         if type(cfg[key]) is not int or not 1 <= cfg[key] <= upper:
             raise ValueError(f"{key} 必须是 1 至 {upper} 的整数")
     cfg["overrides"] = validate_overrides(cfg["overrides"])
+    if sdk_profile is not None:
+        cfg["sdk_profile"] = sdk.validate(sdk_profile)
+        cfg["rewrite"] = sdk_profile["query_parser"]["default"]["params"]["rewrite_enabled"]
+        if sdk_profile["globals"]["schema_enabled"]:
+            cfg["infer"] = True
     return cfg
 
 
@@ -280,7 +287,7 @@ def save(folder, payload, bench=None):
     return task
 
 
-def start(folder, script, credential, bench, expected_config, sut, revision):
+def start(folder, script, credential, bench, expected_config, sut, revision, *, service_keys=None):
     with lock_task(folder) as lock:
         task = read_json(folder / "task.json")
         cfg = config_from_json(expected_config, bench)
@@ -288,6 +295,8 @@ def start(folder, script, credential, bench, expected_config, sut, revision):
             raise Conflict("任务状态或配置已变更，请刷新后确认")
         if not credential:
             raise ValueError("该模型地址需要 API Key")
+        if cfg.get("sdk_profile"):
+            sdk.bind(cfg["sdk_profile"], cfg, os.environ)
         if sut_revision(sut) != revision:
             raise Conflict("SUT 源码已变更，请重新启动控制台确认版本")
         profile = cfg["environment"]["python_env"]
@@ -301,6 +310,10 @@ def start(folder, script, credential, bench, expected_config, sut, revision):
         env = {k: v for k, v in os.environ.items()
                if k not in {"MINI8_PROVIDER_KEYS", "MINI8_PROVIDER_KEYS_FILE", "MINI8_RECOVERY_SOURCE", "MINI8_RECOVERY_HISTORIES"}}
         env.update(API_KEY=credential, JUDGE_API_KEY=credential, MINI8_PROVIDER_KEY=credential)
+        if cfg.get("sdk_profile"):
+            service_keys = service_keys or {}
+            env["EMBED_API_KEY"] = service_keys.get("embedding") or "no-auth"
+            env["MINI8_RERANK_KEY"] = service_keys.get("reranker") or "no-auth"
         try:
             with (folder / "execution.log").open("ab") as log:
                 proc = subprocess.Popen(
@@ -340,6 +353,15 @@ def write_suite(folder, kit, cfg):
             "infer": cfg["infer"], "classifier": cfg["classifier"],
             "query_rewrite_enabled": cfg["rewrite"], "feature_arm": "console",
             "memory_overrides": active_overrides(cfg)})
+        if cfg.get("sdk_profile"):
+            doc = cfg["sdk_profile"]
+            llm, embedding, bindings = sdk.bind(doc, cfg, os.environ)
+            target.update(llm=llm, embedding=embedding)
+            target["system_params"].pop("memory_overrides")
+            public_profile = {"profile": doc, "bindings": bindings}
+            write_json(folder / "sdk-profile.json", public_profile)
+            target["system_params"].update(sdk_profile_digest=sdk.digest(public_profile),
+                                           schema_temporal_enabled=doc["globals"]["schema_temporal_enabled"])
         suite["targets"] = [target]
     else:
         target["system_params"].update(cfg["system_params"])

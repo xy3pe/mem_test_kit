@@ -1,6 +1,6 @@
 "use strict";
 
-function mountMemoryEditor(panel, settings, cfg) {
+function mountMemoryEditor(panel, settings, cfg, sdk = false) {
   const fields = new Map();
   const branches = [];
   let explicitOverrides = cfg.overrides;
@@ -11,7 +11,7 @@ function mountMemoryEditor(panel, settings, cfg) {
     const value = key.includes(".")
       ? (cfg.overrides[key] ?? spec.default)
       : cfg[key];
-    const descId = "memory-help-" + fields.size;
+    const descId = panel.id + "-help-" + fields.size;
     const attr = `data-memory-key="${escapeHTML(key)}" aria-label="${escapeHTML(label)}" aria-describedby="${descId}"`;
     const helpText = `<small id="${descId}">${escapeHTML(help)}</small>`;
     if (type === "boolean") {
@@ -24,7 +24,9 @@ function mountMemoryEditor(panel, settings, cfg) {
       ? `<select ${attr}>${Object.entries(choices)
           .map(([v, text]) => opt(v, text, value))
           .join("")}</select>`
-      : `<input ${attr} type="number" min="${spec.min}" max="${spec.max}" step="${type === "integer" ? "1" : "any"}" value="${escapeHTML(value)}" placeholder="${spec.default}">`;
+      : ["text", "temperature", "nullable_integer"].includes(type)
+        ? `<input ${attr} type="text" value="${escapeHTML(value ?? "null")}" autocomplete="off">`
+        : `<input ${attr} type="number" min="${spec.min}" max="${spec.max}" step="${type === "integer" ? "1" : "any"}" value="${escapeHTML(value)}" placeholder="${spec.default}">`;
     return `<label class="map-field map-value" title="${escapeHTML(help)}"><strong>${escapeHTML(label)}</strong>${input}${helpText}</label>`;
   }
 
@@ -34,7 +36,7 @@ function mountMemoryEditor(panel, settings, cfg) {
 
   function renderBranch(node, depth, open) {
     const index = branches.push(node) - 1;
-    const id = "memory-children-" + index;
+    const id = panel.id + "-children-" + index;
     const expandable = node.fields.length || node.children.length;
     const title = expandable
       ? disclosure(node.title, id, open)
@@ -53,23 +55,23 @@ function mountMemoryEditor(panel, settings, cfg) {
   }
 
   const tree = settings.memory_tree
-    .map((node) => renderBranch(node, 0, true))
+    .map((node, i) => renderBranch(node, 0, !sdk || i === 0))
     .join("");
   const engines = Object.entries(settings.memory_engines)
     .map(
       ([id, spec]) =>
-        `<label class="engine-choice"><input type="radio" name="engine" required value="${escapeHTML(id)}"${id === cfg.engine ? " checked" : ""}><span>${escapeHTML(spec.label)}</span></label>`,
+        `<label class="engine-choice"><input type="radio" name="${sdk ? "sdk-engine" : "engine"}" required value="${escapeHTML(id)}"${id === cfg.engine ? " checked" : ""}><span>${escapeHTML(spec.label)}</span></label>`,
     )
     .join("");
   panel.innerHTML = `<div class="rowhead"><div class="map-title"><h2>Agent Memory 配置</h2><span>${Object.keys(settings.memory_engines).length} 种引擎 · ${fields.size} 项对话参数</span></div><button type="button" class="tree-expand">全部展开</button></div>
     <div class="map-viewport" tabindex="0" role="region" aria-label="Agent Memory 配置思维导图">
       <div class="map-canvas"><div class="map-item map-root">
         <div class="map-node engine-root">
-          ${disclosure("记忆引擎", "memory-domains", true)}
+          ${disclosure("记忆引擎", panel.id + "-domains", true)}
           <div class="engine-options" role="radiogroup" aria-label="记忆引擎">${engines}</div>
           <p class="engine-help" aria-live="polite"></p>
         </div>
-        <ul class="map-group" id="memory-domains">${tree}</ul>
+        <ul class="map-group" id="${panel.id}-domains">${tree}</ul>
       </div></div>
     </div>
     <details class="feature-notes"><summary>其他记忆特性与接入条件</summary><dl>${settings.memory_features.map(([title, description]) => `<div><dt>${escapeHTML(title)}</dt><dd>${escapeHTML(description)}</dd></div>`).join("")}</dl></details>`;
@@ -94,7 +96,12 @@ function mountMemoryEditor(panel, settings, cfg) {
     const el = inputs.get(key),
       spec = fields.get(key);
     if (spec.type === "boolean") return el.checked;
-    if (spec.type === "enum") return el.value;
+    if (spec.type === "enum" || spec.type === "text") return el.value;
+    if (spec.type === "temperature" || spec.type === "nullable_integer") {
+      const raw = el.value.trim();
+      if (spec.type === "nullable_integer" && (raw === "null" || !raw)) return null;
+      return raw && Number.isFinite(Number(raw)) ? Number(raw) : raw;
+    }
     return el.value === "" ? spec.default : el.valueAsNumber;
   }
   function refresh() {
@@ -125,7 +132,7 @@ function mountMemoryEditor(panel, settings, cfg) {
 
   function setOpen(button, open) {
     button.setAttribute("aria-expanded", String(open));
-    document.getElementById(button.getAttribute("aria-controls")).hidden =
+    panel.querySelector("#" + button.getAttribute("aria-controls")).hidden =
       !open;
   }
   function updateExpand() {
@@ -190,7 +197,7 @@ function mountMemoryEditor(panel, settings, cfg) {
         const value = key.includes(".") ? (config.overrides[key] ?? spec.default) : config[key];
         const el = inputs.get(key);
         if (spec.type === "boolean") el.checked = value;
-        else el.value = value;
+        else el.value = value ?? "null";
       }
       refresh();
     },
@@ -327,5 +334,86 @@ function mountMemoryConfig(form, settings, cfg) {
       throw Error(pendingMessage);
     }
     return collect();
+  };
+}
+
+function mountMemoryModes(form, settings, cfg, sdkYaml) {
+  const daily = mountMemoryConfig(form, settings, cfg);
+  const mode = form.querySelector("#memory-mode");
+  const dailyFields = form.querySelector("#daily-fields");
+  const sdkFields = form.querySelector("#sdk-fields");
+  const catalog = settings.sdk_profile;
+  const box = form.querySelector("#sdk-text");
+  const status = form.querySelector("#sdk-status");
+  let lastText, tree;
+  const flatten = (object, prefix = "") => Object.entries(object).flatMap(([key, v]) => {
+    const path = prefix + key;
+    return v && typeof v === "object" ? flatten(v, path + ".") : [[path, v]];
+  });
+  function treeConfig(profile, engine) {
+    return {engine, overrides: Object.fromEntries(flatten(profile))};
+  }
+  function readProfile() {
+    const collected = tree.collect();
+    const profile = structuredClone(catalog.example);
+    for (const [path, value] of Object.entries(collected.overrides)) {
+      const parts = path.split(".");
+      const key = parts.pop();
+      const parent = parts.reduce((node, part) => node[part], profile);
+      parent[key] = value;
+    }
+    return {engine: collected.engine, profile};
+  }
+  function showText(value) {
+    box.value = lastText = value;
+    box.removeAttribute("aria-invalid");
+  }
+  function render() {
+    const sdk = mode.value === "sdk";
+    dailyFields.disabled = dailyFields.hidden = sdk;
+    sdkFields.disabled = sdkFields.hidden = !sdk;
+    if (!sdk || tree) return;
+    const profile = cfg.sdk_profile || catalog.example;
+    tree = mountMemoryEditor(form.querySelector("#sdk-editor"), {
+      ...settings, memory_tree: catalog.tree, memory_features: [],
+    }, treeConfig(profile, cfg.engine), true);
+    showText(cfg.sdk_profile ? sdkYaml : catalog.yaml);
+  }
+  mode.value = cfg.sdk_profile || (!cfg.sdk_profile && location.hash.includes("profile=sdk")) ? "sdk" : "daily";
+  mode.onchange = render;
+  render();
+  box.oninput = () => {
+    status.textContent = box.value === lastText ? "" : "YAML 已修改，点击“YAML 转图形”应用。";
+    box.removeAttribute("aria-invalid");
+  };
+  form.querySelector("#sdk-editor").addEventListener("input", () => {
+    status.textContent = "配置树已修改，可重新生成 YAML。";
+  });
+  async function convert(apply) {
+    form.inert = true;
+    try {
+      const input = apply ? {yaml: box.value} : {profile: readProfile().profile};
+      const result = await api("/api/memory-profile/convert", input);
+      if (apply) tree.apply(treeConfig(result.profile, readProfile().engine));
+      showText(result.yaml);
+      status.textContent = apply ? "YAML 已应用到配置树。" : "已从配置树生成 YAML。";
+    } catch (err) {
+      status.textContent = err.message;
+      if (apply) box.setAttribute("aria-invalid", "true");
+    } finally {
+      form.inert = false;
+    }
+  }
+  form.querySelector("#sdk-export").onclick = () => convert(false);
+  form.querySelector("#sdk-apply").onclick = () => convert(true);
+  return () => {
+    if (mode.value !== "sdk") return {...daily(), sdk_profile: null};
+    if (box.value !== lastText) {
+      box.focus();
+      throw Error("请先将修改后的 YAML 应用到配置树。");
+    }
+    const {engine, profile} = readProfile();
+    return {sdk_profile: profile, engine, overrides: {}, cutoff: Number(form.elements["sdk-cutoff"].value),
+      infer: profile.globals.schema_enabled || cfg.infer, rewrite: profile.query_parser.default.params.rewrite_enabled};
   };
 }

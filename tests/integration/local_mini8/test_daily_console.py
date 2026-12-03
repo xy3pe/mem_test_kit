@@ -21,6 +21,7 @@ import run as daily_run
 from evaluation.control import daily_console as tasks
 from evaluation.control import console_environment as envs
 from evaluation.control import memory_overrides as memory
+from evaluation.control import console_sdk_profile as sdk
 from suite_config import load_suite_config
 
 
@@ -30,6 +31,41 @@ class ConsoleTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.cfg = deepcopy(tasks.DEFAULT)
+
+    def test_sdk_profile_roundtrip_and_runtime_bindings(self):
+        original = (ROOT / "infra/competition_search_concurrency/simulation/runtime/memory.open-source.yml").read_text()
+        profile = sdk.convert({"yaml": original})["profile"]
+        self.assertEqual(len(dict(sdk.flatten(profile))), 124)
+        self.assertEqual({f["key"] for f in memory.iter_settings(sdk.catalog()["tree"])}, set(sdk.BASE))
+        rank = profile["reranker"]["default"]["params"]
+        rank.update(reranker_base_url="http://localhost:8000/v1", reranker_model="local-rerank")
+        profile["retriever"]["default"]["params"]["schema_temporal_entity_top_k"] = 13
+        cfg = tasks.create(self.root, {**self.cfg, "sdk_profile": profile})["config"]
+        self.assertTrue(cfg["infer"])
+        self.assertEqual(sdk.convert({"yaml": sdk.convert({"profile": cfg["sdk_profile"]})["yaml"]})["profile"], profile)
+        target = load_suite_config(tasks.write_suite(self.root, ROOT, cfg), env={}).targets[0]
+        public = json.loads((self.root / "sdk-profile.json").read_text())
+        self.assertEqual(target.system_params["sdk_profile_digest"], sdk.digest(public))
+        base = yaml.safe_load((ROOT / "template/evaluation/configs/longmemeval_0804.yml").read_text())
+        (self.root / "examples").mkdir()
+        (self.root / "examples" / sdk.SCHEMAS[0]).write_text("[]")
+        prepared = sdk.assemble(base["memory_api"], profile, public["bindings"], target, self.root)
+        m = prepared["memory_api"]
+        self.assertEqual(m["extractor"]["default"]["params"]["schema_batch_size"], 10)
+        self.assertEqual(m["evolver"]["default"]["target"], "schema_orchestrating")
+        self.assertTrue(m["globals"]["schema_temporal_force_enabled"])
+        self.assertEqual(m["retriever"]["default"]["params"]["schema_temporal_entity_top_k"], 13)
+        self.assertEqual(m["reranker"]["default"]["params"]["reranker_model"], "local-rerank")
+        self.assertEqual(m["fulltext_store"]["schema_entities"]["params"]["index"], "${ES_FULLTEXT_INDEX_L0}")
+        self.assertEqual(m["entity_store"]["default"]["params"]["index"], "${ES_FULLTEXT_INDEX_L1}")
+        for key, bad in [("globals.llm_api_key", "raw-credential"), ("globals.embedder_model", "${PATH}"),
+                         ("vector_store.default.params.dim", 16), ("globals.vector_enabled", 1)]:
+            broken = deepcopy(profile)
+            sdk.put(broken, key, bad)
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                sdk.validate(broken)
+        with self.assertRaises(ValueError):
+            sdk.convert({"yaml": original + "\nglobals: {}\n"})
 
     def test_subject_drafts_and_suite_use_only_the_selected_method(self):
         subjects = tasks.defaults()["subjects"]

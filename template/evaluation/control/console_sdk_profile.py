@@ -1,0 +1,308 @@
+"""Typed editor and task bindings for the SDK open-source configuration."""
+from __future__ import annotations
+
+from copy import deepcopy
+import hashlib
+import json
+import math
+from pathlib import Path
+import re
+from urllib.parse import urlsplit
+
+import yaml
+
+from .memory_overrides import PARAMETERS, apply_engine, branch
+
+EXAMPLE = yaml.safe_load((Path(__file__).resolve().parents[1] / "configs/console_sdk_profile.yml").read_text())
+SCHEMAS = ("entity_schema_locomo_person.json", "entity_schema_mab.json")
+GROUPS = {
+    "globals": "全局功能与模型", "llm": "LLM", "embedder": "Embedding", "reranker": "外部精排",
+    "tokenizer": "分词器", "extractor": "实体 Schema 抽取", "evolver": "记忆演进",
+    "constructor": "索引构建", "kv_store": "Redis 存储", "fulltext_store": "全文索引",
+    "vector_store": "向量集合", "entity_store": "实体存储", "query_parser": "查询解析",
+    "fuser": "融合", "retriever": "检索与时序",
+}
+LABELS = {
+    "schema_enabled": "实体 Schema", "entity_enabled": "实体索引与关联召回", "schema_temporal_enabled": "时序检索",
+    "schema_temporal_force_enabled": "强制时序查询", "schema_path": "实体 Schema 文件",
+    "enable_schema_selection": "自动选择 Schema", "schema_validation_attempts": "Schema 校验次数",
+    "extract_batch_size": "抽取批大小", "vector_enabled": "向量索引", "graph_enabled": "图索引",
+    "layers_index_enabled": "分层索引", "rerank_enabled": "启用精排", "log_level": "日志级别",
+    "target": "组件实现", "hosts": "ES 服务地址", "index": "索引前缀", "collection": "集合前缀",
+    "dim": "向量维度", "metric_type": "距离度量", "consistency_level": "一致性级别", "refresh": "刷新策略",
+    "number_of_shards": "主分片数", "reasoning_effort": "推理强度", "rewrite_enabled": "查询改写",
+    "url": "Redis 地址", "uri": "Milvus 地址", "auto_enabled": "自动时序检索",
+    "entity_top_k": "实体召回数", "property_top_k": "属性召回数", "property_top_n": "属性保留数",
+    "rrf_k": "时序融合常数", "max_properties_per_entity": "单实体属性上限",
+    "property_extension_step": "属性扩展步长", "formatting_enabled": "格式化时序结果",
+    "formatting_max_chars": "格式化字符上限", "source_fallback_enabled": "回查原文",
+    "source_policy": "原文补充策略", "source_top_k": "原文候选数", "source_ratio": "原文占比",
+    "source_max_chars": "原文字符上限", "property_rerank_enabled": "属性精排",
+    "direct_property_rerank_enabled": "直接属性精排", "entity_rerank_enabled": "实体精排",
+}
+TARGETS = {
+    "llm": ["openai"], "embedder": ["openai"], "reranker": ["api", "overlap"],
+    "tokenizer": ["jieba", "whitespace"], "extractor": ["entity_schema", "llm"],
+    "evolver": ["schema_orchestrating", "orchestrating_evaluation"], "constructor": ["hybrid"],
+    "kv_store": ["redis"], "fulltext_store": ["elasticsearch"], "vector_store": ["milvus"],
+    "entity_store": ["elasticsearch"], "query_parser": ["simple"],
+    "fuser": ["weighted_rrf", "rrf", "score_max", "BM25_scored_fuser"], "retriever": ["pipeline"],
+}
+CHOICES = {"log_level": ["DEBUG", "INFO", "WARNING", "ERROR"], "metric_type": ["IP", "COSINE", "L2"],
+           "consistency_level": ["Strong", "Session", "Bounded", "Eventually"], "refresh": ["wait_for", "true", "false"],
+           "reranker_dialect": ["cohere", "dashscope"], "schema_temporal_source_policy": ["none", "missing", "missing_or_incomplete", "always"]}
+PORTS = {"kv_store.default.params.url": "REDIS_URL",
+         "fulltext_store.default.params.hosts": "ES_HOSTS", "fulltext_store.schema_entities.params.hosts": "ES_HOSTS",
+         "entity_store.default.params.hosts": "ES_HOSTS", "vector_store.default.params.uri": "MEM2_MILVUS_URI",
+         "vector_store.schema_entities.params.uri": "MEM2_MILVUS_URI"}
+NAMES = {"fulltext_store.default.params.index": "ES_FULLTEXT_INDEX",
+         "fulltext_store.schema_entities.params.index": "ES_FULLTEXT_INDEX_L0", "entity_store.default.params.index": "ES_FULLTEXT_INDEX_L1",
+         "vector_store.default.params.collection": "MEM2_MILVUS_COLLECTION", "vector_store.schema_entities.params.collection": "MEM2_MILVUS_COLLECTION_L0"}
+
+
+def flatten(doc, prefix=""):
+    if not isinstance(doc, dict) or not doc:
+        raise ValueError("配置节点需要非空对象")
+    for key, value in doc.items():
+        if not isinstance(key, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", key):
+            raise ValueError("SDK 配置键无效")
+        path = prefix + key
+        if isinstance(value, dict):
+            yield from flatten(value, path + ".")
+        else:
+            yield path, value
+
+
+def put(doc, path, value):
+    *parts, key = path.split(".")
+    for part in parts:
+        doc = doc[part]
+    doc[key] = value
+
+
+BASE = dict(flatten(EXAMPLE))
+
+
+def spec(path, default):
+    group, *_, key = path.split(".")
+    choices = CHOICES.get(key)
+    if key == "target":
+        choices = list(dict.fromkeys([default, *TARGETS[group]]))
+    elif key == "schema_path":
+        choices = ["/app/agent-memory/examples/" + name for name in SCHEMAS]
+    elif key.endswith("_api_key"):
+        choices = [default, ""]
+    elif default == "default":
+        choices = ["default"]
+    kind = {bool: "boolean", int: "integer", float: "number", str: "text", type(None): "nullable_integer"}[type(default)]
+    if key == "llm_temperature":
+        kind = "temperature"
+    bounds = PARAMETERS.get(path, {})
+    low = bounds.get("min", 0 if key in {"min_results", "recall_max"} or kind == "number" else 1)
+    high = bounds.get("max", 1 if key.endswith("_ratio") else 1000000)
+    name = LABELS.get(key.removeprefix("schema_temporal_"), LABELS.get(key, key))
+    for role, label in (("embedder_", "Embedding"), ("reranker_", "精排"), ("llm_", "LLM")):
+        suffix = {"dim": "维度", "model": "模型", "base_url": "地址", "api_key": "凭据引用",
+                  "timeout": "超时（秒）", "temperature": "温度", "ssl_verify": "验证 TLS",
+                  "max_batch": "批大小", "max_tokens": "输出上限", "dialect": "协议"}
+        if key.startswith(role) and key[len(role):] in suffix:
+            name = label + " " + suffix[key[len(role):]]
+    return dict(key=path, label=bounds.get("label", name), type="enum" if choices else kind,
+                choices={v: v or "无凭据" for v in choices} if choices else None,
+                default=default, min=low, max=high, help=path)
+
+
+SPECS = {p: spec(p, v) for p, v in BASE.items()}
+
+
+def catalog():
+    tree = []
+    for group, title in GROUPS.items():
+        sections = {}
+        for path, field in SPECS.items():
+            parts = path.split(".")
+            if parts[0] != group:
+                continue
+            key = parts[-1]
+            section = parts[1] if group != "globals" else "功能"
+            if group == "globals":
+                for role in ("llm", "embedder", "reranker"):
+                    if key.startswith(role + "_"):
+                        section = GROUPS[role]
+            if key.startswith("schema_temporal_") and group == "retriever":
+                section = "时序检索"
+            sections.setdefault(section, []).append(field)
+        tree.append(branch(title, children=[branch(name, fields=fields) for name, fields in sections.items()]))
+    return {"example": EXAMPLE, "tree": tree, "yaml": yaml.safe_dump(EXAMPLE, allow_unicode=True, sort_keys=False)}
+
+
+def validate(doc):
+    values = dict(flatten(doc))
+    if values.keys() != BASE.keys():
+        keys = sorted(values.keys() ^ BASE.keys())
+        raise ValueError("SDK 配置字段缺失或未知：" + ", ".join(keys[:8]))
+    for path, value in values.items():
+        f = SPECS[path]
+        if isinstance(value, str) and value == f["default"]:
+            continue
+        kind = f["type"]
+        if kind == "enum":
+            valid = isinstance(value, str) and value in f["choices"]
+        elif kind == "boolean":
+            valid = type(value) is bool
+        elif kind in ("integer", "nullable_integer", "number", "temperature"):
+            valid = ((value is None and kind == "nullable_integer") or
+                     (type(value) in ((int, float) if kind in ("number", "temperature") else (int,))
+                      and math.isfinite(value) and (0 if kind == "temperature" else f["min"]) <= value <= (2 if kind == "temperature" else f["max"])))
+        elif path in PORTS or path.endswith("_base_url"):
+            if not isinstance(value, str):
+                raise ValueError(f"{path} 需要地址")
+            url = urlsplit(value)
+            valid = (url.scheme in (("redis",) if path.startswith("kv_store") else ("http", "https"))
+                     and url.hostname and not (url.username or url.password or url.query or url.fragment or "$" in value)
+                     and url.port != 0)
+            if valid and path.startswith("kv_store"):
+                valid = bool(re.fullmatch(r"/?(?:[0-9]|1[0-5])?", url.path))
+        elif path in NAMES:
+            valid = isinstance(value, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,31}", value)
+        else:
+            valid = isinstance(value, str) and re.fullmatch(r"[\w./:+-]{1,160}", value)
+        if not valid:
+            raise ValueError(f"{path} 的值不符合该配置项约束")
+    if values["globals.schema_temporal_enabled"] and not values["globals.schema_enabled"]:
+        raise ValueError("时序检索需要先开启实体 Schema")
+    if values["globals.schema_enabled"] and (values["extractor.default.target"] != "entity_schema" or
+                                             values["evolver.default.target"] != "schema_orchestrating"):
+        raise ValueError("实体 Schema 需要 entity_schema 抽取器和 schema_orchestrating 演进器")
+    for kind in ("default", "schema_entities"):
+        if values[f"vector_store.{kind}.params.dim"] != values["globals.embedder_dim"]:
+            raise ValueError("Milvus 集合维度必须等于 Embedding 维度")
+    for port in ("ES_HOSTS", "MEM2_MILVUS_URI"):
+        if len({values[k] for k, v in PORTS.items() if v == port}) > 1:
+            raise ValueError("同一任务的同类存储实例需要共享服务地址，各实例使用独立索引或集合")
+    return doc
+
+
+def convert(body):
+    if set(body) == {"yaml"} and isinstance(body["yaml"], str):
+        from yaml.tokens import AliasToken, AnchorToken, TagToken
+        try:
+            if any(isinstance(t, (AliasToken, AnchorToken, TagToken)) for t in yaml.scan(body["yaml"])):
+                raise ValueError("请使用普通 YAML 键值配置")
+            node = yaml.compose(body["yaml"])
+            def check(n, depth=0):
+                if depth > 8 or not isinstance(n, (yaml.MappingNode, yaml.ScalarNode)):
+                    raise ValueError("SDK 配置层级或类型无效")
+                if isinstance(n, yaml.MappingNode):
+                    keys = [k.value for k, _ in n.value if isinstance(k, yaml.ScalarNode)]
+                    if len(set(keys)) != len(n.value):
+                        raise ValueError("SDK 配置存在重复或无效的键")
+                    for _, item in n.value:
+                        check(item, depth + 1)
+            check(node)
+            profile = yaml.safe_load(body["yaml"])
+        except (yaml.YAMLError, RecursionError) as exc:
+            mark = getattr(exc, "problem_mark", None)
+            raise ValueError(f"YAML 格式错误（行 {mark.line + 1}）" if mark else "YAML 格式错误") from None
+    elif set(body) == {"profile"}:
+        profile = body["profile"]
+    else:
+        raise ValueError("需要 YAML 文本或 SDK 配置对象")
+    validate(profile)
+    return {"profile": profile, "yaml": yaml.safe_dump(profile, sort_keys=False, allow_unicode=True)}
+
+
+def digest(doc):
+    return hashlib.sha256(json.dumps(doc, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+
+
+def resolve(value, path, env, fallback):
+    if value == BASE[path] and isinstance(value, str) and value.startswith("${"):
+        var = value[2:-1].split(":-")[0]
+        return env.get(var) or fallback
+    return value
+
+
+def llm_endpoint(doc, basic_endpoint, env):
+    return resolve(doc["globals"]["llm_base_url"], "globals.llm_base_url", env, basic_endpoint)
+
+
+def bind(doc, cfg, env):
+    """Resolve public bindings once for the worker; never expand a secret into a file."""
+    vals = dict(flatten(validate(doc)))
+    get = lambda p, fallback: resolve(vals[p], p, env, fallback)
+    model = get("globals.llm_model", cfg["model"])
+    endpoint = llm_endpoint(doc, cfg["endpoint"], env)
+    embedding = {"model": get("globals.embedder_model", env.get("EMBED_MODEL_NAME") or "bge-m3:567m"),
+                 "endpoint": get("globals.embedder_base_url", env.get("EMBED_BASE_URL") or "http://127.0.0.1:11434/v1"),
+                 "dimensions": vals["globals.embedder_dim"], "attempt_timeout_seconds": vals["globals.embedder_timeout"],
+                 "deadline_seconds": vals["globals.embedder_timeout"]}
+    effort = get("llm.default.params.reasoning_effort", "")
+    llm = {"model": model, "endpoint": endpoint, "max_tokens": vals["globals.llm_max_tokens"] or cfg["max_tokens"],
+           "temperature": float(get("globals.llm_temperature", 0.01)), "thinking_enabled": bool(effort),
+           "reasoning_effort": effort, "attempt_timeout_seconds": vals["globals.llm_timeout"],
+           "qa_timeout_seconds": vals["globals.llm_timeout"], "deadline_seconds": vals["globals.llm_timeout"]}
+    rank = {k: get(f"reranker.default.params.{k}", get("globals."+k, "")) for k in ("reranker_model", "reranker_base_url")}
+    if (vals["globals.rerank_enabled"] and vals["reranker.default.target"] == "api"
+            and not all(rank.values())):
+        raise ValueError("请填写外部精排模型和服务地址，或配置 AML_RERANK_MODEL、AML_RERANK_BASE_URL")
+    for role, address in (("llm", endpoint), ("embedder", embedding["endpoint"]), ("reranker", rank["reranker_base_url"])):
+        if address:
+            url = urlsplit(address)
+            if url.scheme not in {"http", "https"} or not url.hostname or url.username or url.password or url.query or url.fragment:
+                raise ValueError(f"{role} 需要无凭据的 HTTP(S) 服务地址")
+            tls = vals["reranker.default.params.reranker_ssl_verify"] if role == "reranker" else vals["globals."+role+"_ssl_verify"]
+            if tls and url.scheme != "https":
+                raise ValueError(f"{role} 开启 TLS 验证时需要 HTTPS 地址")
+    storage = {"REDIS_URL": f"redis://127.0.0.1:{cfg['redis_port']}",
+               "ES_HOSTS": f"http://127.0.0.1:{cfg['es_port']}", "MEM2_MILVUS_URI": f"http://127.0.0.1:{cfg['milvus_port']}"}
+    for path, var in PORTS.items():
+        storage[var] = get(path, storage[var])
+    prefixes = {var: get(path, "") for path, var in NAMES.items()}
+    if any(v and not re.fullmatch(r"[a-z][a-z0-9_]{0,40}", v) for v in prefixes.values()):
+        raise ValueError("索引和集合前缀需要小写字母、数字或下划线")
+    return llm, embedding, {"rank": rank, "storage": storage, "prefixes": prefixes}
+
+
+def method_fields(doc):
+    return {p: v for p, v in flatten(doc) if p not in PORTS and p not in NAMES
+            and not p.endswith(("_base_url", "_api_key", "_ssl_verify", "_timeout", "log_level"))}
+
+
+def assemble(base, doc, bindings, target, sut):
+    """Bind the supplied public SDK document to the evaluation model transport and allocated stores."""
+    memory = deepcopy(doc)
+    g = memory["globals"]
+    schema = Path(sut) / "examples" / Path(memory["extractor"]["default"]["params"]["schema_path"]).name
+    schema_bytes = schema.read_bytes()
+    args = memory["extractor"]["default"]["params"]
+    args["schema_path"] = str(schema)
+    if memory["extractor"]["default"]["target"] == "entity_schema":
+        args["schema_batch_size"] = args.pop("extract_batch_size")
+    g.update(llm_model=target.llm.model, llm_base_url="${API_BASE}", llm_api_key="${API_KEY}" if g["llm_api_key"] else "",
+             llm_temperature=target.llm.temperature, llm_max_tokens=target.llm.max_tokens,
+             llm_reasoning_effort=target.llm.reasoning_effort, llm_thinking_enabled=target.llm.thinking_enabled,
+             llm_token_limit_enabled=doc["globals"]["llm_max_tokens"] is not None,
+             embedder_model=target.embedding.model, embedder_base_url="${EMBED_BASE_URL}",
+             embedder_api_key="${EMBED_API_KEY}" if g["embedder_api_key"] else "",
+             embedder_send_dimensions=False, add_infer=target.system_params["infer"])
+    # Reuse the stage-specific model transport, cache, and attempts used by this workbench.
+    g.update({k: v for k, v in base["globals"].items() if any(k.startswith(r) for r in
+              ("construction_llm_", "qa_llm_", "query_rewrite_llm_", "embedding_", "empty_output_"))})
+    memory["llm"] = deepcopy(base["llm"])
+    memory["embedder"] = deepcopy(base["embedder"])
+    memory["query_parser"]["default"]["params"]["llm"] = "rewrite"
+    if target.system_params["classifier"] == "keyword":
+        memory["classifier"] = {"default": {"target": "keyword"}}
+    rank = memory["reranker"]["default"]["params"]
+    # Instance values take precedence over global defaults. The stored configuration contains
+    # references only; the worker receives the selected role's key at launch.
+    for d in (g, rank):
+        d.update(bindings["rank"])
+        d["reranker_api_key"] = "${MINI8_RERANK_KEY}" if d["reranker_api_key"] else ""
+    for path, var in {**PORTS, **NAMES}.items():
+        put(memory, path, "${" + var + "}")
+    if not g["schema_enabled"] and memory["extractor"]["default"]["target"] == "llm":
+        args.pop("schema_path", None)
+    apply_engine(memory, target.system_params["engine"])
+    return {"memory_api": memory, "entity_schema_sha256": hashlib.sha256(schema_bytes).hexdigest()}

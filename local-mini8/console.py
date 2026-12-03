@@ -71,6 +71,8 @@ class Handler(BaseHTTPRequestHandler):
                 name, mime = STATIC[path]
                 return self.respond(200, (ASSETS / name).read_bytes(), mime, explorer_page=path == "/explorer")
             root = self.server.task_root
+            if post and path == "/api/memory-profile/convert":
+                return self.respond(200, tasks.sdk.convert(body))
             if post and path == "/api/memory-config/validate":
                 return self.respond(200, tasks.validate_memory_config(body))
             if path.startswith("/api/explorer"):
@@ -84,7 +86,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200, {**tasks.defaults(self.server.bench, cache=tasks.cache_defaults(root)),
                                          "revision": self.server.revision, "tags": self.server.tags,
                                          "dataset_labels": DATASET_LABELS, "family_labels": TASK_FAMILY_LABELS,
-                                         "key_available": bool(self.server.credential)})
+                                         "sdk_profile": tasks.sdk.catalog(), "key_available": bool(self.server.credential)})
             if path == "/api/tasks":
                 if post:
                     return self.respond(201, tasks.create(root, body, self.server.bench))
@@ -119,10 +121,17 @@ class Handler(BaseHTTPRequestHandler):
                     key = body.get("key") or ""
                     if not isinstance(key, str) or len(key) > 2048 or any(ord(c) < 32 for c in key):
                         raise ValueError("API Key 格式无效")
-                    if not key and config["endpoint"] == tasks.DEFAULT["endpoint"]:
+                    endpoint = (tasks.sdk.llm_endpoint(config["sdk_profile"], config["endpoint"], os.environ)
+                                if config.get("sdk_profile") else config["endpoint"])
+                    if not key and endpoint == tasks.DEFAULT["endpoint"]:
                         key = self.server.credential
+                    keys = body.get("service_keys") or {}
+                    if (not isinstance(keys, dict) or set(keys) - {"embedding", "reranker"} or
+                        any(not isinstance(v, str) or len(v) > 2048 or any(ord(c) < 32 for c in v) for v in keys.values())):
+                        raise ValueError("服务凭据格式无效")
                     return self.respond(202, tasks.start(folder, Path(__file__).resolve(), key,
-                                                        self.server.bench, config, self.server.sut, self.server.revision))
+                                                        self.server.bench, config, self.server.sut, self.server.revision,
+                                                        service_keys=keys))
             self.respond(404, {"error": "页面不存在"})
         except FileNotFoundError:
             self.respond(404, {"error": "所选任务、记录或资源尚不存在"})
