@@ -1,4 +1,4 @@
-# Phase 50: 单对象报告统一逐题工作台、分页排序与 Top-10 热点榜
+# Phase 58: 单对象报告统一逐题工作台、分页排序与 Top-10 热点榜
 
 状态：implemented
 
@@ -19,7 +19,7 @@
 | `local-mini8/README.md` | 更新单对象报告工作台与 Top-10 热点榜说明 |
 | `tests/unit/local_mini8/test_daily_report.py` | 补齐逐题含缓存等效 Token 严格对账断言 |
 | `tests/unit/local_mini8/test_latency_observability.py` | 新增 60 题工作台回归测试（分页/排序/慢检索芯片/全行展开 `.q-perf-strip`/含缓存等效 Token 对齐/热点精确跳转/失败历史隔离） |
-| `docs/development/README.md` | 索引 Phase 50 |
+| `docs/development/README.md` | 索引 Phase 58 |
 
 ## 3. 验证记录
 
