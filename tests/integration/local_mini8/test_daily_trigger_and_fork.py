@@ -167,26 +167,52 @@ class ConsoleDailyTriggerAndForkTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertFalse(json.loads(data)["active"])
 
-        # Holding .daily-suite.lock returns 409 Conflict on POST /api/daily/runs
-        # Seed a nested worker cache-events.jsonl to verify live cache hit rate aggregation!
-        live_run = self.reports_dir / "2026-12-03_19-30-39" / "agent_memory__baseline_top50"
-        (live_run / "artifacts/canonical/histories/h1").mkdir(parents=True)
+        # Holding .daily-suite.lock returns 409 Conflict on POST /api/daily/runs.
+        # Seed REAL canonical-worker/*/*/cache-events.jsonl (stage/lookups/hits/misses schema)
+        # AND a competitor target using sibling _frozen_selection_* manifest + mixed result statuses!
+        batch_dir = self.reports_dir / "2026-12-03_19-30-39"
+        live_run = batch_dir / "agent_memory__baseline_top50"
+        (live_run / "canonical-worker/h1/attempt1").mkdir(parents=True)
         (live_run / "run-status.json").write_text(
             json.dumps({"state": "running", "started_at": "2026-12-03T19:30:39+08:00"}),
             encoding="utf-8",
         )
-        (live_run / "artifacts/canonical/histories/h1/cache-events.jsonl").write_text(
+        (live_run / "canonical-worker/h1/attempt1/cache-events.jsonl").write_text(
             "\n".join(
                 [
-                    json.dumps({"stage": "extract", "cache_status": "hit"}),
-                    json.dumps({"stage": "extract", "cache_status": "hit"}),
-                    json.dumps({"stage": "dedup.batch", "cache_status": "miss"}),
+                    json.dumps({"stage": "extract", "lookups": 1, "hits": 1, "misses": 0, "cache_status": "hit"}),
+                    json.dumps({"stage": "extract", "lookups": 1, "hits": 1, "misses": 0, "cache_status": "hit"}),
+                    json.dumps({"stage": "dedup.batch", "lookups": 1, "hits": 0, "misses": 1, "cache_status": "miss"}),
                     json.dumps({"stage": "embedding", "hits": 9, "misses": 1, "lookups": 10}),
                 ]
             )
             + "\n",
             encoding="utf-8",
         )
+        frozen_dir = batch_dir / "_frozen_selection_abc12345_turn"
+        frozen_dir.mkdir(parents=True)
+        (frozen_dir / "mini8-selection-manifest.json").write_text(
+            json.dumps({"sources": {"longmemeval": {"query_count": 4}}}),
+            encoding="utf-8",
+        )
+        comp_run = batch_dir / "resurface__default_top50"
+        (comp_run / "scores/q1/50").mkdir(parents=True)
+        (comp_run / "scores/q2/50").mkdir(parents=True)
+        (comp_run / "scores/q1/50/result.json").write_text(
+            json.dumps({"status": "succeeded", "score": 1.0}), encoding="utf-8"
+        )
+        (comp_run / "scores/q2/50/result.json").write_text(
+            json.dumps({"status": "failed", "score": 0.0}), encoding="utf-8"
+        )
+        # Also test PID-reuse guard: stale .active-daily-run.json with an alive PID (os.getpid())
+        # WITHOUT .console-daily-active.lock MUST report can_stop=False and refuse /stop with 409!
+        import os
+
+        (self.reports_dir / ".active-daily-run.json").write_text(
+            json.dumps({"pid": os.getpid(), "pgid": os.getpid(), "batch_id": "2026-12-03_19-30-39"}),
+            encoding="utf-8",
+        )
+
         lock_file = self.reports_dir / ".daily-suite.lock"
         with lock_file.open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -197,7 +223,10 @@ class ConsoleDailyTriggerAndForkTests(unittest.TestCase):
             )
             self.assertEqual(status, 409)
             self.assertIn("正在运行", json.loads(data)["error"])
-            # GET /api/daily/runs/active reports active=True AND live nested cache hit rates!
+            # Stop must refuse (409) because .console-daily-active.lock is NOT held!
+            stop_st, _, _ = self._req("POST", "/api/daily/runs/stop", {})
+            self.assertEqual(stop_st, 409)
+            # GET /api/daily/runs/active reports active=True, real nested cache hit rates, and competitor progress!
             status2, _, data2 = self._req("GET", "/api/daily/runs/active")
             self.assertEqual(status2, 200)
             st_doc = json.loads(data2)
@@ -206,6 +235,13 @@ class ConsoleDailyTriggerAndForkTests(unittest.TestCase):
             self.assertEqual(st_doc["batch_id"], "2026-12-03_19-30-39")
             self.assertAlmostEqual(st_doc["cache"]["llm"]["hit_rate_percent"], 66.7, places=1)
             self.assertAlmostEqual(st_doc["cache"]["embedding"]["hit_rate_percent"], 90.0, places=1)
+            comp_target = next(t for t in st_doc["targets"] if t["run_name"] == "resurface__default_top50")
+            self.assertTrue(comp_target["is_running"])
+            self.assertEqual(comp_target["state"], "running")
+            self.assertEqual(
+                comp_target["jobs"]["query_eval"],
+                {"total": 4, "succeeded": 1, "running": 0, "queued": 2, "failed": 1},
+            )
 
     def test_daily_run_start_and_graceful_stop_with_fork(self):
         # Mock Popen to spawn a tiny python helper that acquires .daily-suite.lock and sleeps until SIGTERM.

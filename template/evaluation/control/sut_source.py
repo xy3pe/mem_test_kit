@@ -251,11 +251,43 @@ def is_custom_sut_source(source: Mapping[str, Any] | None) -> bool:
 
 def is_official_default_source(repo_url: str, ref: str) -> bool:
     """Return True ONLY for official openJiuwen/agent-memory on mem2.0 (primary daily trend)."""
-    norm_repo = (repo_url or "").strip()
+    norm_repo = (repo_url or "").strip().rstrip("/")
     norm_ref = (ref or "").strip()
-    repo_is_official = not norm_repo or norm_repo.lower() == OFFICIAL_SUT_REPO.lower()
+    official_no_git = OFFICIAL_SUT_REPO[:-4].lower()
+    repo_is_official = (
+        not norm_repo
+        or norm_repo.lower() == OFFICIAL_SUT_REPO.lower()
+        or norm_repo.lower() == official_no_git
+    )
     ref_is_default = not norm_ref or norm_ref == OFFICIAL_SUT_BRANCH
     return repo_is_official and ref_is_default
+
+
+def is_report_official_main(subject_section: Mapping[str, Any]) -> bool:
+    """Single canonical check determining whether a report's 1_test_subject is official mem2.0 main."""
+    if not isinstance(subject_section, Mapping):
+        return True
+    if "is_official_main" in subject_section and isinstance(subject_section["is_official_main"], bool):
+        return bool(subject_section["is_official_main"])
+    if subject_section.get("is_custom_branch"):
+        return False
+    if str(subject_section.get("sut_mr") or "").strip():
+        return False
+    ref = str(subject_section.get("ref") or subject_section.get("sut_branch") or "").strip()
+    if ref and ref != OFFICIAL_SUT_BRANCH:
+        return False
+    explicit_repo = str(subject_section.get("sut_repo") or "").strip()
+    if explicit_repo and not is_official_default_source(explicit_repo, ""):
+        return False
+    subj_type = str(subject_section.get("subject_type") or "").strip()
+    subj_id = str(subject_section.get("subject_id") or "").strip()
+    if subj_type == "agent_memory" or subj_id == "agent_memory":
+        repo = str(subject_section.get("repository") or "").strip()
+        if repo:
+            host = (urlsplit(repo).hostname or "").strip().lower()
+            if host in allowed_git_hosts() and not is_official_default_source(repo, ""):
+                return False
+    return True
 
 
 def short_repo_label(repo_url: str) -> str:
@@ -358,14 +390,25 @@ def _ls_remote_commit(
     allow_file_protocol: bool,
     timeout: float = 20.0,
 ) -> str:
-    """Fast `git ls-remote` resolution (1-2s, downloads zero objects)."""
+    """Fast `git ls-remote` resolution (1-2s, downloads zero objects); peels annotated tags."""
     candidates: list[str]
+    query_patterns: list[str]
     if fetch_ref == "HEAD" or fetch_ref.startswith("refs/"):
-        candidates = [fetch_ref]
+        candidates = [f"{fetch_ref}^{{}}", fetch_ref]
+        query_patterns = [fetch_ref, f"{fetch_ref}^{{}}"]
     else:
-        candidates = [f"refs/heads/{fetch_ref}", f"refs/tags/{fetch_ref}"]
+        candidates = [
+            f"refs/heads/{fetch_ref}",
+            f"refs/tags/{fetch_ref}^{{}}",
+            f"refs/tags/{fetch_ref}",
+        ]
+        query_patterns = [
+            f"refs/heads/{fetch_ref}",
+            f"refs/tags/{fetch_ref}",
+            f"refs/tags/{fetch_ref}^{{}}",
+        ]
     proc = _run_git(
-        ["ls-remote", "--", repo_url, *candidates],
+        ["ls-remote", "--", repo_url, *query_patterns],
         repo_url=repo_url,
         allow_file_protocol=allow_file_protocol,
         timeout=timeout,
@@ -549,8 +592,10 @@ def _materialize_checkout(bench: Path, mirror_dir: Path, commit: str) -> Path:
             head = _run_git(["-C", str(target), "rev-parse", "HEAD"], timeout=10.0)
             if head.returncode == 0 and head.stdout.strip() and head.stdout.strip() != commit:
                 target = checkouts_root / commit
-                if target.exists() and _verify_clean_checkout(target, commit):
-                    return target.resolve()
+                if target.exists():
+                    if _verify_clean_checkout(target, commit):
+                        return target.resolve()
+                    shutil.rmtree(target, ignore_errors=True)
             else:
                 shutil.rmtree(target, ignore_errors=True)
 

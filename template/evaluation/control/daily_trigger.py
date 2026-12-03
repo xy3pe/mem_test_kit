@@ -35,6 +35,7 @@ _RUN_TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,40}$")
 _STATE_FILENAME = ".active-daily-run.json"
 _RECENT_SOURCES_FILENAME = ".daily-recent-sources.json"
 _LAUNCH_LOCK_FILENAME = ".console-daily-launch.lock"
+_CONSOLE_ACTIVE_LOCK_FILENAME = ".console-daily-active.lock"
 _SUITE_LOCK_FILENAME = ".daily-suite.lock"
 
 SAMPLING_PRESETS: dict[str, dict[str, str]] = {
@@ -277,6 +278,26 @@ def resolve_ref_preview(
     )
 
 
+def _competitor_planned_count(run_dir: Path) -> int:
+    candidates = [run_dir / "mini8-selection-manifest.json"]
+    if run_dir.parent.is_dir():
+        candidates.extend(sorted(run_dir.parent.glob("_frozen_selection_*/mini8-selection-manifest.json")))
+    for manifest_path in candidates:
+        manifest = _read_json_safe(manifest_path)
+        if isinstance(manifest, dict) and isinstance(manifest.get("sources"), dict):
+            total = sum(
+                int(v.get("query_count") or 0)
+                for v in manifest["sources"].values()
+                if isinstance(v, dict)
+            )
+            if total > 0:
+                return total
+    identity = _read_json_safe(run_dir / "identity.json")
+    if isinstance(identity, dict) and isinstance(identity.get("planned_questions"), int):
+        return max(0, int(identity["planned_questions"]))
+    return 0
+
+
 def _read_job_progress(run_dir: Path) -> dict[str, dict[str, int]]:
     db_path = run_dir / "runtime" / "run_store.sqlite3"
     progress: dict[str, dict[str, int]] = {}
@@ -306,37 +327,53 @@ def _read_job_progress(run_dir: Path) -> dict[str, dict[str, int]]:
         except sqlite3.Error:
             pass
 
-    # Competitor fallback: count `scores/*/*/result.json` against frozen/manifest planned count.
+    # Competitor fallback: inspect `scores/*/*/result.json` status and resolve planned count from sibling frozen dir.
     scores_dir = run_dir / "scores"
-    if scores_dir.is_dir():
-        scored = sum(1 for _ in scores_dir.glob("*/*/result.json"))
-        planned = 0
-        manifest = _read_json_safe(run_dir / "mini8-selection-manifest.json")
-        if isinstance(manifest, dict) and isinstance(manifest.get("sources"), dict):
-            planned = sum(int(v.get("query_count") or 0) for v in manifest["sources"].values() if isinstance(v, dict))
+    retrieval_dir = run_dir / "retrieval"
+    if scores_dir.is_dir() or retrieval_dir.is_dir():
+        succeeded = failed = 0
+        if scores_dir.is_dir():
+            for res_path in scores_dir.glob("*/*/result.json"):
+                doc = _read_json_safe(res_path)
+                if not isinstance(doc, dict):
+                    failed += 1
+                    continue
+                st = str(doc.get("status") or "").strip().lower()
+                if st in {"succeeded", "ok", "passed"} or (not st and doc.get("score") is not None):
+                    succeeded += 1
+                else:
+                    failed += 1
+        planned = _competitor_planned_count(run_dir)
+        done = succeeded + failed
         progress["query_eval"] = {
-            "total": max(planned, scored),
-            "succeeded": scored,
+            "total": max(planned, done),
+            "succeeded": succeeded,
             "running": 0,
-            "queued": max(0, planned - scored),
-            "failed": 0,
+            "queued": max(0, planned - done),
+            "failed": failed,
         }
     return progress
 
 
 def _iter_cache_event_files(run_dir: Path) -> list[Path]:
     files: list[Path] = []
-    root_ledger = run_dir / "cache-events.jsonl"
-    if root_ledger.is_file():
-        files.append(root_ledger)
+    seen: set[Path] = set()
+
+    def _add(path: Path) -> None:
+        if path.is_file() and path not in seen:
+            seen.add(path)
+            files.append(path)
+
+    _add(run_dir / "cache-events.jsonl")
     for pattern in (
+        "canonical-worker/*/*/cache-events.jsonl",
+        "qa-recovery/*/cache-events.jsonl",
         "artifacts/canonical/*/*/cache-events.jsonl",
         "artifacts/canonical/*/*/*/cache-events.jsonl",
         "scores/*/*/cache-events.jsonl",
     ):
         for candidate in run_dir.glob(pattern):
-            if candidate.is_file():
-                files.append(candidate)
+            _add(candidate)
     return files
 
 
@@ -374,10 +411,10 @@ def _read_cache_summary(run_dir: Path) -> dict[str, Any]:
                     cstatus = str(ev.get("cache_status") or "").strip().lower()
                     if cstatus == "bypass":
                         continue
+                    lookups = ev.get("lookups")
+                    hits_val = ev.get("hits")
+                    misses_val = ev.get("misses")
                     if kind == "embedding" or stage == "embedding":
-                        lookups = ev.get("lookups")
-                        hits_val = ev.get("hits")
-                        misses_val = ev.get("misses")
                         if isinstance(hits_val, int) and isinstance(misses_val, int) and (hits_val + misses_val) > 0:
                             embed_hits += max(0, hits_val)
                             embed_total += hits_val + misses_val
@@ -392,20 +429,26 @@ def _read_cache_summary(run_dir: Path) -> dict[str, Any]:
                             embed_total += max(1, count)
                             embed_hits += max(0, min(max(1, count), h))
                     else:
-                        if "hit" in ev:
-                            hit_flag = bool(ev.get("hit"))
+                        if isinstance(hits_val, int) and isinstance(misses_val, int) and (hits_val + misses_val) > 0:
+                            h = max(0, hits_val)
+                            t = hits_val + misses_val
+                        elif isinstance(lookups, int) and lookups > 0:
+                            h = max(0, min(lookups, int(hits_val or 0))) if isinstance(hits_val, int) else (lookups if cstatus == "hit" else 0)
+                            t = lookups
+                        elif "hit" in ev:
+                            h = 1 if bool(ev.get("hit")) else 0
+                            t = 1
                         elif cstatus in {"hit", "miss"}:
-                            hit_flag = cstatus == "hit"
+                            h = 1 if cstatus == "hit" else 0
+                            t = 1
                         else:
                             continue
-                        llm_total += 1
-                        if hit_flag:
-                            llm_hits += 1
+                        llm_hits += h
+                        llm_total += t
                         st_label = stage or "other"
                         pair = stages.setdefault(st_label, [0, 0])
-                        pair[1] += 1
-                        if hit_flag:
-                            pair[0] += 1
+                        pair[0] += h
+                        pair[1] += t
         except OSError:
             continue
     summary: dict[str, Any] = {}
@@ -433,7 +476,7 @@ def _read_cache_summary(run_dir: Path) -> dict[str, Any]:
     return summary
 
 
-def _inspect_target_dir(target_dir: Path) -> dict[str, Any]:
+def _inspect_target_dir(target_dir: Path, *, suite_active: bool = False) -> dict[str, Any]:
     status_doc = _read_json_safe(target_dir / "run-status.json")
     status_doc = status_doc if isinstance(status_doc, dict) else {}
     spec_doc = _read_json_safe(target_dir / "run-spec.json")
@@ -441,6 +484,21 @@ def _inspect_target_dir(target_dir: Path) -> dict[str, Any]:
     subj = spec_doc.get("subject") if isinstance(spec_doc.get("subject"), dict) else {}
     cg = spec_doc.get("config_group") if isinstance(spec_doc.get("config_group"), dict) else {}
     locked = _is_file_locked(target_dir / ".daily-run.lock")
+    has_report = (target_dir / "daily_eval_report.html").is_file()
+    raw_state = str(status_doc.get("state") or "").strip()
+    is_competitor_active = (
+        suite_active
+        and not locked
+        and not has_report
+        and raw_state in {"", "running", "preflight"}
+        and (
+            (target_dir / "scores").is_dir()
+            or (target_dir / "retrieval").is_dir()
+            or (target_dir / "identity.json").is_file()
+        )
+    )
+    is_running = locked or is_competitor_active
+    state = raw_state or ("running" if is_running else ("completed" if has_report else "pending"))
     return {
         "run_name": target_dir.name,
         "target_id": str(spec_doc.get("target_id") or target_dir.name),
@@ -449,12 +507,12 @@ def _inspect_target_dir(target_dir: Path) -> dict[str, Any]:
         "repository": str(subj.get("sut_repo") or subj.get("repository") or ""),
         "ref": str(subj.get("ref") or subj.get("sut_branch") or ""),
         "commit": str(subj.get("commit") or "")[:12],
-        "state": str(status_doc.get("state") or ("running" if locked else "pending")),
-        "is_running": locked,
+        "state": state,
+        "is_running": is_running,
         "started_at": str(status_doc.get("started_at") or ""),
         "updated_at": str(status_doc.get("updated_at") or ""),
         "note": str(status_doc.get("note") or ""),
-        "has_report": (target_dir / "daily_eval_report.html").is_file(),
+        "has_report": has_report,
         "jobs": _read_job_progress(target_dir),
         "cache": _read_cache_summary(target_dir),
     }
@@ -516,8 +574,9 @@ def get_daily_run_status(
     active = _is_file_locked(reports_root / _SUITE_LOCK_FILENAME)
     raw_state = _read_json_safe(reports_root / _STATE_FILENAME)
     state = raw_state if isinstance(raw_state, dict) else {}
-    console_pid = state.get("pid")
-    console_owned = active and _pid_alive(console_pid)
+    console_pid = state.get("pgid") or state.get("pid")
+    console_lock_held = _is_file_locked(reports_root / _CONSOLE_ACTIVE_LOCK_FILENAME)
+    console_owned = active and console_lock_held and _pid_alive(console_pid)
     batch_dir = _discover_active_batch(reports_root, state if console_owned else None) if active else None
 
     target_rows: list[dict[str, Any]] = []
@@ -525,7 +584,7 @@ def get_daily_run_status(
         for sub in sorted(batch_dir.iterdir(), key=lambda p: p.name):
             if not sub.is_dir() or sub.name.startswith((".", "_")):
                 continue
-            target_rows.append(_inspect_target_dir(sub))
+            target_rows.append(_inspect_target_dir(sub, suite_active=active))
 
     # Aggregate batch-level cache summary across targets.
     agg_llm_h = agg_llm_t = agg_emb_h = agg_emb_t = 0
@@ -834,24 +893,35 @@ def start_daily_run(
         started_at = datetime.fromtimestamp(started_epoch, tz=SHANGHAI_TZ).isoformat(timespec="seconds")
         deadline_epoch = _resolve_next_clock_epoch(deadline_at, now_epoch=started_epoch) if deadline_at else None
 
-        with log_path.open("ab") as log_handle:
-            header = (
-                f"=== [{started_at}] console daily trigger batch={batch_id} "
-                f"targets={','.join(selected_ids)} preset={sampling_preset} "
-                f"repo={effective_repo} ref={effective_ref} commit={effective_commit[:12]} "
-                f"official_main={is_official_main} deadline_at={deadline_at or 'none'} ===\n"
-            ).encode("utf-8")
-            log_handle.write(header)
-            log_handle.flush()
-            proc = subprocess.Popen(
-                cmd,
-                cwd=str(kit),
-                env=env,
-                stdin=subprocess.DEVNULL,
-                stdout=log_handle,
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
-            )
+        active_lock_path = reports_root / _CONSOLE_ACTIVE_LOCK_FILENAME
+        active_lock = active_lock_path.open("a", encoding="utf-8")
+        try:
+            try:
+                fcntl.flock(active_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise Conflict("当前已有控制台发起的例行评测正在运行，请等待完成或先停止后再启动") from exc
+            with log_path.open("ab") as log_handle:
+                header = (
+                    f"=== [{started_at}] console daily trigger batch={batch_id} "
+                    f"targets={','.join(selected_ids)} preset={sampling_preset} "
+                    f"repo={effective_repo} ref={effective_ref} commit={effective_commit[:12]} "
+                    f"official_main={is_official_main} deadline_at={deadline_at or 'none'} ===\n"
+                ).encode("utf-8")
+                log_handle.write(header)
+                log_handle.flush()
+                proc = subprocess.Popen(
+                    cmd,
+                    cwd=str(run_kit),
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=log_handle,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                    pass_fds=(active_lock.fileno(),),
+                )
+        finally:
+            # Close parent handle immediately so only the child process tree owns the flock!
+            active_lock.close()
 
         state = {
             "pid": proc.pid,
@@ -902,6 +972,8 @@ def stop_daily_run(reports_root: Path, bench: Path, kit: Path) -> dict[str, Any]
     reports_root = Path(reports_root).resolve()
     if not _is_file_locked(reports_root / _SUITE_LOCK_FILENAME):
         raise Conflict("当前没有正在运行的每日例行评测")
+    if not _is_file_locked(reports_root / _CONSOLE_ACTIVE_LOCK_FILENAME):
+        raise Conflict("当前运行中的例行并非由控制台启动，无法从控制台直接停止")
     raw_state = _read_json_safe(reports_root / _STATE_FILENAME)
     state = raw_state if isinstance(raw_state, dict) else {}
     pid = state.get("pgid") or state.get("pid")

@@ -5584,6 +5584,16 @@ def collect_agent_memory_run(
             or release_identity.get("kit_commit_sha")
             or "",
         }
+        for extra_key in (
+            "sut_repo",
+            "ref",
+            "sut_branch",
+            "sut_mr",
+            "is_custom_branch",
+            "is_official_main",
+        ):
+            if extra_key in spec_subject and spec_subject[extra_key] not in (None, ""):
+                subject_meta[extra_key] = spec_subject[extra_key]
 
     if spec_cg:
         config_group_meta = dict(spec_cg)

@@ -121,25 +121,9 @@ def _daily_reports_catalog(reports_dir: Path) -> dict:
             le = lp.get("user_e2e") if isinstance(lp.get("user_e2e"), dict) else {}
             tot = s4.get("totals_by_stage") if isinstance(s4.get("totals_by_stage"), dict) else {}
             repo_url = str(s1.get("sut_repo") or s1.get("repository") or "").strip()
-            sut_repo_explicit = str(s1.get("sut_repo") or "").strip()
             sut_ref = str(s1.get("ref") or s1.get("sut_branch") or "").strip()
             sut_mr = str(s1.get("sut_mr") or "").strip()
-            is_official_main = (
-                bool(s1.get("is_official_main"))
-                if "is_official_main" in s1
-                else (
-                    not bool(s1.get("is_custom_branch"))
-                    and not bool(sut_mr)
-                    and (
-                        not sut_repo_explicit
-                        or sut_repo_explicit.lower()
-                        in {
-                            "https://gitcode.com/openjiuwen/agent-memory.git",
-                            "https://gitcode.com/openjiuwen/agent-memory",
-                        }
-                    )
-                )
-            )
+            is_official_main = sut_source.is_report_official_main(s1)
             runs.append({
                 "date": day_dir.name,
                 "run_name": sub.name,

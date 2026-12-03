@@ -158,8 +158,12 @@ class SutSourceIsolationTests(unittest.TestCase):
             fork_bare = root / "fork-bare.git"
             subprocess.run(["git", "clone", "--bare", "-q", str(fork_work), str(fork_bare)], check=True)
             _git(fork_bare, "update-ref", "refs/merge-requests/559/head", mr_sha)
+            # Create an annotated tag pointing to fork_branch_sha to test peeled commit SHA resolution.
+            _git(fork_work, "checkout", "-q", "feat/fork-recall")
+            _git(fork_work, "tag", "-a", "v9.9-ann", "-m", "annotated release")
+            _git(fork_work, "push", "-q", str(fork_bare), "refs/tags/v9.9-ann")
 
-            # 1) Fast ls-remote preview (downloads zero checkouts).
+            # 1) Fast ls-remote preview (downloads zero checkouts) + annotated tag peels to commit SHA!
             preview = sut_source.resolve_sut_source(
                 bench,
                 str(fork_bare),
@@ -172,6 +176,16 @@ class SutSourceIsolationTests(unittest.TestCase):
             self.assertEqual(preview["checkout_dir"], "")
             self.assertFalse(preview["is_official_main"])
             self.assertFalse((bench / "env" / "sut-checkouts").exists())
+
+            tag_preview = sut_source.resolve_sut_source(
+                bench,
+                str(fork_bare),
+                "v9.9-ann",
+                allow_local=True,
+                materialize=False,
+                fast_ls_remote=True,
+            )
+            self.assertEqual(tag_preview["commit"], fork_branch_sha)
 
             # 2) Materialize fork branch into isolated immutable checkout.
             res_branch = sut_source.resolve_sut_source(
@@ -293,6 +307,109 @@ class TrendIsolationTests(unittest.TestCase):
             self.assertEqual(trend["archived_report_count"], 1)
             self.assertIn("自定义分支/Fork", trend["archived_rows"][0]["archive_reason"])
             self.assertFalse(trend["archived_rows"][0]["is_official_main"])
+
+    def test_fallback_official_check_handles_fork_repository_and_non_mem2_ref(self):
+        self.assertFalse(
+            sut_source.is_report_official_main(
+                {
+                    "subject_id": "agent_memory",
+                    "subject_type": "agent_memory",
+                    "repository": "https://gitcode.com/alice/agent-memory.git",
+                }
+            )
+        )
+        self.assertFalse(
+            sut_source.is_report_official_main(
+                {
+                    "subject_id": "agent_memory",
+                    "subject_type": "agent_memory",
+                    "repository": sut_source.OFFICIAL_SUT_REPO,
+                    "ref": "feat/experimental",
+                }
+            )
+        )
+        self.assertTrue(
+            sut_source.is_report_official_main(
+                {
+                    "subject_id": "agent_memory",
+                    "subject_type": "agent_memory",
+                    "repository": sut_source.OFFICIAL_SUT_REPO,
+                    "ref": "mem2.0",
+                }
+            )
+        )
+
+    def test_closed_loop_run_spec_collect_build_report_and_trend_isolation(self):
+        from daily_report import generate_report_for_run
+
+        with TemporaryDirectory() as tmp:
+            reports = Path(tmp)
+            fork_run = reports / "2026-12-03_15-00-00" / "agent_memory__baseline_top50"
+            (fork_run / "artifacts/canonical/histories").mkdir(parents=True)
+            (fork_run / "artifacts/canonical/queries").mkdir(parents=True)
+            (fork_run / "mini8-run.json").write_text(
+                json.dumps({"run_id": "daily-fork-1", "method_fingerprint": "fp", "deployment_id": "dep"}),
+                encoding="utf-8",
+            )
+            (fork_run / "run-spec.json").write_text(
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "target_id": "agent_memory__baseline_top50",
+                        "run_date": "2026-12-03",
+                        "run_id": "daily-fork-1",
+                        "subject": {
+                            "subject_id": "agent_memory",
+                            "subject_name": "Agent Memory",
+                            "subject_type": "agent_memory",
+                            "repository": "https://gitcode.com/alice/agent-memory.git",
+                            "sut_repo": "https://gitcode.com/alice/agent-memory.git",
+                            "ref": "MR#559",
+                            "sut_mr": "559",
+                            "is_custom_branch": True,
+                            "is_official_main": False,
+                            "commit": "abc123456789",
+                            "kit_commit": "def987654321",
+                        },
+                        "config_group": {
+                            "name": "baseline_top50",
+                            "description": "baseline",
+                            "cutoffs": [50],
+                            "primary_cutoff": 50,
+                            "llm": {"model": "DeepSeek-V4.1-Flash-1017"},
+                            "embedding": {"model": "BAAI/bge-m3"},
+                            "cache_policy": {"llm_cache_mode": "read-write", "embedding_cache_mode": "read-write"},
+                        },
+                        "selection": {"selection_key": "daily-422", "selection_digest": "d" * 64},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            report, paths = generate_report_for_run(fork_run, subject_type="agent_memory")
+            s1 = report["1_test_subject"]
+            self.assertEqual(s1["sut_repo"], "https://gitcode.com/alice/agent-memory.git")
+            self.assertEqual(s1["ref"], "MR#559")
+            self.assertEqual(s1["sut_mr"], "559")
+            self.assertTrue(s1["is_custom_branch"])
+            self.assertFalse(s1["is_official_main"])
+            self.assertIn("MR#559", Path(paths["html_path"]).read_text(encoding="utf-8"))
+            self.assertIn("MR#559", Path(paths["markdown_path"]).read_text(encoding="utf-8"))
+
+            # Official run on same day + our generated fork report -> fork MUST stay out of primary_rows!
+            self._write_report(
+                reports / "2026-12-03_00-00-01" / "agent_memory__baseline_top50",
+                run_date="2026-12-03",
+                score=86.0,
+                repository=sut_source.OFFICIAL_SUT_REPO,
+                ref="mem2.0",
+                is_custom=False,
+            )
+            trend = daily_runner.build_daily_trend(reports)
+            self.assertEqual(trend["primary_report_count"], 1)
+            self.assertEqual(trend["primary_rows"][0]["overall_mean_score_percent"], 86.0)
+            self.assertEqual(trend["archived_report_count"], 1)
+            self.assertFalse(trend["archived_rows"][0]["is_official_main"])
+            self.assertEqual(trend["archived_rows"][0]["sut_mr"], "559")
 
 
 if __name__ == "__main__":

@@ -1170,7 +1170,11 @@ async function dailyPage(gen, query) {
     );
     dailyLocalNote.hidden = dailySutMode !== "local";
     dailyRemoteFields.hidden = dailySutMode === "local";
-    dailyRepoWrap.hidden = dailySutMode === "mr";
+    const mrHasCustomRepo =
+      dailySutMode === "mr" &&
+      Boolean(triggerForm.elements.sut_repo.value.trim()) &&
+      triggerForm.elements.sut_repo.value.trim().toLowerCase() !== defaultRepo.toLowerCase();
+    dailyRepoWrap.hidden = dailySutMode === "mr" && !mrHasCustomRepo;
     dailyRecentChips.hidden = dailySutMode === "mr";
     if (dailySutMode === "mr") {
       dailyRefLabel.textContent = "MR 号或链接";
@@ -1222,12 +1226,20 @@ async function dailyPage(gen, query) {
     resolveMsg.className = "sut-resolve-result";
     resolveMsg.textContent = "正在通过 git ls-remote 校验分支…";
     try {
+      const refText = triggerForm.elements.sut_ref.value.trim();
+      const repoText =
+        dailySutMode === "mr" && /^https?:\/\//i.test(refText)
+          ? ""
+          : triggerForm.elements.sut_repo.value.trim();
       const res = await api("/api/daily/resolve-ref", {
-        repo_url: dailySutMode === "mr" ? "" : triggerForm.elements.sut_repo.value.trim(),
-        ref: triggerForm.elements.sut_ref.value.trim(),
+        repo_url: repoText,
+        ref: refText,
       });
-      if (dailySutMode !== "mr" && res.repo_url) triggerForm.elements.sut_repo.value = res.repo_url;
+      if (res.repo_url) triggerForm.elements.sut_repo.value = res.repo_url;
       if (res.ref) triggerForm.elements.sut_ref.value = res.ref;
+      if (dailySutMode === "mr" && res.repo_url && res.repo_url.toLowerCase() !== defaultRepo.toLowerCase()) {
+        syncDailySutMode("mr");
+      }
       resolveMsg.className = "sut-resolve-result ok";
       const trackBadge = res.is_official_main
         ? '<span class="branch-pill official">正式 mem2.0 主趋势</span>'
@@ -1256,6 +1268,9 @@ async function dailyPage(gen, query) {
         triggerErr.textContent = "请填写 MR 号（如 !559）或粘贴 MR 网页链接";
         return;
       }
+      sutRepo = /^https?:\/\//i.test(sutRef)
+        ? ""
+        : triggerForm.elements.sut_repo.value.trim();
     } else if (dailySutMode === "branch") {
       sutRepo = triggerForm.elements.sut_repo.value.trim();
       sutRef = triggerForm.elements.sut_ref.value.trim();

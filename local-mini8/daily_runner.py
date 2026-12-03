@@ -482,6 +482,23 @@ def _notify_webhook(
         return {"sent": False, "error": f"{type(exc).__name__}: {exc}"}
 
 
+def _is_report_official_main(subject_section: Mapping[str, Any]) -> bool:
+    """Delegate to template/evaluation/control/sut_source.is_report_official_main without heavy package imports."""
+    import importlib.util
+
+    sut_src_path = HERE.parent / "template" / "evaluation" / "control" / "sut_source.py"
+    mod = sys.modules.get("_mem2_sut_source_standalone")
+    if mod is None and sut_src_path.is_file():
+        spec = importlib.util.spec_from_file_location("_mem2_sut_source_standalone", sut_src_path)
+        if spec and spec.loader:
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            sys.modules["_mem2_sut_source_standalone"] = mod
+    if mod is not None and hasattr(mod, "is_report_official_main"):
+        return bool(mod.is_report_official_main(subject_section))
+    return not bool(subject_section.get("is_custom_branch"))
+
+
 def build_daily_trend(reports_root: Path) -> dict[str, Any]:
     """Aggregate all preserved daily subject reports across dates into a trend table."""
     root = Path(reports_root).resolve()
@@ -592,23 +609,10 @@ def build_daily_trend(reports_root: Path) -> dict[str, Any]:
                     md_path = run_dir / REPORT_FILENAMES[1]
                     html_path = run_dir / REPORT_FILENAMES[2]
                     repo_url = str(s1.get("sut_repo") or s1.get("repository") or "").strip()
-                    sut_repo_explicit = str(s1.get("sut_repo") or "").strip()
                     sut_ref = str(s1.get("ref") or s1.get("sut_branch") or "").strip()
                     sut_mr = str(s1.get("sut_mr") or "").strip()
-                    is_official_main_flag = s1.get("is_official_main")
-                    is_custom_branch = (
-                        bool(s1.get("is_custom_branch"))
-                        or (is_official_main_flag is False)
-                        or bool(sut_mr)
-                        or (
-                            bool(sut_repo_explicit)
-                            and sut_repo_explicit.lower()
-                            not in {
-                                "https://gitcode.com/openjiuwen/agent-memory.git",
-                                "https://gitcode.com/openjiuwen/agent-memory",
-                            }
-                        )
-                    )
+                    is_official_main = _is_report_official_main(s1)
+                    is_custom_branch = not is_official_main
                     rows.append(
                         {
                             "run_date": str(s1.get("run_date") or date_dir.name)[:10],
