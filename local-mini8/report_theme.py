@@ -285,6 +285,26 @@ button.diag-toggle[aria-expanded="true"] .caret{transform:rotate(180deg)}
 .caret{display:inline-block;transition:transform .15s ease}
 tr.diag-row>td,tr.detail-row>td{padding:0;background:var(--surface-2);border-bottom:2px solid var(--accent);vertical-align:top}
 .diag-body,.detail-box{padding:16px 20px;font-size:13px}
+.q-perf-strip{display:flex;flex-direction:column;gap:5px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-sm);padding:8px 12px;margin-bottom:10px;font-size:12px;color:var(--ink-2)}
+.q-perf-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px}
+.q-perf-label{display:inline-block;padding:1px 6px;border-radius:4px;background:var(--surface-2);border:1px solid var(--line);color:var(--muted);font-size:11px;font-weight:700;letter-spacing:.02em}
+.q-perf-strip span{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.q-perf-strip strong{color:var(--ink);font-variant-numeric:tabular-nums}
+.q-pager{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin:10px 0 18px;padding:8px 12px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-sm);font-size:12.5px;color:var(--muted)}
+.q-pager-controls{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.q-pager button.chip:disabled{opacity:.45;cursor:not-allowed}
+.view-tabs{display:inline-flex;flex-wrap:wrap;align-items:center;background:var(--surface-2);border:1px solid var(--line-strong);border-radius:999px;padding:2px;gap:2px}
+.view-tab{border:none;background:transparent;color:var(--ink-2);border-radius:999px;padding:4px 11px;font-size:12.5px;font-weight:600;cursor:pointer;font-family:inherit;transition:all .15s ease;white-space:nowrap}
+.view-tab:hover{color:var(--ink);background:var(--surface-hover)}
+.view-tab.active{background:var(--accent);color:#fff}
+table.wide-table[data-view="overview"] .v-col:not(.v-ov),
+table.wide-table[data-view="latency"] .v-col:not(.v-lat),
+table.wide-table[data-view="token"] .v-col:not(.v-tok){display:none}
+table.wide-table:not([data-view="overview"]) .only-ov{display:none}
+.jump-btn{border:1px solid var(--accent-border);background:var(--accent-soft);color:var(--accent);border-radius:999px;padding:3px 10px;font-size:12px;font-weight:600;cursor:pointer;font-family:inherit;margin-left:8px;vertical-align:middle}
+.jump-btn:hover{background:var(--accent);color:#fff}
+.hotspot-qid{background:none;border:none;padding:0;font:inherit;cursor:pointer;color:var(--accent);text-decoration:underline;text-underline-offset:2px}
+.hotspot-qid:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:3px}
 .diag-reason,.sub-reason{background:var(--warn-bg);border-left:3px solid var(--warn-bar);color:var(--warn-ink);padding:8px 12px;border-radius:6px;margin-bottom:10px;font-size:13px}
 .kv-grid{display:flex;flex-direction:column;gap:7px;margin-bottom:12px}
 .kv-row{display:grid;grid-template-columns:86px 1fr;gap:10px;font-size:13px}
@@ -327,7 +347,7 @@ footer{margin-top:32px;padding-top:14px;border-top:1px solid var(--line);color:v
     + """
   --bg:#ffffff;
   }
-  .topbar,.theme-btn,nav,.toolbar,.q-toolbar{display:none !important}
+  .topbar,.theme-btn,nav,.toolbar,.q-toolbar,.q-pager,.jump-btn{display:none !important}
   body{background:#fff;color:var(--ink)}
   main{padding:0;max-width:none}
   .card,.panel,header{box-shadow:none;break-inside:avoid}
@@ -395,8 +415,15 @@ def render_delta_bar_html(
     delta_pct: Any,
     *,
     max_abs: float = 25.0,
+    lower_is_better: bool = False,
+    unit: str = "%",
+    digits: int = 2,
 ) -> str:
-    """Render a centered diverging delta bar paired with a signed semantic badge."""
+    """Render a centered diverging delta bar paired with a signed semantic badge.
+
+    When `lower_is_better=True` (e.g., latency metrics), negative delta is styled as
+    improvement (green) and positive delta as regression (red).
+    """
     if (
         isinstance(delta_pct, bool)
         or not isinstance(delta_pct, (int, float))
@@ -404,21 +431,26 @@ def render_delta_bar_html(
     ):
         return '<span class="badge neutral">—</span>'
     val = float(delta_pct)
+    fmt = f"{{:.{digits}f}}{unit}"
     if abs(val) <= 1e-6:
         return (
             '<span class="delta-cell">'
             '<span class="delta-track" aria-hidden="true"></span>'
-            '<span class="badge neutral">0.00%</span>'
+            f'<span class="badge neutral">{escape(fmt.format(0.0))}</span>'
             "</span>"
         )
     span = min(50.0, (abs(val) / max(1.0, float(max_abs))) * 50.0)
     span = max(3.0, span)
-    if val > 0:
-        bar_html = f'<span class="delta-fill pos" style="width:{span:.1f}%"></span>'
-        badge = f'<span class="badge pass">+{val:.2f}%</span>'
+    improved = (val < 0) if lower_is_better else (val > 0)
+    sign_str = f"+{fmt.format(val)}" if val > 0 else fmt.format(val)
+    if improved:
+        bar_cls = "neg" if val < 0 else "pos"
+        bar_html = f'<span class="delta-fill {bar_cls}" style="width:{span:.1f}%;background:var(--pass-bar)"></span>'
+        badge = f'<span class="badge pass">{escape(sign_str)}</span>'
     else:
-        bar_html = f'<span class="delta-fill neg" style="width:{span:.1f}%"></span>'
-        badge = f'<span class="badge fail">{val:.2f}%</span>'
+        bar_cls = "pos" if val > 0 else "neg"
+        bar_html = f'<span class="delta-fill {bar_cls}" style="width:{span:.1f}%;background:var(--fail-bar)"></span>'
+        badge = f'<span class="badge fail">{escape(sign_str)}</span>'
     return (
         '<span class="delta-cell">'
         f'<span class="delta-track" aria-hidden="true">{bar_html}</span>'

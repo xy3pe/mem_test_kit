@@ -550,6 +550,23 @@ def build_daily_trend(reports_root: Path) -> dict[str, Any]:
                         if isinstance(cache.get("embedding_cache"), dict)
                         else {}
                     )
+                    s5 = (
+                        report.get("5_question_duration_by_stage")
+                        if isinstance(report.get("5_question_duration_by_stage"), dict)
+                        else {}
+                    )
+                    lp = (
+                        s5.get("latency_profile")
+                        if isinstance(s5.get("latency_profile"), dict)
+                        else {}
+                    )
+                    lw = lp.get("write") if isinstance(lp.get("write"), dict) else {}
+                    lr = lp.get("retrieval") if isinstance(lp.get("retrieval"), dict) else {}
+                    le = lp.get("user_e2e") if isinstance(lp.get("user_e2e"), dict) else {}
+                    lw_ack = lw.get("add_ack_ms") if isinstance(lw.get("add_ack_ms"), dict) else {}
+                    lr_net = lr.get("net_ms") if isinstance(lr.get("net_ms"), dict) else {}
+                    lr_loc = lr.get("local_engine_ms") if isinstance(lr.get("local_engine_ms"), dict) else {}
+                    le_net = le.get("net_seconds") if isinstance(le.get("net_seconds"), dict) else {}
                     md_path = run_dir / REPORT_FILENAMES[1]
                     html_path = run_dir / REPORT_FILENAMES[2]
                     rows.append(
@@ -584,6 +601,15 @@ def build_daily_trend(reports_root: Path) -> dict[str, Any]:
                             "llm_total_tokens": all_llm.get("total_tokens"),
                             "embedding_total_tokens": all_embed.get("total_tokens"),
                             "total_wall_seconds": s1.get("total_wall_seconds"),
+                            "write_mode": lw.get("write_mode"),
+                            "add_turn_p50_ms": lw_ack.get("p50"),
+                            "add_turn_p95_ms": lw_ack.get("p95"),
+                            "add_effective_turn_ms": lw.get("weighted_effective_turn_ms"),
+                            "retrieval_p50_ms": lr_net.get("p50"),
+                            "retrieval_p95_ms": lr_net.get("p95"),
+                            "retrieval_local_p95_ms": lr_loc.get("p95"),
+                            "user_e2e_p50_s": le_net.get("p50"),
+                            "user_e2e_p95_s": le_net.get("p95"),
                             "llm_cache_hit_rate_percent": llm_cache.get(
                                 "hit_rate_percent"
                             ),
@@ -714,8 +740,28 @@ def write_daily_trend(reports_root: Path) -> dict[str, str]:
             cells.append(str(row.get("archive_reason") or "—"))
         else:
             cells.append(_fmt(row.get("delta_mean_score_percent"), "%", signed=True))
+        ret_pair = (
+            f"{_fmt(row.get('retrieval_p50_ms'))} / {_fmt(row.get('retrieval_p95_ms'))}"
+            if (row.get("retrieval_p50_ms") is not None or row.get("retrieval_p95_ms") is not None)
+            else "—"
+        )
+        write_cell = (
+            (
+                f"{_fmt(row.get('add_turn_p50_ms'))} / 均摊 {_fmt(row.get('add_effective_turn_ms'))} (异步)"
+                if row.get("write_mode") == "async"
+                else _fmt(row.get("add_turn_p50_ms"))
+            )
+            if row.get("add_turn_p50_ms") is not None
+            else (
+                f"均摊 {_fmt(row.get('add_effective_turn_ms'))}"
+                if row.get("add_effective_turn_ms") is not None
+                else "—"
+            )
+        )
         cells.extend(
             [
+                ret_pair,
+                write_cell,
                 _fmt(row.get("llm_total_tokens")),
                 _fmt(row.get("total_wall_seconds")),
                 _fmt(row.get("llm_cache_hit_rate_percent"), "%"),
@@ -737,8 +783,8 @@ def write_daily_trend(reports_root: Path) -> dict[str, str]:
     if primary_rows:
         lines.extend(
             [
-                "| 评测日期 | 测试对象 | 配置组 | 样本集 | 代码版本 | 完成题数 | 总正确率 | 较上次变化 | LLM Token | 总耗时（秒） | LLM 缓存 | Embedding 缓存 | 详细报告 |",
-                "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+                "| 评测日期 | 测试对象 | 配置组 | 样本集 | 代码版本 | 完成题数 | 总正确率 | 较上次变化 | 检索 P50/P95 (ms) | 写入 P50 (ms/turn) | LLM Token | 总耗时（秒） | LLM 缓存 | Embedding 缓存 | 详细报告 |",
+                "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
             ]
         )
         for row in reversed(primary_rows):
@@ -755,8 +801,8 @@ def write_daily_trend(reports_root: Path) -> dict[str, str]:
                 "<details>",
                 f"<summary>历史重跑与未完成/失败记录归档（共 {len(archived_rows)} 条，点击展开）</summary>",
                 "",
-                "| 评测日期 | 测试对象 | 配置组 | 样本集 | 代码版本 | 完成题数 | 总正确率 | 归档原因 | LLM Token | 总耗时（秒） | LLM 缓存 | Embedding 缓存 | 详细报告 |",
-                "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+                "| 评测日期 | 测试对象 | 配置组 | 样本集 | 代码版本 | 完成题数 | 总正确率 | 归档原因 | 检索 P50/P95 (ms) | 写入 P50 (ms/turn) | LLM Token | 总耗时（秒） | LLM 缓存 | Embedding 缓存 | 详细报告 |",
+                "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
             ]
         )
         for row in reversed(archived_rows):
@@ -2125,6 +2171,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_diff.add_argument("--max-regressed-count", type=int, default=None)
     p_diff.add_argument("--max-root-cause-spike", type=int, default=None)
     p_diff.add_argument(
+        "--max-retrieval-p95-increase-pct",
+        type=float,
+        default=None,
+        help="Trigger latency gate when paired retrieval P95 increases beyond this percentage (requires n>=20 and >=50ms delta)",
+    )
+    p_diff.add_argument(
+        "--max-add-turn-p95-increase-pct",
+        type=float,
+        default=None,
+        help="Trigger latency gate when per-turn write P95 increases beyond this percentage (requires turns>=20 and >=50ms delta)",
+    )
+    p_diff.add_argument(
         "--fail-on-regression",
         action="store_true",
         help="Return exit code 4 when regression gate triggers",
@@ -2327,6 +2385,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 max_score_drop_pct=args.max_score_drop_pct,
                 max_regressed_count=args.max_regressed_count,
                 max_root_cause_spike=args.max_root_cause_spike,
+                max_retrieval_p95_increase_pct=args.max_retrieval_p95_increase_pct,
+                max_add_turn_p95_increase_pct=args.max_add_turn_p95_increase_pct,
             )
         except (OSError, ValueError) as exc:
             print(f"Error: {exc}", file=sys.stderr)

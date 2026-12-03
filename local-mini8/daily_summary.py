@@ -879,8 +879,13 @@ def _build_selection_group(
         tot = _as_dict(
             run.report["4_question_token_usage_by_stage"].get("totals_by_stage")
         )
-        s5_summary = _as_dict(run.report["5_question_duration_by_stage"].get("summary"))
+        s5_doc = _as_dict(run.report.get("5_question_duration_by_stage"))
+        s5_summary = _as_dict(s5_doc.get("summary"))
         dur = _as_dict(s5_summary.get("by_stage_seconds"))
+        lp = _as_dict(s5_doc.get("latency_profile"))
+        lw = _as_dict(lp.get("write"))
+        lr = _as_dict(lp.get("retrieval"))
+        le = _as_dict(lp.get("user_e2e"))
         run_wall = s5_summary.get("run_wall_seconds")
         stage_rows.append(
             {
@@ -915,15 +920,31 @@ def _build_selection_group(
                         "mean": _as_dict(dur.get(stage)).get("mean"),
                         "p50": _as_dict(dur.get(stage)).get("p50"),
                         "p90": _as_dict(dur.get(stage)).get("p90"),
+                        "p95": _as_dict(dur.get(stage)).get("p95"),
+                        "p99": _as_dict(dur.get(stage)).get("p99"),
                         "total": _as_dict(dur.get(stage)).get("total"),
                     }
                     for stage in (
                         "history_build",
                         "retrieval",
                         "answer",
+                        "user_e2e",
                         "judge",
                         "query_total",
                     )
+                },
+                "latency_summary": {
+                    "write_mode": lw.get("write_mode"),
+                    "add_turn_p50_ms": _as_dict(lw.get("add_ack_ms")).get("p50"),
+                    "add_turn_p95_ms": _as_dict(lw.get("add_ack_ms")).get("p95"),
+                    "add_effective_turn_ms": lw.get("weighted_effective_turn_ms"),
+                    "retrieval_p50_ms": _as_dict(lr.get("net_ms")).get("p50"),
+                    "retrieval_p95_ms": _as_dict(lr.get("net_ms")).get("p95"),
+                    "retrieval_local_p95_ms": _as_dict(lr.get("local_engine_ms")).get(
+                        "p95"
+                    ),
+                    "user_e2e_p50_s": _as_dict(le.get("net_seconds")).get("p50"),
+                    "user_e2e_p95_s": _as_dict(le.get("net_seconds")).get("p95"),
                 },
             }
         )
@@ -1729,11 +1750,11 @@ def render_daily_summary_markdown(summary: Mapping[str, Any]) -> str:
                     "LLM Token（实际 / 含缓存等效）",
                     "Embedding Token",
                     "整轮耗时（秒）",
+                    "写入 P50/P95（ms/turn）",
+                    "检索 P50/P95（ms，本地 P95）",
+                    "用户 E2E P50/P95（秒）",
                     "记忆构建均值（秒）",
-                    "记忆检索均值（秒）",
-                    "答案生成均值（秒）",
-                    "自动判分均值（秒）",
-                    "单题查询中位/P90（秒）",
+                    "单题查询 P50/P95（秒）",
                 ],
                 [
                     [
@@ -1747,21 +1768,21 @@ def render_daily_summary_markdown(summary: Mapping[str, Any]) -> str:
                         f"{_fmt_num(row['all_llm_total_tokens'])} / {_fmt_num(row['all_llm_logical_tokens'])}",
                         _fmt_num(row["all_embedding_tokens"]),
                         _fmt_num(row["run_wall_seconds"], digits=1),
+                        (
+                            f"{_fmt_num(_as_dict(row.get('latency_summary')).get('add_turn_p50_ms'), digits=1)} / {_fmt_num(_as_dict(row.get('latency_summary')).get('add_turn_p95_ms'), digits=1)}"
+                            + (
+                                f" (异步均摊 {_fmt_num(_as_dict(row.get('latency_summary')).get('add_effective_turn_ms'), digits=1)})"
+                                if _as_dict(row.get("latency_summary")).get("write_mode") == "async"
+                                else ""
+                            )
+                        ),
+                        f"{_fmt_num(_as_dict(row.get('latency_summary')).get('retrieval_p50_ms'), digits=1)} / {_fmt_num(_as_dict(row.get('latency_summary')).get('retrieval_p95_ms'), digits=1)} (本地 {_fmt_num(_as_dict(row.get('latency_summary')).get('retrieval_local_p95_ms'), digits=1)})",
+                        f"{_fmt_num(_as_dict(row.get('latency_summary')).get('user_e2e_p50_s'), digits=2)} / {_fmt_num(_as_dict(row.get('latency_summary')).get('user_e2e_p95_s'), digits=2)}",
                         _fmt_num(
                             row["duration_by_stage_seconds"]["history_build"]["mean"],
                             digits=2,
                         ),
-                        _fmt_num(
-                            row["duration_by_stage_seconds"]["retrieval"]["mean"],
-                            digits=2,
-                        ),
-                        _fmt_num(
-                            row["duration_by_stage_seconds"]["answer"]["mean"], digits=2
-                        ),
-                        _fmt_num(
-                            row["duration_by_stage_seconds"]["judge"]["mean"], digits=2
-                        ),
-                        f"{_fmt_num(row['duration_by_stage_seconds']['query_total']['p50'], digits=2)} / {_fmt_num(row['duration_by_stage_seconds']['query_total']['p90'], digits=2)}",
+                        f"{_fmt_num(row['duration_by_stage_seconds']['query_total']['p50'], digits=2)} / {_fmt_num(row['duration_by_stage_seconds']['query_total']['p95'] if row['duration_by_stage_seconds']['query_total'].get('p95') is not None else row['duration_by_stage_seconds']['query_total']['p90'], digits=2)}",
                     ]
                     for row in group["3_stage_cost_and_duration"]
                 ],
@@ -2143,11 +2164,11 @@ def render_daily_summary_html(summary: Mapping[str, Any]) -> str:
                 "LLM Token\n（实际 / 等效）",
                 "Embedding\nToken",
                 "整轮耗时\n（秒）",
+                "写入 P50/P95\n（ms/turn）",
+                "检索 P50/P95\n（ms · 本地P95）",
+                "用户 E2E\nP50/P95（秒）",
                 "记忆构建\n均值（秒）",
-                "记忆检索\n均值（秒）",
-                "答案生成\n均值（秒）",
-                "自动判分\n均值（秒）",
-                "单题查询\n中位/P90（秒）",
+                "单题评测\nP50/P95（秒）",
             ],
             [
                 [
@@ -2164,29 +2185,27 @@ def render_daily_summary_html(summary: Mapping[str, Any]) -> str:
                     escape(_fmt_num(r["all_embedding_tokens"])),
                     escape(_fmt_num(r["run_wall_seconds"], digits=1)),
                     escape(
+                        f"{_fmt_num(_as_dict(r.get('latency_summary')).get('add_turn_p50_ms'), digits=1)} / {_fmt_num(_as_dict(r.get('latency_summary')).get('add_turn_p95_ms'), digits=1)}"
+                        + (
+                            f" (异步均摊 {_fmt_num(_as_dict(r.get('latency_summary')).get('add_effective_turn_ms'), digits=1)})"
+                            if _as_dict(r.get("latency_summary")).get("write_mode") == "async"
+                            else ""
+                        )
+                    ),
+                    escape(
+                        f"{_fmt_num(_as_dict(r.get('latency_summary')).get('retrieval_p50_ms'), digits=1)} / {_fmt_num(_as_dict(r.get('latency_summary')).get('retrieval_p95_ms'), digits=1)} (本地 {_fmt_num(_as_dict(r.get('latency_summary')).get('retrieval_local_p95_ms'), digits=1)})"
+                    ),
+                    escape(
+                        f"{_fmt_num(_as_dict(r.get('latency_summary')).get('user_e2e_p50_s'), digits=2)} / {_fmt_num(_as_dict(r.get('latency_summary')).get('user_e2e_p95_s'), digits=2)}"
+                    ),
+                    escape(
                         _fmt_num(
                             r["duration_by_stage_seconds"]["history_build"]["mean"],
                             digits=2,
                         )
                     ),
                     escape(
-                        _fmt_num(
-                            r["duration_by_stage_seconds"]["retrieval"]["mean"],
-                            digits=2,
-                        )
-                    ),
-                    escape(
-                        _fmt_num(
-                            r["duration_by_stage_seconds"]["answer"]["mean"], digits=2
-                        )
-                    ),
-                    escape(
-                        _fmt_num(
-                            r["duration_by_stage_seconds"]["judge"]["mean"], digits=2
-                        )
-                    ),
-                    escape(
-                        f"{_fmt_num(r['duration_by_stage_seconds']['query_total']['p50'], digits=2)} / {_fmt_num(r['duration_by_stage_seconds']['query_total']['p90'], digits=2)}"
+                        f"{_fmt_num(r['duration_by_stage_seconds']['query_total']['p50'], digits=2)} / {_fmt_num(r['duration_by_stage_seconds']['query_total']['p95'] if r['duration_by_stage_seconds']['query_total'].get('p95') is not None else r['duration_by_stage_seconds']['query_total']['p90'], digits=2)}"
                     ),
                 ]
                 for r in group["3_stage_cost_and_duration"]

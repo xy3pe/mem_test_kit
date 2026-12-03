@@ -524,6 +524,8 @@ class LocalTransport:
             "hits": 0,
             "misses": 0,
             "bypass": 0,
+            "admission_wait_ms": 0.0,
+            "upstream_http_ms": 0.0,
             "status": "error",
             "correlation": headers.get("X-Mem2-Correlation-Id", ""),
         }
@@ -553,7 +555,15 @@ class LocalTransport:
         slot_id: str | None = None
         if row["stage"] != "embedding":
             deadline = time.monotonic() + timeout
-            selected_key, slot_id = acquire_llm_key_slot(deadline=deadline)
+            adm_started = time.perf_counter()
+            try:
+                selected_key, slot_id = acquire_llm_key_slot(deadline=deadline)
+            finally:
+                row["admission_wait_ms"] = round(
+                    float(row.get("admission_wait_ms") or 0.0)
+                    + (time.perf_counter() - adm_started) * 1000.0,
+                    3,
+                )
             timeout = deadline - time.monotonic()
             if timeout <= 0:
                 raise TransportFailure(
@@ -565,9 +575,17 @@ class LocalTransport:
         }
         if selected_key and row["stage"] != "embedding":
             clean["Authorization"] = f"Bearer {selected_key}"
-        response = self.upstream.post_json(
-            url, headers=clean, payload=payload, timeout=timeout
-        )
+        http_started = time.perf_counter()
+        try:
+            response = self.upstream.post_json(
+                url, headers=clean, payload=payload, timeout=timeout
+            )
+        finally:
+            row["upstream_http_ms"] = round(
+                float(row.get("upstream_http_ms") or 0.0)
+                + (time.perf_counter() - http_started) * 1000.0,
+                3,
+            )
         if response.status_code == 429 and row["stage"] != "embedding":
             try:
                 delay = float(response.header("retry-after", "60"))

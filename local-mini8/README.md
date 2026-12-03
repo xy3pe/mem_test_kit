@@ -39,9 +39,9 @@ git clone --depth 1 --branch mem2.0 https://gitcode.com/openJiuwen/agent-memory.
 
 1. **测试对象（`1_test_subject`）**：对象名称、`subject_id`、类型（`agent_memory` / `competitor`）、代码仓库与 commit、评测工具 commit、`run_id`、测试日期、起止与墙钟耗时、固定样本集信息。
 2. **配置组（`2_config_group`）**：配置组名称与说明、检索深度档位（`cutoffs` 与 `primary_cutoff`）、LLM 与 Embedding 模型参数、系统参数（`infer` / `classifier` / `query_rewrite` / 竞品原生参数）、缓存策略、方法指纹。
-3. **每道题的结果与总正确率（`3_question_results_and_accuracy`）**：主评与全档位总正确率（综合均分、对错题正确率、按点打分题均分、按数据集评分汇总）、**错题根因分布与金标证据召回率**、逐题结果明细以及**行内就地展开**的错题根因详情（顶部直接对比标准答案与提取后的模型最终答案，支持按错因/数据集/题干筛选，并折叠展示完整推理、标准证据核查与 Top K 召回片段）。
-4. **每道题的 Token 消耗（分阶段）（`4_question_token_usage_by_stage`）**：按 `history_build`（原始值与多题共享历史均摊值）、`retrieval`、`answer`、`judge` 统计每道题的 LLM 输入/输出/总 Token 及 Embedding Token，同时汇总全轮分阶段总消耗（均摊之和与全轮真实消耗严格对账，零重复计数）。
-5. **每道题的执行时间（分阶段）（`5_question_duration_by_stage`）**：按 `history_build`（原始与均摊）、`retrieval`、`answer`、`judge` 统计每道题各阶段执行耗时与总耗时，以及各阶段均值/P50/P90/最大值。
+3. **每道题的结果与总正确率（`3_question_results_and_accuracy`）**：主评与全档位总正确率（综合均分、对错题正确率、按点打分题均分、按数据集评分汇总）、**错题根因分布与金标证据召回率**，以及**唯一统一逐题工作台**（每行融合结果/根因、检索耗时与冷暖、用户 E2E 与查询/均摊 Token，支持默认每页 50 条分页、按耗时/Token/得分排序、`仅看慢检索 (>=P95)`/错因/数据集/搜索筛选，点击任意行就地展开分阶段耗时/Token 拆解条、标准答案、模型作答与召回证据）。
+4. **每道题的 Token 消耗（分阶段）（`4_question_token_usage_by_stage`）**：JSON 保留全量逐题明细并按 `history_build`（原始值与均摊值）、`retrieval`、`answer`、`judge` 严格对账；HTML/MD 展示分阶段总消耗与可点击跳转的 **Top-10 最高 Token 消耗热点榜**。
+5. **每道题的执行时间（分阶段）（`5_question_duration_by_stage`）**：JSON 保留全量逐题耗时与结构化 `latency_profile`（`P50/P90/P95/P99`、同步/异步写入双口径、冷暖与本地引擎拆解、不含判分的用户侧 E2E）；HTML/MD 展示检索耗时构成堆叠条、可比性能画像、分阶段统计与可点击跳转的 **Top-10 最慢检索热点榜**。
 6. **LLM 缓存与 Embedding 缓存命中率统计（`6_cache_hit_rate_stats`）**：
    - LLM 响应缓存：查库数、命中数、未命中数、绕过数、命中率、上游实发请求、节省请求与节省 Token（总体 + 分 stage + 分 phase + 分数据集）。
    - Embedding 向量缓存：按文本条数命中率（`item_hits / item_lookups`）与按批次整批命中率（`fully_cached_batches / batch_lookups`）、部分命中批数、上游提交文本数（总体 + 分 phase + 分数据集）。
@@ -62,6 +62,7 @@ git clone --depth 1 --branch mem2.0 https://gitcode.com/openJiuwen/agent-memory.
 | `daily_suite.yml` | 声明式每日测试矩阵（所有测试对象与配置组、模型/深度/缓存策略，配合 `local.env.example` 默认 422 题 daily 采样） |
 | `suite_config.py` | 配置解析与强校验（fail-closed） |
 | `daily_runner.py` | 每日编排 CLI（`plan` / `preflight` / `update` / `run` / `report` / `summary` / `trend` / `diff` / `prune`），全局跨天互斥锁、共享冻结样本、隔离单对象失败、永久留存与自动回归告警 |
+| `latency_stats.py` | 可比时延统计引擎（`P50/P90/P95/P99`、同步/异步写入 `Ack` vs `Ready/Effective` 双口径、历史长度分桶与防抖时延回归门禁） |
 | `report_theme.py` | 四类每日 HTML 报告共享的零 CDN 统一视觉设计系统（Light/Dark 主题切换、毛玻璃顶栏面包屑、内联进度条、双向 Delta 条与堆叠比例条） |
 | `daily_diff.py` | 严格配对交集 Diff 与回归门禁引擎（支持 8h 截断不完整运行隔离、根因迁移矩阵、Webhook 告警、输出 `daily-diff.{json,md,html}`，触发门禁可返回退出码 `4`） |
 | `daily_trend_html.py` | 零 CDN 跨天趋势交互式 HTML/SVG 看板渲染器（准确率曲线、SUT commit 变更锚点、金标召回、根因分布与缓存命中率） |
