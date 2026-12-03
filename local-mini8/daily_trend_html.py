@@ -7,6 +7,13 @@ import math
 from html import escape
 from typing import Any, Mapping
 
+from report_theme import (
+    REPORT_THEME_CSS,
+    THEME_INIT_SCRIPT,
+    THEME_TOGGLE_SCRIPT,
+    render_topbar_html,
+)
+
 
 def _sanitize_json_value(value: Any) -> Any:
     if isinstance(value, float):
@@ -43,18 +50,32 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
     report_count = int(trend.get("report_count") or 0)
 
     selection_keys = sorted(
-        {str(r.get("selection_key") or "default") for r in primary_rows + archived_rows}
+        {
+            str(r.get("selection_key") or "default")
+            for r in (primary_rows + archived_rows)
+            if isinstance(r, Mapping)
+        }
     ) or ["default"]
 
     payload = {
+        "generated_at": generated_at,
+        "date_count": date_count,
+        "report_count": report_count,
+        "selection_keys": selection_keys,
         "primary_rows": primary_rows,
         "archived_rows": archived_rows,
-        "selection_keys": selection_keys,
     }
     embedded_json = _safe_json_for_script(payload)
 
     sel_options = "".join(
         f'<option value="{escape(sk)}">{escape(sk)}</option>' for sk in selection_keys
+    )
+    topbar_html = render_topbar_html(
+        breadcrumbs=[("报告总目录", "./"), ("跨天趋势看板", None)],
+        badges=[
+            (f"{date_count} 天", "info"),
+            (f"{report_count} 份报告", "neutral"),
+        ],
     )
 
     return f"""<!doctype html>
@@ -63,68 +84,36 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>每日评测历史趋势看板</title>
+{THEME_INIT_SCRIPT}
 <style>
-:root{{--ink:#162d35;--muted:#4d656c;--line:#d2dde0;--accent:#00685c;--bg:#f5f7f6;--card:#f8fbfa}}
-*{{box-sizing:border-box}}
-body{{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}}
-main{{max-width:1380px;margin:0 auto;padding:28px clamp(16px,3vw,42px) 56px;background:#fff;box-shadow:0 1px 4px rgba(16,42,50,.06)}}
-header{{border-bottom:3px solid var(--accent);padding-bottom:14px;margin-bottom:20px}}
-.eyebrow{{font-size:13px;font-weight:600;color:var(--accent)}}
-h1{{margin:6px 0 8px;font-size:26px;line-height:1.25}}
-h2{{margin:28px 0 10px;font-size:19px;border-left:4px solid var(--accent);padding-left:10px}}
-.meta{{margin:0;color:var(--muted);font-size:13.5px}}
-.toolbar{{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:14px 0}}
-select{{border:1px solid var(--line);border-radius:6px;padding:5px 10px;font-size:13.5px;background:#fff;color:var(--ink)}}
-.cards{{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:14px 0}}
-.card{{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px 14px}}
-.card .label{{font-size:12px;color:var(--muted)}}
-.card .val{{font-size:20px;font-weight:700;color:var(--accent);margin:4px 0}}
-.card .sub{{font-size:12.5px;color:var(--muted)}}
-.chart-wrap{{border:1px solid var(--line);border-radius:8px;background:#fcfefd;padding:14px;margin:10px 0 18px}}
-.legend{{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:10px;font-size:13px}}
-.legend-item{{display:inline-flex;align-items:center;gap:6px;cursor:pointer}}
-.swatch{{width:12px;height:12px;border-radius:3px;display:inline-block}}
-svg.trend-svg{{width:100%;height:300px;display:block}}
-.tooltip{{font-size:12.5px;color:var(--muted);margin-top:8px;min-height:20px}}
-.scroll{{overflow-x:auto;margin:8px 0 16px}}
-table{{border-collapse:collapse;width:100%;font-size:13.5px;font-variant-numeric:tabular-nums}}
-th,td{{border-bottom:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:middle}}
-th{{background:#eaf3f0;white-space:nowrap;font-weight:600;line-height:1.35}}
-th.num,td.num{{text-align:right;white-space:nowrap}}
-th.col-nowrap,td.col-nowrap{{white-space:nowrap}}
-tbody tr:nth-child(even){{background:#f9fbfb}}
-.badge{{display:inline-block;padding:1px 7px;border-radius:4px;font-size:12px;font-weight:600;white-space:nowrap}}
-.badge.up{{background:#e3f5ec;color:#0b6b41}}
-.badge.down{{background:#fdecec;color:#a61d24}}
-.badge.warn{{background:#fff3d6;color:#8c5400}}
-.badge.flat{{background:#eef2f4;color:#4d656c}}
-code{{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;background:#f0f4f5;padding:1px 4px;border-radius:3px}}
-a{{color:var(--accent)}}
-details{{margin-top:16px;border:1px solid var(--line);border-radius:8px;padding:10px 14px;background:#fafcfc}}
-summary{{cursor:pointer;font-weight:600;color:var(--muted)}}
-footer{{margin-top:28px;padding-top:12px;border-top:1px solid var(--line);color:var(--muted);font-size:12.5px}}
+{REPORT_THEME_CSS}
 </style>
 </head>
-<body><main>
-<header>
-  <div class="eyebrow">Mem2 Evaluation Kit · 跨天历史趋势看板</div>
-  <h1>每日评测准确率、错因与成本演化</h1>
-  <p class="meta">更新时间：{escape(generated_at)} · 累计留存 {date_count} 天 / {report_count} 份评测报告 · 主表仅展示每日最新完整运行（同日重跑与未完成记录归档至底部）</p>
+<body>
+{topbar_html}
+<main>
+<header class="page-head">
+  <div class="eyebrow">Mem2 每日多对象记忆评测 · 跨天趋势看板</div>
+  <h1>每日评测历史趋势与根因演化</h1>
+  <p class="meta">更新时间：{escape(generated_at)} · 累计留存 {date_count} 天 / {report_count} 份报告（主趋势仅含每日最新完整运行，8h 兜底与同日重跑记录单独归档）</p>
 </header>
 
 <div class="toolbar">
-  <label for="sel-filter"><strong>样本集筛选：</strong></label>
+  <label for="sel-filter"><strong>样本集：</strong></label>
   <select id="sel-filter">{sel_options}</select>
-  <label><input type="checkbox" id="show-incomplete"> 图表包含未完成（8h 兜底）记录</label>
+  <label style="margin-left:8px;font-size:13px;color:var(--muted);display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+    <input type="checkbox" id="show-incomplete"> 图表包含未完成（8h 兜底）记录
+  </label>
 </div>
 
 <div class="cards" id="kpi-cards"></div>
 
-<h2>1. 综合均分演进曲线（含 SUT Commit 变更锚点）</h2>
-<div class="chart-wrap">
+<h2>1. 综合均分跨天演进曲线（虚线标注代码版本变更，点击圆点打开报告）</h2>
+<div class="chart-wrap" id="chart-wrap">
   <div class="legend" id="chart-legend"></div>
-  <svg id="trend-svg" class="trend-svg" viewBox="0 0 960 300" preserveAspectRatio="xMidYMid meet"></svg>
-  <div class="tooltip" id="chart-tip">将鼠标悬停在数据点上查看当日准确率、SUT Commit、金标召回率与 Token 消耗；点击节点打开详细报告。</div>
+  <svg class="trend-svg" id="trend-svg" viewBox="0 0 960 320" preserveAspectRatio="xMidYMid meet"></svg>
+  <div class="chart-popover" id="chart-popover"></div>
+  <div class="tooltip" id="chart-tip">将鼠标悬停在数据点上查看详情，点击图例可显示/隐藏曲线。</div>
 </div>
 
 <h2>2. 主趋势明细（最新在前）</h2>
@@ -152,7 +141,7 @@ footer{{margin-top:28px;padding-top:12px;border-top:1px solid var(--line);color:
 
 <details id="archived-box">
   <summary id="archived-summary">同日历史重跑与未完成/8h 兜底记录归档</summary>
-  <div class="scroll">
+  <div class="scroll" style="margin-top:10px">
     <table>
       <thead>
         <tr>
@@ -175,10 +164,11 @@ footer{{margin-top:28px;padding-top:12px;border-top:1px solid var(--line);color:
   <a href="daily-trend.json">趋势数据 (JSON)</a> · <a href="daily-trend.md">Markdown 版本</a> · <a href="./">全部报告目录</a>
 </footer>
 </main>
+{THEME_TOGGLE_SCRIPT}
 <script>
 (function(){{
   var DATA = {embedded_json};
-  var COLORS = ['#00685c','#1f6feb','#d97706','#c92a2a','#7c3aed','#0891b2','#4b5563'];
+  var COLORS = ['#2563eb','#10b981','#f59e0b','#ef4444','#8b5cf6','#06b6d4','#64748b'];
   var selEl = document.getElementById('sel-filter');
   var incEl = document.getElementById('show-incomplete');
   var hiddenSeries = {{}};
@@ -190,6 +180,12 @@ footer{{margin-top:28px;padding-top:12px;border-top:1px solid var(--line);color:
     if (typeof v !== 'number' || !isFinite(v)) return '<span class="badge flat">—</span>';
     var cls = v > 1e-6 ? 'up' : (v < -1e-6 ? 'down' : 'flat');
     return '<span class="badge ' + cls + '">' + esc(fmtPct(v, true)) + '</span>';
+  }}
+  function scoreBar(v){{
+    if (typeof v !== 'number' || !isFinite(v)) return '<span class="muted">—</span>';
+    var w = Math.max(0, Math.min(100, v));
+    var cls = v >= 75 ? 'hi' : (v >= 45 ? 'mid' : 'lo');
+    return '<span class="score-cell"><strong>' + esc(fmtPct(v)) + '</strong><span class="score-track"><span class="score-fill ' + cls + '" style="width:' + w.toFixed(1) + '%"></span></span></span>';
   }}
   function diagText(d){{
     if (!d || typeof d !== 'object') return '—';
@@ -240,8 +236,12 @@ footer{{margin-top:28px;padding-top:12px;border-top:1px solid var(--line);color:
     }});
     var cardsHtml = Object.keys(latestBySeries).map(function(k){{
       var r = latestBySeries[k];
+      var pct = typeof r.overall_mean_score_percent === 'number' && isFinite(r.overall_mean_score_percent) ? r.overall_mean_score_percent : null;
+      var barW = pct == null ? 0 : Math.max(0, Math.min(100, pct));
+      var barCls = pct == null ? 'lo' : (pct >= 75 ? 'hi' : (pct >= 45 ? 'mid' : 'lo'));
       return '<div class="card"><div class="label">' + esc(k) + '</div>'
-        + '<div class="val">' + esc(fmtPct(r.overall_mean_score_percent)) + '</div>'
+        + '<div class="val val-accent">' + esc(fmtPct(pct)) + '</div>'
+        + '<div style="margin:2px 0 8px"><span class="score-track" style="width:100%"><span class="score-fill ' + barCls + '" style="width:' + barW.toFixed(1) + '%"></span></span></div>'
         + '<div class="sub">' + esc(r.run_date) + ' · ' + deltaBadge(r.delta_mean_score_percent) + ' · <code>' + esc(r.commit || '—') + '</code></div></div>';
     }}).join('') || '<div class="card"><div class="label">当前样本集暂无完整记录</div><div class="val">—</div></div>';
     document.getElementById('kpi-cards').innerHTML = cardsHtml;
@@ -249,6 +249,9 @@ footer{{margin-top:28px;padding-top:12px;border-top:1px solid var(--line);color:
     // SVG Chart
     var svg = document.getElementById('trend-svg');
     var tip = document.getElementById('chart-tip');
+    var pop = document.getElementById('chart-popover');
+    var wrap = document.getElementById('chart-wrap');
+    pop.style.display = 'none';
     var seriesMap = {{}};
     var xSet = {{}};
     var useBatchAxis = inc;
@@ -281,25 +284,30 @@ footer{{margin-top:28px;padding-top:12px;border-top:1px solid var(--line);color:
     }});
 
     if (!dates.length) {{
-      svg.innerHTML = '<text x="480" y="150" text-anchor="middle" fill="#4d656c" font-size="14">当前筛选下暂无可绘制的评分数据</text>';
+      svg.innerHTML = '<text x="480" y="160" text-anchor="middle" fill="var(--muted)" font-size="14">当前筛选下暂无可绘制的评分数据</text>';
     }} else {{
-      var padL = 52, padR = 24, padT = 20, padB = 42, W = 960, H = 300;
+      var padL = 52, padR = 24, padT = 26, padB = 44, W = 960, H = 320;
       var plotW = W - padL - padR, plotH = H - padT - padB;
       var xOf = function(d){{
         var i = dates.indexOf(d);
         return dates.length === 1 ? padL + plotW / 2 : padL + (plotW * i) / (dates.length - 1);
       }};
       var yOf = function(pct){{ return padT + plotH * (1 - Math.max(0, Math.min(100, pct)) / 100); }};
-      var parts = [];
+      var defs = [];
+      seriesNames.forEach(function(name, idx){{
+        var col = COLORS[idx % COLORS.length];
+        defs.push('<linearGradient id="grad-' + idx + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="' + col + '" stop-opacity="0.18"/><stop offset="100%" stop-color="' + col + '" stop-opacity="0.01"/></linearGradient>');
+      }});
+      var parts = ['<defs>' + defs.join('') + '</defs>'];
       [0,25,50,75,100].forEach(function(g){{
         var y = yOf(g);
-        parts.push('<line x1="' + padL + '" y1="' + y + '" x2="' + (W - padR) + '" y2="' + y + '" stroke="#e4ecef" stroke-width="1"/>');
-        parts.push('<text x="' + (padL - 8) + '" y="' + (y + 4) + '" text-anchor="end" fill="#4d656c" font-size="11">' + g + '%</text>');
+        parts.push('<line x1="' + padL + '" y1="' + y + '" x2="' + (W - padR) + '" y2="' + y + '" stroke="var(--line)" stroke-width="1" stroke-dasharray="' + (g === 0 ? '' : '3,3') + '"/>');
+        parts.push('<text x="' + (padL - 8) + '" y="' + (y + 4) + '" text-anchor="end" fill="var(--muted)" font-size="11">' + g + '%</text>');
       }});
-      var step = Math.max(1, Math.ceil(dates.length / 10));
+      var step = Math.max(1, Math.ceil(dates.length / 8));
       dates.forEach(function(d, idx){{
         if (idx % step === 0 || idx === dates.length - 1) {{
-          parts.push('<text x="' + xOf(d) + '" y="' + (H - 14) + '" text-anchor="middle" fill="#4d656c" font-size="11">' + esc(d) + '</text>');
+          parts.push('<text x="' + xOf(d) + '" y="' + (H - 14) + '" text-anchor="middle" fill="var(--muted)" font-size="11">' + esc(d) + '</text>');
         }}
       }});
       seriesNames.forEach(function(name, idx){{
@@ -307,24 +315,54 @@ footer{{margin-top:28px;padding-top:12px;border-top:1px solid var(--line);color:
         var col = COLORS[idx % COLORS.length];
         var pts = seriesMap[name];
         var dAttr = pts.map(function(r, i){{ return (i === 0 ? 'M' : 'L') + xOf(xKeyOf(r)).toFixed(1) + ',' + yOf(r.overall_mean_score_percent).toFixed(1); }}).join(' ');
-        parts.push('<path d="' + dAttr + '" fill="none" stroke="' + col + '" stroke-width="2.4"/>');
+        if (pts.length > 1) {{
+          var firstX = xOf(xKeyOf(pts[0])).toFixed(1);
+          var lastX = xOf(xKeyOf(pts[pts.length - 1])).toFixed(1);
+          var baseY = yOf(0).toFixed(1);
+          parts.push('<path d="' + dAttr + ' L' + lastX + ',' + baseY + ' L' + firstX + ',' + baseY + ' Z" fill="url(#grad-' + idx + ')"/>');
+        }}
+        parts.push('<path d="' + dAttr + '" fill="none" stroke="' + col + '" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>');
         var prevCommit = null;
-        pts.forEach(function(r, pIdx){{
+        pts.forEach(function(r){{
           var xk = xKeyOf(r);
           var cx = xOf(xk), cy = yOf(r.overall_mean_score_percent);
           if (r.commit && prevCommit && r.commit !== prevCommit) {{
             parts.push('<line x1="' + cx + '" y1="' + padT + '" x2="' + cx + '" y2="' + (H - padB) + '" stroke="' + col + '" stroke-dasharray="3,3" opacity="0.45"/>');
+            parts.push('<text x="' + cx + '" y="' + (padT - 8) + '" text-anchor="middle" fill="' + col + '" font-size="10" font-family="ui-monospace,monospace">' + esc(String(r.commit).slice(0, 7)) + '</text>');
           }}
           if (r.commit) prevCommit = r.commit;
           var batchLabel = r.date_dir || r.batch_id || r.run_date;
           var info = name + ' | ' + batchLabel + ' | 均分 ' + fmtPct(r.overall_mean_score_percent) + ' | Commit ' + (r.commit || '—') + ' | 完成 ' + fmtDone(r) + ' | Token ' + fmtNum(r.llm_total_tokens);
           var href = safeRelHref(r.report_html);
-          parts.push('<circle cx="' + cx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="4.5" fill="' + col + '" stroke="#fff" stroke-width="1.5" style="cursor:pointer" data-info="' + esc(info) + '" data-href="' + esc(href) + '"/>');
+          parts.push(
+            '<circle cx="' + cx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="4.8" fill="' + col + '" stroke="var(--surface)" stroke-width="2" style="cursor:pointer"'
+            + ' data-info="' + esc(info) + '" data-href="' + esc(href) + '"'
+            + ' data-series="' + esc(name) + '" data-batch="' + esc(batchLabel) + '"'
+            + ' data-score="' + esc(fmtPct(r.overall_mean_score_percent)) + '" data-commit="' + esc(r.commit || '—') + '"'
+            + ' data-done="' + esc(fmtDone(r)) + '" data-tokens="' + esc(fmtNum(r.llm_total_tokens)) + '"/>'
+          );
         }});
       }});
       svg.innerHTML = parts.join('');
       svg.querySelectorAll('circle').forEach(function(c){{
-        c.addEventListener('mouseenter', function(){{ tip.textContent = c.getAttribute('data-info'); }});
+        c.addEventListener('mouseenter', function(ev){{
+          tip.textContent = c.getAttribute('data-info');
+          pop.innerHTML = '<div class="pop-title">' + esc(c.getAttribute('data-series')) + '</div>'
+            + '<div class="pop-row"><span>批次</span><strong>' + esc(c.getAttribute('data-batch')) + '</strong></div>'
+            + '<div class="pop-row"><span>综合均分</span><strong>' + esc(c.getAttribute('data-score')) + '</strong></div>'
+            + '<div class="pop-row"><span>完成题数</span><strong>' + esc(c.getAttribute('data-done')) + '</strong></div>'
+            + '<div class="pop-row"><span>代码版本</span><strong>' + esc(c.getAttribute('data-commit')) + '</strong></div>'
+            + '<div class="pop-row"><span>LLM Token</span><strong>' + esc(c.getAttribute('data-tokens')) + '</strong></div>';
+          pop.style.display = 'block';
+          var rect = wrap.getBoundingClientRect();
+          var x = ev.clientX - rect.left + 14;
+          var y = ev.clientY - rect.top - 12;
+          if (x + 250 > rect.width) x = Math.max(12, ev.clientX - rect.left - 250);
+          if (y < 8) y = 8;
+          pop.style.left = x + 'px';
+          pop.style.top = y + 'px';
+        }});
+        c.addEventListener('mouseleave', function(){{ pop.style.display = 'none'; }});
         c.addEventListener('click', function(){{ var h = safeRelHref(c.getAttribute('data-href')); if (h) window.open(h, '_blank', 'noopener,noreferrer'); }});
       }});
     }}
@@ -333,10 +371,10 @@ footer{{margin-top:28px;padding-top:12px;border-top:1px solid var(--line);color:
     document.getElementById('primary-tbody').innerHTML = prim.slice().reverse().map(function(r){{
       return '<tr>'
         + '<td class="col-nowrap">' + esc(r.run_date) + '</td>'
-        + '<td class="col-nowrap">' + esc((r.subject_name || r.subject_id) + ' (' + r.config_group + ')') + '</td>'
+        + '<td class="col-nowrap"><strong>' + esc((r.subject_name || r.subject_id) + ' (' + r.config_group + ')') + '</strong></td>'
         + '<td class="col-nowrap"><code>' + esc(r.commit || '—') + '</code></td>'
         + '<td class="num">' + esc(fmtDone(r)) + '</td>'
-        + '<td class="num"><strong>' + esc(fmtPct(r.overall_mean_score_percent)) + '</strong></td>'
+        + '<td class="num">' + scoreBar(r.overall_mean_score_percent) + '</td>'
         + '<td class="num">' + deltaBadge(r.delta_mean_score_percent) + '</td>'
         + '<td class="num">' + esc(fmtPct(r.evidence_recall_at_k_percent)) + '</td>'
         + '<td class="col-nowrap">' + esc(diagText(r.failure_diagnosis_counts)) + '</td>'
@@ -355,7 +393,7 @@ footer{{margin-top:28px;padding-top:12px;border-top:1px solid var(--line);color:
         + '<td class="col-nowrap">' + esc((r.subject_name || r.subject_id) + ' (' + r.config_group + ')') + '</td>'
         + '<td class="col-nowrap"><code>' + esc(r.commit || '—') + '</code></td>'
         + '<td class="num">' + esc(fmtDone(r)) + '</td>'
-        + '<td class="num">' + esc(fmtPct(r.overall_mean_score_percent)) + '</td>'
+        + '<td class="num">' + scoreBar(r.overall_mean_score_percent) + '</td>'
         + '<td class="col-nowrap">' + esc(reason) + '</td>'
         + '<td class="num">' + esc(fmtNum(r.llm_total_tokens)) + '</td>'
         + '<td class="col-nowrap">' + reportLinks(r) + '</td>'

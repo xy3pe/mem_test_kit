@@ -30,6 +30,12 @@ from typing import Any, Mapping, Sequence
 from zoneinfo import ZoneInfo
 
 from failure_diagnosis import _safe_rank
+from report_theme import (
+    REPORT_THEME_CSS,
+    THEME_INIT_SCRIPT,
+    THEME_TOGGLE_SCRIPT,
+    render_topbar_html,
+)
 
 DAILY_SUMMARY_SCHEMA_VERSION = 1
 DAILY_SUMMARY_KIND = "daily_multi_subject_summary_report"
@@ -2425,110 +2431,33 @@ def render_daily_summary_html(summary: Mapping[str, Any]) -> str:
         else f"共 {summary['total_subject_runs']} 份评测报告"
     )
 
+    topbar_html = render_topbar_html(
+        breadcrumbs=[
+            ("报告总目录", "../"),
+            ("跨天趋势看板", "../daily-trend.html"),
+            (f"当日汇总 · {summary['run_date']}", None),
+        ],
+        badges=[
+            (f"{active_cnt} 个对象", "info"),
+            (f"{summary['selection_group_count']} 个样本集", "neutral"),
+        ],
+    )
+
     return f"""<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>每日评测汇总报告 · {escape(str(summary["run_date"]))}</title>
+{THEME_INIT_SCRIPT}
 <style>
-:root{{--ink:#162d35;--muted:#4d656c;--line:#d2dde0;--accent:#00685c;--bg:#f5f7f6;--card:#f8fbfa}}
-*{{box-sizing:border-box}}
-body{{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}}
-main{{max-width:1360px;margin:0 auto;padding:30px clamp(16px,3vw,44px) 56px;background:#fff;box-shadow:0 1px 4px rgba(16,42,50,.06)}}
-header{{border-bottom:3px solid var(--accent);padding-bottom:16px;margin-bottom:22px}}
-.eyebrow{{font-size:13px;font-weight:600;color:var(--accent);letter-spacing:0.04em}}
-h1{{margin:6px 0 8px;font-size:clamp(22px,3vw,30px);line-height:1.25}}
-.meta{{margin:0 0 10px;color:var(--muted);font-size:13.5px}}
-h2{{margin:32px 0 10px;font-size:21px;border-left:4px solid var(--accent);padding-left:10px}}
-h3{{margin:22px 0 8px;font-size:17px;color:var(--ink)}}
-h4{{margin:14px 0 6px;font-size:14.5px;color:var(--muted)}}
-p.note{{color:var(--muted);font-size:13.5px;margin:6px 0 12px}}
-.cards{{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin:16px 0}}
-.card{{min-width:0;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:13px 15px}}
-.card .label{{font-size:12px;color:var(--muted)}}
-.card .val{{font-size:clamp(16px,1.5vw,20px);font-weight:700;line-height:1.3;color:var(--accent);margin:4px 0;overflow-wrap:anywhere;word-break:break-word}}
-.card .sub{{font-size:12.5px;color:var(--muted);overflow-wrap:anywhere;word-break:break-word}}
-.scroll{{overflow-x:auto;margin:8px 0 16px}}
-table{{border-collapse:collapse;width:100%;font-size:13.5px;font-variant-numeric:tabular-nums}}
-th,td{{border-bottom:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:middle}}
-th{{background:#eaf3f0;white-space:nowrap;font-weight:600;line-height:1.35}}
-th.num,td.num{{text-align:right;white-space:nowrap}}
-th.col-nowrap,td.col-nowrap{{white-space:nowrap}}
-th.col-subj{{white-space:nowrap;line-height:1.3;min-width:140px}}
-.th-main{{font-weight:600;color:var(--ink);white-space:nowrap}}
-.th-sub{{font-size:11.5px;font-weight:500;color:var(--muted);white-space:nowrap;margin-top:2px}}
-table.wide-table th{{white-space:nowrap}}
-table.wide-table th.col-sticky,table.wide-table td.col-sticky{{position:sticky;left:0;z-index:2;white-space:nowrap;box-shadow:1px 0 0 var(--line)}}
-table.wide-table th.col-sticky{{background:#eaf3f0;z-index:3}}
-table.wide-table tbody tr td.col-sticky{{background:#fff}}
-table.wide-table tbody tr:nth-child(even) td.col-sticky{{background:#f9fbfb}}
-tbody tr:nth-child(even){{background:#f9fbfb}}
-code{{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;background:#f0f4f5;padding:1px 4px;border-radius:3px}}
-.badge{{display:inline-block;padding:1px 7px;border-radius:4px;font-size:12px;font-weight:600;white-space:nowrap}}
-.badge.up{{background:#e3f5ec;color:#0b6b41}}
-.badge.down{{background:#fdecec;color:#a61d24}}
-.badge.warn{{background:#fff3d6;color:#8c5400}}
-.badge.flat{{background:#eef2f4;color:#4d656c}}
-.badge.base{{background:#e6f0fa;color:#14569e}}
-.muted{{color:var(--muted);font-size:12.5px}}
-.cell-outcome{{display:inline-flex;align-items:center;gap:5px;flex-wrap:nowrap;white-space:nowrap}}
-.q-toolbar{{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 0 6px}}
-.chip-group{{display:flex;flex-wrap:wrap;gap:6px}}
-.chip{{border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:999px;padding:4px 11px;font-size:12.5px;cursor:pointer;font-family:inherit}}
-.chip:hover{{background:#edf5f3;border-color:var(--accent)}}
-.chip.active{{background:var(--accent);color:#fff;border-color:var(--accent)}}
-.chip.ghost{{background:#f7fafa;color:var(--muted)}}
-.toolbar-actions{{margin-left:auto;display:flex;gap:6px}}
-.filter-input{{border:1px solid var(--line);border-radius:6px;padding:4px 8px;font-size:12.5px;background:#fff;color:var(--ink);font-family:inherit;flex:1 1 220px;max-width:340px}}
-td.col-cat,th.col-cat{{white-space:nowrap;width:1%}}
-th.col-qinfo,td.col-qinfo{{min-width:260px}}
-.q-meta-line{{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin-bottom:3px;font-size:12px}}
-.q-tag{{display:inline-block;padding:0 6px;border-radius:4px;background:#eef4f3;color:var(--muted);font-size:11.5px;white-space:nowrap}}
-.q-text-preview{{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.4;color:var(--ink)}}
-td.col-subj-cell{{min-width:130px}}
-tr.diff-row{{cursor:pointer}}
-tr.diff-row:hover{{background:#f3f9f7 !important}}
-tr.diff-row.is-open{{background:#eaf4f1 !important}}
-button.diag-toggle{{border:none;cursor:pointer;font-family:inherit;display:inline-flex;align-items:center;gap:4px}}
-button.diag-toggle:hover{{filter:brightness(0.95)}}
-button.diag-toggle[aria-expanded="true"] .caret{{transform:rotate(180deg)}}
-.caret{{display:inline-block;transition:transform 0.15s ease}}
-tr.diag-row>td{{padding:0;background:#fcfefd;border-bottom:2px solid var(--accent);vertical-align:top}}
-.diag-body{{padding:14px 18px}}
-.kv-grid{{display:flex;flex-direction:column;gap:7px;margin-bottom:12px}}
-.kv-row{{display:grid;grid-template-columns:82px 1fr;gap:10px;font-size:13.5px}}
-.kv-k{{color:var(--muted);font-weight:600}}
-.kv-v{{min-width:0;overflow-wrap:anywhere}}
-.compact-list{{margin:0;padding-left:18px}}
-.cmp-grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px}}
-.cmp-card{{border:1px solid var(--line);border-radius:8px;padding:11px 13px;background:#fff;min-width:0}}
-.cmp-head{{display:flex;flex-direction:column;gap:5px;margin-bottom:8px;padding-bottom:7px;border-bottom:1px solid #edf2f3}}
-.cmp-title{{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:13.5px;line-height:1.3}}
-.cmp-status{{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12.5px}}
-.sub-reason{{background:#fff8eb;border-left:3px solid #d9822b;padding:6px 9px;border-radius:4px;font-size:12.5px;margin-bottom:7px}}
-.sub-meta{{font-size:12.5px;color:var(--muted);margin-bottom:6px;overflow-wrap:anywhere}}
-.final-ans{{font-size:13.5px;background:#f5f9f8;border:1px solid var(--line);border-radius:6px;padding:7px 10px;margin-bottom:6px;overflow-wrap:anywhere}}
-pre.ans{{margin:0;padding:8px 10px;background:#f5f8f9;border:1px solid var(--line);border-radius:6px;white-space:pre-wrap;word-break:break-word;font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;max-height:260px;overflow:auto}}
-details.sub-details{{margin-top:8px;border:1px dashed var(--line);border-radius:6px;padding:6px 9px;background:#fafcfc}}
-details.sub-details>summary{{cursor:pointer;font-size:12.5px;font-weight:600;color:var(--accent)}}
-details.history-details{{margin-top:18px;border:1px solid var(--line);border-radius:8px;padding:10px 14px;background:#fafcfc}}
-details.history-details>summary{{cursor:pointer;font-size:13.5px;font-weight:600;color:var(--muted)}}
-details.history-details[open]>summary{{margin-bottom:8px;color:var(--ink)}}
-.ctx-list{{margin:6px 0 0;padding-left:16px;font-size:12.5px}}
-.ctx-list li{{margin:4px 0;overflow-wrap:anywhere}}
-.ctx-list li.gold-item{{background:#e9f7ef;padding:3px 6px;border-radius:4px}}
-.warn-banner{{background:#fff7e6;border:1px solid #f0c36d;color:#6d4700;padding:10px 14px;border-radius:6px;margin:12px 0;font-size:13.5px}}
-nav{{display:flex;flex-wrap:wrap;gap:8px 14px;font-size:13.5px;margin-top:8px}}
-nav a{{text-decoration:none;padding:3px 9px;border-radius:999px;background:#edf5f3}}
-nav a:hover{{background:#dcece8}}
-a{{color:var(--accent)}}
-footer{{margin-top:32px;padding-top:12px;border-top:1px solid var(--line);color:var(--muted);font-size:12.5px}}
-@media print{{body{{background:#fff}}main{{box-shadow:none;padding:0}}nav{{display:none}}}}
+{REPORT_THEME_CSS}
 </style>
 </head>
-<body><main>
-<header>
+<body>
+{topbar_html}
+<main>
+<header class="page-head">
   <div class="eyebrow">每日评测汇总报告 · {escape(str(summary["run_date"]))}</div>
   <h1>多对象评测横向对比汇总</h1>
   <p class="meta">{escape(runs_meta)} · {summary["selection_group_count"]} 个样本集分组 · 生成时间 {escape(str(summary["generated_at"]))}</p>
@@ -2540,6 +2469,7 @@ footer{{margin-top:32px;padding-top:12px;border-top:1px solid var(--line);color:
   <a href="daily-summary.json">数据文件 (JSON)</a> · <a href="daily-summary.md">Markdown 版本</a> · <a href="daily-suite-index.md">当日报告目录</a>
 </footer>
 </main>
+{THEME_TOGGLE_SCRIPT}
 <script>
 (function(){{
   function toggleRow(row, forceOpen) {{

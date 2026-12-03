@@ -50,6 +50,8 @@ Mnemotree 全局操作锁的并发改造见
 
 研发闭环与例行稳定性加固见 [Phase 47](phase-47-diff-trend-and-update-resilience.md)：新增 `daily.sh diff` 同题配对归因与回归门禁告警、`daily-trend.html` 零 CDN 跨天趋势可视化看板，以及 `daily_update` 非 SUT 远端网络超时降级与 PyPI 离线重装兜底（`implemented`）。
 
+四类每日 HTML 报告统一视觉设计系统与微可视化升级见 [Phase 48](phase-48-unified-report-design-system.md)：抽离共享零 CDN 主题模块 `report_theme.py`，统一 `daily_report`、`daily_summary`、`daily_trend_html` 与 `daily_diff` 的深浅色模式、毛玻璃面包屑顶栏、内联得分条、双向 Delta 条与堆叠比例条（`implemented`）。
+
 ## 流程
 
 1. 开始架构 Phase 前，复制 [phase-template.md](phase-template.md) 为 `phase-N-<slug>.md`。
