@@ -254,6 +254,12 @@ def cache_usage(root, bench):
 def read_task(folder):
     task = read_json(folder / "task.json")
     task.setdefault("created_by", "")
+    if not task.get("trigger_source"):
+        task["trigger_source"] = (
+            "daily_schedule"
+            if task["created_by"] in {"daily", "daily-schedule"}
+            else ("daily_manual" if task.get("daily_batch_id") else "manual")
+        )
     task["config"].setdefault("cache", dict(HISTORICAL_CACHE))
     task["config"].setdefault("cache_scope", "isolated")
     if task["config"].get("subject_id", "agent_memory") == "agent_memory":
@@ -294,8 +300,170 @@ def lock_task(folder):
     return lock
 
 
-def inspect_task(folder):
+def _is_file_locked_ro(path: Path) -> bool:
+    if not path.is_file():
+        return False
+    try:
+        with path.open("r+b") as handle:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+            else:
+                fcntl.flock(handle, fcntl.LOCK_UN)
+                return False
+    except OSError:
+        return False
+
+
+def _reconcile_daily_report(task: dict, run: Path) -> bool:
+    report_path = run / "daily_eval_report.json"
+    if not report_path.is_file():
+        return False
+    try:
+        report = read_json(report_path)
+        acc = report["3_question_results_and_accuracy"]["overall_accuracy"]
+        completed = acc.get("succeeded_questions")
+        score = acc.get("overall_mean_score_percent")
+        has_report = (run / "daily_eval_report.html").is_file()
+        s1 = report.get("1_test_subject") or {}
+        finished_at = s1.get("finished_at") or now()
+        started_at = s1.get("started_at") or task.get("started")
+        run_status = read_json(run / "run-status.json") if (run / "run-status.json").is_file() else {}
+        complete = has_report and completed == task.get("planned")
+        task.update(
+            status="succeeded" if complete else "interrupted",
+            started=started_at,
+            ended=finished_at,
+            completed=completed,
+            score=score,
+            has_report=has_report,
+            detail="" if complete else str(run_status.get("note") or "评测已结束并生成部分报告。"),
+        )
+        return True
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def _live_completed_count(run: Path) -> int | None:
+    identity = run / "mini8-run.json"
+    db = run / "runtime/run_store.sqlite3"
+    if identity.is_file() and db.is_file():
+        try:
+            store = EvaluationJobStore(RunStore(db, read_only=True), read_only=True)
+            jobs = store.list_jobs(read_json(identity)["run_id"])
+            return sum(job.kind == "query_eval" and job.status == "succeeded" for job in jobs)
+        except (sqlite3.OperationalError, OSError, ValueError, KeyError):
+            return None
+    scores_dir = run / "scores"
+    if scores_dir.is_dir():
+        done = 0
+        for res_path in scores_dir.glob("*/*/result.json"):
+            try:
+                doc = read_json(res_path)
+            except (OSError, ValueError):
+                continue
+            if isinstance(doc, dict):
+                st = str(doc.get("status") or "").strip().lower()
+                if st in {"succeeded", "ok", "passed"} or (not st and doc.get("score") is not None):
+                    done += 1
+        return done
+    return None
+
+
+def _inspect_daily_bridged_task(folder: Path, task: dict, reports_root: Path | None) -> dict:
+    run_link = folder / "run"
+    run = run_link.resolve(strict=False)
+    batch_id = str(task.get("daily_batch_id") or "")
+    target_id = str(task.get("daily_target_id") or run.name)
+    if reports_root is not None:
+        base_reports = Path(reports_root).resolve()
+        if batch_id and target_id and not run.is_dir():
+            candidate = base_reports / batch_id / target_id
+            if candidate.is_dir():
+                run = candidate
+        suite_lock_path = base_reports / ".daily-suite.lock"
+    else:
+        suite_lock_path = run.parent.parent / ".daily-suite.lock"
+
+    target_locked = _is_file_locked_ro(run / ".daily-run.lock")
+    suite_locked = _is_file_locked_ro(suite_lock_path)
+    run_status = {}
+    if (run / "run-status.json").is_file():
+        try:
+            raw_st = read_json(run / "run-status.json")
+            if isinstance(raw_st, dict):
+                run_status = raw_st
+        except (OSError, ValueError):
+            run_status = {}
+
+    if not target_locked and (run / "daily_eval_report.json").is_file():
+        if _reconcile_daily_report(task, run):
+            write_json(folder / "task.json", task)
+            return task
+
+    raw_state = str(run_status.get("state") or "").strip().lower()
+    competitor_active = (
+        suite_locked
+        and not target_locked
+        and raw_state in {"", "running", "preflight"}
+        and (
+            (run / "scores").is_dir()
+            or (run / "retrieval").is_dir()
+            or (run / "identity.json").is_file()
+        )
+    )
+    target_active = target_locked or (suite_locked and raw_state in {"preflight", "running"}) or competitor_active
+    if target_active:
+        changed = task["status"] != "running"
+        task["status"] = "running"
+        if not task.get("started"):
+            task["started"] = str(run_status.get("started_at") or now())
+            changed = True
+        completed = _live_completed_count(run)
+        if completed is not None:
+            task["completed"] = completed
+        if changed:
+            write_json(folder / "task.json", task)
+        return task
+
+    if suite_locked:
+        if task["status"] != "queued":
+            task["status"] = "queued"
+            write_json(folder / "task.json", task)
+        return task
+
+    if task["status"] in {"running", "queued"}:
+        if _reconcile_daily_report(task, run):
+            write_json(folder / "task.json", task)
+            return task
+        if raw_state == "failed":
+            task.update(
+                status="failed",
+                ended=str(run_status.get("updated_at") or now()),
+                detail=str(run_status.get("note") or "评测执行失败，请查看日志。"),
+            )
+        else:
+            task.update(
+                status="interrupted",
+                ended=str(run_status.get("updated_at") or now()),
+                detail=str(
+                    run_status.get("note")
+                    or (
+                        "在轮到该目标前例行批次已结束。"
+                        if task["status"] == "queued"
+                        else "执行进程已退出，可以复制配置后重新运行。"
+                    )
+                ),
+            )
+        write_json(folder / "task.json", task)
+    return task
+
+
+def inspect_task(folder, *, reports_root=None):
     task = read_task(folder)
+    if task.get("daily_batch_id") and task["status"] in {"running", "queued"}:
+        return _inspect_daily_bridged_task(folder, task, reports_root)
     if task["status"] == "running":
         try:
             lock = lock_task(folder)
@@ -309,43 +477,15 @@ def inspect_task(folder):
                         info = read_json(metadata)
                         task["mcp_services"].append({"endpoint": info["endpoint"], "scope": info["scope"],
                                                      "connection_file": str(private_file)})
-            identity = run / "mini8-run.json"
-            db = run / "runtime/run_store.sqlite3"
-            if identity.is_file() and db.is_file():
-                try:
-                    store = EvaluationJobStore(RunStore(db, read_only=True), read_only=True)
-                    jobs = store.list_jobs(read_json(identity)["run_id"])
-                    task["completed"] = sum(job.kind == "query_eval" and job.status == "succeeded" for job in jobs)
-                except sqlite3.OperationalError:
-                    # The launcher creates the projection after publishing run identity.
-                    pass
+            completed = _live_completed_count(run)
+            if completed is not None:
+                task["completed"] = completed
             return task
         with lock:
             task = read_task(folder)
             if task["status"] == "running":
                 run = folder / "run"
-                report_path = run / "daily_eval_report.json"
-                if report_path.is_file():
-                    try:
-                        report = read_json(report_path)
-                        acc = report["3_question_results_and_accuracy"]["overall_accuracy"]
-                        completed = acc.get("succeeded_questions")
-                        score = acc.get("overall_mean_score_percent")
-                        has_report = (run / "daily_eval_report.html").is_file()
-                        finished_at = report.get("1_test_subject", {}).get("finished_at") or now()
-                        run_status = read_json(run / "run-status.json") if (run / "run-status.json").is_file() else {}
-                        complete = has_report and completed == task.get("planned")
-                        task.update(
-                            status="succeeded" if complete else "interrupted",
-                            ended=finished_at,
-                            completed=completed,
-                            score=score,
-                            has_report=has_report,
-                            detail="" if complete else str(run_status.get("note") or "评测已结束并生成部分报告。"),
-                        )
-                    except (OSError, ValueError, KeyError, TypeError):
-                        task.update(status="interrupted", ended=now(), detail="执行进程已退出，可以复制配置后重新运行。")
-                else:
+                if not _reconcile_daily_report(task, run):
                     task.update(status="interrupted", ended=now(), detail="执行进程已退出，可以复制配置后重新运行。")
                 write_json(folder / "task.json", task)
     return task

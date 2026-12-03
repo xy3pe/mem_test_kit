@@ -18,14 +18,23 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from threading import Thread
-from typing import Any, Mapping
+from threading import Event, Thread
+from typing import Any, Callable, Mapping
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import yaml
 
+from . import console_environment as environments
 from . import sut_source
-from .daily_console import Conflict, sut_revision
+from .console_sampling import sample_count
+from .daily_console import (
+    COMPETITOR_FIELDS,
+    DEFAULT as CONSOLE_DEFAULT,
+    Conflict,
+    now as utc_now_iso,
+    sut_revision,
+)
 
 
 SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
@@ -37,6 +46,8 @@ _RECENT_SOURCES_FILENAME = ".daily-recent-sources.json"
 _LAUNCH_LOCK_FILENAME = ".console-daily-launch.lock"
 _CONSOLE_ACTIVE_LOCK_FILENAME = ".console-daily-active.lock"
 _SUITE_LOCK_FILENAME = ".daily-suite.lock"
+_SCHEDULE_FILENAME = ".daily-schedule.json"
+_SCHEDULE_LOCK_FILENAME = ".daily-schedule.lock"
 
 SAMPLING_PRESETS: dict[str, dict[str, str]] = {
     "daily_422": {
@@ -44,12 +55,14 @@ SAMPLING_PRESETS: dict[str, dict[str, str]] = {
         "label": "422 题正式日评",
         "description": "多数据集日评标准题池（422 题，与定时日评同池）",
         "rel_path": "template/evaluation/configs/multi_dataset_sampling.daily-422.yml",
+        "console_sample": "extended",
     },
     "smoke_8": {
         "id": "smoke_8",
         "label": "8 题快速冒烟",
         "description": "4 数据集 × 2 题最小冒烟集（几分钟出结果）",
         "rel_path": "local-mini8/sampling.yml",
+        "console_sample": "mini",
     },
 }
 
@@ -58,12 +71,26 @@ source "$_CONSOLE_LOCAL_ENV"
 export MINI8_KIT="$_CONSOLE_MINI8_KIT"
 export MINI8_REPORTS_ROOT="$_CONSOLE_MINI8_REPORTS_ROOT"
 export DAILY_BENCH_ROOT="$_CONSOLE_DAILY_BENCH_ROOT"
-if [[ "${_CONSOLE_UPDATE_KIT:-true}" == "true" && -d "$MINI8_KIT/.git" ]]; then
-  echo "=== [$(date '+%F %T %Z')] Updating mem_test_kit ($MINI8_KIT) to latest ==="
-  "$_CONSOLE_PYTHON" -B "$MINI8_KIT/local-mini8/daily_runner.py" update --skip-sut --skip-competitors --allow-stale-non-sut
+_upd_flags=()
+if [[ "${_CONSOLE_UPDATE_KIT:-true}" != "true" ]]; then
+  _upd_flags+=(--skip-kit)
+fi
+if [[ "${_CONSOLE_UPDATE_SUT:-false}" != "true" ]]; then
+  _upd_flags+=(--skip-sut)
+fi
+if [[ "${_CONSOLE_UPDATE_COMPETITORS:-false}" != "true" ]]; then
+  _upd_flags+=(--skip-competitors)
+fi
+if [[ "${_CONSOLE_UPDATE_KIT:-true}" == "true" || "${_CONSOLE_UPDATE_SUT:-false}" == "true" || "${_CONSOLE_UPDATE_COMPETITORS:-false}" == "true" ]]; then
+  echo "=== [$(date '+%F %T %Z')] Updating repositories (kit=${_CONSOLE_UPDATE_KIT:-true}, sut=${_CONSOLE_UPDATE_SUT:-false}, competitors=${_CONSOLE_UPDATE_COMPETITORS:-false}) ==="
+  "$_CONSOLE_PYTHON" -B "$MINI8_KIT/local-mini8/daily_runner.py" update "${_upd_flags[@]}" --allow-stale-non-sut
 fi
 export MINI8_SUT="$_CONSOLE_MINI8_SUT"
-export MINI8_SUT_REV="$_CONSOLE_MINI8_SUT_REV"
+if [[ -n "${_CONSOLE_MINI8_SUT_REV:-}" ]]; then
+  export MINI8_SUT_REV="$_CONSOLE_MINI8_SUT_REV"
+else
+  unset MINI8_SUT_REV || true
+fi
 export MINI8_SUT_REPO="$_CONSOLE_MINI8_SUT_REPO"
 export MINI8_SUT_REF="$_CONSOLE_MINI8_SUT_REF"
 export MINI8_SUT_BRANCH_LABEL="$_CONSOLE_MINI8_SUT_BRANCH_LABEL"
@@ -687,6 +714,170 @@ def get_daily_run_status(
     }
 
 
+def _load_suite_raw(kit: Path) -> dict[str, Any]:
+    suite_path = kit / "local-mini8" / "daily_suite.yml"
+    if not suite_path.is_file():
+        return {}
+    raw = yaml.safe_load(suite_path.read_text(encoding="utf-8"))
+    return raw if isinstance(raw, dict) else {}
+
+
+def _resolve_env_placeholder(raw: Any, default: Any) -> Any:
+    if not isinstance(raw, str):
+        return raw if raw is not None else default
+    match = re.fullmatch(r"\$\{([A-Za-z_][A-Za-z0-9_]*):-([^}]*)\}", raw.strip())
+    if not match:
+        return raw
+    env_val = os.getenv(match.group(1), "").strip()
+    return env_val or match.group(2)
+
+
+def _register_daily_console_tasks(
+    task_root: Path,
+    reports_root: Path,
+    bench: Path,
+    kit: Path,
+    *,
+    batch_id: str,
+    selected_ids: list[str],
+    sampling_preset: str,
+    sut_info: dict[str, Any],
+    is_custom_source: bool,
+    triggered_by: str,
+    trigger_source: str,
+    log_path: Path,
+    started_at: str,
+) -> list[str]:
+    """Register one standard console task per selected daily target so it appears in `#/tasks` and `#/configs`."""
+    task_root = Path(task_root).resolve()
+    task_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    suite = _load_suite_raw(kit)
+    suite_defaults = suite.get("defaults") if isinstance(suite.get("defaults"), dict) else {}
+    llm_defaults = suite_defaults.get("llm") if isinstance(suite_defaults.get("llm"), dict) else {}
+    targets_by_id = {
+        str(item["id"]): item
+        for item in (suite.get("targets") or ())
+        if isinstance(item, dict) and item.get("id")
+    }
+    console_sample = SAMPLING_PRESETS[sampling_preset].get("console_sample", "extended")
+    try:
+        planned_count = sample_count(console_sample)
+    except Exception:
+        planned_count = 422 if sampling_preset == "daily_422" else 8
+
+    endpoint = str(_resolve_env_placeholder(llm_defaults.get("endpoint"), CONSOLE_DEFAULT["endpoint"]))
+    model = str(_resolve_env_placeholder(llm_defaults.get("model"), CONSOLE_DEFAULT["model"]))
+    try:
+        max_tokens = int(_resolve_env_placeholder(llm_defaults.get("max_tokens"), 65536))
+    except (TypeError, ValueError):
+        max_tokens = 65536
+    try:
+        default_workers = int(_resolve_env_placeholder(suite_defaults.get("workers"), 5))
+    except (TypeError, ValueError):
+        default_workers = 5
+
+    created_iso = utc_now_iso()
+    task_ids: list[str] = []
+    for idx, tid in enumerate(selected_ids):
+        spec = targets_by_id.get(tid) or {}
+        subject_id = str(spec.get("subject_id") or "agent_memory")
+        subject_name = str(spec.get("subject_name") or tid)
+        config_group = str(spec.get("config_group") or tid)
+        cutoff = int(spec.get("primary_cutoff") or suite_defaults.get("primary_cutoff") or 50)
+        sp = spec.get("system_params") if isinstance(spec.get("system_params"), dict) else {}
+
+        source_suffix = ""
+        if subject_id == "agent_memory":
+            if is_custom_source:
+                ref_part = sut_info.get("ref") or sut_info.get("short_commit") or ""
+                if sut_source.is_official_default_source(
+                    str(sut_info.get("repo_url") or ""), str(sut_info.get("ref") or "")
+                ):
+                    source_suffix = f"（{ref_part or 'mem2.0'}）"
+                else:
+                    source_suffix = f"（{sut_info.get('repo_label') or '自定义'}{'@' + ref_part if ref_part else ''}）"
+            else:
+                source_suffix = "（本机源码）"
+        display_name = f"{subject_name} · {config_group}{source_suffix}"
+
+        if subject_id == "agent_memory":
+            cfg: dict[str, Any] = {
+                **CONSOLE_DEFAULT,
+                "subject_id": "agent_memory",
+                "environment": environments.default_environment("agent_memory", bench),
+                "name": display_name,
+                "sample": console_sample,
+                "endpoint": endpoint,
+                "model": model,
+                "max_tokens": max_tokens,
+                "workers": max(1, min(40, default_workers)),
+                "cutoff": cutoff,
+                "infer": bool(sp.get("infer", True)),
+                "classifier": str(sp.get("classifier") or "llm"),
+                "rewrite": bool(sp.get("query_rewrite_enabled", False)),
+                "cache": {"llm": True, "embedding": True},
+                "cache_scope": "shared",
+                "backend_mode": "ephemeral-docker",
+                "sut_source": (
+                    {"repo_url": str(sut_info.get("repo_url") or ""), "ref": str(sut_info.get("ref") or "")}
+                    if is_custom_source
+                    else dict(sut_source.EMPTY_SUT_SOURCE)
+                ),
+                "overrides": {},
+            }
+        else:
+            fields = COMPETITOR_FIELDS.get(subject_id, {})
+            cfg = {
+                "subject_id": subject_id,
+                "environment": environments.default_environment(subject_id, bench),
+                "name": display_name,
+                "sample": console_sample,
+                "endpoint": endpoint,
+                "model": model,
+                "max_tokens": max_tokens,
+                "cutoff": cutoff,
+                "cache": {"llm": True, "embedding": True},
+                "cache_scope": "shared",
+                "system_params": {k: sp[k] for k in fields if k in sp},
+            }
+
+        task_id = uuid4().hex
+        folder = task_root / task_id
+        folder.mkdir(mode=0o700, exist_ok=True)
+        run_target = (reports_root / batch_id / tid).resolve()
+        for link_name, dest in (
+            ("run", run_target),
+            (".lock", run_target / ".daily-run.lock"),
+            ("execution.log", log_path.resolve()),
+        ):
+            link_path = folder / link_name
+            if not link_path.exists() and not link_path.is_symlink():
+                os.symlink(dest, link_path)
+
+        task_doc = {
+            "id": task_id,
+            "config": cfg,
+            "status": "running" if idx == 0 else "queued",
+            "created": created_iso,
+            "created_by": str(triggered_by or ("daily-schedule" if trigger_source == "daily_schedule" else "console")),
+            "trigger_source": trigger_source,
+            "started": started_at if idx == 0 else None,
+            "ended": None,
+            "completed": 0 if idx == 0 else None,
+            "planned": planned_count,
+            "score": None,
+            "has_report": False,
+            "detail": f"每日例行批次 {batch_id} · {tid}",
+            "daily_batch_id": batch_id,
+            "daily_target_id": tid,
+            "sut_revision": str(sut_info.get("commit") or ""),
+            "sut_source_resolved": dict(sut_info) if subject_id == "agent_memory" else None,
+        }
+        _write_json_atomic(folder / "task.json", task_doc)
+        task_ids.append(task_id)
+    return task_ids
+
+
 def start_daily_run(
     reports_root: Path,
     bench: Path,
@@ -694,7 +885,9 @@ def start_daily_run(
     sut: Path,
     payload: Mapping[str, Any],
     *,
+    task_root: Path | None = None,
     triggered_by: str = "",
+    trigger_source: str = "daily_manual",
     credential: str = "",
     allow_local: bool = False,
 ) -> dict[str, Any]:
@@ -830,6 +1023,12 @@ def start_daily_run(
         suite_config = run_kit / "local-mini8" / "daily_suite.yml"
         sampling_config_path = (run_kit / SAMPLING_PRESETS[sampling_preset]["rel_path"]).resolve()
         update_kit = bool(payload.get("update_kit", True))
+        is_custom_src = sut_source.is_custom_sut_source(src_cfg)
+        update_sut = bool(payload.get("update_sut", False)) and not is_custom_src
+        has_competitor_target = any(
+            available_by_id[tid].get("subject_type") != "agent_memory" for tid in selected_ids
+        )
+        update_competitors = bool(payload.get("update_competitors", has_competitor_target))
 
         runner_args = [
             python_bin,
@@ -855,7 +1054,7 @@ def start_daily_run(
         overrides = {
             "MINI8_KIT": str(run_kit),
             "MINI8_SUT": str(effective_sut),
-            "MINI8_SUT_REV": effective_commit,
+            "MINI8_SUT_REV": "" if update_sut else effective_commit,
             "MINI8_SUT_REPO": effective_repo,
             "MINI8_SUT_REF": effective_ref,
             "MINI8_SUT_BRANCH_LABEL": effective_branch,
@@ -882,6 +1081,8 @@ def start_daily_run(
             env["_CONSOLE_LOCAL_ENV"] = str(local_env)
             env["_CONSOLE_PYTHON"] = python_bin
             env["_CONSOLE_UPDATE_KIT"] = "true" if update_kit else "false"
+            env["_CONSOLE_UPDATE_SUT"] = "true" if update_sut else "false"
+            env["_CONSOLE_UPDATE_COMPETITORS"] = "true" if update_competitors else "false"
             for key, value in overrides.items():
                 env[f"_CONSOLE_{key}"] = value
             cmd = ["bash", "-c", _BASH_TRAMPOLINE, "daily-console-launch", *runner_args]
@@ -902,7 +1103,7 @@ def start_daily_run(
                 raise Conflict("当前已有控制台发起的例行评测正在运行，请等待完成或先停止后再启动") from exc
             with log_path.open("ab") as log_handle:
                 header = (
-                    f"=== [{started_at}] console daily trigger batch={batch_id} "
+                    f"=== [{started_at}] console daily trigger source={trigger_source} batch={batch_id} "
                     f"targets={','.join(selected_ids)} preset={sampling_preset} "
                     f"repo={effective_repo} ref={effective_ref} commit={effective_commit[:12]} "
                     f"official_main={is_official_main} deadline_at={deadline_at or 'none'} ===\n"
@@ -923,12 +1124,31 @@ def start_daily_run(
             # Close parent handle immediately so only the child process tree owns the flock!
             active_lock.close()
 
+        registered_task_ids: list[str] = []
+        if task_root is not None:
+            registered_task_ids = _register_daily_console_tasks(
+                task_root,
+                reports_root,
+                bench,
+                run_kit,
+                batch_id=batch_id,
+                selected_ids=selected_ids,
+                sampling_preset=sampling_preset,
+                sut_info=sut_info,
+                is_custom_source=is_custom_src,
+                triggered_by=triggered_by,
+                trigger_source=trigger_source,
+                log_path=log_path,
+                started_at=started_at,
+            )
+
         state = {
             "pid": proc.pid,
             "pgid": proc.pid,
             "batch_id": batch_id,
             "batch_dir": str((reports_root / batch_id).resolve()),
             "targets": selected_ids,
+            "task_ids": registered_task_ids,
             "sampling_preset": sampling_preset,
             "deadline_at": deadline_at,
             "deadline_epoch": deadline_epoch,
@@ -937,6 +1157,7 @@ def start_daily_run(
             "is_official_main": is_official_main,
             "started_at": started_at,
             "triggered_by": str(triggered_by or "console"),
+            "trigger_source": trigger_source,
             "log_path": str(log_path),
         }
         _write_json_atomic(reports_root / _STATE_FILENAME, state)
@@ -957,12 +1178,14 @@ def start_daily_run(
         "pid": proc.pid,
         "batch_id": batch_id,
         "targets": selected_ids,
+        "task_ids": registered_task_ids,
         "sampling_preset": sampling_preset,
         "deadline_at": deadline_at,
         "sut_source": sut_info,
         "is_official_main": is_official_main,
         "started_at": started_at,
         "triggered_by": state["triggered_by"],
+        "trigger_source": trigger_source,
         "log_path": str(log_path),
     }
 
@@ -994,3 +1217,389 @@ def stop_daily_run(reports_root: Path, bench: Path, kit: Path) -> dict[str, Any]
     status = get_daily_run_status(reports_root, bench, kit)
     status["stopping"] = bool(status["active"])
     return status
+
+
+# ---------------------------------------------------------------------------
+# Built-in web-managed daily scheduler (replaces host cron cleanly)
+# ---------------------------------------------------------------------------
+
+def default_daily_schedule(kit: Path, bench: Path) -> dict[str, Any]:
+    targets = daily_suite_targets(kit)
+    enabled_ids = [item["id"] for item in targets if item["enabled"]]
+    return {
+        "enabled": False,
+        "trigger_at": "00:00",
+        "timezone": "Asia/Shanghai",
+        "deadline_at": _default_deadline_from_env(kit, bench),
+        "targets": enabled_ids,
+        "sampling_preset": "daily_422",
+        "sut_mode": "branch",
+        "sut_repo": sut_source.OFFICIAL_SUT_REPO,
+        "sut_ref": sut_source.OFFICIAL_SUT_BRANCH,
+        "update_kit": True,
+        "update_sut": False,
+        "update_competitors": True,
+        "misfire_grace_minutes": 15,
+        "last_triggered_date": "",
+        "last_triggered_at": "",
+        "last_batch_id": "",
+        "last_task_ids": [],
+        "last_status": "",
+        "last_message": "",
+    }
+
+
+def detect_host_daily_cron() -> bool:
+    """Return True if the current user's crontab still defines MEM2_DAILY_SUITE / daily.sh run."""
+    try:
+        res = subprocess.run(
+            ["crontab", "-l"],
+            capture_output=True,
+            text=True,
+            timeout=1.5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if res.returncode != 0:
+        return False
+    for line in res.stdout.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if "daily.sh run" in stripped or "daily_runner.py" in stripped:
+            return True
+    return False
+
+
+def compute_next_trigger(cfg: Mapping[str, Any], *, now_dt: datetime | None = None) -> str | None:
+    if not cfg.get("enabled"):
+        return None
+    match = _CLOCK_HHMM_RE.fullmatch(str(cfg.get("trigger_at") or "").strip())
+    if not match:
+        return None
+    current = (now_dt or datetime.now(SHANGHAI_TZ)).astimezone(SHANGHAI_TZ)
+    today_str = current.strftime("%Y-%m-%d")
+    candidate = current.replace(
+        hour=int(match.group(1)),
+        minute=int(match.group(2)),
+        second=0,
+        microsecond=0,
+    )
+    grace = max(1, min(120, int(cfg.get("misfire_grace_minutes") or 15)))
+    already_today = str(cfg.get("last_triggered_date") or "") == today_str
+    if already_today or current > candidate + timedelta(minutes=grace):
+        candidate = candidate + timedelta(days=1)
+    return candidate.isoformat(timespec="seconds")
+
+
+def _load_schedule_merged(reports_root: Path, bench: Path, kit: Path) -> dict[str, Any]:
+    base = default_daily_schedule(kit, bench)
+    saved = _read_json_safe(reports_root / _SCHEDULE_FILENAME)
+    if isinstance(saved, dict):
+        for key in base:
+            if key in saved:
+                base[key] = saved[key]
+    return base
+
+
+def get_daily_schedule(
+    reports_root: Path,
+    bench: Path,
+    kit: Path,
+    *,
+    sut_revision_sha: str = "",
+    include_cron_check: bool = True,
+    now_dt: datetime | None = None,
+) -> dict[str, Any]:
+    reports_root = Path(reports_root).resolve()
+    bench = Path(bench).resolve()
+    kit = Path(kit).resolve()
+    cfg = _load_schedule_merged(reports_root, bench, kit)
+    defaults = get_trigger_defaults(reports_root, bench, kit, sut_revision_sha=sut_revision_sha)
+    return {
+        **cfg,
+        "next_trigger_at": compute_next_trigger(cfg, now_dt=now_dt),
+        "host_cron_detected": detect_host_daily_cron() if include_cron_check else False,
+        **defaults,
+    }
+
+
+def save_daily_schedule(
+    reports_root: Path,
+    bench: Path,
+    kit: Path,
+    payload: Mapping[str, Any],
+    *,
+    allow_local: bool = False,
+    sut_revision_sha: str = "",
+    include_cron_check: bool = True,
+) -> dict[str, Any]:
+    if not isinstance(payload, Mapping):
+        raise ValueError("请求体必须是对象")
+    reports_root = Path(reports_root).resolve()
+    bench = Path(bench).resolve()
+    kit = Path(kit).resolve()
+    reports_root.mkdir(parents=True, exist_ok=True)
+
+    available = daily_suite_targets(kit)
+    available_ids = {item["id"] for item in available}
+
+    enabled = payload.get("enabled")
+    if type(enabled) is not bool:
+        raise ValueError("enabled 必须为布尔值")
+
+    trigger_at = str(payload.get("trigger_at") or "").strip()
+    if not _CLOCK_HHMM_RE.fullmatch(trigger_at):
+        raise ValueError("触发时间格式无效，应为 HH:MM（如 00:00）")
+
+    raw_deadline = payload.get("deadline_at")
+    if raw_deadline is None:
+        deadline_at = _default_deadline_from_env(kit, bench)
+    elif isinstance(raw_deadline, str):
+        deadline_at = raw_deadline.strip()
+        if deadline_at and not _CLOCK_HHMM_RE.fullmatch(deadline_at):
+            raise ValueError("截止时间格式无效，应为 HH:MM（如 08:00），留空表示不限时")
+    else:
+        raise ValueError("截止时间必须为字符串")
+
+    raw_targets = payload.get("targets")
+    if not isinstance(raw_targets, list) or not all(isinstance(t, str) for t in raw_targets):
+        raise ValueError("targets 必须为目标 ID 列表")
+    selected_ids = list(dict.fromkeys(t.strip() for t in raw_targets if t.strip()))
+    if not selected_ids:
+        raise ValueError("请至少选择一个每日例行目标")
+    unknown = [tid for tid in selected_ids if tid not in available_ids]
+    if unknown:
+        raise ValueError(f"未知的例行目标：{', '.join(unknown)}")
+
+    sampling_preset = str(payload.get("sampling_preset") or "daily_422").strip()
+    if sampling_preset not in SAMPLING_PRESETS:
+        raise ValueError(f"未知的采样档位：{sampling_preset!r}")
+
+    sut_mode = str(payload.get("sut_mode") or "local").strip()
+    if sut_mode not in {"local", "branch", "mr"}:
+        raise ValueError("sut_mode 必须为 local、branch 或 mr")
+
+    if sut_mode == "local":
+        sut_repo = ""
+        sut_ref = ""
+    else:
+        raw_repo = str(payload.get("sut_repo") or "").strip()
+        raw_ref = str(payload.get("sut_ref") or "").strip()
+        if sut_mode == "mr" and not raw_ref:
+            raise ValueError("MR 模式必须填写 MR 号（如 !559）或 MR 链接")
+        src_cfg = sut_source.normalize_sut_source(
+            {"repo_url": "" if (sut_mode == "mr" and re.match(r"^https?://", raw_ref, re.I)) else raw_repo, "ref": raw_ref},
+            allow_local=allow_local,
+        )
+        sut_repo = src_cfg["repo_url"]
+        sut_ref = src_cfg["ref"]
+
+    update_kit = payload.get("update_kit", True)
+    update_sut = payload.get("update_sut", False)
+    update_competitors = payload.get("update_competitors", True)
+    for name, val in (
+        ("update_kit", update_kit),
+        ("update_sut", update_sut),
+        ("update_competitors", update_competitors),
+    ):
+        if type(val) is not bool:
+            raise ValueError(f"{name} 必须为布尔值")
+
+    raw_grace = payload.get("misfire_grace_minutes", 15)
+    if type(raw_grace) is not int or not 1 <= raw_grace <= 120:
+        raise ValueError("misfire_grace_minutes 必须是 1 至 120 的整数")
+
+    lock_path = reports_root / _SCHEDULE_LOCK_FILENAME
+    with lock_path.open("a", encoding="utf-8") as lock_handle:
+        fcntl.flock(lock_handle, fcntl.LOCK_EX)
+        existing = _load_schedule_merged(reports_root, bench, kit)
+        updated = {
+            **existing,
+            "enabled": enabled,
+            "trigger_at": trigger_at,
+            "timezone": "Asia/Shanghai",
+            "deadline_at": deadline_at,
+            "targets": selected_ids,
+            "sampling_preset": sampling_preset,
+            "sut_mode": sut_mode,
+            "sut_repo": sut_repo,
+            "sut_ref": sut_ref,
+            "update_kit": update_kit,
+            "update_sut": update_sut if sut_mode == "local" else False,
+            "update_competitors": update_competitors,
+            "misfire_grace_minutes": raw_grace,
+        }
+        _write_json_atomic(reports_root / _SCHEDULE_FILENAME, updated)
+
+    return get_daily_schedule(
+        reports_root,
+        bench,
+        kit,
+        sut_revision_sha=sut_revision_sha,
+        include_cron_check=include_cron_check,
+    )
+
+
+def check_and_run_scheduled_daily(
+    reports_root: Path,
+    bench: Path,
+    kit: Path,
+    sut: Path,
+    *,
+    task_root: Path | None = None,
+    credential: str = "",
+    allow_local: bool = False,
+    now_dt: datetime | None = None,
+    launcher: Callable[..., dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Evaluate the persisted daily schedule once and trigger if within the daily window."""
+    reports_root = Path(reports_root).resolve()
+    bench = Path(bench).resolve()
+    kit = Path(kit).resolve()
+    sut = Path(sut).resolve()
+    reports_root.mkdir(parents=True, exist_ok=True)
+
+    current = (now_dt or datetime.now(SHANGHAI_TZ)).astimezone(SHANGHAI_TZ)
+    today_str = current.strftime("%Y-%m-%d")
+
+    lock_path = reports_root / _SCHEDULE_LOCK_FILENAME
+    with lock_path.open("a", encoding="utf-8") as lock_handle:
+        fcntl.flock(lock_handle, fcntl.LOCK_EX)
+        cfg = _load_schedule_merged(reports_root, bench, kit)
+        if not cfg.get("enabled"):
+            return {"triggered": False, "reason": "disabled"}
+        if str(cfg.get("last_triggered_date") or "") == today_str:
+            return {"triggered": False, "reason": "already_triggered_today"}
+
+        match = _CLOCK_HHMM_RE.fullmatch(str(cfg.get("trigger_at") or "").strip())
+        if not match:
+            return {"triggered": False, "reason": "invalid_trigger_at"}
+        trigger_dt = current.replace(
+            hour=int(match.group(1)),
+            minute=int(match.group(2)),
+            second=0,
+            microsecond=0,
+        )
+        grace = max(1, min(120, int(cfg.get("misfire_grace_minutes") or 15)))
+        if current < trigger_dt:
+            return {"triggered": False, "reason": "before_window"}
+        if current > trigger_dt + timedelta(minutes=grace):
+            return {"triggered": False, "reason": "past_grace_window"}
+
+        # Persist today's watermark BEFORE launching to prevent duplicate runs across restarts.
+        cfg["last_triggered_date"] = today_str
+        cfg["last_triggered_at"] = current.isoformat(timespec="seconds")
+        cfg["last_status"] = "launching"
+        cfg["last_message"] = ""
+        _write_json_atomic(reports_root / _SCHEDULE_FILENAME, cfg)
+
+        sut_mode = str(cfg.get("sut_mode") or "local")
+        launch_payload = {
+            "targets": list(cfg.get("targets") or []),
+            "sampling_preset": str(cfg.get("sampling_preset") or "daily_422"),
+            "deadline_at": str(cfg.get("deadline_at") or ""),
+            "sut_repo": "" if sut_mode == "local" else str(cfg.get("sut_repo") or ""),
+            "sut_ref": "" if sut_mode == "local" else str(cfg.get("sut_ref") or ""),
+            "update_kit": bool(cfg.get("update_kit", True)),
+            "update_sut": bool(cfg.get("update_sut", False)) if sut_mode == "local" else False,
+            "update_competitors": bool(cfg.get("update_competitors", True)),
+        }
+        run_fn = launcher or start_daily_run
+        try:
+            res = run_fn(
+                reports_root,
+                bench,
+                kit,
+                sut,
+                launch_payload,
+                task_root=task_root,
+                triggered_by="daily-schedule",
+                trigger_source="daily_schedule",
+                credential=credential,
+                allow_local=allow_local,
+            )
+        except Conflict as exc:
+            cfg["last_status"] = "skipped_busy"
+            cfg["last_message"] = str(exc)[:300]
+            _write_json_atomic(reports_root / _SCHEDULE_FILENAME, cfg)
+            return {"triggered": False, "reason": "busy", "message": cfg["last_message"]}
+        except Exception as exc:
+            cfg["last_status"] = "error"
+            cfg["last_message"] = str(exc)[:300]
+            _write_json_atomic(reports_root / _SCHEDULE_FILENAME, cfg)
+            return {"triggered": False, "reason": "error", "message": cfg["last_message"]}
+
+        cfg["last_status"] = "started"
+        cfg["last_batch_id"] = str(res.get("batch_id") or "")
+        cfg["last_task_ids"] = list(res.get("task_ids") or [])
+        cfg["last_message"] = ""
+        _write_json_atomic(reports_root / _SCHEDULE_FILENAME, cfg)
+        return {"triggered": True, "batch_id": cfg["last_batch_id"], "task_ids": cfg["last_task_ids"]}
+
+
+class DailyScheduler:
+    """Lightweight daemon thread inside console.py that triggers the daily suite on schedule."""
+
+    def __init__(
+        self,
+        reports_root: Path,
+        bench: Path,
+        kit: Path,
+        sut: Path,
+        *,
+        task_root: Path | None = None,
+        credential: str = "",
+        allow_local: bool = False,
+        poll_interval_seconds: float = 20.0,
+    ) -> None:
+        self.reports_root = Path(reports_root).resolve()
+        self.bench = Path(bench).resolve()
+        self.kit = Path(kit).resolve()
+        self.sut = Path(sut).resolve()
+        self.task_root = Path(task_root).resolve() if task_root is not None else None
+        self.credential = credential
+        self.allow_local = allow_local
+        self.poll_interval_seconds = max(1.0, float(poll_interval_seconds))
+        self._stop = Event()
+        self._thread: Thread | None = None
+
+    def start(self) -> None:
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._thread = Thread(target=self._loop, name="mem2-daily-scheduler", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=2.0)
+
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                result = check_and_run_scheduled_daily(
+                    self.reports_root,
+                    self.bench,
+                    self.kit,
+                    self.sut,
+                    task_root=self.task_root,
+                    credential=self.credential,
+                    allow_local=self.allow_local,
+                )
+                if result.get("triggered"):
+                    print(
+                        f"[daily-scheduler] triggered batch={result.get('batch_id')} "
+                        f"tasks={len(result.get('task_ids') or [])}",
+                        flush=True,
+                    )
+                elif result.get("reason") in {"busy", "error"}:
+                    print(
+                        f"[daily-scheduler] {result.get('reason')}: {result.get('message')}",
+                        flush=True,
+                    )
+            except Exception as exc:
+                print(f"[daily-scheduler] unexpected loop error: {exc}", flush=True)
+            self._stop.wait(self.poll_interval_seconds)

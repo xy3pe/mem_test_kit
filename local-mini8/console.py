@@ -319,12 +319,13 @@ class Handler(BaseHTTPRequestHandler):
                             allow_local_sut=allow_local_sut,
                         ),
                     )
-                daily_cat = _daily_reports_catalog(_daily_reports_root(self.server))
+                daily_root = _daily_reports_root(self.server)
+                daily_cat = _daily_reports_catalog(daily_root)
                 rows = []
                 for p in root.glob("*/task.json"):
                     if not tasks.ID.fullmatch(p.parent.name):
                         continue
-                    item = tasks.inspect_task(p.parent)
+                    item = tasks.inspect_task(p.parent, reports_root=daily_root)
                     matched = _match_daily_baseline(p.parent, item, daily_cat)
                     if matched is not None:
                         item["matched_daily_baseline"] = matched
@@ -361,6 +362,28 @@ class Handler(BaseHTTPRequestHandler):
                         sut_revision_sha=self.server.revision,
                     ),
                 )
+            if path == "/api/daily/schedule":
+                if post:
+                    return self.respond(
+                        200,
+                        daily_trigger.save_daily_schedule(
+                            _daily_reports_root(self.server),
+                            self.server.bench,
+                            KIT,
+                            body,
+                            allow_local=bool(getattr(self.server, "allow_local_sut", False)),
+                            sut_revision_sha=self.server.revision,
+                        ),
+                    )
+                return self.respond(
+                    200,
+                    daily_trigger.get_daily_schedule(
+                        _daily_reports_root(self.server),
+                        self.server.bench,
+                        KIT,
+                        sut_revision_sha=self.server.revision,
+                    ),
+                )
             if post and path == "/api/daily/runs":
                 return self.respond(
                     202,
@@ -370,7 +393,9 @@ class Handler(BaseHTTPRequestHandler):
                         KIT,
                         self.server.sut,
                         body,
+                        task_root=root,
                         triggered_by=remote_user or "console",
+                        trigger_source="daily_manual",
                         credential=self.server.credential,
                         allow_local=bool(getattr(self.server, "allow_local_sut", False)),
                     ),
@@ -514,9 +539,10 @@ class Handler(BaseHTTPRequestHandler):
                 folder = tasks.task_dir(root, match[1])
                 allow_local_sut = bool(getattr(self.server, "allow_local_sut", False))
                 if not post and not match[2]:
-                    item = tasks.inspect_task(folder)
+                    daily_root = _daily_reports_root(self.server)
+                    item = tasks.inspect_task(folder, reports_root=daily_root)
                     matched = _match_daily_baseline(
-                        folder, item, _daily_reports_catalog(_daily_reports_root(self.server))
+                        folder, item, _daily_reports_catalog(daily_root)
                     )
                     if matched is not None:
                         item["matched_daily_baseline"] = matched
@@ -527,6 +553,11 @@ class Handler(BaseHTTPRequestHandler):
                         tasks.save(folder, body, self.server.bench, allow_local_sut=allow_local_sut),
                     )
                 if post and match[2] == "stop":
+                    task_doc = tasks.read_task(folder)
+                    if task_doc.get("daily_batch_id"):
+                        daily_root = _daily_reports_root(self.server)
+                        daily_trigger.stop_daily_run(daily_root, self.server.bench, KIT)
+                        return self.respond(200, tasks.inspect_task(folder, reports_root=daily_root))
                     return self.respond(200, tasks.stop(folder))
                 if post and match[2] == "start":
                     config = tasks.config_from_json(
@@ -637,8 +668,21 @@ def main():
         http.allow_local_sut = bool(args.allow_local_sut_repos)
         http.tags = tasks.sut_tags(sut, revision)
         http.explorer_mcp = local_url(args.explorer_mcp_url, "http") if args.explorer_mcp_url else ""
+        scheduler = daily_trigger.DailyScheduler(
+            http.daily_reports,
+            bench,
+            KIT,
+            sut,
+            task_root=root,
+            credential=key,
+            allow_local=http.allow_local_sut,
+        )
+        scheduler.start()
         print(f"http://127.0.0.1:{http.server_port}/   Agent Memory {revision}", flush=True)
-        http.serve_forever()
+        try:
+            http.serve_forever()
+        finally:
+            scheduler.stop()
 
 
 if __name__ == "__main__":
