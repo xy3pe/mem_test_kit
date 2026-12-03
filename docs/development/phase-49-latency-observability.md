@@ -47,11 +47,13 @@
   1. 在 `paired_questions` 交集上优先比对**同冷暖口径的去限流检索 P95**（双方均有足够冷样本 `n>=20` 比对冷请求，或双方均足够暖样本 `n>=20` 比对暖请求）；若两边冷暖构成不可比（例如 Base 95% 命中缓存、Head 10% 命中缓存），自动回退比对 **`retrieval_local_ms` P95** 并在报告中显式标注原因。
   2. **双门槛防抖**：需同时满足 `valid_n >= 20`、相对增幅 `> threshold_pct`、且绝对增量 `>= 50ms` 才触发门禁。
 - 写入时延门禁（`--max-add-turn-p95-increase-pct`）：
-  - 基于去限流后的有效单轮写入均摊/稳态 P95，满足 `turns >= 20`、相对增幅 `> threshold_pct` 且绝对增量 `>= 50ms` 才触发门禁。
+  - 样本量严格与被门禁分布的统计粒度一致（绝不用 `event_count` 替代实际计时样本数），且遵守第 2 节原则不对并发历史做错误减法（限流等待量通过 `sum_admission_wait_ms` 独立透明展示）：
+    - 同步模式：基于逐条 `add_ack_ms` P95，使用实际逐条计时样本数 `min(base_ack_count, head_ack_count)`，满足 `>= 20`、相对增幅 `> threshold_pct` 且绝对增量 `>= 50ms` 触发；
+    - 异步/跨模式：双方均有足够逐条 `add_ready_ms`（`count >= 20`）时优先比对 `add_ready_ms` P95；否则回退比对历史粒度的 `effective_turn_ms` P95，并按其真实历史样本数 `min(base_histories, head_histories)` 校验 `>= 20`。
 
 ## 5. 实现与验证记录
 
-- 单元测试：`uv run --offline ... python -m unittest discover -s tests/unit/local_mini8 -v` → **46/46 OK**（新增 `test_latency_observability.py` 5 项测试覆盖分位数、同步/异步 `Ack` vs `Ready/Effective`、限流排队 vs 上游 RTT 拆分、缓存冷暖不可比自动降级至本地引擎门禁、防抖底噪护栏与趋势图指标切换，`test_setup_sh_copies_all_local_imported_modules`、`test_daily_report`、`test_daily_summary` 全部通过）。
+- 单元测试：`uv run --offline ... python -m unittest discover -s tests/unit/local_mini8 -v` → **47/47 OK**（新增 `test_latency_observability.py` 6 项测试覆盖分位数、同步/异步 `Ack` vs `Ready/Effective`、限流排队 vs 上游 RTT 拆分含超时 `finally` 记账、多 attempt 重试与 `status="reused"` 隔离、缺失检索遥测标为 `unknown` 防误报、写入门禁严格维度样本计数、防抖底噪护栏与趋势图指标切换，`test_setup_sh_copies_all_local_imported_modules`、`test_daily_report`、`test_daily_summary` 全部通过）。
 - 集成测试：`uv run --offline ... python -m unittest discover -s tests/integration/local_mini8 -v` → **34/34 OK**。
 - 内联 JS 语法与零控制字符校验：4 类渲染 HTML 共 **12 个 `<script>` 块经 `node --check` 全部通过**。
 - Shell 语法校验：`bash -n` 检查 `local-mini8/*.sh` 及根仓库全部脚本 → **OK**。

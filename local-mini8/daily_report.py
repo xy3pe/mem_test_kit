@@ -361,6 +361,7 @@ class HistoryInfo:
     deferred_build_wall_ms: float | None = None
     has_queued_state: bool = False
     write_granularity: str = "turn"
+    write_reused: bool = False
 
 
 @dataclass(frozen=True)
@@ -680,6 +681,7 @@ def build_daily_report(
             "transport_wall_ms": 0.0,
             "upstream_http_ms": 0.0,
             "admission_wait_ms": 0.0,
+            "has_wall_ms": False,
             "has_admission_field": False,
             "upstream_calls": 0,
             "lookups": 0,
@@ -692,6 +694,7 @@ def build_daily_report(
         up = int(raw_ev.get("upstream", 0) or 0)
         if is_finite_number(wm):
             bucket["transport_wall_ms"] += max(0.0, float(wm))
+            bucket["has_wall_ms"] = True
         adm = raw_ev.get("admission_wait_ms")
         if is_finite_number(adm):
             bucket["admission_wait_ms"] += max(0.0, float(adm))
@@ -840,8 +843,12 @@ def build_daily_report(
     write_has_admission_field = False
     write_modes_seen: set[str] = set()
     write_granularities_seen: set[str] = set()
+    write_reused_histories = 0
 
     for h in sorted(data.histories, key=lambda item: (item.source_id, item.history_id)):
+        if h.write_reused:
+            write_reused_histories += 1
+            continue
         if h.build_seconds is not None:
             stage_duration_samples["history_build"].append(float(h.build_seconds))
         h_wall_ms = float(h.build_seconds) * 1000.0 if h.build_seconds is not None else None
@@ -919,6 +926,10 @@ def build_daily_report(
     user_e2e_warm_ans_samples: list[float] = []
     answer_cold_count = 0
     answer_warm_count = 0
+    has_run_retrieval_telemetry = any(
+        ev.phase == "retrieval" and is_finite_number(ev.raw.get("wall_ms"))
+        for ev in data.events
+    )
 
     for q in questions_ordered:
         hid = q.history_id
@@ -1050,22 +1061,25 @@ def build_daily_report(
             ret_transport_ms = float(ret_tel["transport_wall_ms"]) if ret_tel else 0.0
             ret_upstream_ms = float(ret_tel["upstream_http_ms"]) if ret_tel else 0.0
             ret_adm_ms = float(ret_tel["admission_wait_ms"]) if ret_tel else 0.0
-            ret_cache_state = (
-                "cold"
-                if (ret_tel and ret_tel["upstream_calls"] > 0)
-                else (
-                    "warm"
-                    if (ret_tel and ret_tel["lookups"] > 0)
-                    else "local_only"
-                )
-            )
+            if ret_tel and ret_tel["upstream_calls"] > 0:
+                ret_cache_state = "cold"
+            elif ret_tel and ret_tel["lookups"] > 0:
+                ret_cache_state = "warm"
+            elif has_run_retrieval_telemetry:
+                ret_cache_state = "local_only"
+            else:
+                ret_cache_state = "unknown"
             ret_ms = (float(ret_sec) * 1000.0) if ret_sec is not None else None
             ret_net_ms_val = (
                 max(0.0, ret_ms - ret_adm_ms) if ret_ms is not None else None
             )
+            has_query_ret_transport_timing = bool(ret_tel and ret_tel["has_wall_ms"])
             ret_local_ms_val = (
                 max(0.0, float(ret_sec_measured) * 1000.0 - ret_transport_ms)
-                if ret_sec_measured is not None
+                if (
+                    ret_sec_measured is not None
+                    and (has_query_ret_transport_timing or ret_cache_state == "local_only")
+                )
                 else None
             )
 
@@ -1123,7 +1137,7 @@ def build_daily_report(
                     elif ret_cache_state == "warm":
                         retrieval_warm_ms.append(ret_ms)
                         retrieval_by_ds[q.source_id]["warm_ms"].append(ret_ms)
-                    else:
+                    elif ret_cache_state == "local_only":
                         retrieval_local_only_ms.append(ret_ms)
                     retrieval_by_ds[q.source_id]["all_ms"].append(ret_ms)
                     if ret_local_ms_val is not None:
@@ -1146,8 +1160,8 @@ def build_daily_report(
                         user_e2e_net_samples.append(user_e2e_net_sec)
                     if ans_cache_state == "cold" and user_e2e_net_sec is not None:
                         user_e2e_cold_ans_samples.append(user_e2e_net_sec)
-                    elif ans_cache_state == "warm":
-                        user_e2e_warm_ans_samples.append(float(user_e2e_sec))
+                    elif ans_cache_state == "warm" and user_e2e_net_sec is not None:
+                        user_e2e_warm_ans_samples.append(user_e2e_net_sec)
                 if jdg_sec is not None:
                     stage_duration_samples["judge"].append(float(jdg_sec))
                 if query_total_sec is not None:
@@ -1259,6 +1273,7 @@ def build_daily_report(
             "write_mode": write_mode_overall,
             "write_granularity": write_granularity_overall,
             "histories_count": len(stage_duration_samples["history_build"]),
+            "reused_histories_count": write_reused_histories,
             "turns_count": write_total_turns,
             "add_ack_ms": compute_distribution(write_ack_samples_ms, digits=2),
             "first_turn_ack_ms": compute_distribution(write_first_turn_ms, digits=2),
@@ -3459,7 +3474,11 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
                     else (
                         "命中缓存"
                         if r.get("retrieval_cache_state") == "warm"
-                        else "纯本地"
+                        else (
+                            "纯本地"
+                            if r.get("retrieval_cache_state") == "local_only"
+                            else "未知"
+                        )
                     )
                 ),
                 _fmt_num(r["stages_seconds"]["answer"], digits=2),
@@ -4465,10 +4484,12 @@ def collect_agent_memory_run(
     # Scan run_store + worker folders for history build durations and cache/audit events
     history_build_seconds: dict[str, float] = {}
     history_status: dict[str, str] = {}
-    history_turn_ack_ms: dict[str, list[float]] = defaultdict(list)
-    history_turn_ready_ms: dict[str, list[float]] = defaultdict(list)
+    history_turn_ack_ms: dict[str, list[float]] = {}
+    history_turn_ready_ms: dict[str, list[float]] = {}
     history_deferred_wall_ms: dict[str, float] = {}
     history_has_queued_state: dict[str, bool] = {}
+    history_write_reused: dict[str, bool] = {}
+    history_selected_priority: dict[str, int] = {}
     all_events: list[TelemetryEvent] = []
     started_dts: list[datetime] = []
     ended_dts: list[datetime] = []
@@ -4540,51 +4561,83 @@ def collect_agent_memory_run(
             add_metrics_doc: dict[str, Any] = {}
             if kind == "history_build":
                 history_status[hid] = status
-                wall_sec: float | None = None
+                folder_wall_sec: float | None = None
+                folder_ack_ms: list[float] = []
+                folder_ready_ms: list[float] = []
+                folder_deferred_ms: float | None = None
+                folder_has_queued = False
+                folder_reused = False
                 add_metrics = folder / "add_metrics.json"
                 if add_metrics.is_file():
                     raw_am = _safe_read_json(add_metrics)
                     if isinstance(raw_am, Mapping):
                         add_metrics_doc = dict(raw_am)
+                    am_status = str(add_metrics_doc.get("status") or "").strip().lower()
+                    if am_status == "reused":
+                        folder_reused = True
                     wm = add_metrics_doc.get("wall_ms")
-                    if isinstance(wm, (int, float)):
-                        wall_sec = float(wm) / 1000.0
+                    if is_finite_number(wm):
+                        folder_wall_sec = float(wm) / 1000.0
                     raw_turns = add_metrics_doc.get("turns")
                     if isinstance(raw_turns, list):
                         for item in raw_turns:
                             if not isinstance(item, Mapping):
                                 continue
                             if is_finite_number(item.get("wall_ms")):
-                                history_turn_ack_ms[hid].append(float(item["wall_ms"]))
+                                folder_ack_ms.append(float(item["wall_ms"]))
                             if is_finite_number(item.get("completed_wall_ms")):
-                                history_turn_ready_ms[hid].append(
+                                folder_ready_ms.append(
                                     float(item["completed_wall_ms"])
                                 )
                             st_val = str(item.get("state") or "").strip().lower()
                             if st_val in {"queued", "pending", "accepted", "async"}:
-                                history_has_queued_state[hid] = True
+                                folder_has_queued = True
                     dwm = add_metrics_doc.get("deferred_build_wall_ms")
                     if is_finite_number(dwm) and float(dwm) > 0:
-                        history_deferred_wall_ms[hid] = (
-                            history_deferred_wall_ms.get(hid, 0.0) + float(dwm)
-                        )
-                if not history_turn_ack_ms.get(hid) and (folder / "history-events.jsonl").is_file():
+                        folder_deferred_ms = float(dwm)
+                if not folder_reused and not folder_ack_ms and (folder / "history-events.jsonl").is_file():
                     ev_ms = [
                         float(item["wall_ms"])
                         for item in _iter_jsonl(folder / "history-events.jsonl")
                         if item.get("state") == "written"
-                        and isinstance(item.get("wall_ms"), (int, float))
+                        and is_finite_number(item.get("wall_ms"))
                     ]
                     if ev_ms:
-                        history_turn_ack_ms[hid].extend(ev_ms)
-                        if wall_sec is None:
-                            wall_sec = sum(ev_ms) / 1000.0
-                if wall_sec is None and claimed_dt and ended_dt:
-                    wall_sec = max(0.0, (ended_dt - claimed_dt).total_seconds())
-                if wall_sec is not None:
-                    history_build_seconds[hid] = (
-                        history_build_seconds.get(hid, 0.0) + wall_sec
-                    )
+                        folder_ack_ms.extend(ev_ms)
+                        if folder_wall_sec is None:
+                            folder_wall_sec = sum(ev_ms) / 1000.0
+                if not folder_reused and folder_wall_sec is None and claimed_dt and ended_dt:
+                    folder_wall_sec = max(0.0, (ended_dt - claimed_dt).total_seconds())
+
+                # Never concatenate failed/partial attempts with a succeeded retry attempt.
+                # Priority: non-reused succeeded (3) > reused succeeded (2) > other non-reused (1).
+                cand_priority = (
+                    3
+                    if (status == "succeeded" and not folder_reused)
+                    else (2 if folder_reused else 1)
+                )
+                prev_priority = history_selected_priority.get(hid, 0)
+                if cand_priority >= prev_priority:
+                    history_selected_priority[hid] = cand_priority
+                    history_write_reused[hid] = folder_reused
+                    if folder_reused:
+                        history_build_seconds.pop(hid, None)
+                        history_turn_ack_ms.pop(hid, None)
+                        history_turn_ready_ms.pop(hid, None)
+                        history_deferred_wall_ms.pop(hid, None)
+                        history_has_queued_state[hid] = False
+                    else:
+                        if folder_wall_sec is not None:
+                            history_build_seconds[hid] = folder_wall_sec
+                        else:
+                            history_build_seconds.pop(hid, None)
+                        history_turn_ack_ms[hid] = folder_ack_ms
+                        history_turn_ready_ms[hid] = folder_ready_ms
+                        if folder_deferred_ms is not None:
+                            history_deferred_wall_ms[hid] = folder_deferred_ms
+                        else:
+                            history_deferred_wall_ms.pop(hid, None)
+                        history_has_queued_state[hid] = folder_has_queued
 
             # Collect cache-events from worker folder (and optional qa-recovery/<job_id>);
             # fall back to master api_audit.jsonl (or HTTP SUT observations) when absent.
@@ -4695,6 +4748,7 @@ def collect_agent_memory_run(
             deferred_build_wall_ms=history_deferred_wall_ms.get(hid),
             has_queued_state=bool(history_has_queued_state.get(hid, False)),
             write_granularity="turn",
+            write_reused=bool(history_write_reused.get(hid, False)),
         )
         for hid, doc in sorted(history_docs.items())
     )

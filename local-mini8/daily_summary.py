@@ -1782,7 +1782,7 @@ def render_daily_summary_markdown(summary: Mapping[str, Any]) -> str:
                             row["duration_by_stage_seconds"]["history_build"]["mean"],
                             digits=2,
                         ),
-                        f"{_fmt_num(row['duration_by_stage_seconds']['query_total']['p50'], digits=2)} / {_fmt_num(row['duration_by_stage_seconds']['query_total'].get('p95') or row['duration_by_stage_seconds']['query_total']['p90'], digits=2)}",
+                        f"{_fmt_num(row['duration_by_stage_seconds']['query_total']['p50'], digits=2)} / {_fmt_num(row['duration_by_stage_seconds']['query_total']['p95'] if row['duration_by_stage_seconds']['query_total'].get('p95') is not None else row['duration_by_stage_seconds']['query_total']['p90'], digits=2)}",
                     ]
                     for row in group["3_stage_cost_and_duration"]
                 ],
@@ -2205,7 +2205,7 @@ def render_daily_summary_html(summary: Mapping[str, Any]) -> str:
                         )
                     ),
                     escape(
-                        f"{_fmt_num(r['duration_by_stage_seconds']['query_total']['p50'], digits=2)} / {_fmt_num(r['duration_by_stage_seconds']['query_total'].get('p95') or r['duration_by_stage_seconds']['query_total']['p90'], digits=2)}"
+                        f"{_fmt_num(r['duration_by_stage_seconds']['query_total']['p50'], digits=2)} / {_fmt_num(r['duration_by_stage_seconds']['query_total']['p95'] if r['duration_by_stage_seconds']['query_total'].get('p95') is not None else r['duration_by_stage_seconds']['query_total']['p90'], digits=2)}"
                     ),
                 ]
                 for r in group["3_stage_cost_and_duration"]

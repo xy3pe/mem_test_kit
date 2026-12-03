@@ -556,12 +556,14 @@ class LocalTransport:
         if row["stage"] != "embedding":
             deadline = time.monotonic() + timeout
             adm_started = time.perf_counter()
-            selected_key, slot_id = acquire_llm_key_slot(deadline=deadline)
-            row["admission_wait_ms"] = round(
-                float(row.get("admission_wait_ms") or 0.0)
-                + (time.perf_counter() - adm_started) * 1000.0,
-                3,
-            )
+            try:
+                selected_key, slot_id = acquire_llm_key_slot(deadline=deadline)
+            finally:
+                row["admission_wait_ms"] = round(
+                    float(row.get("admission_wait_ms") or 0.0)
+                    + (time.perf_counter() - adm_started) * 1000.0,
+                    3,
+                )
             timeout = deadline - time.monotonic()
             if timeout <= 0:
                 raise TransportFailure(

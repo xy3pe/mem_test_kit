@@ -106,6 +106,7 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
     <button type="button" class="chip" data-metric="retrieval_p95">检索 P95 (ms)</button>
     <button type="button" class="chip" data-metric="retrieval_local_p95">本地检索 P95 (ms)</button>
     <button type="button" class="chip" data-metric="add_turn_p50">写入 P50 (ms/turn)</button>
+    <button type="button" class="chip" data-metric="add_effective_turn">写入均摊 (ms/turn)</button>
     <button type="button" class="chip" data-metric="user_e2e_p50">用户 E2E P50 (s)</button>
   </div>
   <label style="margin-left:auto;font-size:13px;color:var(--muted);display:inline-flex;align-items:center;gap:6px;cursor:pointer">
@@ -187,7 +188,8 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
     score: {{ field: 'overall_mean_score_percent', title: '1. 综合均分跨天演进曲线（虚线标注代码版本变更，点击圆点打开报告）', label: '综合均分', unit: '%', fixed100: true, digits: 2 }},
     retrieval_p95: {{ field: 'retrieval_p95_ms', title: '1. 检索 P95 时延演进曲线（ms，越低越好）', label: '检索 P95', unit: ' ms', fixed100: false, digits: 1 }},
     retrieval_local_p95: {{ field: 'retrieval_local_p95_ms', title: '1. 本地引擎检索 P95 时延演进曲线（ms，不含外部模型）', label: '本地检索 P95', unit: ' ms', fixed100: false, digits: 1 }},
-    add_turn_p50: {{ field: 'add_turn_p50_ms', title: '1. 单轮写入 P50 时延演进曲线（ms/turn，越低越好）', label: '写入 P50', unit: ' ms', fixed100: false, digits: 1 }},
+    add_turn_p50: {{ field: 'add_turn_p50_ms', title: '1. 单轮写入接口返回 P50 时延演进曲线（ms/turn，越低越好）', label: '写入 P50', unit: ' ms', fixed100: false, digits: 1 }},
+    add_effective_turn: {{ field: 'add_effective_turn_ms', title: '1. 写入端到端均摊时延演进曲线（含异步排空，ms/turn，越低越好）', label: '写入均摊', unit: ' ms', fixed100: false, digits: 1 }},
     user_e2e_p50: {{ field: 'user_e2e_p50_s', title: '1. 用户侧 E2E P50 时延演进曲线（秒，不含判分）', label: '用户 E2E P50', unit: ' s', fixed100: false, digits: 2 }}
   }};
   var hiddenSeries = {{}};
@@ -417,9 +419,15 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
       var retPair = (typeof r.retrieval_p50_ms === 'number' || typeof r.retrieval_p95_ms === 'number')
         ? fmtNum(r.retrieval_p50_ms, 1) + ' / ' + fmtNum(r.retrieval_p95_ms, 1)
         : '—';
-      var writeTxt = (typeof r.add_turn_p50_ms === 'number')
-        ? fmtNum(r.add_turn_p50_ms, 1) + (r.write_mode === 'async' ? ' (异步)' : '')
-        : '—';
+      var writeTxt = '—';
+      if (typeof r.add_turn_p50_ms === 'number') {{
+        writeTxt = fmtNum(r.add_turn_p50_ms, 1);
+        if (r.write_mode === 'async') {{
+          writeTxt += ' / 均摊 ' + fmtNum(r.add_effective_turn_ms, 1) + ' (异步)';
+        }}
+      }} else if (typeof r.add_effective_turn_ms === 'number') {{
+        writeTxt = '均摊 ' + fmtNum(r.add_effective_turn_ms, 1);
+      }}
       return '<tr>'
         + '<td class="col-nowrap">' + esc(r.run_date) + '</td>'
         + '<td class="col-nowrap"><strong>' + esc((r.subject_name || r.subject_id) + ' (' + r.config_group + ')') + '</strong></td>'

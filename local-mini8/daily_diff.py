@@ -826,16 +826,38 @@ def diff_runs(
     head_w_mode = str(head_lp_w.get("write_mode") or "unknown")
     base_w_ack = base_lp_w.get("add_ack_ms") if isinstance(base_lp_w.get("add_ack_ms"), Mapping) else {}
     head_w_ack = head_lp_w.get("add_ack_ms") if isinstance(head_lp_w.get("add_ack_ms"), Mapping) else {}
+    base_w_ready = base_lp_w.get("add_ready_ms") if isinstance(base_lp_w.get("add_ready_ms"), Mapping) else {}
+    head_w_ready = head_lp_w.get("add_ready_ms") if isinstance(head_lp_w.get("add_ready_ms"), Mapping) else {}
     base_w_eff = base_lp_w.get("effective_turn_ms") if isinstance(base_lp_w.get("effective_turn_ms"), Mapping) else {}
     head_w_eff = head_lp_w.get("effective_turn_ms") if isinstance(head_lp_w.get("effective_turn_ms"), Mapping) else {}
-    # For cross-mode or async runs, gate on effective_turn_ms P95 (includes async drain); for sync runs, add_ack_ms P95.
-    use_eff_write_gate = (base_w_mode == "async" or head_w_mode == "async")
-    w_gate_base_p95 = base_w_eff.get("p95") if use_eff_write_gate else base_w_ack.get("p95")
-    w_gate_head_p95 = head_w_eff.get("p95") if use_eff_write_gate else head_w_ack.get("p95")
-    w_gate_n = min(int(base_lp_w.get("turns_count") or 0), int(head_lp_w.get("turns_count") or 0))
+    # Sample count MUST match the exact distribution dimension being gated (never substitute event_count!).
+    # - Sync mode: gate on per-turn add_ack_ms P95 with min(base_ack_count, head_ack_count).
+    # - Async/cross-mode: prefer per-turn add_ready_ms P95 when both sides have >= min_samples;
+    #   otherwise fall back to history-level effective_turn_ms P95 with its true history count.
+    is_async_write_cmp = (base_w_mode == "async" or head_w_mode == "async")
+    ready_pair_n = min(int(base_w_ready.get("count") or 0), int(head_w_ready.get("count") or 0))
+    if is_async_write_cmp:
+        if ready_pair_n >= DEFAULT_LATENCY_GATE_MIN_SAMPLES:
+            w_gate_basis = "per_turn_add_ready_ms"
+            w_gate_label = "单轮写入就绪 P95（含异步抽取）"
+            w_gate_base_p95 = base_w_ready.get("p95")
+            w_gate_head_p95 = head_w_ready.get("p95")
+            w_gate_n = ready_pair_n
+        else:
+            w_gate_basis = "per_history_effective_turn_ms"
+            w_gate_label = "历史均摊写入 P95（含异步排空）"
+            w_gate_base_p95 = base_w_eff.get("p95")
+            w_gate_head_p95 = head_w_eff.get("p95")
+            w_gate_n = min(int(base_w_eff.get("count") or 0), int(head_w_eff.get("count") or 0))
+    else:
+        w_gate_basis = "per_turn_add_ack_ms"
+        w_gate_label = "单轮写入 P95"
+        w_gate_base_p95 = base_w_ack.get("p95")
+        w_gate_head_p95 = head_w_ack.get("p95")
+        w_gate_n = min(int(base_w_ack.get("count") or 0), int(head_w_ack.get("count") or 0))
     write_gate_eval = evaluate_latency_gate(
         rule_name="max_add_turn_p95_increase_pct",
-        label="写入端到端均摊 P95（含异步排空）" if use_eff_write_gate else "单轮写入 P95",
+        label=w_gate_label,
         base_ms=w_gate_base_p95,
         head_ms=w_gate_head_p95,
         sample_count=w_gate_n,
@@ -845,6 +867,7 @@ def diff_runs(
         triggered_rules.append(
             {
                 "rule": "max_add_turn_p95_increase_pct",
+                "basis": w_gate_basis,
                 "threshold": float(max_add_turn_p95_increase_pct),
                 "actual": write_gate_eval["increase_pct"],
                 "message": write_gate_eval["message"],
@@ -855,6 +878,7 @@ def diff_runs(
         "write": {
             "base_mode": base_w_mode,
             "head_mode": head_w_mode,
+            "gate_basis": w_gate_basis,
             "base_ack_p50_ms": base_w_ack.get("p50"),
             "head_ack_p50_ms": head_w_ack.get("p50"),
             "delta_ack_p50_pct": compute_relative_increase_pct(base_w_ack.get("p50"), head_w_ack.get("p50")),

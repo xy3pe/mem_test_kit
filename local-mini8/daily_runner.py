@@ -740,8 +740,28 @@ def write_daily_trend(reports_root: Path) -> dict[str, str]:
             cells.append(str(row.get("archive_reason") or "—"))
         else:
             cells.append(_fmt(row.get("delta_mean_score_percent"), "%", signed=True))
+        ret_pair = (
+            f"{_fmt(row.get('retrieval_p50_ms'))} / {_fmt(row.get('retrieval_p95_ms'))}"
+            if (row.get("retrieval_p50_ms") is not None or row.get("retrieval_p95_ms") is not None)
+            else "—"
+        )
+        write_cell = (
+            (
+                f"{_fmt(row.get('add_turn_p50_ms'))} / 均摊 {_fmt(row.get('add_effective_turn_ms'))} (异步)"
+                if row.get("write_mode") == "async"
+                else _fmt(row.get("add_turn_p50_ms"))
+            )
+            if row.get("add_turn_p50_ms") is not None
+            else (
+                f"均摊 {_fmt(row.get('add_effective_turn_ms'))}"
+                if row.get("add_effective_turn_ms") is not None
+                else "—"
+            )
+        )
         cells.extend(
             [
+                ret_pair,
+                write_cell,
                 _fmt(row.get("llm_total_tokens")),
                 _fmt(row.get("total_wall_seconds")),
                 _fmt(row.get("llm_cache_hit_rate_percent"), "%"),
@@ -763,8 +783,8 @@ def write_daily_trend(reports_root: Path) -> dict[str, str]:
     if primary_rows:
         lines.extend(
             [
-                "| 评测日期 | 测试对象 | 配置组 | 样本集 | 代码版本 | 完成题数 | 总正确率 | 较上次变化 | LLM Token | 总耗时（秒） | LLM 缓存 | Embedding 缓存 | 详细报告 |",
-                "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+                "| 评测日期 | 测试对象 | 配置组 | 样本集 | 代码版本 | 完成题数 | 总正确率 | 较上次变化 | 检索 P50/P95 (ms) | 写入 P50 (ms/turn) | LLM Token | 总耗时（秒） | LLM 缓存 | Embedding 缓存 | 详细报告 |",
+                "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
             ]
         )
         for row in reversed(primary_rows):
@@ -781,8 +801,8 @@ def write_daily_trend(reports_root: Path) -> dict[str, str]:
                 "<details>",
                 f"<summary>历史重跑与未完成/失败记录归档（共 {len(archived_rows)} 条，点击展开）</summary>",
                 "",
-                "| 评测日期 | 测试对象 | 配置组 | 样本集 | 代码版本 | 完成题数 | 总正确率 | 归档原因 | LLM Token | 总耗时（秒） | LLM 缓存 | Embedding 缓存 | 详细报告 |",
-                "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+                "| 评测日期 | 测试对象 | 配置组 | 样本集 | 代码版本 | 完成题数 | 总正确率 | 归档原因 | 检索 P50/P95 (ms) | 写入 P50 (ms/turn) | LLM Token | 总耗时（秒） | LLM 缓存 | Embedding 缓存 | 详细报告 |",
+                "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
             ]
         )
         for row in reversed(archived_rows):

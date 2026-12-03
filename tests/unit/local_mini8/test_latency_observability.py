@@ -22,10 +22,11 @@ from daily_report import (  # noqa: E402
     SubjectRunData,
     TelemetryEvent,
     build_daily_report,
+    collect_agent_memory_run,
     render_daily_report_html,
     render_daily_report_markdown,
 )
-from daily_runner import build_daily_trend  # noqa: E402
+from daily_runner import build_daily_trend, write_daily_trend  # noqa: E402
 from daily_summary import build_daily_summary, render_daily_summary_html  # noqa: E402
 from daily_trend_html import render_daily_trend_html  # noqa: E402
 from latency_stats import (  # noqa: E402
@@ -35,7 +36,7 @@ from latency_stats import (  # noqa: E402
     history_length_bucket,
 )
 from report_theme import render_delta_bar_html  # noqa: E402
-from response_transport import LocalTransport  # noqa: E402
+from response_transport import LocalTransport, TransportFailure  # noqa: E402
 
 
 class LatencyStatsUnitTests(unittest.TestCase):
@@ -171,6 +172,24 @@ class TransportAndPipelineLatencyTests(unittest.TestCase):
             self.assertGreaterEqual(row["admission_wait_ms"], 10.0)
             self.assertGreaterEqual(row["upstream_http_ms"], 10.0)
             self.assertGreaterEqual(row["wall_ms"], row["admission_wait_ms"] + row["upstream_http_ms"] - 2.0)
+
+            # Admission timeout exception must still record admission_wait_ms via try..finally
+            def _timeout_slot(*, deadline=None):
+                time.sleep(0.015)
+                raise TransportFailure("Shared upstream admission timed out")
+
+            with patch("response_transport.acquire_llm_key_slot", side_effect=_timeout_slot):
+                with self.assertRaises(TransportFailure):
+                    transport.post_json(
+                        "http://example.invalid/v1/chat/completions",
+                        headers={"X-Mem2-Stage": "answer", "Content-Type": "application/json"},
+                        payload={"model": "demo", "messages": [{"role": "user", "content": "hi"}]},
+                        timeout=5.0,
+                    )
+            rows = [json.loads(line) for line in ev_log.read_text(encoding="utf-8").splitlines() if line.strip()]
+            self.assertEqual(len(rows), 2)
+            self.assertGreaterEqual(rows[1]["admission_wait_ms"], 10.0)
+            self.assertEqual(rows[1]["upstream_http_ms"], 0.0)
 
     def test_end_to_end_latency_profile_async_write_diff_gate_fallback_and_trend_tabs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -369,6 +388,7 @@ class TransportAndPipelineLatencyTests(unittest.TestCase):
             )
             lat_cmp = diff_doc["latency_comparison"]
             self.assertEqual(lat_cmp["retrieval_gate_basis"], "paired_local_engine_ms")
+            self.assertEqual(lat_cmp["write"]["gate_basis"], "per_turn_add_ready_ms")
             self.assertTrue(lat_cmp["retrieval_gate"]["triggered"])
             self.assertTrue(lat_cmp["write"]["gate"]["triggered"])
             self.assertFalse(diff_doc["regression_gate"]["passed"])
@@ -376,13 +396,34 @@ class TransportAndPipelineLatencyTests(unittest.TestCase):
             self.assertIn("max_retrieval_p95_increase_pct", rule_names)
             self.assertIn("max_add_turn_p95_increase_pct", rule_names)
 
+            # Verify 1-history async run WITHOUT per-turn ready_ms does NOT bypass n>=20 via event_count!
+            head_no_ready = json.loads(json.dumps(head_doc))
+            head_no_ready["5_question_duration_by_stage"]["latency_profile"]["write"]["add_ready_ms"] = compute_distribution([])
+            head_no_ready_dir = root / "2026-12-03-noready" / "agent_memory__baseline_top50"
+            head_no_ready_dir.mkdir(parents=True)
+            (head_no_ready_dir / "daily_eval_report.json").write_text(json.dumps(head_no_ready), encoding="utf-8")
+            diff_no_ready = diff_runs(
+                base_dir,
+                head_no_ready_dir,
+                max_add_turn_p95_increase_pct=10.0,
+            )
+            w_gate_nr = diff_no_ready["latency_comparison"]["write"]["gate"]
+            self.assertEqual(diff_no_ready["latency_comparison"]["write"]["gate_basis"], "per_history_effective_turn_ms")
+            self.assertFalse(w_gate_nr["triggered"])
+            self.assertEqual(w_gate_nr["sample_count"], 1)
+            self.assertIn("insufficient_samples", w_gate_nr["skipped_reason"])
+
             diff_md = render_daily_diff_markdown(diff_doc)
             diff_html = render_daily_diff_html(diff_doc)
             self.assertIn("配对时延对比", diff_md)
             self.assertIn("配对时延对比", diff_html)
             self.assertIn("badge fail", diff_html)
 
-            # Verify daily_trend extracts latency fields & trend HTML renders metric switcher tabs
+            # Verify daily_trend extracts latency fields, writes daily-trend.md columns, and renders metric tabs
+            trend_paths = write_daily_trend(root)
+            trend_md = Path(trend_paths["markdown_path"]).read_text(encoding="utf-8")
+            self.assertIn("检索 P50/P95 (ms)", trend_md)
+            self.assertIn("写入 P50 (ms/turn)", trend_md)
             trend_doc = build_daily_trend(root)
             head_trend_row = [r for r in trend_doc["primary_rows"] if r["run_date"] == "2026-12-03"][0]
             self.assertAlmostEqual(head_trend_row["add_turn_p50_ms"], 20.0, places=1)
@@ -392,7 +433,107 @@ class TransportAndPipelineLatencyTests(unittest.TestCase):
             self.assertIn('id="metric-tabs"', trend_html)
             self.assertIn('data-metric="retrieval_local_p95"', trend_html)
             self.assertIn('data-metric="add_turn_p50"', trend_html)
+            self.assertIn('data-metric="add_effective_turn"', trend_html)
             self.assertIn('data-metric="user_e2e_p50"', trend_html)
+
+    def test_missing_retrieval_telemetry_stays_unknown_and_multi_attempt_and_reused_histories_isolated(self) -> None:
+        # 1) Missing retrieval telemetry MUST NOT fabricate local_only or retrieval_local_ms
+        no_tel_report = build_daily_report(
+            SubjectRunData(
+                subject={"subject_id": "comp", "subject_name": "Comp", "subject_type": "competitor", "repository": "", "commit": "a", "kit_commit": "b"},
+                config_group={"name": "default", "description": "", "method_fingerprint": "", "deployment_id": "", "cutoffs": [50], "primary_cutoff": 50, "workers": 1, "llm": {}, "embedding": {}, "system_params": {}, "cache_policy": {}},
+                selection={"selection_key": "s", "selection_digest": "d"},
+                run_id="r1",
+                run_date="2026-12-03",
+                started_at="2026-12-03T00:00:00+08:00",
+                finished_at="2026-12-03T00:01:00+08:00",
+                total_wall_seconds=60.0,
+                cutoffs=(50,),
+                primary_cutoff=50,
+                histories=(HistoryInfo("h1", "longmemeval", 5, 1.0, "succeeded", write_reused=True),),
+                questions=(QuestionInfo("q1", "longmemeval", "h1", "single_fact_recall", "s", "Q?", ("A",)),),
+                outcomes=(CutoffOutcome("q1", "longmemeval", "h1", 50, "succeeded", "m", 1.0, True, 1, "A", "ok", retrieval_seconds=0.8, answer_seconds=1.2, judge_seconds=0.5),),
+                events=(),
+            )
+        )
+        s5 = no_tel_report["5_question_duration_by_stage"]
+        self.assertEqual(s5["questions"][0]["retrieval_cache_state"], "unknown")
+        self.assertIsNone(s5["questions"][0]["retrieval_local_ms"])
+        self.assertEqual(s5["latency_profile"]["retrieval"]["local_engine_ms"]["count"], 0)
+        self.assertEqual(s5["latency_profile"]["write"]["reused_histories_count"], 1)
+        self.assertEqual(s5["latency_profile"]["write"]["histories_count"], 0)
+
+        # 2) collect_agent_memory_run: failed attempt1 + succeeded attempt2 + reused history h2
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            a1 = root / "attempt1"
+            a2 = root / "attempt2"
+            for d in (a1, a2):
+                (d / "artifacts/canonical/histories").mkdir(parents=True)
+                (d / "artifacts/canonical/queries").mkdir(parents=True)
+                (d / "runtime/jobs").mkdir(parents=True)
+            hist_payload = {
+                "source_id": "longmemeval",
+                "history": {"history_id": "h1", "events": [{"event_id": f"e{i}", "content": "hi"} for i in range(4)]},
+            }
+            reused_payload = {
+                "source_id": "longmemeval",
+                "history": {"history_id": "h2", "events": [{"event_id": f"r{i}", "content": "hi"} for i in range(10)]},
+            }
+            for d in (a1, a2):
+                (d / "artifacts/canonical/histories/h1.json").write_text(json.dumps(hist_payload), encoding="utf-8")
+                (d / "artifacts/canonical/histories/h2.json").write_text(json.dumps(reused_payload), encoding="utf-8")
+                (d / "artifacts/canonical/queries/q1.json").write_text(
+                    json.dumps({"source_id": "longmemeval", "query": {"query_id": "q1", "history_id": "h1", "question": "Q?", "reference_answers": ["A"]}}),
+                    encoding="utf-8",
+                )
+            # Attempt 1: h1 failed mid-way with 2 history-events.jsonl lines
+            j1_dir = a1 / "canonical-worker/history_build/job-h1-a1"
+            j1_dir.mkdir(parents=True)
+            (j1_dir / "history-events.jsonl").write_text(
+                "\n".join(json.dumps({"state": "written", "wall_ms": 500.0}) for _ in range(2)) + "\n",
+                encoding="utf-8",
+            )
+            (a1 / "runtime/jobs/job-h1-a1.json").write_text(
+                json.dumps({"job": {"job_id": "job-h1-a1", "kind": "history_build", "history_id": "h1", "status": "failed", "updated_at": "2026-12-03T01:00:00+08:00"}}),
+                encoding="utf-8",
+            )
+            # Attempt 2: h1 succeeded cleanly with 4 history-events.jsonl lines; h2 reused (wall_ms=None)
+            j2_dir = a2 / "canonical-worker/history_build/job-h1-a2"
+            j2_dir.mkdir(parents=True)
+            (j2_dir / "history-events.jsonl").write_text(
+                "\n".join(json.dumps({"state": "written", "wall_ms": 100.0}) for _ in range(4)) + "\n",
+                encoding="utf-8",
+            )
+            (a2 / "runtime/jobs/job-h1-a2.json").write_text(
+                json.dumps({"job": {"job_id": "job-h1-a2", "kind": "history_build", "history_id": "h1", "status": "succeeded", "updated_at": "2026-12-03T01:05:00+08:00"}}),
+                encoding="utf-8",
+            )
+            j_reused = a2 / "canonical-worker/history_build/job-h2-reused"
+            j_reused.mkdir(parents=True)
+            (j_reused / "add_metrics.json").write_text(
+                json.dumps({"history_id": "h2", "source_id": "longmemeval", "status": "reused", "wall_ms": None, "turns": []}),
+                encoding="utf-8",
+            )
+            (a2 / "runtime/jobs/job-h2-reused.json").write_text(
+                json.dumps({"job": {"job_id": "job-h2-reused", "kind": "history_build", "history_id": "h2", "status": "succeeded", "updated_at": "2026-12-03T01:05:01+08:00"}}),
+                encoding="utf-8",
+            )
+            data = collect_agent_memory_run(a1, include=(a2,))
+            by_h = {h.history_id: h for h in data.histories}
+            # h1 MUST take ONLY succeeded attempt2 (4 turns x 100ms = 0.4s, sync), NOT attempt1+attempt2!
+            self.assertEqual(len(by_h["h1"].turn_ack_ms), 4)
+            self.assertAlmostEqual(by_h["h1"].build_seconds, 0.4, places=3)
+            self.assertFalse(by_h["h1"].write_reused)
+            # h2 MUST be flagged reused with build_seconds=None so it never distorts latency stats
+            self.assertTrue(by_h["h2"].write_reused)
+            self.assertIsNone(by_h["h2"].build_seconds)
+            rep = build_daily_report(data)
+            lw = rep["5_question_duration_by_stage"]["latency_profile"]["write"]
+            self.assertEqual(lw["write_mode"], "sync")
+            self.assertEqual(lw["histories_count"], 1)
+            self.assertEqual(lw["reused_histories_count"], 1)
+            self.assertAlmostEqual(lw["add_ack_ms"]["p50"], 100.0, places=1)
 
 
 if __name__ == "__main__":
