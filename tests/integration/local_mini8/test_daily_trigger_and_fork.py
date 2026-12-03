@@ -292,6 +292,16 @@ class ConsoleDailyTriggerAndForkTests(unittest.TestCase):
         self.assertTrue(live["active"])
         self.assertTrue(live["can_stop"])
 
+        # Auto-registered console task appears in /api/tasks with daily_manual tag & batch_id
+        self.assertEqual(len(started.get("task_ids") or []), 1)
+        t_status, _, t_data = self._req("GET", "/api/tasks")
+        self.assertEqual(t_status, 200)
+        listed = json.loads(t_data)
+        reg = next((item for item in listed if item["id"] == started["task_ids"][0]), None)
+        self.assertIsNotNone(reg)
+        self.assertEqual(reg["trigger_source"], "daily_manual")
+        self.assertEqual(reg["daily_batch_id"], started["batch_id"])
+
         # Stop gracefully
         status, _, data = self._req("POST", "/api/daily/runs/stop", {})
         self.assertEqual(status, 200)
@@ -389,6 +399,190 @@ class ConsoleDailyTriggerAndForkTests(unittest.TestCase):
         self.assertIn("application/json", ctype)
         diff_doc = json.loads(jdata)
         self.assertAlmostEqual(diff_doc["paired_summary"]["delta_mean_score_percent"], 10.0, places=1)
+
+    def test_daily_schedule_api_and_scheduler_invariants(self):
+        from datetime import datetime
+
+        # 1) Default schedule is disabled
+        status, _, data = self._req("GET", "/api/daily/schedule")
+        self.assertEqual(status, 200)
+        sched = json.loads(data)
+        self.assertFalse(sched["enabled"])
+        self.assertEqual(sched["trigger_at"], "00:00")
+        self.assertEqual(sched["sut_mode"], "branch")
+        self.assertEqual(sched["sut_ref"], "mem2.0")
+        self.assertIsNone(sched["next_trigger_at"])
+
+        # 2) Reject invalid trigger_at
+        bad_status, _, _ = self._req(
+            "POST",
+            "/api/daily/schedule",
+            {
+                "enabled": True,
+                "trigger_at": "25:99",
+                "deadline_at": "08:00",
+                "targets": ["agent_memory__baseline_top50"],
+                "sampling_preset": "daily_422",
+                "sut_mode": "local",
+            },
+        )
+        self.assertEqual(bad_status, 400)
+
+        # 3) Save valid schedule
+        ok_status, _, ok_data = self._req(
+            "POST",
+            "/api/daily/schedule",
+            {
+                "enabled": True,
+                "trigger_at": "00:00",
+                "deadline_at": "08:00",
+                "targets": ["agent_memory__baseline_top50", "resurface__default_top50"],
+                "sampling_preset": "smoke_8",
+                "sut_mode": "local",
+                "update_kit": True,
+                "update_sut": False,
+                "update_competitors": True,
+            },
+        )
+        self.assertEqual(ok_status, 200)
+        saved = json.loads(ok_data)
+        self.assertTrue(saved["enabled"])
+        self.assertIsNotNone(saved["next_trigger_at"])
+        self.assertEqual(saved["targets"], ["agent_memory__baseline_top50", "resurface__default_top50"])
+
+        # 4) Scheduler clock invariants
+        tz = daily_trigger.SHANGHAI_TZ
+        launched_payloads = []
+
+        def _fake_launcher(reports_root, bench, kit, sut, payload, **kwargs):
+            launched_payloads.append((payload, kwargs))
+            tids = daily_trigger._register_daily_console_tasks(
+                kwargs["task_root"],
+                reports_root,
+                bench,
+                kit,
+                batch_id="2026-12-04_00-02-00",
+                selected_ids=payload["targets"],
+                sampling_preset=payload["sampling_preset"],
+                sut_info={"repo_url": "", "repo_label": "openJiuwen/agent-memory", "ref": "mem2.0", "commit": self.revision, "short_commit": self.revision[:12]},
+                is_custom_source=False,
+                triggered_by=kwargs["triggered_by"],
+                trigger_source=kwargs["trigger_source"],
+                log_path=self.bench / "logs" / "sched.log",
+                started_at="2026-12-04T00:02:00+08:00",
+            )
+            return {"batch_id": "2026-12-04_00-02-00", "task_ids": tids}
+
+        # Before 00:00 on 2026-12-04 (i.e. 2026-12-03 23:59) -> past 2026-12-03's 00:00 window, does not trigger!
+        r1 = daily_trigger.check_and_run_scheduled_daily(
+            self.reports_dir, self.bench, ROOT, self.sut,
+            task_root=self.tasks_dir,
+            now_dt=datetime(2026, 12, 3, 23, 59, 0, tzinfo=tz),
+            launcher=_fake_launcher,
+        )
+        self.assertFalse(r1["triggered"])
+        self.assertEqual(r1["reason"], "past_grace_window")
+
+        # Also test strict before_window with a 00:30 schedule at 00:20
+        daily_trigger.save_daily_schedule(
+            self.reports_dir, self.bench, ROOT,
+            {
+                "enabled": True, "trigger_at": "00:30", "deadline_at": "08:00",
+                "targets": ["agent_memory__baseline_top50", "resurface__default_top50"],
+                "sampling_preset": "smoke_8", "sut_mode": "local",
+            },
+            include_cron_check=False,
+        )
+        r_before = daily_trigger.check_and_run_scheduled_daily(
+            self.reports_dir, self.bench, ROOT, self.sut,
+            task_root=self.tasks_dir,
+            now_dt=datetime(2026, 12, 4, 0, 20, 0, tzinfo=tz),
+            launcher=_fake_launcher,
+        )
+        self.assertFalse(r_before["triggered"])
+        self.assertEqual(r_before["reason"], "before_window")
+        # Restore 00:00 trigger for the remaining assertions
+        daily_trigger.save_daily_schedule(
+            self.reports_dir, self.bench, ROOT,
+            {
+                "enabled": True, "trigger_at": "00:00", "deadline_at": "08:00",
+                "targets": ["agent_memory__baseline_top50", "resurface__default_top50"],
+                "sampling_preset": "smoke_8", "sut_mode": "local",
+            },
+            include_cron_check=False,
+        )
+
+        # Past grace window (daytime restart) -> never misfires!
+        r2 = daily_trigger.check_and_run_scheduled_daily(
+            self.reports_dir, self.bench, ROOT, self.sut,
+            task_root=self.tasks_dir,
+            now_dt=datetime(2026, 12, 4, 9, 30, 0, tzinfo=tz),
+            launcher=_fake_launcher,
+        )
+        self.assertEqual(r2["reason"], "past_grace_window")
+
+        # Inside 00:00..00:15 window -> triggers once and registers 2 scheduled tasks!
+        r3 = daily_trigger.check_and_run_scheduled_daily(
+            self.reports_dir, self.bench, ROOT, self.sut,
+            task_root=self.tasks_dir,
+            now_dt=datetime(2026, 12, 4, 0, 2, 0, tzinfo=tz),
+            launcher=_fake_launcher,
+        )
+        self.assertTrue(r3["triggered"])
+        self.assertEqual(len(r3["task_ids"]), 2)
+        self.assertEqual(launched_payloads[0][1]["trigger_source"], "daily_schedule")
+        self.assertEqual(launched_payloads[0][1]["triggered_by"], "daily-schedule")
+
+        # Simulate suite running -> target 1 is running/queued without FileNotFoundError on dangling symlinks,
+        # and once target 1 writes daily_eval_report.json, inspect_task reconciles it to succeeded!
+        lock_file = self.reports_dir / ".daily-suite.lock"
+        with lock_file.open("a") as suite_lock:
+            fcntl.flock(suite_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            t1_folder = self.tasks_dir / r3["task_ids"][0]
+            t2_folder = self.tasks_dir / r3["task_ids"][1]
+            t2_state = tasks.inspect_task(t2_folder, reports_root=self.reports_dir)
+            self.assertEqual(t2_state["status"], "queued")
+            self.assertEqual(t2_state["trigger_source"], "daily_schedule")
+            self.assertEqual(t2_state["daily_batch_id"], "2026-12-04_00-02-00")
+
+            _write_minimal_eval_report(
+                self.reports_dir / "2026-12-04_00-02-00" / "agent_memory__baseline_top50",
+                run_date="2026-12-04",
+                score=85.5,
+                cutoff=50,
+            )
+            t1_done = tasks.inspect_task(t1_folder, reports_root=self.reports_dir)
+            self.assertTrue(t1_done["has_report"])
+            self.assertAlmostEqual(t1_done["score"], 85.5, places=1)
+
+        # Re-evaluating at 00:05 same day (e.g. after console restart) -> never duplicates!
+        r4 = daily_trigger.check_and_run_scheduled_daily(
+            self.reports_dir, self.bench, ROOT, self.sut,
+            task_root=self.tasks_dir,
+            now_dt=datetime(2026, 12, 4, 0, 5, 0, tzinfo=tz),
+            launcher=_fake_launcher,
+        )
+        self.assertFalse(r4["triggered"])
+        self.assertEqual(r4["reason"], "already_triggered_today")
+        self.assertEqual(len(launched_payloads), 1)
+
+        # Next day when busy -> records skipped_busy cleanly
+        def _busy_launcher(*args, **kwargs):
+            raise tasks.Conflict("busy")
+
+        r5 = daily_trigger.check_and_run_scheduled_daily(
+            self.reports_dir, self.bench, ROOT, self.sut,
+            task_root=self.tasks_dir,
+            now_dt=datetime(2026, 12, 5, 0, 1, 0, tzinfo=tz),
+            launcher=_busy_launcher,
+        )
+        self.assertFalse(r5["triggered"])
+        self.assertEqual(r5["reason"], "busy")
+        sched_after = daily_trigger.get_daily_schedule(
+            self.reports_dir, self.bench, ROOT, include_cron_check=False
+        )
+        self.assertEqual(sched_after["last_status"], "skipped_busy")
+        self.assertEqual(sched_after["last_triggered_date"], "2026-12-05")
 
 
 if __name__ == "__main__":

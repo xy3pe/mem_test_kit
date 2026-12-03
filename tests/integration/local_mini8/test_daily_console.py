@@ -182,6 +182,32 @@ class ConsoleTests(unittest.TestCase):
         self.assertEqual(tasks.sut_tags(checkout, tagged), ["release-1", "v1"])
         self.assertEqual(tasks.sut_tags(checkout, commit()), [])
 
+    def test_inspect_task_reconciles_finished_bridged_report(self):
+        task = tasks.create(self.root, self.cfg)
+        folder = self.root / task["id"]
+        run_dir = folder / "run"
+        run_dir.mkdir(exist_ok=True)
+        tasks.write_json(
+            run_dir / "daily_eval_report.json",
+            {
+                "1_test_subject": {"finished_at": "2026-12-04T07:59:00+08:00"},
+                "3_question_results_and_accuracy": {
+                    "overall_accuracy": {
+                        "succeeded_questions": task["planned"],
+                        "overall_mean_score_percent": 87.5,
+                    }
+                },
+            },
+        )
+        (run_dir / "daily_eval_report.html").write_text("<html>ok</html>", encoding="utf-8")
+        task.update(status="running", ended=None, completed=None, score=None, has_report=False)
+        tasks.write_json(folder / "task.json", task)
+        reconciled = tasks.inspect_task(folder)
+        self.assertEqual(reconciled["status"], "succeeded")
+        self.assertTrue(reconciled["has_report"])
+        self.assertEqual(reconciled["completed"], task["planned"])
+        self.assertEqual(reconciled["score"], 87.5)
+
     def test_cache_defaults_and_saved_tasks_have_separate_lifetimes(self):
         enabled = {"llm": True, "embedding": True}
         self.assertEqual(tasks.cache_defaults(self.root), enabled)
