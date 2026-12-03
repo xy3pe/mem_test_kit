@@ -2164,7 +2164,17 @@ def render_daily_report_markdown(report: Mapping[str, Any]) -> str:
     detail_md_lines, anchored_q_indices = _render_failed_question_details_md(
         s3["questions"]
     )
-    lines.extend(["", "### 每道题结果明细", ""])
+    tok_by_key_md: dict[tuple[str, str, int], Mapping[str, Any]] = {
+        (str(r["source_id"]), str(r["query_id"]), int(r["top_k"])): r
+        for r in (s4.get("questions") or ())
+        if isinstance(r, Mapping)
+    }
+    dur_by_key_md: dict[tuple[str, str, int], Mapping[str, Any]] = {
+        (str(r["source_id"]), str(r["query_id"]), int(r["top_k"])): r
+        for r in (s5.get("questions") or ())
+        if isinstance(r, Mapping)
+    }
+    lines.extend(["", "### 每道题统一明细（结果 + 检索耗时 + 用户 E2E + Token）", ""])
     lines.extend(
         _md_table(
             [
@@ -2179,29 +2189,53 @@ def render_daily_report_markdown(report: Mapping[str, Any]) -> str:
                 "结果",
                 "召回条数",
                 "证据命中",
+                "检索 (ms)",
+                "用户 E2E (s)",
+                "查询 / 均摊 Token",
                 "错因定位",
                 "错误",
             ],
             [
-                [
-                    row["index"],
-                    row["dataset_name"],
-                    f"`{row['query_id']}`",
-                    _fmt_task_family(row["canonical_family"] or row["raw_family"]),
-                    row["top_k"],
-                    _fmt_question_status(row["status"]),
-                    _fmt_metric_name(row["metric_name"]),
-                    _fmt_num(row["score"], digits=4),
-                    row["result_label"],
-                    _fmt_num(row["actual_k"]),
-                    _fmt_evidence_hit(row.get("evidence_check")),
-                    (
-                        f"[{(row.get('diagnosis') or {}).get('label', '—')}](#q-{row['index']})"
-                        if int(row["index"]) in anchored_q_indices
-                        else (row.get("diagnosis") or {}).get("label", "—")
-                    ),
-                    row["error"] or "—",
-                ]
+                (
+                    lambda trow, drow: [
+                        row["index"],
+                        row["dataset_name"],
+                        f"`{row['query_id']}`",
+                        _fmt_task_family(row["canonical_family"] or row["raw_family"]),
+                        row["top_k"],
+                        _fmt_question_status(row["status"]),
+                        _fmt_metric_name(row["metric_name"]),
+                        _fmt_num(row["score"], digits=4),
+                        row["result_label"],
+                        _fmt_num(row["actual_k"]),
+                        _fmt_evidence_hit(row.get("evidence_check")),
+                        _fmt_num(
+                            drow.get("retrieval_ms")
+                            if drow.get("retrieval_ms") is not None
+                            else (
+                                float((drow.get("stages_seconds") or {}).get("retrieval")) * 1000.0
+                                if is_finite_number((drow.get("stages_seconds") or {}).get("retrieval"))
+                                else None
+                            ),
+                            digits=1,
+                        ),
+                        _fmt_num(drow.get("user_e2e_seconds"), digits=2),
+                        (
+                            f"{_fmt_num(trow.get('query_llm_total_tokens'))} / {_fmt_num(trow.get('allocated_llm_total_tokens'))}"
+                            if trow
+                            else "—"
+                        ),
+                        (
+                            f"[{(row.get('diagnosis') or {}).get('label', '—')}](#q-{row['index']})"
+                            if int(row["index"]) in anchored_q_indices
+                            else (row.get("diagnosis") or {}).get("label", "—")
+                        ),
+                        row["error"] or "—",
+                    ]
+                )(
+                    tok_by_key_md.get((str(row["source_id"]), str(row["query_id"]), int(row["top_k"])), {}),
+                    dur_by_key_md.get((str(row["source_id"]), str(row["query_id"]), int(row["top_k"])), {}),
+                )
                 for row in s3["questions"]
             ],
         )
@@ -2260,7 +2294,21 @@ def render_daily_report_markdown(report: Mapping[str, Any]) -> str:
             ],
         )
     )
-    lines.extend(["", "### 每道题分阶段 Token 明细", ""])
+    top_tok_rows_md = sorted(
+        s4["questions"],
+        key=lambda r: (
+            int(r.get("query_llm_total_tokens") or 0),
+            int(r.get("allocated_llm_total_tokens") or 0),
+        ),
+        reverse=True,
+    )[:10]
+    lines.extend(
+        [
+            "",
+            f"### Top {len(top_tok_rows_md)} 最高 Token 消耗题目（完整逐题 Token 见第 3 节统一明细表及 `daily_eval_report.json`）",
+            "",
+        ]
+    )
     lines.extend(
         _md_table(
             [
@@ -2268,14 +2316,13 @@ def render_daily_report_markdown(report: Mapping[str, Any]) -> str:
                 "题目 ID",
                 "Top K",
                 "同历史题数",
-                "记忆构建（原始）",
                 "记忆构建（均摊）",
                 "记忆检索（LLM）",
-                "答案生成（输入/输出/总）",
-                "自动判分（输入/输出/总）",
+                "答案生成（总）",
+                "自动判分（总）",
                 "单题查询 Token",
                 "单题均摊总 Token",
-                "均摊 Embedding Token",
+                "均摊 Embedding",
             ],
             [
                 [
@@ -2283,16 +2330,15 @@ def render_daily_report_markdown(report: Mapping[str, Any]) -> str:
                     f"`{row['query_id']}`",
                     row["top_k"],
                     row["history_shared_by"],
-                    _fmt_num(row["stages"]["history_build_raw"]["total_tokens"]),
                     _fmt_num(row["stages"]["history_build_allocated"]["total_tokens"]),
                     _fmt_num(row["stages"]["retrieval"]["total_tokens"]),
-                    f"{_fmt_num(row['stages']['answer']['prompt_tokens'])}/{_fmt_num(row['stages']['answer']['completion_tokens'])}/{_fmt_num(row['stages']['answer']['total_tokens'])}",
-                    f"{_fmt_num(row['stages']['judge']['prompt_tokens'])}/{_fmt_num(row['stages']['judge']['completion_tokens'])}/{_fmt_num(row['stages']['judge']['total_tokens'])}",
+                    _fmt_num(row["stages"]["answer"]["total_tokens"]),
+                    _fmt_num(row["stages"]["judge"]["total_tokens"]),
                     _fmt_num(row["query_llm_total_tokens"]),
                     _fmt_num(row["allocated_llm_total_tokens"]),
                     _fmt_num(row["allocated_embedding_tokens"]),
                 ]
-                for row in s4["questions"]
+                for row in top_tok_rows_md
             ],
         )
     )
@@ -2411,41 +2457,59 @@ def render_daily_report_markdown(report: Mapping[str, Any]) -> str:
                 prof_rows_md,
             )
         )
-    lines.extend(["", "### 每道题分阶段耗时明细（秒）", ""])
+    top_slow_rows_md = sorted(
+        s5["questions"],
+        key=lambda r: float(
+            r.get("retrieval_ms")
+            if is_finite_number(r.get("retrieval_ms"))
+            else (
+                float((r.get("stages_seconds") or {}).get("retrieval") or 0.0) * 1000.0
+            )
+        ),
+        reverse=True,
+    )[:10]
+    lines.extend(
+        [
+            "",
+            f"### Top {len(top_slow_rows_md)} 最慢检索题目（完整逐题耗时见第 3 节统一明细表及 `daily_eval_report.json`）",
+            "",
+        ]
+    )
     lines.extend(
         _md_table(
             [
                 "数据集",
                 "题目 ID",
                 "Top K",
-                "同历史题数",
-                "记忆构建（原始）",
-                "记忆构建（均摊）",
-                "记忆检索",
-                "答案生成",
-                "用户 E2E",
-                "自动判分",
-                "单题评测总计",
-                "均摊总耗时",
+                "记忆构建（均摊，秒）",
+                "记忆检索（ms）",
+                "本地引擎（ms）",
+                "答案生成（秒）",
+                "用户 E2E（秒）",
+                "自动判分（秒）",
             ],
             [
                 [
                     row["dataset_name"],
                     f"`{row['query_id']}`",
                     row["top_k"],
-                    row["history_shared_by"],
-                    _fmt_num(row["stages_seconds"]["history_build_raw"], digits=2),
+                    _fmt_num(row["stages_seconds"]["history_build_allocated"], digits=2),
                     _fmt_num(
-                        row["stages_seconds"]["history_build_allocated"], digits=2
+                        row.get("retrieval_ms")
+                        if row.get("retrieval_ms") is not None
+                        else (
+                            float(row["stages_seconds"]["retrieval"]) * 1000.0
+                            if is_finite_number(row["stages_seconds"].get("retrieval"))
+                            else None
+                        ),
+                        digits=1,
                     ),
-                    _fmt_num(row["stages_seconds"]["retrieval"], digits=2),
+                    _fmt_num(row.get("retrieval_local_ms"), digits=1),
                     _fmt_num(row["stages_seconds"]["answer"], digits=2),
                     _fmt_num(row.get("user_e2e_seconds"), digits=2),
                     _fmt_num(row["stages_seconds"]["judge"], digits=2),
-                    _fmt_num(row["query_total_seconds"], digits=2),
-                    _fmt_num(row["allocated_total_seconds"], digits=2),
                 ]
-                for row in s5["questions"]
+                for row in top_slow_rows_md
             ],
         )
     )
@@ -2681,13 +2745,76 @@ def _diagnosis_badge_html(diag: Mapping[str, Any] | None) -> str:
     return f'<span class="badge {tone}">{escape(label)}</span>'
 
 
-def _render_question_detail_body_html(q: Mapping[str, Any]) -> str:
-    """Render the inline root-cause detail body for one failed/imperfect question."""
+def _fmt_ret_cache_tag(state: Any) -> str:
+    s = str(state or "").strip()
+    if s == "cold":
+        return "冷"
+    if s == "warm":
+        return "暖"
+    if s == "local_only":
+        return "本地"
+    return ""
+
+
+def _render_question_detail_body_html(
+    q: Mapping[str, Any],
+    *,
+    tok_row: Mapping[str, Any] | None = None,
+    dur_row: Mapping[str, Any] | None = None,
+) -> str:
+    """Render the inline detail body (latency/token strip + root cause + evidence) for one question."""
     diag = q.get("diagnosis") or {}
+    diag_code = str(diag.get("code") or "")
+    is_failed = bool(diag_code and diag_code != "passed")
     ev = q.get("evidence_check") or {}
     q_text = str(q.get("question") or "")
     refs = q.get("reference_answers") or []
     rubrics = q.get("rubric_items") or []
+    perf_items: list[str] = []
+    if isinstance(dur_row, Mapping):
+        st = dur_row.get("stages_seconds") if isinstance(dur_row.get("stages_seconds"), Mapping) else {}
+        ret_ms = dur_row.get("retrieval_ms")
+        if not is_finite_number(ret_ms) and is_finite_number(st.get("retrieval")):
+            ret_ms = float(st["retrieval"]) * 1000.0
+        loc_ms = dur_row.get("retrieval_local_ms")
+        c_tag = _fmt_ret_cache_tag(dur_row.get("retrieval_cache_state"))
+        ret_extra = []
+        if c_tag:
+            ret_extra.append(c_tag)
+        if is_finite_number(loc_ms):
+            ret_extra.append(f"本地 {_fmt_num(loc_ms, digits=1)}ms")
+        ret_note = f"（{' · '.join(ret_extra)}）" if ret_extra else ""
+        perf_items.append(
+            f"<span>检索 <strong>{_fmt_num(ret_ms, digits=1)} ms</strong>{escape(ret_note)}</span>"
+        )
+        perf_items.append(
+            f"<span>作答 <strong>{_fmt_num(st.get('answer'), digits=2)} s</strong></span>"
+        )
+        perf_items.append(
+            f"<span>用户 E2E <strong>{_fmt_num(dur_row.get('user_e2e_seconds'), digits=2)} s</strong></span>"
+        )
+        perf_items.append(
+            f"<span>判分 <strong>{_fmt_num(st.get('judge'), digits=2)} s</strong></span>"
+        )
+        perf_items.append(
+            f"<span>建库均摊 <strong>{_fmt_num(st.get('history_build_allocated'), digits=2)} s</strong>"
+            f"（原始 {_fmt_num(st.get('history_build_raw'), digits=2)} s / {escape(str(dur_row.get('history_shared_by', 1)))} 题共享）</span>"
+        )
+    if isinstance(tok_row, Mapping):
+        tst = tok_row.get("stages") if isinstance(tok_row.get("stages"), Mapping) else {}
+        perf_items.append(
+            f"<span>查询 Token <strong>{_fmt_num(tok_row.get('query_llm_total_tokens'))}</strong>"
+            f"（检索 {_fmt_num((tst.get('retrieval') or {}).get('total_tokens'))}"
+            f" · 作答 {_fmt_num((tst.get('answer') or {}).get('total_tokens'))}"
+            f" · 判分 {_fmt_num((tst.get('judge') or {}).get('total_tokens'))}）</span>"
+        )
+        perf_items.append(
+            f"<span>建库均摊 <strong>{_fmt_num((tst.get('history_build_allocated') or {}).get('total_tokens'))}</strong>"
+            f" · Emb 均摊 <strong>{_fmt_num(tok_row.get('allocated_embedding_tokens'))}</strong></span>"
+        )
+    perf_strip_html = (
+        f'<div class="q-perf-strip">{"".join(perf_items)}</div>' if perf_items else ""
+    )
     q_time_tag = (
         f' <span class="muted">（{_question_time_label(str(q.get("source_id") or ""))}：<code>{escape(str(q["question_time"]))}</code>）</span>'
         if q.get("question_time")
@@ -2828,9 +2955,15 @@ def _render_question_detail_body_html(q: Mapping[str, Any]) -> str:
             f"</details>"
         )
 
+    reason_html = (
+        f'<div class="diag-reason"><strong>根因判定：</strong>{_diagnosis_badge_html(diag)} {escape(str(diag.get("reason") or "—"))}</div>'
+        if is_failed
+        else ""
+    )
     return (
         f'<div class="diag-body">'
-        f'<div class="diag-reason"><strong>根因判定：</strong>{_diagnosis_badge_html(diag)} {escape(str(diag.get("reason") or "—"))}</div>'
+        f"{perf_strip_html}"
+        f"{reason_html}"
         f'<div class="kv-grid">{"".join(kv_rows)}</div>'
         f"{gold_html}{ctx_html}"
         f"</div>"
@@ -3083,12 +3216,48 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
         )
 
     all_q_rows = s3["questions"]
+    tok_by_key_html: dict[tuple[str, str, int], Mapping[str, Any]] = {
+        (str(r["source_id"]), str(r["query_id"]), int(r["top_k"])): r
+        for r in (s4.get("questions") or ())
+        if isinstance(r, Mapping)
+    }
+    dur_by_key_html: dict[tuple[str, str, int], Mapping[str, Any]] = {
+        (str(r["source_id"]), str(r["query_id"]), int(r["top_k"])): r
+        for r in (s5.get("questions") or ())
+        if isinstance(r, Mapping)
+    }
+    lp_for_p95 = s5.get("latency_profile") if isinstance(s5.get("latency_profile"), Mapping) else {}
+    slow_ret_threshold_ms = ((lp_for_p95.get("retrieval") or {}).get("net_ms") or {}).get("p95")
+    if not is_finite_number(slow_ret_threshold_ms):
+        ret_ms_fallback = [
+            float(dr["retrieval_ms"])
+            for dr in dur_by_key_html.values()
+            if is_finite_number(dr.get("retrieval_ms"))
+        ]
+        slow_ret_threshold_ms = compute_distribution(ret_ms_fallback, digits=1).get("p95") if ret_ms_fallback else None
+
+    def _row_ret_ms(drow: Mapping[str, Any]) -> float | None:
+        if is_finite_number(drow.get("retrieval_ms")):
+            return float(drow["retrieval_ms"])
+        st = drow.get("stages_seconds") if isinstance(drow.get("stages_seconds"), Mapping) else {}
+        if is_finite_number(st.get("retrieval")):
+            return float(st["retrieval"]) * 1000.0
+        return None
+
     failed_count_all = sum(
         1
         for r in all_q_rows
         if isinstance(r.get("diagnosis"), Mapping)
         and r["diagnosis"].get("code") not in {"", "passed"}
     )
+    slow_count_all = 0
+    if is_finite_number(slow_ret_threshold_ms) and float(slow_ret_threshold_ms) > 0.0:
+        for r in all_q_rows:
+            dr = dur_by_key_html.get((str(r["source_id"]), str(r["query_id"]), int(r["top_k"])), {})
+            rm = _row_ret_ms(dr)
+            if rm is not None and rm >= float(slow_ret_threshold_ms):
+                slow_count_all += 1
+
     diag_counts_all: Counter[str] = Counter()
     diag_labels_all: dict[str, str] = {}
     ds_labels_all: dict[str, str] = {}
@@ -3107,6 +3276,10 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
         filter_chips.append(
             f'<button type="button" class="chip" data-filter-mode="failed">仅看错题 ({failed_count_all})</button>'
         )
+    if slow_count_all and is_finite_number(slow_ret_threshold_ms):
+        filter_chips.append(
+            f'<button type="button" class="chip" data-filter-mode="slow">仅看慢检索 &ge;{_fmt_num(slow_ret_threshold_ms, digits=0)}ms ({slow_count_all})</button>'
+        )
     for code, cnt in diag_counts_all.most_common():
         filter_chips.append(
             f'<button type="button" class="chip" data-filter-diag="{escape(code)}">{escape(diag_labels_all[code])} ({cnt})</button>'
@@ -3118,9 +3291,19 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
             for sid, dname in sorted(ds_labels_all.items())
         )
         ds_select_html = f'<select id="q-ds-filter" class="filter-select" aria-label="按数据集筛选">{opts}</select>'
+    sort_select_html = (
+        '<select id="q-sort" class="filter-select" aria-label="排序方式">'
+        '<option value="default">排序：默认顺序</option>'
+        '<option value="ret_desc">排序：检索最慢 ↓</option>'
+        '<option value="e2e_desc">排序：用户 E2E 最慢 ↓</option>'
+        '<option value="tok_desc">排序：查询 Token 最多 ↓</option>'
+        '<option value="alloc_tok_desc">排序：均摊 Token 最多 ↓</option>'
+        '<option value="score_asc">排序：得分最低 ↑</option>'
+        "</select>"
+    )
     expand_btns = (
         '<span class="toolbar-actions">'
-        '<button type="button" class="chip ghost" data-bulk="expand">展开可见错题</button>'
+        '<button type="button" class="chip ghost" data-bulk="expand">展开当前页错题</button>'
         '<button type="button" class="chip ghost" data-bulk="collapse">全部收起</button>'
         "</span>"
         if failed_count_all
@@ -3130,11 +3313,9 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
     sec3_toolbar_html = (
         f'<div class="q-toolbar" id="q-toolbar">'
         f'<div class="chip-group">{"".join(filter_chips)}</div>'
-        f"{ds_select_html}{search_html}{expand_btns}"
+        f"{ds_select_html}{sort_select_html}{search_html}{expand_btns}"
         f"</div>"
-        f'<p class="note">提示：点击错题行或其「错因定位」按钮，可直接在当前行下方展开题干、标准答案、模型作答、标准证据核查与召回片段。</p>'
-        if failed_count_all or len(all_q_rows) > 10
-        else ""
+        f'<p class="note">提示：点击任意题目行可就地展开分阶段耗时、分阶段 Token、标准答案、模型作答与召回证据；超过 50 题自动分页，支持按耗时/Token/得分一键排序。</p>'
     )
 
     has_any_error = any(bool(r.get("error")) for r in all_q_rows)
@@ -3147,9 +3328,12 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
         ("状态", "col-nowrap"),
         ("得分", "num"),
         ("结果", "col-nowrap"),
+        ("检索耗时\n（ms）", "num"),
+        ("用户 E2E\n（秒）", "num"),
+        ("查询 / 均摊\nToken", "num"),
         ("召回\n条数", "num"),
         ("证据\n命中", "col-nowrap"),
-        ("错因定位", "col-nowrap"),
+        ("错因 / 详情", "col-nowrap"),
     ]
     if has_any_error:
         q_headers_spec.append(("错误", "col-err"))
@@ -3160,7 +3344,35 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
         for h, cls in q_headers_spec
     )
     q_tbody_parts: list[str] = []
-    for row in all_q_rows:
+    for orig_pos, row in enumerate(all_q_rows):
+        qkey = (str(row["source_id"]), str(row["query_id"]), int(row["top_k"]))
+        tok_row = tok_by_key_html.get(qkey)
+        dur_row = dur_by_key_html.get(qkey)
+        ret_ms_val = _row_ret_ms(dur_row) if dur_row else None
+        e2e_s_val = (
+            float(dur_row["user_e2e_seconds"])
+            if (dur_row and is_finite_number(dur_row.get("user_e2e_seconds")))
+            else None
+        )
+        q_tok_val = (
+            int(tok_row["query_llm_total_tokens"])
+            if (tok_row and is_finite_number(tok_row.get("query_llm_total_tokens")))
+            else 0
+        )
+        alloc_tok_val = (
+            float(tok_row["allocated_llm_total_tokens"])
+            if (tok_row and is_finite_number(tok_row.get("allocated_llm_total_tokens")))
+            else 0.0
+        )
+        score_sort_val = (
+            float(row["score"]) if is_finite_number(row.get("score")) else -999.0
+        )
+        is_slow_row = (
+            is_finite_number(slow_ret_threshold_ms)
+            and float(slow_ret_threshold_ms) > 0.0
+            and ret_ms_val is not None
+            and ret_ms_val >= float(slow_ret_threshold_ms)
+        )
         diag = row.get("diagnosis") if isinstance(row.get("diagnosis"), Mapping) else {}
         diag_code = str(diag.get("code") or "")
         is_failed_row = bool(diag_code and diag_code != "passed")
@@ -3175,19 +3387,41 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
                 f'{escape(str(diag.get("label") or diag_code))} <span class="caret">▾</span></button>'
             )
             tr_cls = "q-row q-failed"
-            tr_attrs = (
-                f' class="{tr_cls}" data-diag="{escape(diag_code)}" '
-                f'data-ds="{escape(str(row["source_id"]))}" '
-                f'data-search="{escape(q_search_blob)}" '
-                f'data-failed="1" data-target="{row_id}"'
-            )
         else:
-            diag_cell = _diagnosis_badge_html(diag)
-            tr_attrs = (
-                f' class="q-row" data-diag="{escape(diag_code or "passed")}" '
-                f'data-ds="{escape(str(row["source_id"]))}" '
-                f'data-search="{escape(q_search_blob)}" data-failed="0"'
+            pass_lbl = str(diag.get("label") or "通过")
+            diag_cell = (
+                f'<button type="button" class="diag-toggle badge pass" '
+                f'data-target="{row_id}" aria-expanded="false">'
+                f'{escape(pass_lbl)} <span class="caret">▾</span></button>'
             )
+            tr_cls = "q-row"
+        tr_attrs = (
+            f' class="{tr_cls}" data-orig-idx="{orig_pos}" '
+            f'data-qid="{escape(str(row["query_id"]))}" '
+            f'data-diag="{escape(diag_code or "passed")}" '
+            f'data-ds="{escape(str(row["source_id"]))}" '
+            f'data-search="{escape(q_search_blob)}" '
+            f'data-failed="{"1" if is_failed_row else "0"}" '
+            f'data-slow="{"1" if is_slow_row else "0"}" '
+            f'data-ret-ms="{ret_ms_val if ret_ms_val is not None else -1:.2f}" '
+            f'data-e2e-s="{e2e_s_val if e2e_s_val is not None else -1:.4f}" '
+            f'data-q-tok="{q_tok_val}" '
+            f'data-alloc-tok="{alloc_tok_val:.2f}" '
+            f'data-score="{score_sort_val:.6f}" '
+            f'data-target="{row_id}"'
+        )
+        ret_tag = _fmt_ret_cache_tag((dur_row or {}).get("retrieval_cache_state"))
+        ret_cell_txt = (
+            f'{_fmt_num(ret_ms_val, digits=1)}'
+            + (f' <span class="muted">{escape(ret_tag)}</span>' if ret_tag else "")
+            if ret_ms_val is not None
+            else "—"
+        )
+        tok_cell_txt = (
+            f"{_fmt_num(q_tok_val)} / {_fmt_num(alloc_tok_val)}"
+            if tok_row is not None
+            else "—"
+        )
         err_raw = str(row["error"] or "").strip()
         err_td = (
             f'<td class="col-err"><span class="err-clip" title="{escape(err_raw)}">{escape(err_raw or "—")}</span></td>'
@@ -3204,23 +3438,38 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
             f'<td class="col-nowrap">{_status_badge_html(row["status"])}</td>'
             f'<td class="num" title="评分指标：{escape(metric_tip)}">{escape(_fmt_num(row["score"], digits=4))}</td>'
             f'<td class="col-nowrap">{_result_badge_html(row["result_label"], score=row.get("score"), status=row.get("status"))}</td>'
+            f'<td class="num col-nowrap">{ret_cell_txt}</td>'
+            f'<td class="num">{escape(_fmt_num(e2e_s_val, digits=2))}</td>'
+            f'<td class="num col-nowrap">{escape(tok_cell_txt)}</td>'
             f'<td class="num">{escape(_fmt_num(row["actual_k"]))}</td>'
             f'<td class="col-nowrap">{escape(_fmt_evidence_hit(row.get("evidence_check")))}</td>'
             f'<td class="col-nowrap">{diag_cell}</td>'
             f"{err_td}"
             f"</tr>"
+            f'<tr id="{row_id}" class="diag-row" hidden>'
+            f'<td colspan="{len(q_headers_spec)}">{_render_question_detail_body_html(row, tok_row=tok_row, dur_row=dur_row)}</td>'
+            f"</tr>"
         )
-        if is_failed_row:
-            q_tbody_parts.append(
-                f'<tr id="{row_id}" class="diag-row" hidden>'
-                f'<td colspan="{len(q_headers_spec)}">{_render_question_detail_body_html(row)}</td>'
-                f"</tr>"
-            )
+    pager_html = (
+        '<div class="q-pager" id="q-pager">'
+        '<span id="q-pager-info"></span>'
+        '<div class="q-pager-controls">'
+        '<label for="q-page-size">每页</label>'
+        '<select id="q-page-size" class="filter-select" aria-label="每页显示条数">'
+        '<option value="25">25 条</option>'
+        '<option value="50" selected>50 条</option>'
+        '<option value="100">100 条</option>'
+        '<option value="0">全部</option>'
+        "</select>"
+        '<button type="button" class="chip" id="q-prev-page">上一页</button>'
+        '<button type="button" class="chip" id="q-next-page">下一页</button>'
+        "</div></div>"
+    )
     sec3_q = (
         f'{sec3_toolbar_html}<div class="scroll"><table id="q-detail-table" class="wide-table">'
         f"<thead><tr>{q_thead}</tr></thead>"
         f"<tbody>{''.join(q_tbody_parts)}</tbody>"
-        f"</table></div>"
+        f"</table></div>{pager_html}"
     )
     sec3_diag_details_html = ""
     sec4_sum = _html_table(
@@ -3263,40 +3512,40 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
         ],
         col_classes=["col-nowrap", "num", "num", "num", "num", "num", "num"],
     )
-    sec4_q = _html_table(
-        [
-            "题目 ID",
-            "数据集",
-            "Top K",
-            "同历史\n题数",
-            "记忆构建\n（原始）",
-            "记忆构建\n（均摊）",
-            "记忆检索",
-            "答案生成",
-            "自动判分",
-            "单题查询\nToken",
-            "单题均摊\n总 Token",
-            "均摊\nEmbedding",
-        ],
-        [
-            [
-                r["query_id"],
-                r["dataset_name"],
-                r["top_k"],
-                r["history_shared_by"],
-                _fmt_num(r["stages"]["history_build_raw"]["total_tokens"]),
-                _fmt_num(r["stages"]["history_build_allocated"]["total_tokens"]),
-                _fmt_num(r["stages"]["retrieval"]["total_tokens"]),
-                _fmt_num(r["stages"]["answer"]["total_tokens"]),
-                _fmt_num(r["stages"]["judge"]["total_tokens"]),
-                _fmt_num(r["query_llm_total_tokens"]),
-                _fmt_num(r["allocated_llm_total_tokens"]),
-                _fmt_num(r["allocated_embedding_tokens"]),
-            ]
-            for r in s4["questions"]
-        ],
-        col_classes=["col-sticky", "col-nowrap", *("num" for _ in range(10))],
-        table_class="wide-table",
+    top_tok_rows_html = sorted(
+        s4["questions"],
+        key=lambda r: (
+            int(r.get("query_llm_total_tokens") or 0),
+            int(r.get("allocated_llm_total_tokens") or 0),
+        ),
+        reverse=True,
+    )[:10]
+    sec4_top_trs = "".join(
+        "<tr>"
+        f'<td class="col-sticky"><code class="hotspot-qid" data-jump-qid="{escape(str(r["query_id"]))}" title="跳转到统一明细表查看该题">{escape(str(r["query_id"]))}</code></td>'
+        f'<td class="col-nowrap">{escape(str(r["dataset_name"]))}</td>'
+        f'<td class="num">{escape(str(r["top_k"]))}</td>'
+        f'<td class="num">{escape(_fmt_num(r["stages"]["history_build_allocated"]["total_tokens"]))}</td>'
+        f'<td class="num">{escape(_fmt_num(r["stages"]["retrieval"]["total_tokens"]))}</td>'
+        f'<td class="num">{escape(_fmt_num(r["stages"]["answer"]["total_tokens"]))}</td>'
+        f'<td class="num">{escape(_fmt_num(r["stages"]["judge"]["total_tokens"]))}</td>'
+        f'<td class="num"><strong>{escape(_fmt_num(r["query_llm_total_tokens"]))}</strong></td>'
+        f'<td class="num">{escape(_fmt_num(r["allocated_llm_total_tokens"]))}</td>'
+        f'<td class="num">{escape(_fmt_num(r["allocated_embedding_tokens"]))}</td>'
+        "</tr>"
+        for r in top_tok_rows_html
+    )
+    sec4_q = (
+        f'<h3>Top {len(top_tok_rows_html)} 最高 Token 消耗题目'
+        f'<button type="button" class="jump-btn" data-jump-sort="tok_desc">在统一明细表中按 Token 排序查看全部 ({len(s4["questions"])} 题) →</button></h3>'
+        '<div class="scroll"><table class="wide-table"><thead><tr>'
+        '<th class="col-sticky">题目 ID（点击定位）</th><th class="col-nowrap">数据集</th><th class="num">Top K</th>'
+        '<th class="num">记忆构建<br>（均摊）</th><th class="num">记忆检索</th><th class="num">答案生成</th>'
+        '<th class="num">自动判分</th><th class="num">单题查询<br>Token</th><th class="num">单题均摊<br>总 Token</th>'
+        '<th class="num">均摊<br>Embedding</th>'
+        f"</tr></thead><tbody>{sec4_top_trs}</tbody></table></div>"
+        if top_tok_rows_html
+        else '<p class="note">暂无逐题 Token 记录。</p>'
     )
     sec5_sum = _html_table(
         [
@@ -3443,68 +3692,37 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
             )
         )
     sec5_profile_html = "\n".join(lp_html_blocks)
-    sec5_q = _html_table(
-        [
-            "题目 ID",
-            "数据集",
-            "Top K",
-            "同历史\n题数",
-            "记忆构建\n（原始，秒）",
-            "记忆构建\n（均摊，秒）",
-            "记忆检索\n（秒）",
-            "检索冷暖",
-            "答案生成\n（秒）",
-            "用户 E2E\n（秒）",
-            "自动判分\n（秒）",
-            "单题评测\n总计（秒）",
-            "均摊总计\n（秒）",
-        ],
-        [
-            [
-                r["query_id"],
-                r["dataset_name"],
-                r["top_k"],
-                r["history_shared_by"],
-                _fmt_num(r["stages_seconds"]["history_build_raw"], digits=2),
-                _fmt_num(r["stages_seconds"]["history_build_allocated"], digits=2),
-                _fmt_num(r["stages_seconds"]["retrieval"], digits=2),
-                (
-                    "冷请求"
-                    if r.get("retrieval_cache_state") == "cold"
-                    else (
-                        "命中缓存"
-                        if r.get("retrieval_cache_state") == "warm"
-                        else (
-                            "纯本地"
-                            if r.get("retrieval_cache_state") == "local_only"
-                            else "未知"
-                        )
-                    )
-                ),
-                _fmt_num(r["stages_seconds"]["answer"], digits=2),
-                _fmt_num(r.get("user_e2e_seconds"), digits=2),
-                _fmt_num(r["stages_seconds"]["judge"], digits=2),
-                _fmt_num(r["query_total_seconds"], digits=2),
-                _fmt_num(r["allocated_total_seconds"], digits=2),
-            ]
-            for r in s5["questions"]
-        ],
-        col_classes=[
-            "col-sticky",
-            "col-nowrap",
-            "num",
-            "num",
-            "num",
-            "num",
-            "num",
-            "col-nowrap",
-            "num",
-            "num",
-            "num",
-            "num",
-            "num",
-        ],
-        table_class="wide-table",
+    top_slow_rows_html = sorted(
+        s5["questions"],
+        key=lambda r: _row_ret_ms(r) if _row_ret_ms(r) is not None else -1.0,
+        reverse=True,
+    )[:10]
+    sec5_top_trs = "".join(
+        "<tr>"
+        f'<td class="col-sticky"><code class="hotspot-qid" data-jump-qid="{escape(str(r["query_id"]))}" title="跳转到统一明细表查看该题">{escape(str(r["query_id"]))}</code></td>'
+        f'<td class="col-nowrap">{escape(str(r["dataset_name"]))}</td>'
+        f'<td class="num">{escape(str(r["top_k"]))}</td>'
+        f'<td class="num"><strong>{escape(_fmt_num(_row_ret_ms(r), digits=1))}</strong></td>'
+        f'<td class="num">{escape(_fmt_num(r.get("retrieval_local_ms"), digits=1))}</td>'
+        f'<td class="col-nowrap">{escape("冷请求" if r.get("retrieval_cache_state") == "cold" else ("命中缓存" if r.get("retrieval_cache_state") == "warm" else ("纯本地" if r.get("retrieval_cache_state") == "local_only" else "未知")))}</td>'
+        f'<td class="num">{escape(_fmt_num(r["stages_seconds"]["answer"], digits=2))}</td>'
+        f'<td class="num">{escape(_fmt_num(r.get("user_e2e_seconds"), digits=2))}</td>'
+        f'<td class="num">{escape(_fmt_num(r["stages_seconds"]["judge"], digits=2))}</td>'
+        f'<td class="num">{escape(_fmt_num(r["stages_seconds"]["history_build_allocated"], digits=2))}</td>'
+        "</tr>"
+        for r in top_slow_rows_html
+    )
+    sec5_q = (
+        f'<h3>Top {len(top_slow_rows_html)} 最慢检索题目'
+        f'<button type="button" class="jump-btn" data-jump-sort="ret_desc">在统一明细表中按检索耗时排序查看全部 ({len(s5["questions"])} 题) →</button></h3>'
+        '<div class="scroll"><table class="wide-table"><thead><tr>'
+        '<th class="col-sticky">题目 ID（点击定位）</th><th class="col-nowrap">数据集</th><th class="num">Top K</th>'
+        '<th class="num">检索耗时<br>（ms）</th><th class="num">本地引擎<br>（ms）</th><th class="col-nowrap">检索冷暖</th>'
+        '<th class="num">答案生成<br>（秒）</th><th class="num">用户 E2E<br>（秒）</th><th class="num">自动判分<br>（秒）</th>'
+        '<th class="num">记忆构建<br>（均摊，秒）</th>'
+        f"</tr></thead><tbody>{sec5_top_trs}</tbody></table></div>"
+        if top_slow_rows_html
+        else '<p class="note">暂无逐题耗时记录。</p>'
     )
     sec6_sum = _html_table(
         [
@@ -3662,19 +3880,19 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
   {sec3_cutoff_html}
   <h3>按数据集评分汇总</h3>{sec3_ds}
   {sec3_diag_sum_html}
-  <h3>每道题结果明细</h3>{sec3_q}
+  <h3>每道题统一明细（结果 + 耗时 + Token）</h3>{sec3_q}
   {sec3_diag_details_html}
 </section>
 <section id="s4"><h2>4. 每道题的 Token 消耗（分阶段）</h2>
   <p class="note">{escape(s4["accounting_note"])}</p>
   <h3>分阶段 Token 汇总</h3>{sec4_sum}
-  <h3>每道题分阶段 Token 明细</h3>{sec4_q}
+  {sec4_q}
 </section>
 <section id="s5"><h2>5. 每道题的执行时间（分阶段）</h2>
   <p class="note">{escape(s5["accounting_note"])}</p>
   {sec5_profile_html}
   <h3>分阶段耗时统计（秒）</h3>{sec5_sum}
-  <h3>每道题分阶段耗时明细（秒）</h3>{sec5_q}
+  {sec5_q}
 </section>
 <section id="s6"><h2>6. LLM 缓存与 Embedding 缓存命中率统计</h2>
   {sec6_sum}
@@ -3691,7 +3909,17 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
 (function(){{
   var table = document.getElementById('q-detail-table');
   if (!table) return;
-  var state = {{mode: 'all', diag: '', ds: '', q: ''}};
+  var tbody = table.querySelector('tbody');
+  var state = {{mode: 'all', diag: '', ds: '', q: '', sort: 'default', page: 1, pageSize: 50}};
+  var pairs = [];
+  tbody.querySelectorAll('tr.q-row').forEach(function(row) {{
+    var tid = row.getAttribute('data-target');
+    pairs.push({{row: row, detail: tid ? document.getElementById(tid) : null}});
+  }});
+  function numAttr(el, attr) {{
+    var v = parseFloat(el.getAttribute(attr));
+    return isNaN(v) ? -1 : v;
+  }}
   function toggleRow(row, forceOpen) {{
     var tid = row.getAttribute('data-target');
     if (!tid) return;
@@ -3703,16 +3931,66 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
     var btn = row.querySelector('.diag-toggle');
     if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
   }}
+  function sortPairs() {{
+    var mode = state.sort;
+    pairs.sort(function(a, b) {{
+      if (mode === 'ret_desc') return numAttr(b.row, 'data-ret-ms') - numAttr(a.row, 'data-ret-ms');
+      if (mode === 'e2e_desc') return numAttr(b.row, 'data-e2e-s') - numAttr(a.row, 'data-e2e-s');
+      if (mode === 'tok_desc') return numAttr(b.row, 'data-q-tok') - numAttr(a.row, 'data-q-tok');
+      if (mode === 'alloc_tok_desc') return numAttr(b.row, 'data-alloc-tok') - numAttr(a.row, 'data-alloc-tok');
+      if (mode === 'score_asc') return numAttr(a.row, 'data-score') - numAttr(b.row, 'data-score');
+      return numAttr(a.row, 'data-orig-idx') - numAttr(b.row, 'data-orig-idx');
+    }});
+    var frag = document.createDocumentFragment();
+    pairs.forEach(function(p) {{
+      frag.appendChild(p.row);
+      if (p.detail) frag.appendChild(p.detail);
+    }});
+    tbody.appendChild(frag);
+  }}
   function applyFilters() {{
-    table.querySelectorAll('tr.q-row').forEach(function(row) {{
+    var matched = [];
+    pairs.forEach(function(p) {{
+      var row = p.row;
       var show = true;
       if (state.mode === 'failed' && row.getAttribute('data-failed') !== '1') show = false;
+      if (state.mode === 'slow' && row.getAttribute('data-slow') !== '1') show = false;
       if (state.diag && row.getAttribute('data-diag') !== state.diag) show = false;
       if (state.ds && row.getAttribute('data-ds') !== state.ds) show = false;
       if (state.q && (row.getAttribute('data-search') || '').indexOf(state.q) === -1) show = false;
-      row.hidden = !show;
-      if (!show) toggleRow(row, false);
+      if (show) {{
+        matched.push(p);
+      }} else {{
+        row.hidden = true;
+        toggleRow(row, false);
+      }}
     }});
+    var total = matched.length;
+    var ps = state.pageSize;
+    var pages = ps > 0 ? Math.max(1, Math.ceil(total / ps)) : 1;
+    if (state.page > pages) state.page = pages;
+    if (state.page < 1) state.page = 1;
+    var start = ps > 0 ? (state.page - 1) * ps : 0;
+    var end = ps > 0 ? start + ps : total;
+    matched.forEach(function(p, idx) {{
+      var inPage = idx >= start && idx < end;
+      p.row.hidden = !inPage;
+      if (!inPage) toggleRow(p.row, false);
+    }});
+    var pager = document.getElementById('q-pager');
+    var info = document.getElementById('q-pager-info');
+    var prevBtn = document.getElementById('q-prev-page');
+    var nextBtn = document.getElementById('q-next-page');
+    if (pager) {{
+      pager.style.display = pairs.length <= 25 && total <= 25 ? 'none' : 'flex';
+    }}
+    if (info) {{
+      var shownLo = total ? start + 1 : 0;
+      var shownHi = Math.min(total, end);
+      info.textContent = '显示第 ' + shownLo + '–' + shownHi + ' 条 / 共 ' + total + ' 条匹配（第 ' + state.page + ' / ' + pages + ' 页）';
+    }}
+    if (prevBtn) prevBtn.disabled = state.page <= 1;
+    if (nextBtn) nextBtn.disabled = state.page >= pages;
   }}
   function setActiveChip(el) {{
     document.querySelectorAll('#q-toolbar .chip-group .chip').forEach(function(c) {{
@@ -3721,7 +3999,7 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
   }}
   table.addEventListener('click', function(e) {{
     if (e.target.closest('tr.diag-row')) return;
-    var row = e.target.closest('tr.q-failed');
+    var row = e.target.closest('tr.q-row[data-target]');
     if (row) toggleRow(row);
   }});
   var tb = document.getElementById('q-toolbar');
@@ -3732,21 +4010,30 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
       var bulk = chip.getAttribute('data-bulk');
       if (bulk) {{
         var open = bulk === 'expand';
-        table.querySelectorAll('tr.q-failed').forEach(function(r) {{
+        var selRows = open ? 'tr.q-failed' : 'tr.q-row[data-target]';
+        table.querySelectorAll(selRows).forEach(function(r) {{
           if (!r.hidden) toggleRow(r, open);
         }});
         return;
       }}
       var mode = chip.getAttribute('data-filter-mode');
       var diag = chip.getAttribute('data-filter-diag');
-      if (mode) {{ state.mode = mode; state.diag = ''; setActiveChip(chip); applyFilters(); }}
-      else if (diag) {{ state.mode = 'all'; state.diag = diag; setActiveChip(chip); applyFilters(); }}
+      if (mode) {{ state.mode = mode; state.diag = ''; state.page = 1; setActiveChip(chip); applyFilters(); }}
+      else if (diag) {{ state.mode = 'all'; state.diag = diag; state.page = 1; setActiveChip(chip); applyFilters(); }}
     }});
     var sel = document.getElementById('q-ds-filter');
-    if (sel) sel.addEventListener('change', function() {{ state.ds = sel.value; applyFilters(); }});
+    if (sel) sel.addEventListener('change', function() {{ state.ds = sel.value; state.page = 1; applyFilters(); }});
+    var sortEl = document.getElementById('q-sort');
+    if (sortEl) sortEl.addEventListener('change', function() {{ state.sort = sortEl.value; state.page = 1; sortPairs(); applyFilters(); }});
     var inp = document.getElementById('q-search');
-    if (inp) inp.addEventListener('input', function() {{ state.q = inp.value.trim().toLowerCase(); applyFilters(); }});
+    if (inp) inp.addEventListener('input', function() {{ state.q = inp.value.trim().toLowerCase(); state.page = 1; applyFilters(); }});
   }}
+  var psEl = document.getElementById('q-page-size');
+  if (psEl) psEl.addEventListener('change', function() {{ state.pageSize = parseInt(psEl.value, 10) || 0; state.page = 1; applyFilters(); }});
+  var prevEl = document.getElementById('q-prev-page');
+  if (prevEl) prevEl.addEventListener('click', function() {{ if (state.page > 1) {{ state.page -= 1; applyFilters(); }} }});
+  var nextEl = document.getElementById('q-next-page');
+  if (nextEl) nextEl.addEventListener('click', function() {{ state.page += 1; applyFilters(); }});
   document.querySelectorAll('tr.diag-sum-row').forEach(function(r) {{
     r.addEventListener('click', function() {{
       var code = r.getAttribute('data-jump-diag');
@@ -3759,6 +4046,38 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
       anchor.scrollIntoView({{behavior: 'smooth', block: 'start'}});
     }});
   }});
+  document.querySelectorAll('button[data-jump-sort]').forEach(function(btn) {{
+    btn.addEventListener('click', function() {{
+      var targetSort = btn.getAttribute('data-jump-sort') || 'default';
+      var allChip = document.querySelector('#q-toolbar .chip[data-filter-mode="all"]');
+      if (allChip) setActiveChip(allChip);
+      state.mode = 'all'; state.diag = ''; state.ds = ''; state.q = ''; state.sort = targetSort; state.page = 1;
+      var dsEl = document.getElementById('q-ds-filter'); if (dsEl) dsEl.value = '';
+      var qEl = document.getElementById('q-search'); if (qEl) qEl.value = '';
+      var sEl = document.getElementById('q-sort'); if (sEl) sEl.value = targetSort;
+      sortPairs(); applyFilters();
+      (document.getElementById('q-toolbar') || table).scrollIntoView({{behavior: 'smooth', block: 'start'}});
+    }});
+  }});
+  document.querySelectorAll('.hotspot-qid[data-jump-qid]').forEach(function(el) {{
+    el.addEventListener('click', function() {{
+      var qid = el.getAttribute('data-jump-qid') || '';
+      var allChip = document.querySelector('#q-toolbar .chip[data-filter-mode="all"]');
+      if (allChip) setActiveChip(allChip);
+      state.mode = 'all'; state.diag = ''; state.ds = ''; state.q = qid.toLowerCase(); state.page = 1;
+      var dsEl = document.getElementById('q-ds-filter'); if (dsEl) dsEl.value = '';
+      var qEl = document.getElementById('q-search'); if (qEl) qEl.value = qid;
+      applyFilters();
+      var exact = null;
+      table.querySelectorAll('tr.q-row:not([hidden])').forEach(function(r) {{
+        if (!exact && r.getAttribute('data-qid') === qid) exact = r;
+      }});
+      var targetRow = exact || table.querySelector('tr.q-row:not([hidden])');
+      if (targetRow) toggleRow(targetRow, true);
+      (document.getElementById('q-toolbar') || table).scrollIntoView({{behavior: 'smooth', block: 'start'}});
+    }});
+  }});
+  applyFilters();
 }})();
 </script>
 </body></html>

@@ -535,6 +535,107 @@ class TransportAndPipelineLatencyTests(unittest.TestCase):
             self.assertEqual(lw["reused_histories_count"], 1)
             self.assertAlmostEqual(lw["add_ack_ms"]["p50"], 100.0, places=1)
 
+    def test_unified_workbench_pagination_sorting_and_top10_hotspots(self) -> None:
+        n = 60
+        questions = tuple(
+            QuestionInfo(
+                query_id=f"wq-{i:03d}",
+                source_id="longmemeval",
+                history_id="h1",
+                canonical_family="single_fact_recall",
+                raw_family="single",
+                question=f"Workbench question {i}?",
+                reference_answers=("Shanghai",),
+            )
+            for i in range(n)
+        )
+        outcomes = tuple(
+            CutoffOutcome(
+                query_id=f"wq-{i:03d}",
+                source_id="longmemeval",
+                history_id="h1",
+                top_k=50,
+                status="succeeded",
+                metric_name="longmemeval_judge_pass_rate",
+                score=0.0 if i == 0 else 1.0,
+                passed=i != 0,
+                actual_k=10,
+                model_answer="Beijing" if i == 0 else "Shanghai",
+                judge_rationale="wrong" if i == 0 else "ok",
+                retrieval_seconds=(100.0 + i * 20.0) / 1000.0,
+                answer_seconds=1.0,
+                judge_seconds=0.5,
+            )
+            for i in range(n)
+        )
+        events = tuple(
+            TelemetryEvent(
+                stage="answer",
+                phase="answer",
+                source_id="longmemeval",
+                history_id="h1",
+                query_id=f"wq-{i:03d}",
+                top_k=50,
+                raw={
+                    "stage": "answer",
+                    "upstream": 1,
+                    "lookups": 1,
+                    "hits": 0,
+                    "misses": 1,
+                    "status": 200,
+                    "wall_ms": 1000.0,
+                    "usage": {"prompt_tokens": 100 + i * 10, "completion_tokens": 20, "total_tokens": 120 + i * 10},
+                },
+            )
+            for i in range(n)
+        )
+        rep = build_daily_report(
+            SubjectRunData(
+                subject={"subject_id": "agent_memory", "subject_name": "Agent Memory", "subject_type": "agent_memory", "repository": "", "commit": "abc123", "kit_commit": "def456"},
+                config_group={"name": "baseline_top50", "description": "", "method_fingerprint": "fp", "deployment_id": "dep", "cutoffs": [50], "primary_cutoff": 50, "workers": 4, "llm": {}, "embedding": {}, "system_params": {}, "cache_policy": {}},
+                selection={"selection_key": "daily-422", "selection_digest": "sel"},
+                run_id="wb-1",
+                run_date="2026-12-03",
+                started_at="2026-12-03T00:00:00+08:00",
+                finished_at="2026-12-03T00:05:00+08:00",
+                total_wall_seconds=300.0,
+                cutoffs=(50,),
+                primary_cutoff=50,
+                histories=(HistoryInfo("h1", "longmemeval", 50, 5.0, "succeeded", turn_ack_ms=(100.0,) * 50),),
+                questions=questions,
+                outcomes=outcomes,
+                events=events,
+            )
+        )
+        # JSON keeps all 60 items in sections 3, 4, 5 untouched
+        self.assertEqual(len(rep["3_question_results_and_accuracy"]["questions"]), n)
+        self.assertEqual(len(rep["4_question_token_usage_by_stage"]["questions"]), n)
+        self.assertEqual(len(rep["5_question_duration_by_stage"]["questions"]), n)
+
+        html = render_daily_report_html(rep)
+        md = render_daily_report_markdown(rep)
+        # Unified workbench controls & per-question perf strip for BOTH failed and passed rows
+        self.assertIn('id="q-sort"', html)
+        self.assertIn('id="q-pager"', html)
+        self.assertIn('id="q-page-size"', html)
+        self.assertIn('data-filter-mode="slow"', html)
+        self.assertEqual(html.count('class="q-perf-strip"'), n)
+        # Section 4 and 5 render Top 10 hotspots ONLY (10 each = 20 hotspot links), NOT 60+60 duplicate rows
+        self.assertIn("Top 10 最高 Token 消耗题目", html)
+        self.assertIn("Top 10 最慢检索题目", html)
+        self.assertIn('data-jump-sort="tok_desc"', html)
+        self.assertIn('data-jump-sort="ret_desc"', html)
+        self.assertEqual(html.count('class="hotspot-qid"'), 20)
+        self.assertIn("Top 10 最高 Token 消耗题目", md)
+        self.assertIn("Top 10 最慢检索题目", md)
+        # Fastest/cheapest item wq-000 should not appear in Section 4/5 Top-10 tables
+        s4_part = html.split('<section id="s4">', 1)[1].split('<section id="s5">', 1)[0]
+        s5_part = html.split('<section id="s5">', 1)[1].split('<section id="s6">', 1)[0]
+        self.assertIn("wq-059", s4_part)
+        self.assertNotIn("wq-000", s4_part)
+        self.assertIn("wq-059", s5_part)
+        self.assertNotIn("wq-000", s5_part)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -56,6 +56,8 @@ Mnemotree 全局操作锁的并发改造见
 
 可比时延观测体系、异步写入双口径与防抖性能门禁见 [Phase 49](phase-49-latency-observability.md)：新增 `latency_stats.py`，在 `response_transport.py` 拆分限流排队与上游 RTT，支持异步抽取 `Ack` vs `Ready/Effective` 双口径与冷暖/本地引擎拆解，贯通单报告、汇总、配对 Diff 门禁与趋势看板（`implemented`）。
 
+单对象报告统一逐题工作台、分页排序与 Top-10 热点榜见 [Phase 50](phase-50-unified-question-workbench.md)：保持 `daily_eval_report.json` 全量零破坏，将 HTML/MD 第 3 节升级为融合结果/耗时/Token 的分页可排序工作台，并将第 4/5 节重复逐题大表收敛为可点击跳转的 Top-10 热点榜（`implemented`）。
+
 ## 流程
 
 1. 开始架构 Phase 前，复制 [phase-template.md](phase-template.md) 为 `phase-N-<slug>.md`。
