@@ -300,8 +300,11 @@ class Handler(BaseHTTPRequestHandler):
             if not post and path == "/api/cache-usage":
                 return self.respond(200, tasks.cache_usage(root, self.server.bench))
             if not post and path == "/api/defaults":
+                live_rev, live_tags = sut_source.latest_official_main_revision(
+                    self.server.bench, self.server.revision, self.server.tags
+                )
                 return self.respond(200, {**tasks.defaults(self.server.bench, cache=tasks.cache_defaults(root)),
-                                         "revision": self.server.revision, "tags": self.server.tags,
+                                         "revision": live_rev, "tags": live_tags,
                                          "dataset_labels": DATASET_LABELS, "family_labels": TASK_FAMILY_LABELS,
                                          "sdk_profile": tasks.sdk.catalog(), "key_available": bool(self.server.credential),
                                          "current_user": remote_user,
@@ -334,13 +337,16 @@ class Handler(BaseHTTPRequestHandler):
             if not post and path == "/api/daily-reports":
                 return self.respond(200, _daily_reports_catalog(_daily_reports_root(self.server)))
             if not post and path == "/api/daily/trigger-defaults":
+                live_rev, _ = sut_source.latest_official_main_revision(
+                    self.server.bench, self.server.revision, self.server.tags
+                )
                 return self.respond(
                     200,
                     daily_trigger.get_trigger_defaults(
                         _daily_reports_root(self.server),
                         self.server.bench,
                         KIT,
-                        sut_revision_sha=self.server.revision,
+                        sut_revision_sha=live_rev,
                     ),
                 )
             if post and path == "/api/daily/resolve-ref":
@@ -353,16 +359,22 @@ class Handler(BaseHTTPRequestHandler):
                     ),
                 )
             if not post and path == "/api/daily/runs/active":
+                live_rev, _ = sut_source.latest_official_main_revision(
+                    self.server.bench, self.server.revision, self.server.tags
+                )
                 return self.respond(
                     200,
                     daily_trigger.get_daily_run_status(
                         _daily_reports_root(self.server),
                         self.server.bench,
                         KIT,
-                        sut_revision_sha=self.server.revision,
+                        sut_revision_sha=live_rev,
                     ),
                 )
             if path == "/api/daily/schedule":
+                live_rev, _ = sut_source.latest_official_main_revision(
+                    self.server.bench, self.server.revision, self.server.tags
+                )
                 if post:
                     return self.respond(
                         200,
@@ -372,7 +384,7 @@ class Handler(BaseHTTPRequestHandler):
                             KIT,
                             body,
                             allow_local=bool(getattr(self.server, "allow_local_sut", False)),
-                            sut_revision_sha=self.server.revision,
+                            sut_revision_sha=live_rev,
                         ),
                     )
                 return self.respond(
@@ -381,7 +393,7 @@ class Handler(BaseHTTPRequestHandler):
                         _daily_reports_root(self.server),
                         self.server.bench,
                         KIT,
-                        sut_revision_sha=self.server.revision,
+                        sut_revision_sha=live_rev,
                     ),
                 )
             if post and path == "/api/daily/runs":
