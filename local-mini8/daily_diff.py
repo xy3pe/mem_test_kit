@@ -19,6 +19,15 @@ from typing import Any, Mapping, Sequence
 from zoneinfo import ZoneInfo
 
 from failure_diagnosis import failure_label, failure_tone
+from report_theme import (
+    REPORT_THEME_CSS,
+    THEME_INIT_SCRIPT,
+    THEME_TOGGLE_SCRIPT,
+    render_delta_bar_html,
+    render_score_bar_html,
+    render_stacked_bar_html,
+    render_topbar_html,
+)
 
 SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 REPORT_JSON_NAME = "daily_eval_report.json"
@@ -948,34 +957,38 @@ def render_daily_diff_html(diff_doc: Mapping[str, Any]) -> str:
     ps = diff_doc["paired_summary"]
     gate = diff_doc["regression_gate"]
 
-    banner_cls = "gate-pass" if gate["passed"] else "gate-fail"
+    banner_cls = "banner pass" if gate["passed"] else "banner fail"
     banner_title = "回归门禁通过（PASS）" if gate["passed"] else "检测到指标退化（REGRESSION ALERT）"
     rule_items = "".join(
         f"<li><strong>{escape(str(r['rule']))}</strong>：{escape(str(r['message']))}</li>"
         for r in gate["triggered_rules"]
     )
-    banner_body = f"<ul>{rule_items}</ul>" if rule_items else "<p>配对指标均在设定阈值范围内。</p>"
+    banner_body = (
+        f'<ul class="compact-list" style="margin-top:4px">{rule_items}</ul>'
+        if rule_items
+        else "<div>配对指标均在设定阈值范围内。</div>"
+    )
 
     ds_rows_html = "".join(
         "<tr>"
-        f"<td class='col-nowrap'>{escape(r['dataset_name'])}</td>"
-        f"<td class='num'>{r['paired_count']}</td>"
-        f"<td class='num'>{escape(_fmt_pct(r['base_mean_score_percent']))}</td>"
-        f"<td class='num'>{escape(_fmt_pct(r['head_mean_score_percent']))}</td>"
-        f"<td class='num'>{_delta_badge_html(r['delta_mean_score_percent'])}</td>"
-        f"<td class='num'><span class='badge pass'>+{r['improved']}</span> <span class='badge fail'>-{r['regressed']}</span></td>"
+        f'<td class="col-nowrap"><strong>{escape(r["dataset_name"])}</strong></td>'
+        f'<td class="num">{r["paired_count"]}</td>'
+        f'<td class="num">{render_score_bar_html(r["base_mean_score_percent"])}</td>'
+        f'<td class="num">{render_score_bar_html(r["head_mean_score_percent"])}</td>'
+        f'<td class="num">{render_delta_bar_html(r["delta_mean_score_percent"])}</td>'
+        f'<td class="num"><span class="badge pass">+{r["improved"]}</span> <span class="badge fail">-{r["regressed"]}</span></td>'
         "</tr>"
         for r in diff_doc["by_dataset"]
-    )
+    ) or '<tr><td colspan="6" class="muted">无配对数据集</td></tr>'
 
     fam_rows_html = "".join(
         "<tr>"
         f'<td class="col-nowrap">{escape(str(r["family_label"]))}</td>'
         f'<td class="num">{r["paired_count"]}</td>'
-        f'<td class="num">{escape(_fmt_pct(r["base_mean_score_percent"]))}</td>'
-        f'<td class="num">{escape(_fmt_pct(r["head_mean_score_percent"]))}</td>'
-        f'<td class="num">{_delta_badge_html(r["delta_mean_score_percent"])}</td>'
-        f'<td class="num">+{r["improved"]} / -{r["regressed"]}</td>'
+        f'<td class="num">{render_score_bar_html(r["base_mean_score_percent"])}</td>'
+        f'<td class="num">{render_score_bar_html(r["head_mean_score_percent"])}</td>'
+        f'<td class="num">{render_delta_bar_html(r["delta_mean_score_percent"])}</td>'
+        f'<td class="num"><span class="badge pass">+{r["improved"]}</span> <span class="badge fail">-{r["regressed"]}</span></td>'
         "</tr>"
         for r in (diff_doc.get("by_family") or ())
     ) or '<tr><td colspan="6" class="muted">无配对题型</td></tr>'
@@ -985,14 +998,14 @@ def render_daily_diff_html(diff_doc: Mapping[str, Any]) -> str:
 
     tr_rows_html = "".join(
         "<tr>"
-        f"<td class='col-nowrap'><span class='badge {failure_tone(tr['from_code'])}'>{escape(tr['from_label'])}</span></td>"
-        "<td class='col-nowrap'>→</td>"
-        f"<td class='col-nowrap'><span class='badge {failure_tone(tr['to_code'])}'>{escape(tr['to_label'])}</span></td>"
-        f"<td class='num'>{tr['count']}</td>"
-        f"<td class='col-nowrap'><span class='badge {'fail' if tr['direction']=='regressed' else ('pass' if tr['direction']=='improved' else 'neutral')}'>{escape(tr['direction'])}</span></td>"
+        f'<td class="col-nowrap"><span class="badge {failure_tone(tr["from_code"])}">{escape(tr["from_label"])}</span></td>'
+        '<td class="col-nowrap muted">→</td>'
+        f'<td class="col-nowrap"><span class="badge {failure_tone(tr["to_code"])}">{escape(tr["to_label"])}</span></td>'
+        f'<td class="num"><strong>{tr["count"]}</strong></td>'
+        f'<td class="col-nowrap"><span class="badge {"fail" if tr["direction"]=="regressed" else ("pass" if tr["direction"]=="improved" else "neutral")}">{escape(tr["direction"])}</span></td>'
         "</tr>"
         for tr in diff_doc["root_cause_transitions"]
-    ) or "<tr><td colspan='5' class='muted'>配对题目中无根因迁移。</td></tr>"
+    ) or '<tr><td colspan="5" class="muted">配对题目中无根因迁移。</td></tr>'
 
     q_rows_parts: list[str] = []
     for idx, q in enumerate(diff_doc["questions"], start=1):
@@ -1007,6 +1020,11 @@ def render_daily_diff_html(diff_doc: Mapping[str, Any]) -> str:
                 else '<span class="badge neutral">持平</span>'
             )
         )
+        head_side_cls = (
+            "side-improved"
+            if change == "improved"
+            else ("side-regressed" if change == "regressed" else "side-base")
+        )
         search_blob = f"{q['query_id']} {q['dataset_name']} {q['family_label']} {q['question']}".lower()
         q_rows_parts.append(
             f'<tr class="q-row" data-change="{escape(change)}" data-ds="{escape(q["source_id"])}" '
@@ -1017,18 +1035,20 @@ def render_daily_diff_html(diff_doc: Mapping[str, Any]) -> str:
             f'<td class="col-nowrap">{escape(q["family_label"])}</td>'
             f'<td class="col-nowrap">{_score_badge_html(q["base"])} <span class="badge {failure_tone(q["base"]["diag_code"])}">{escape(q["base"]["diag_label"])}</span></td>'
             f'<td class="col-nowrap">{_score_badge_html(q["head"])} <span class="badge {failure_tone(q["head"]["diag_code"])}">{escape(q["head"]["diag_label"])}</span></td>'
-            f'<td class="num">{q["delta_score"]:+.3f}</td>'
+            f'<td class="num"><strong>{q["delta_score"]:+.3f}</strong></td>'
             f"</tr>"
             f'<tr id="{row_id}" class="detail-row" hidden><td colspan="7">'
             f'<div class="detail-box">'
-            f'<div><strong>题干：</strong>{escape(q["question"] or "—")}</div>'
-            f'<div><strong>标准答案：</strong>{escape(" / ".join(str(x) for x in q["reference_answers"]) or "—")}</div>'
+            f'<div class="kv-grid">'
+            f'<div class="kv-row"><div class="kv-k">题干</div><div class="kv-v">{escape(q["question"] or "—")}</div></div>'
+            f'<div class="kv-row"><div class="kv-k">标准答案</div><div class="kv-v"><strong>{escape(" / ".join(str(x) for x in q["reference_answers"]) or "—")}</strong></div></div>'
+            f"</div>"
             f'<div class="cmp-cols">'
-            f'<div class="cmp-card"><h4>Base · {escape(base["label"])}</h4>'
-            f'<div class="muted">证据命中：{escape(q["base"]["evidence_hit"])} · 根因：{escape(q["base"]["diag_reason"] or q["base"]["diag_label"])}</div>'
+            f'<div class="cmp-card side-base"><h4>Base · {escape(base["label"])}</h4>'
+            f'<div class="sub-meta">证据命中：{escape(q["base"]["evidence_hit"])} · 根因：{escape(q["base"]["diag_reason"] or q["base"]["diag_label"])}</div>'
             f'<pre>{escape(q["base"]["model_answer"] or "（无作答文本）")}</pre></div>'
-            f'<div class="cmp-card"><h4>Head · {escape(head["label"])}</h4>'
-            f'<div class="muted">证据命中：{escape(q["head"]["evidence_hit"])} · 根因：{escape(q["head"]["diag_reason"] or q["head"]["diag_label"])}</div>'
+            f'<div class="cmp-card {head_side_cls}"><h4>Head · {escape(head["label"])}</h4>'
+            f'<div class="sub-meta">证据命中：{escape(q["head"]["evidence_hit"])} · 根因：{escape(q["head"]["diag_reason"] or q["head"]["diag_label"])}</div>'
             f'<pre>{escape(q["head"]["model_answer"] or "（无作答文本）")}</pre></div>'
             f"</div></div></td></tr>"
         )
@@ -1055,7 +1075,7 @@ def render_daily_diff_html(diff_doc: Mapping[str, Any]) -> str:
                 "</tr>"
             )
     unpaired_section_html = (
-        f'<details style="margin-top:18px"><summary style="cursor:pointer;font-weight:700;color:var(--accent)">'
+        f'<details><summary>'
         f"未进入配对交集的单边/未完成题目隔离清单（共 {len(unpaired_html_rows)} 题，点击展开）</summary>"
         '<div class="scroll" style="margin-top:10px"><table><thead><tr>'
         '<th class="col-nowrap">隔离分组</th><th class="col-nowrap">题目 ID</th>'
@@ -1067,70 +1087,58 @@ def render_daily_diff_html(diff_doc: Mapping[str, Any]) -> str:
         else ""
     )
 
+    outcome_bar_html = render_stacked_bar_html(
+        [
+            {"label": "修复 (Improved)", "value": ps["improved_count"], "color": "var(--pass-bar)"},
+            {"label": "持平 (Unchanged)", "value": ps["unchanged_count"], "color": "var(--line-strong)"},
+            {"label": "退化 (Regressed)", "value": ps["regressed_count"], "color": "var(--fail-bar)"},
+        ],
+        title="配对题胜负分布",
+        subtitle=f"共同配对 {ps['paired_count']} 题 · 净胜 {ps['net_wins']:+d} 题",
+    )
+
+    delta_val = ps["delta_mean_score_percent"]
+    delta_val_cls = (
+        "val-pass"
+        if _is_finite_number(delta_val) and float(delta_val) > 1e-6
+        else ("val-fail" if _is_finite_number(delta_val) and float(delta_val) < -1e-6 else "val-accent")
+    )
+    topbar_html = render_topbar_html(
+        breadcrumbs=[("评测报告", None), ("同题配对 Diff", None)],
+        badges=[
+            ("PASS" if gate["passed"] else "REGRESSION", "pass" if gate["passed"] else "fail"),
+            (f"Top {cutoff_k}", "info"),
+            (f"配对 {ps['paired_count']} 题", "neutral"),
+        ],
+    )
+
     return f"""<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>同题配对 Diff · {escape(base["label"])} vs {escape(head["label"])}</title>
+{THEME_INIT_SCRIPT}
 <style>
-:root{{--ink:#162d35;--muted:#4d656c;--line:#d2dde0;--accent:#00685c;--bg:#f5f7f6;--card:#f8fbfa}}
-*{{box-sizing:border-box}}
-body{{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}}
-main{{max-width:1360px;margin:0 auto;padding:28px clamp(16px,3vw,42px) 52px;background:#fff;box-shadow:0 1px 4px rgba(16,42,50,.06)}}
-header{{border-bottom:3px solid var(--accent);padding-bottom:14px;margin-bottom:20px}}
-.eyebrow{{font-size:13px;font-weight:600;color:var(--accent)}}
-h1{{margin:6px 0 8px;font-size:24px;line-height:1.3}}
-h2{{margin:28px 0 10px;font-size:19px;border-left:4px solid var(--accent);padding-left:10px}}
-.meta{{color:var(--muted);font-size:13.5px;margin:4px 0}}
-.gate-pass{{background:#e9f7ef;border:1px solid #9ad6b5;border-radius:8px;padding:12px 16px;margin:14px 0}}
-.gate-fail{{background:#fdecec;border:1px solid #f0a8ab;border-radius:8px;padding:12px 16px;margin:14px 0}}
-.cards{{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:16px 0}}
-.card{{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px 14px}}
-.card .label{{font-size:12px;color:var(--muted)}}
-.card .val{{font-size:20px;font-weight:700;color:var(--accent);margin:4px 0}}
-.card .sub{{font-size:12.5px;color:var(--muted)}}
-.scroll{{overflow-x:auto;margin:8px 0 16px}}
-table{{border-collapse:collapse;width:100%;font-size:13.5px;font-variant-numeric:tabular-nums}}
-th,td{{border-bottom:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:middle}}
-th{{background:#eaf3f0;white-space:nowrap;font-weight:600}}
-th.num,td.num{{text-align:right;white-space:nowrap}}
-th.col-nowrap,td.col-nowrap{{white-space:nowrap}}
-th.col-sticky,td.col-sticky{{position:sticky;left:0;background:#fff;white-space:nowrap;box-shadow:1px 0 0 var(--line)}}
-thead th.col-sticky{{background:#eaf3f0}}
-.badge{{display:inline-block;padding:1px 7px;border-radius:4px;font-size:12px;font-weight:600;white-space:nowrap}}
-.badge.pass{{background:#e3f5ec;color:#0b6b41}}
-.badge.fail{{background:#fdecec;color:#a61d24}}
-.badge.warn{{background:#fff3d6;color:#8c5400}}
-.badge.neutral{{background:#eef2f4;color:#4d656c}}
-.muted{{color:var(--muted);font-size:12.5px}}
-.toolbar{{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}}
-.chip{{border:1px solid var(--line);background:#fff;border-radius:999px;padding:4px 11px;font-size:12.5px;cursor:pointer}}
-.chip.active{{background:var(--accent);color:#fff;border-color:var(--accent)}}
-.filter-input{{border:1px solid var(--line);border-radius:6px;padding:4px 8px;font-size:12.5px;min-width:220px}}
-tr.q-row{{cursor:pointer}}
-tr.q-row:hover{{background:#f3f9f7}}
-.detail-box{{padding:12px 16px;background:#fcfefd;border-bottom:2px solid var(--accent)}}
-.cmp-cols{{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px;margin-top:10px}}
-.cmp-card{{border:1px solid var(--line);border-radius:8px;padding:10px 12px;background:#fff}}
-.cmp-card h4{{margin:0 0 6px;font-size:13.5px}}
-pre{{margin:6px 0 0;padding:8px 10px;background:#f5f8f9;border:1px solid var(--line);border-radius:6px;white-space:pre-wrap;word-break:break-word;font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;max-height:240px;overflow:auto}}
-code{{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;background:#f0f4f5;padding:1px 4px;border-radius:3px}}
+{REPORT_THEME_CSS}
 </style>
 </head>
-<body><main>
-<header>
+<body>
+{topbar_html}
+<main>
+<header class="page-head">
   <div class="eyebrow">同题配对归因 Diff 报告</div>
   <h1>{escape(base["label"])} → {escape(head["label"])}</h1>
   <p class="meta">Base：{escape(base["run_date"])} (<code>{escape(base["commit"] or "—")}</code>) · Head：{escape(head["run_date"])} (<code>{escape(head["commit"] or "—")}</code>) · Top {escape(str(cutoff_k))} · 共同配对 {ps["paired_count"]} 题（Base 独有 {ps["unpaired_base_only_count"]} · Head 独有 {ps["unpaired_head_only_count"]}）</p>
 </header>
 <div class="{banner_cls}"><strong>{escape(banner_title)}</strong>{banner_body}</div>
 <div class="cards">
-  <div class="card"><div class="label">配对综合均分变化</div><div class="val">{escape(_fmt_pct(ps["delta_mean_score_percent"], signed=True))}</div><div class="sub">{escape(_fmt_pct(ps["base_mean_score_percent"]))} → {escape(_fmt_pct(ps["head_mean_score_percent"]))}（{ps["paired_count"]} 题）</div></div>
-  <div class="card"><div class="label">修复 / 退化题数</div><div class="val">+{ps["improved_count"]} / -{ps["regressed_count"]}</div><div class="sub">净胜 {ps["net_wins"]:+d} 题 · 持平 {ps["unchanged_count"]} 题</div></div>
+  <div class="card"><div class="label">配对综合均分变化</div><div class="val {delta_val_cls}">{escape(_fmt_pct(delta_val, signed=True))}</div><div class="sub">{escape(_fmt_pct(ps["base_mean_score_percent"]))} → {escape(_fmt_pct(ps["head_mean_score_percent"]))}（{ps["paired_count"]} 题）</div></div>
+  <div class="card"><div class="label">修复 / 退化题数</div><div class="val"><span style="color:var(--pass-ink)">+{ps["improved_count"]}</span> / <span style="color:var(--fail-ink)">-{ps["regressed_count"]}</span></div><div class="sub">净胜 {ps["net_wins"]:+d} 题 · 持平 {ps["unchanged_count"]} 题</div></div>
   <div class="card"><div class="label">总耗时变化（秒）</div><div class="val">{escape(_fmt_num(diff_doc["cost_comparison"]["total_wall_seconds"]["delta"], digits=1))}</div><div class="sub">{escape(_fmt_num(base["total_wall_seconds"], digits=1))} → {escape(_fmt_num(head["total_wall_seconds"], digits=1))}</div></div>
   <div class="card"><div class="label">LLM Token 变化</div><div class="val">{escape(_fmt_num(diff_doc["cost_comparison"]["llm_total_tokens"]["delta"]))}</div><div class="sub">{escape(_fmt_num(base["llm_total_tokens"]))} → {escape(_fmt_num(head["llm_total_tokens"]))}</div></div>
 </div>
+{outcome_bar_html}
 <h2>1. 分数据集与分题型配对对比</h2>
 <div class="scroll"><table><thead><tr><th class="col-nowrap">数据集</th><th class="num">配对题数</th><th class="num">Base 均分</th><th class="num">Head 均分</th><th class="num">净变化</th><th class="num">修复 / 退化</th></tr></thead><tbody>{ds_rows_html}</tbody></table></div>
 <div class="scroll" style="margin-top:12px"><table><thead><tr><th class="col-nowrap">题型</th><th class="num">配对题数</th><th class="num">Base 均分</th><th class="num">Head 均分</th><th class="num">净变化</th><th class="num">修复 / 退化</th></tr></thead><tbody>{fam_rows_html}</tbody></table></div>
@@ -1142,12 +1150,18 @@ code{{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;b
   <button type="button" class="chip" data-filter="regressed">仅退化 ({ps["regressed_count"]})</button>
   <button type="button" class="chip" data-filter="improved">仅修复 ({ps["improved_count"]})</button>
   <button type="button" class="chip" data-filter="all">全部配对题 ({ps["paired_count"]})</button>
-  <select id="diff-ds" class="filter-input" aria-label="按数据集筛选"><option value="">全部数据集</option>{"".join(f'<option value="{escape(str(r["source_id"]))}">{escape(str(r["dataset_name"]))} ({r["paired_count"]})</option>' for r in diff_doc["by_dataset"])}</select>
+  <select id="diff-ds" class="filter-select" aria-label="按数据集筛选"><option value="">全部数据集</option>{"".join(f'<option value="{escape(str(r["source_id"]))}">{escape(str(r["dataset_name"]))} ({r["paired_count"]})</option>' for r in diff_doc["by_dataset"])}</select>
   <input id="diff-search" class="filter-input" type="search" placeholder="搜索题目 ID 或题干…">
 </div>
 <div class="scroll"><table id="diff-table"><thead><tr><th class="col-nowrap">变化</th><th class="col-nowrap">题目 ID</th><th class="col-nowrap">数据集</th><th class="col-nowrap">题型</th><th class="col-nowrap">Base 结果与根因</th><th class="col-nowrap">Head 结果与根因</th><th class="num">分差</th></tr></thead><tbody>{"".join(q_rows_parts)}</tbody></table></div>
 {unpaired_section_html}
+<footer>
+  <span>生成时间：{escape(diff_doc["generated_at"])}</span>
+  <span>·</span>
+  <span>校验码：<code>{escape(str(diff_doc.get("diff_content_sha256", ""))[:12])}</code></span>
+</footer>
 </main>
+{THEME_TOGGLE_SCRIPT}
 <script>
 (function(){{
   var tbl = document.getElementById('diff-table');
@@ -1160,14 +1174,17 @@ code{{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;b
       if (ok && q && (r.getAttribute('data-search') || '').indexOf(q) === -1) ok = false;
       r.hidden = !ok;
       var d = document.getElementById(r.getAttribute('data-target'));
-      if (d && !ok) d.hidden = true;
+      if (d && !ok) {{ d.hidden = true; r.classList.remove('is-open'); }}
     }});
   }}
   tbl.addEventListener('click', function(e){{
     var r = e.target.closest('tr.q-row');
     if (!r) return;
     var d = document.getElementById(r.getAttribute('data-target'));
-    if (d) d.hidden = !d.hidden;
+    if (d) {{
+      d.hidden = !d.hidden;
+      r.classList.toggle('is-open', !d.hidden);
+    }}
   }});
   document.getElementById('diff-toolbar').addEventListener('click', function(e){{
     var c = e.target.closest('button.chip');

@@ -16,10 +16,27 @@ if str(MINI8_DIR) not in sys.path:
 from daily_diff import (  # noqa: E402
     build_regression_webhook_payload,
     diff_runs,
+    render_daily_diff_html,
     render_daily_diff_markdown,
     write_daily_diff,
 )
+from daily_report import (  # noqa: E402
+    CutoffOutcome,
+    HistoryInfo,
+    QuestionInfo,
+    SubjectRunData,
+    build_daily_report,
+    render_daily_report_html,
+)
+from daily_summary import build_daily_summary, render_daily_summary_html  # noqa: E402
 from daily_trend_html import render_daily_trend_html  # noqa: E402
+from report_theme import (  # noqa: E402
+    REPORT_THEME_CSS,
+    render_delta_bar_html,
+    render_score_bar_html,
+    render_stacked_bar_html,
+    render_topbar_html,
+)
 
 
 def _make_report_doc(
@@ -75,7 +92,12 @@ def _make_report_doc(
             "totals_by_stage": {
                 "all_llm": {"total_tokens": 10000},
                 "all_embedding": {"total_tokens": 2000},
-            }
+            },
+            "questions": [],
+        },
+        "5_question_duration_by_stage": {
+            "stage_summary_seconds": {},
+            "questions": [],
         },
         "6_cache_hit_rate_stats": {
             "llm_cache": {"hit_rate_percent": 50.0},
@@ -449,6 +471,250 @@ class DailyTrendHtmlTests(unittest.TestCase):
         self.assertIn("s.charAt(0) === '/'", html_text)
         self.assertIn("useBatchAxis", html_text)
         self.assertIn("8h 兜底截断 (time_boxed)", html_text)
+        self.assertIn("chart-popover", html_text)
+        self.assertIn('id="grad-', html_text)
+
+
+class UnifiedReportThemeTests(unittest.TestCase):
+    def test_report_theme_helpers_and_edge_cases(self) -> None:
+        self.assertIn(':root[data-theme="dark"]', REPORT_THEME_CSS)
+        self.assertIn(".warn-banner{", REPORT_THEME_CSS)
+        self.assertNotIn("\n.warn{", REPORT_THEME_CSS)
+
+        topbar = render_topbar_html(
+            breadcrumbs=[("首页", "../"), ("<script>x</script>", None)],
+            badges=[("通过", "pass"), ("", "warn")],
+        )
+        self.assertIn('id="theme-toggle"', topbar)
+        self.assertIn('href="../"', topbar)
+        self.assertIn("&lt;script&gt;x&lt;/script&gt;", topbar)
+        self.assertNotIn("<script>x</script>", topbar)
+        self.assertIn('<span class="badge pass">通过</span>', topbar)
+
+        self.assertIn("score-fill hi", render_score_bar_html(82.5))
+        self.assertIn("score-fill mid", render_score_bar_html(55.0))
+        self.assertIn("score-fill lo", render_score_bar_html(-12.0))
+        self.assertIn("width:0.0%", render_score_bar_html(-12.0))
+        self.assertIn("width:100.0%", render_score_bar_html(130.0))
+        self.assertEqual(render_score_bar_html(float("nan")), '<span class="muted">—</span>')
+        self.assertEqual(render_score_bar_html(True), '<span class="muted">—</span>')
+
+        self.assertIn("delta-fill pos", render_delta_bar_html(5.25))
+        self.assertIn("+5.25%", render_delta_bar_html(5.25))
+        self.assertIn("delta-fill neg", render_delta_bar_html(-8.5))
+        self.assertIn("-8.50%", render_delta_bar_html(-8.5))
+        self.assertIn("0.00%", render_delta_bar_html(0.0))
+        self.assertEqual(render_delta_bar_html(float("inf")), '<span class="badge neutral">—</span>')
+        self.assertEqual(render_delta_bar_html(False), '<span class="badge neutral">—</span>')
+
+        stacked = render_stacked_bar_html(
+            [
+                {"label": "提升", "value": 1.5, "display": "1.5题", "color": "var(--pass-bar)"},
+                {"label": "注入", "value": 2, "color": "red;background:url(javascript:alert(1))"},
+                {"label": "无效NaN", "value": float("nan"), "color": "#fff"},
+                {"label": "无效Bool", "value": True, "color": "#fff"},
+                {"label": "无效零", "value": 0, "color": "#fff"},
+            ],
+            title="比例条",
+            subtitle="3.5",
+        )
+        self.assertIn("1.5题", stacked)
+        self.assertNotIn("javascript:", stacked)
+        self.assertIn("background:var(--accent)", stacked)
+        self.assertNotIn("无效NaN", stacked)
+        self.assertNotIn("无效Bool", stacked)
+        self.assertEqual(render_stacked_bar_html([{"label": "x", "value": 0}]), "")
+
+    def test_all_four_html_reports_share_unified_theme_zero_cdn_and_no_ctrl_bytes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            date_dir = root / "2026-12-03"
+            base_dir = root / "2026-12-02" / "agent_memory__baseline_top50"
+            head_dir = date_dir / "agent_memory__baseline_top50"
+            base_dir.mkdir(parents=True)
+            head_dir.mkdir(parents=True)
+
+            def _build_real_doc(run_date: str, commit: str, q1_ok: bool, q2_ok: bool) -> dict:
+                run_data = SubjectRunData(
+                    subject={
+                        "subject_id": "agent_memory",
+                        "subject_name": "Agent Memory",
+                        "subject_type": "agent_memory",
+                        "repository": "https://example.invalid/agent-memory",
+                        "commit": commit,
+                        "kit_commit": "8e70b5e",
+                    },
+                    config_group={
+                        "name": "baseline_top50",
+                        "description": "Baseline Top 50",
+                        "method_fingerprint": "fp-demo",
+                        "deployment_id": "dep-demo",
+                        "cutoffs": [50],
+                        "primary_cutoff": 50,
+                        "workers": 4,
+                        "llm": {
+                            "model": "deepseek-v3.2",
+                            "endpoint": "https://example.invalid",
+                            "max_tokens": 4096,
+                            "thinking_enabled": False,
+                        },
+                        "embedding": {
+                            "model": "bge-m3",
+                            "dimensions": 1024,
+                            "digest": "dig-1",
+                        },
+                        "system_params": {"infer": True},
+                        "cache_policy": {
+                            "llm_cache_mode": "read-write",
+                            "embedding_cache_mode": "read-write",
+                        },
+                    },
+                    selection={"selection_key": "daily-422", "selection_digest": "sel-demo"},
+                    run_id=f"run-{run_date}",
+                    run_date=run_date,
+                    started_at=f"{run_date}T08:00:00+08:00",
+                    finished_at=f"{run_date}T08:02:00+08:00",
+                    total_wall_seconds=120.0,
+                    cutoffs=(50,),
+                    primary_cutoff=50,
+                    histories=(
+                        HistoryInfo(
+                            history_id="h1",
+                            source_id="longmemeval",
+                            event_count=10,
+                            build_seconds=5.0,
+                            status="succeeded",
+                        ),
+                    ),
+                    questions=(
+                        QuestionInfo(
+                            query_id="q1",
+                            source_id="longmemeval",
+                            history_id="h1",
+                            canonical_family="single_fact_recall",
+                            raw_family="single-session-user",
+                            question="Where does Alice live?",
+                            reference_answers=("Shanghai",),
+                        ),
+                        QuestionInfo(
+                            query_id="q2",
+                            source_id="longmemeval",
+                            history_id="h1",
+                            canonical_family="temporal_reasoning",
+                            raw_family="temporal",
+                            question="When did Alice move?",
+                            reference_answers=("2022",),
+                        ),
+                    ),
+                    outcomes=(
+                        CutoffOutcome(
+                            query_id="q1",
+                            source_id="longmemeval",
+                            history_id="h1",
+                            top_k=50,
+                            status="succeeded",
+                            metric_name="longmemeval_judge_pass_rate",
+                            score=1.0 if q1_ok else 0.0,
+                            passed=q1_ok,
+                            actual_k=10,
+                            model_answer="Shanghai" if q1_ok else "Beijing",
+                            judge_rationale="ok" if q1_ok else "wrong",
+                            retrieval_seconds=0.5,
+                            answer_seconds=1.0,
+                            judge_seconds=0.4,
+                        ),
+                        CutoffOutcome(
+                            query_id="q2",
+                            source_id="longmemeval",
+                            history_id="h1",
+                            top_k=50,
+                            status="succeeded",
+                            metric_name="longmemeval_judge_pass_rate",
+                            score=1.0 if q2_ok else 0.0,
+                            passed=q2_ok,
+                            actual_k=10,
+                            model_answer="2022" if q2_ok else "2019",
+                            judge_rationale="ok" if q2_ok else "wrong",
+                            retrieval_seconds=0.5,
+                            answer_seconds=1.0,
+                            judge_seconds=0.4,
+                        ),
+                    ),
+                    events=(),
+                )
+                return build_daily_report(run_data)
+
+            base_doc = _build_real_doc("2026-12-02", "aaaa1111", q1_ok=True, q2_ok=False)
+            head_doc = _build_real_doc("2026-12-03", "bbbb2222", q1_ok=False, q2_ok=True)
+            (base_dir / "daily_eval_report.json").write_text(json.dumps(base_doc), encoding="utf-8")
+            (head_dir / "daily_eval_report.json").write_text(json.dumps(head_doc), encoding="utf-8")
+
+            diff_doc = diff_runs(base_dir, head_dir)
+            diff_html = render_daily_diff_html(diff_doc)
+            report_html = render_daily_report_html(head_doc)
+            summary_doc = build_daily_summary(date_dir)
+            summary_html = render_daily_summary_html(summary_doc)
+            trend_html = render_daily_trend_html(
+                {
+                    "schema_version": 1,
+                    "generated_at": "2026-12-03T10:00:00+08:00",
+                    "reports_root": str(root),
+                    "date_count": 1,
+                    "report_count": 1,
+                    "primary_report_count": 1,
+                    "archived_report_count": 0,
+                    "rows": [
+                        {
+                            "run_date": "2026-12-03",
+                            "batch_id": "2026-12-03",
+                            "date_dir": "2026-12-03",
+                            "run_dir": "2026-12-03/agent_memory__baseline_top50",
+                            "subject_id": "agent_memory",
+                            "subject_name": "Agent Memory",
+                            "config_group": "baseline_top50",
+                            "commit": "bbbb2222",
+                            "selection_key": "daily-422",
+                            "is_complete": True,
+                            "is_primary_daily_run": True,
+                            "planned_questions": 2,
+                            "succeeded_questions": 2,
+                            "overall_mean_score_percent": 50.0,
+                            "report_html": "2026-12-03/agent_memory__baseline_top50/daily_eval_report.html",
+                        }
+                    ],
+                    "primary_rows": [],
+                    "archived_rows": [],
+                }
+            )
+
+            pages = {
+                "daily_diff": diff_html,
+                "daily_report": report_html,
+                "daily_summary": summary_html,
+                "daily_trend": trend_html,
+            }
+            for name, html_text in pages.items():
+                with self.subTest(page=name):
+                    self.assertIn("data-theme", html_text)
+                    self.assertIn('id="theme-toggle"', html_text)
+                    self.assertIn("mem2-report-theme", html_text)
+                    self.assertIn('class="topbar"', html_text)
+                    self.assertNotIn("<script src=", html_text)
+                    self.assertNotIn("https://cdn", html_text)
+                    self.assertNotIn('<link rel="stylesheet"', html_text)
+                    bad_ctrl = [
+                        ord(ch)
+                        for ch in html_text
+                        if (ord(ch) < 0x20 and ch not in ("\t", "\r", "\n")) or ord(ch) == 0x7F
+                    ]
+                    self.assertEqual(bad_ctrl, [], f"{name} emitted raw control chars")
+
+            self.assertIn("stacked-bar", diff_html)
+            self.assertIn("delta-track", diff_html)
+            self.assertIn("score-track", diff_html)
+            self.assertIn("side-regressed", diff_html)
+            self.assertIn("side-improved", diff_html)
+            self.assertIn("stacked-bar", report_html)
 
 
 if __name__ == "__main__":

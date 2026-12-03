@@ -38,6 +38,13 @@ from failure_diagnosis import (
     normalize_competitor_contexts,
     summarize_failure_diagnoses,
 )
+from report_theme import (
+    REPORT_THEME_CSS,
+    THEME_INIT_SCRIPT,
+    THEME_TOGGLE_SCRIPT,
+    render_stacked_bar_html,
+    render_topbar_html,
+)
 
 DAILY_REPORT_SCHEMA_VERSION = 1
 DAILY_REPORT_KIND = "daily_subject_evaluation_report"
@@ -2527,8 +2534,30 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
             if diag_sum.get("gold_annotated_count")
             else "当前样本集无金标证据标注"
         )
+        diag_bar_html = ""
         diag_table = ""
         if diag_sum.get("by_category"):
+            tone_color_map = {
+                "fail": "#ef4444",
+                "warn": "#f59e0b",
+                "neutral": "#64748b",
+                "pass": "#10b981",
+            }
+            cat_palette = ["#ef4444", "#f97316", "#f59e0b", "#8b5cf6", "#3b82f6", "#06b6d4", "#64748b"]
+            diag_bar_html = render_stacked_bar_html(
+                [
+                    {
+                        "label": str(cat.get("label") or cat.get("code") or ""),
+                        "value": int(cat.get("count") or 0),
+                        "color": cat_palette[idx % len(cat_palette)]
+                        if len(diag_sum["by_category"]) > 1
+                        else tone_color_map.get(failure_tone(str(cat.get("code") or "")), "#ef4444"),
+                    }
+                    for idx, cat in enumerate(diag_sum["by_category"])
+                ],
+                title="错题根因占比分布",
+                subtitle=f"共 {diag_sum.get('failed_or_imperfect_count', 0)} 道未满分/错题（点击下方表格行可按错因筛选）",
+            )
             cat_trs = []
             for cat in diag_sum["by_category"]:
                 qids_html = ", ".join(
@@ -2554,6 +2583,7 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
         sec3_diag_sum_html = (
             f"<h3>错题根因分布</h3>"
             f"<p class='note'>主评 Top {escape(str(s3['primary_cutoff']))} 共 {escape(str(diag_sum.get('failed_or_imperfect_count', 0)))} 道未满分/错题 · {recall_note}</p>"
+            + diag_bar_html
             + diag_table
         )
 
@@ -2942,97 +2972,38 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
         col_classes=["col-nowrap", "num", "num", "num", "num"],
     )
 
+    top_badges: list[tuple[str, str]] = [
+        (f"Top {s3['primary_cutoff']}", "info"),
+    ]
+    if s1.get("commit"):
+        top_badges.append((str(s1["commit"])[:8], "neutral"))
+    if s1.get("completion_reason") == "time_boxed":
+        top_badges.append(("8h 兜底截断", "warn"))
+    topbar_html = render_topbar_html(
+        breadcrumbs=[
+            ("报告总目录", "../../"),
+            ("跨天趋势看板", "../../daily-trend.html"),
+            ("当日汇总", "../daily-summary.html"),
+            (f"{s1['subject_name']} ({s2['config_group']})", None),
+        ],
+        badges=top_badges,
+    )
+
     return f"""<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>每日评测报告 · {escape(s1["subject_name"])}（{escape(s2["config_group"])}）· {escape(s1["run_date"])}</title>
+{THEME_INIT_SCRIPT}
 <style>
-:root{{--ink:#162d35;--muted:#4d656c;--line:#d2dde0;--accent:#00685c;--bg:#f5f7f6;--card:#f8fbfa}}
-*{{box-sizing:border-box}}
-body{{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}}
-main{{max-width:1280px;margin:0 auto;padding:30px clamp(16px,3vw,44px) 56px;background:#fff;box-shadow:0 1px 4px rgba(16,42,50,.06)}}
-header{{border-bottom:3px solid var(--accent);padding-bottom:16px;margin-bottom:22px}}
-.eyebrow{{font-size:13px;font-weight:600;color:var(--accent);letter-spacing:0.04em}}
-h1{{margin:6px 0 8px;font-size:clamp(22px,3vw,30px);line-height:1.25}}
-.meta{{margin:0 0 10px;color:var(--muted);font-size:13.5px}}
-h2{{margin:32px 0 12px;font-size:20px;border-left:4px solid var(--accent);padding-left:10px}}
-h3{{margin:20px 0 8px;font-size:15.5px;color:var(--muted)}}
-p.note{{color:var(--muted);font-size:13.5px;margin:6px 0 12px}}
-.cards{{display:grid;grid-template-columns:repeat(auto-fit,minmax(205px,1fr));gap:12px;margin:18px 0}}
-.card{{min-width:0;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:13px 15px}}
-.card .label{{font-size:12px;color:var(--muted)}}
-.card .val{{font-size:clamp(16px,1.5vw,20px);font-weight:700;line-height:1.3;color:var(--accent);margin:4px 0;overflow-wrap:anywhere;word-break:break-word}}
-.card .sub{{font-size:12.5px;color:var(--muted);overflow-wrap:anywhere;word-break:break-word}}
-.scroll{{overflow-x:auto;margin:8px 0 16px}}
-table{{border-collapse:collapse;width:100%;font-size:13.5px;font-variant-numeric:tabular-nums}}
-th,td{{border-bottom:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:middle}}
-th{{background:#eaf3f0;white-space:nowrap;font-weight:600;line-height:1.35}}
-th.num,td.num{{text-align:right;white-space:nowrap}}
-th.col-nowrap,td.col-nowrap{{white-space:nowrap}}
-th.col-err,td.col-err{{white-space:nowrap}}
-.err-clip{{display:inline-block;max-width:260px;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom;white-space:nowrap}}
-table.kv-table th:first-child,table.kv-table td:first-child{{width:210px;white-space:nowrap}}
-table.kv-table td:first-child{{color:var(--muted);font-weight:500}}
-table.wide-table th{{white-space:nowrap}}
-table.wide-table th.col-sticky,table.wide-table td.col-sticky{{position:sticky;left:0;z-index:2;white-space:nowrap;box-shadow:1px 0 0 var(--line)}}
-table.wide-table th.col-sticky{{background:#eaf3f0;z-index:3}}
-table.wide-table tbody tr td.col-sticky{{background:#fff}}
-table.wide-table tbody tr:nth-child(even) td.col-sticky{{background:#f9fbfb}}
-table.wide-table tbody tr.q-failed:hover td.col-sticky{{background:#f3f9f7}}
-table.wide-table tbody tr.q-row.is-open td.col-sticky{{background:#eaf4f1}}
-tbody tr:nth-child(even){{background:#f9fbfb}}
-code{{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;background:#f0f4f5;padding:1px 4px;border-radius:3px}}
-.badge{{display:inline-block;padding:1px 7px;border-radius:4px;font-size:12px;font-weight:600;white-space:nowrap}}
-.badge.pass{{background:#e3f5ec;color:#0b6b41}}
-.badge.fail{{background:#fdecec;color:#a61d24}}
-.badge.warn{{background:#fff3d6;color:#8c5400}}
-.badge.neutral{{background:#eef2f4;color:#4d656c}}
-.muted{{color:var(--muted);font-size:12.5px}}
-.q-toolbar{{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 0 6px}}
-.chip-group{{display:flex;flex-wrap:wrap;gap:6px}}
-.chip{{border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:999px;padding:4px 11px;font-size:12.5px;cursor:pointer;font-family:inherit}}
-.chip:hover{{background:#edf5f3;border-color:var(--accent)}}
-.chip.active{{background:var(--accent);color:#fff;border-color:var(--accent)}}
-.chip.ghost{{background:#f7fafa;color:var(--muted)}}
-.toolbar-actions{{margin-left:auto;display:flex;gap:6px}}
-.filter-select,.filter-input{{border:1px solid var(--line);border-radius:6px;padding:4px 8px;font-size:12.5px;background:#fff;color:var(--ink);font-family:inherit}}
-.filter-input{{flex:1 1 220px;max-width:340px}}
-tr.diag-sum-row{{cursor:pointer}}
-tr.diag-sum-row:hover{{background:#edf5f3 !important}}
-tr.q-failed{{cursor:pointer}}
-tr.q-failed:hover{{background:#f3f9f7 !important}}
-tr.q-row.is-open{{background:#eaf4f1 !important}}
-button.diag-toggle{{border:none;cursor:pointer;font-family:inherit;display:inline-flex;align-items:center;gap:4px}}
-button.diag-toggle:hover{{filter:brightness(0.95)}}
-button.diag-toggle[aria-expanded="true"] .caret{{transform:rotate(180deg)}}
-.caret{{display:inline-block;transition:transform 0.15s ease}}
-tr.diag-row>td{{padding:0;background:#fcfefd;border-bottom:2px solid var(--accent);vertical-align:top}}
-.diag-body{{padding:14px 18px}}
-.diag-reason{{background:#fff8eb;border-left:3px solid #d9822b;padding:8px 12px;border-radius:4px;margin-bottom:12px;font-size:13.5px}}
-.kv-grid{{display:flex;flex-direction:column;gap:8px;margin-bottom:12px}}
-.kv-row{{display:grid;grid-template-columns:86px 1fr;gap:10px;font-size:13.5px}}
-.kv-k{{color:var(--muted);font-weight:600}}
-.kv-v{{min-width:0;overflow-wrap:anywhere}}
-pre.ans{{margin:0;padding:10px 12px;background:#f5f8f9;border:1px solid var(--line);border-radius:6px;white-space:pre-wrap;word-break:break-word;font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;max-height:360px;overflow:auto}}
-ul.compact-list{{margin:0;padding-left:18px}}
-.snippet{{margin-top:5px;padding:4px 8px;background:#f2f6f7;border-radius:4px;font-size:12.5px;color:#27444c}}
-.snippet-same{{background:#f6f9f9;color:var(--muted);font-style:italic}}
-details.sub-details{{margin-top:10px;border:1px dashed var(--line);border-radius:6px;padding:8px 10px;background:#fff}}
-details.sub-details>summary{{cursor:pointer;font-size:13px;font-weight:600;color:var(--accent)}}
-tr.gold-hit{{background:#e9f7ef !important}}
-h4{{margin:14px 0 6px;font-size:14px;color:var(--ink)}}
-nav{{display:flex;flex-wrap:wrap;gap:8px 14px;font-size:13.5px;margin-top:8px}}
-nav a{{text-decoration:none;padding:3px 9px;border-radius:999px;background:#edf5f3}}
-nav a:hover{{background:#dcece8}}
-a{{color:var(--accent)}}
-footer{{margin-top:32px;padding-top:12px;border-top:1px solid var(--line);color:var(--muted);font-size:12.5px}}
-@media print{{body{{background:#fff}}main{{box-shadow:none;padding:0}}nav{{display:none}}}}
+{REPORT_THEME_CSS}
 </style>
 </head>
-<body><main>
-<header>
+<body>
+{topbar_html}
+<main>
+<header class="page-head">
   <div class="eyebrow">每日评测报告 · {escape(s1["run_date"])}</div>
   <h1>{escape(s1["subject_name"])}（{escape(s2["config_group"])}）</h1>
   <p class="meta">样本集：{escape(sel["selection_key"] or "—")} · 共 {sel["dataset_count"]} 个数据集 / {sel["question_count"]} 题 · 整轮耗时 {_fmt_num(s1["total_wall_seconds"], digits=2)} 秒 · 生成时间 {escape(report["generated_at"])}</p>
@@ -3076,6 +3047,7 @@ footer{{margin-top:32px;padding-top:12px;border-top:1px solid var(--line);color:
   <a href="daily_eval_report.json">数据文件 (JSON)</a> · <a href="daily_eval_report.md">Markdown 版本</a>
 </footer>
 </main>
+{THEME_TOGGLE_SCRIPT}
 <script>
 (function(){{
   var table = document.getElementById('q-detail-table');
