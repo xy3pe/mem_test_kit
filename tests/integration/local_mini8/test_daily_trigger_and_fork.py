@@ -168,6 +168,25 @@ class ConsoleDailyTriggerAndForkTests(unittest.TestCase):
         self.assertFalse(json.loads(data)["active"])
 
         # Holding .daily-suite.lock returns 409 Conflict on POST /api/daily/runs
+        # Seed a nested worker cache-events.jsonl to verify live cache hit rate aggregation!
+        live_run = self.reports_dir / "2026-12-03_19-30-39" / "agent_memory__baseline_top50"
+        (live_run / "artifacts/canonical/histories/h1").mkdir(parents=True)
+        (live_run / "run-status.json").write_text(
+            json.dumps({"state": "running", "started_at": "2026-12-03T19:30:39+08:00"}),
+            encoding="utf-8",
+        )
+        (live_run / "artifacts/canonical/histories/h1/cache-events.jsonl").write_text(
+            "\n".join(
+                [
+                    json.dumps({"stage": "extract", "cache_status": "hit"}),
+                    json.dumps({"stage": "extract", "cache_status": "hit"}),
+                    json.dumps({"stage": "dedup.batch", "cache_status": "miss"}),
+                    json.dumps({"stage": "embedding", "hits": 9, "misses": 1, "lookups": 10}),
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
         lock_file = self.reports_dir / ".daily-suite.lock"
         with lock_file.open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -178,12 +197,15 @@ class ConsoleDailyTriggerAndForkTests(unittest.TestCase):
             )
             self.assertEqual(status, 409)
             self.assertIn("正在运行", json.loads(data)["error"])
-            # GET /api/daily/runs/active reports active=True even for external/cron locks!
+            # GET /api/daily/runs/active reports active=True AND live nested cache hit rates!
             status2, _, data2 = self._req("GET", "/api/daily/runs/active")
             self.assertEqual(status2, 200)
             st_doc = json.loads(data2)
             self.assertTrue(st_doc["active"])
             self.assertFalse(st_doc["can_stop"])
+            self.assertEqual(st_doc["batch_id"], "2026-12-03_19-30-39")
+            self.assertAlmostEqual(st_doc["cache"]["llm"]["hit_rate_percent"], 66.7, places=1)
+            self.assertAlmostEqual(st_doc["cache"]["embedding"]["hit_rate_percent"], 90.0, places=1)
 
     def test_daily_run_start_and_graceful_stop_with_fork(self):
         # Mock Popen to spawn a tiny python helper that acquires .daily-suite.lock and sleeps until SIGTERM.

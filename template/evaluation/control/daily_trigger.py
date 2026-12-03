@@ -55,6 +55,12 @@ SAMPLING_PRESETS: dict[str, dict[str, str]] = {
 _BASH_TRAMPOLINE = """set -euo pipefail
 source "$_CONSOLE_LOCAL_ENV"
 export MINI8_KIT="$_CONSOLE_MINI8_KIT"
+export MINI8_REPORTS_ROOT="$_CONSOLE_MINI8_REPORTS_ROOT"
+export DAILY_BENCH_ROOT="$_CONSOLE_DAILY_BENCH_ROOT"
+if [[ "${_CONSOLE_UPDATE_KIT:-true}" == "true" && -d "$MINI8_KIT/.git" ]]; then
+  echo "=== [$(date '+%F %T %Z')] Updating mem_test_kit ($MINI8_KIT) to latest ==="
+  "$_CONSOLE_PYTHON" -B "$MINI8_KIT/local-mini8/daily_runner.py" update --skip-sut --skip-competitors --allow-stale-non-sut
+fi
 export MINI8_SUT="$_CONSOLE_MINI8_SUT"
 export MINI8_SUT_REV="$_CONSOLE_MINI8_SUT_REV"
 export MINI8_SUT_REPO="$_CONSOLE_MINI8_SUT_REPO"
@@ -62,10 +68,8 @@ export MINI8_SUT_REF="$_CONSOLE_MINI8_SUT_REF"
 export MINI8_SUT_BRANCH_LABEL="$_CONSOLE_MINI8_SUT_BRANCH_LABEL"
 export MINI8_SUT_MR="$_CONSOLE_MINI8_SUT_MR"
 export MINI8_SUT_NON_PRIMARY="$_CONSOLE_MINI8_SUT_NON_PRIMARY"
-export MINI8_REPORTS_ROOT="$_CONSOLE_MINI8_REPORTS_ROOT"
 export MINI8_SUITE_CONFIG="$_CONSOLE_MINI8_SUITE_CONFIG"
 export MINI8_SAMPLING_CONFIG="$_CONSOLE_MINI8_SAMPLING_CONFIG"
-export DAILY_BENCH_ROOT="$_CONSOLE_DAILY_BENCH_ROOT"
 export MINI8_WORK="$_CONSOLE_MINI8_WORK"
 export MINI8_DATA="$_CONSOLE_MINI8_DATA"
 export MINI8_CACHE_DIR="$_CONSOLE_MINI8_CACHE_DIR"
@@ -231,7 +235,9 @@ def daily_suite_targets(kit: Path) -> list[dict[str, Any]]:
     return out
 
 
-def get_trigger_defaults(reports_root: Path, bench: Path, kit: Path) -> dict[str, Any]:
+def get_trigger_defaults(
+    reports_root: Path, bench: Path, kit: Path, *, sut_revision_sha: str = ""
+) -> dict[str, Any]:
     """Return options for the `#/daily` trigger panel (targets, defaults, presets, recent forks)."""
     reports_root = Path(reports_root).resolve()
     bench = Path(bench).resolve()
@@ -240,6 +246,7 @@ def get_trigger_defaults(reports_root: Path, bench: Path, kit: Path) -> dict[str
         "available_targets": daily_suite_targets(kit),
         "default_repo_url": sut_source.OFFICIAL_SUT_REPO,
         "default_ref": sut_source.OFFICIAL_SUT_BRANCH,
+        "default_sut_revision": str(sut_revision_sha or "")[:12],
         "default_deadline_at": _default_deadline_from_env(kit, bench),
         "sampling_presets": [
             {"id": v["id"], "label": v["label"], "description": v["description"]}
@@ -317,49 +324,90 @@ def _read_job_progress(run_dir: Path) -> dict[str, dict[str, int]]:
     return progress
 
 
+def _iter_cache_event_files(run_dir: Path) -> list[Path]:
+    files: list[Path] = []
+    root_ledger = run_dir / "cache-events.jsonl"
+    if root_ledger.is_file():
+        files.append(root_ledger)
+    for pattern in (
+        "artifacts/canonical/*/*/cache-events.jsonl",
+        "artifacts/canonical/*/*/*/cache-events.jsonl",
+        "scores/*/*/cache-events.jsonl",
+    ):
+        for candidate in run_dir.glob(pattern):
+            if candidate.is_file():
+                files.append(candidate)
+    return files
+
+
 def _read_cache_summary(run_dir: Path) -> dict[str, Any]:
-    events_path = run_dir / "cache-events.jsonl"
-    if not events_path.is_file():
+    event_files = _iter_cache_event_files(run_dir)
+    if not event_files:
         return {}
     llm_hits = llm_total = 0
     embed_hits = embed_total = 0
     stages: dict[str, list[int]] = {}
-    try:
-        size = events_path.stat().st_size
-        with events_path.open("rb") as handle:
-            max_bytes = 16 * 1024 * 1024
-            if size > max_bytes:
-                handle.seek(size - max_bytes)
-                handle.readline()
-            for raw_line in handle:
-                try:
-                    ev = json.loads(raw_line)
-                except ValueError:
-                    continue
-                if not isinstance(ev, dict):
-                    continue
-                kind = str(ev.get("kind") or "")
-                hit = bool(ev.get("hit"))
-                if kind == "llm":
-                    llm_total += 1
-                    if hit:
-                        llm_hits += 1
-                    stage = str(ev.get("stage") or "other")
-                    pair = stages.setdefault(stage, [0, 0])
-                    pair[1] += 1
-                    if hit:
-                        pair[0] += 1
-                elif kind == "embedding":
-                    count = int(ev.get("item_count") or ev.get("count") or 1)
-                    hits = int(
-                        ev.get("hit_count")
-                        if ev.get("hit_count") is not None
-                        else (count if hit else 0)
-                    )
-                    embed_total += max(1, count)
-                    embed_hits += max(0, min(max(1, count), hits))
-    except OSError:
-        return {}
+    bytes_budget = 24 * 1024 * 1024
+    bytes_read = 0
+    for events_path in event_files:
+        if bytes_read >= bytes_budget:
+            break
+        try:
+            size = events_path.stat().st_size
+            with events_path.open("rb") as handle:
+                max_file = min(4 * 1024 * 1024, bytes_budget - bytes_read)
+                if size > max_file:
+                    handle.seek(size - max_file)
+                    handle.readline()
+                    bytes_read += max_file
+                else:
+                    bytes_read += size
+                for raw_line in handle:
+                    try:
+                        ev = json.loads(raw_line)
+                    except ValueError:
+                        continue
+                    if not isinstance(ev, dict):
+                        continue
+                    stage = str(ev.get("stage") or "").strip()
+                    kind = str(ev.get("kind") or ("embedding" if stage == "embedding" else "llm")).strip()
+                    cstatus = str(ev.get("cache_status") or "").strip().lower()
+                    if cstatus == "bypass":
+                        continue
+                    if kind == "embedding" or stage == "embedding":
+                        lookups = ev.get("lookups")
+                        hits_val = ev.get("hits")
+                        misses_val = ev.get("misses")
+                        if isinstance(hits_val, int) and isinstance(misses_val, int) and (hits_val + misses_val) > 0:
+                            embed_hits += max(0, hits_val)
+                            embed_total += hits_val + misses_val
+                        elif isinstance(lookups, int) and lookups > 0:
+                            h = int(hits_val or 0) if isinstance(hits_val, int) else (lookups if cstatus == "hit" else 0)
+                            embed_hits += max(0, min(lookups, h))
+                            embed_total += lookups
+                        else:
+                            count = int(ev.get("item_count") or ev.get("input_items") or ev.get("count") or 1)
+                            hit_flag = bool(ev.get("hit")) if "hit" in ev else (cstatus == "hit")
+                            h = int(ev.get("hit_count")) if ev.get("hit_count") is not None else (count if hit_flag else 0)
+                            embed_total += max(1, count)
+                            embed_hits += max(0, min(max(1, count), h))
+                    else:
+                        if "hit" in ev:
+                            hit_flag = bool(ev.get("hit"))
+                        elif cstatus in {"hit", "miss"}:
+                            hit_flag = cstatus == "hit"
+                        else:
+                            continue
+                        llm_total += 1
+                        if hit_flag:
+                            llm_hits += 1
+                        st_label = stage or "other"
+                        pair = stages.setdefault(st_label, [0, 0])
+                        pair[1] += 1
+                        if hit_flag:
+                            pair[0] += 1
+        except OSError:
+            continue
     summary: dict[str, Any] = {}
     if llm_total:
         summary["llm"] = {
@@ -457,7 +505,9 @@ def _parse_iso_epoch(raw: str) -> float | None:
         return None
 
 
-def get_daily_run_status(reports_root: Path, bench: Path, kit: Path) -> dict[str, Any]:
+def get_daily_run_status(
+    reports_root: Path, bench: Path, kit: Path, *, sut_revision_sha: str = ""
+) -> dict[str, Any]:
     """Return active daily routine state, live job/cache metrics, countdown, and trigger defaults."""
     reports_root = Path(reports_root).resolve()
     bench = Path(bench).resolve()
@@ -550,7 +600,9 @@ def get_daily_run_status(reports_root: Path, bench: Path, kit: Path) -> dict[str
     if console_owned and state.get("log_path"):
         log_path = Path(str(state["log_path"]))
 
-    defaults = get_trigger_defaults(reports_root, bench, kit)
+    defaults = get_trigger_defaults(
+        reports_root, bench, kit, sut_revision_sha=sut_revision_sha
+    )
     return {
         "active": active,
         "phase": phase,
@@ -709,8 +761,16 @@ def start_daily_run(
 
         venv_py = bench / "env" / "venv" / "bin" / "python"
         python_bin = str(venv_py) if venv_py.is_file() and os.access(venv_py, os.X_OK) else sys.executable
-        runner_script = kit / "local-mini8" / "daily_runner.py"
-        suite_config = kit / "local-mini8" / "daily_suite.yml"
+        bench_kit = bench / "mem_test_kit"
+        run_kit = (
+            bench_kit.resolve()
+            if (bench_kit / "local-mini8" / "daily_runner.py").is_file()
+            else kit
+        )
+        runner_script = run_kit / "local-mini8" / "daily_runner.py"
+        suite_config = run_kit / "local-mini8" / "daily_suite.yml"
+        sampling_config_path = (run_kit / SAMPLING_PRESETS[sampling_preset]["rel_path"]).resolve()
+        update_kit = bool(payload.get("update_kit", True))
 
         runner_args = [
             python_bin,
@@ -734,7 +794,7 @@ def start_daily_run(
 
         env = os.environ.copy()
         overrides = {
-            "MINI8_KIT": str(kit),
+            "MINI8_KIT": str(run_kit),
             "MINI8_SUT": str(effective_sut),
             "MINI8_SUT_REV": effective_commit,
             "MINI8_SUT_REPO": effective_repo,
@@ -758,9 +818,11 @@ def start_daily_run(
             env["MINI8_PROVIDER_KEY"] = credential
             env["JUDGE_API_KEY"] = credential
 
-        local_env = _locate_local_env(kit, bench)
+        local_env = _locate_local_env(run_kit, bench)
         if local_env is not None:
             env["_CONSOLE_LOCAL_ENV"] = str(local_env)
+            env["_CONSOLE_PYTHON"] = python_bin
+            env["_CONSOLE_UPDATE_KIT"] = "true" if update_kit else "false"
             for key, value in overrides.items():
                 env[f"_CONSOLE_{key}"] = value
             cmd = ["bash", "-c", _BASH_TRAMPOLINE, "daily-console-launch", *runner_args]

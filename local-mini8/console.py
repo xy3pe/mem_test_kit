@@ -272,9 +272,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         csp = ("sandbox allow-scripts allow-downloads allow-popups; default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'"
-               if report else "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+               if report else "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
         if explorer_page:
-            csp = "default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'"
+            csp = "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'"
         self.send_header("Content-Security-Policy", csp)
         self.end_headers()
         self.wfile.write(data)
@@ -352,7 +352,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(
                     200,
                     daily_trigger.get_trigger_defaults(
-                        _daily_reports_root(self.server), self.server.bench, KIT
+                        _daily_reports_root(self.server),
+                        self.server.bench,
+                        KIT,
+                        sut_revision_sha=self.server.revision,
                     ),
                 )
             if post and path == "/api/daily/resolve-ref":
@@ -368,7 +371,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(
                     200,
                     daily_trigger.get_daily_run_status(
-                        _daily_reports_root(self.server), self.server.bench, KIT
+                        _daily_reports_root(self.server),
+                        self.server.bench,
+                        KIT,
+                        sut_revision_sha=self.server.revision,
                     ),
                 )
             if post and path == "/api/daily/runs":
