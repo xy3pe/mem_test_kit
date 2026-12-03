@@ -4,6 +4,7 @@ from configparser import ConfigParser
 from functools import lru_cache
 from pathlib import Path
 from shlex import split
+from string import Template
 import subprocess
 
 import yaml
@@ -80,11 +81,19 @@ def interpreter_info(bench, profile):
 def image_components():
     recipe = Path(__file__).resolve().parents[3] / "local-mini8/backend/Dockerfile"
     components = []
+    build_args = {}
     for line in recipe.read_text(encoding="utf8").splitlines():
-        words = split(line)
-        if not words or words[0].upper() != "FROM":
+        directive = line.strip().split(maxsplit=1)
+        if len(directive) < 2:
             continue
-        ref = words[1].partition("@")[0]
+        instruction, value = directive
+        if instruction.upper() == "ARG" and not components:
+            key, sep, default = value.partition("=")
+            if sep:
+                build_args[key] = default.strip()
+        if instruction.upper() != "FROM":
+            continue
+        ref = Template(split(value)[0]).substitute(build_args).partition("@")[0]
         repo, version = ref.rsplit(":", 1)
         name = repo.rsplit("/", 1)[-1]
         components.append({"name": {"elasticsearch": "Elasticsearch", "redis": "Redis", "milvus": "Milvus"}[name],
