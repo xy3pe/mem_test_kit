@@ -67,7 +67,7 @@ class _IngestGroup:
     granularity: str
 
 
-def _parse_dt(date_str: str) -> datetime | None:
+def parse_longmemeval_datetime(date_str: str) -> datetime | None:
     try:
         return datetime.strptime(date_str.strip(), _DATE_FMT)
     except (ValueError, AttributeError):
@@ -202,7 +202,7 @@ class LongMemEvalDataset(Dataset):
                 continue
             selected_session_count += 1
             date_text = str(dates[s_idx])
-            base_dt = _parse_dt(date_text)
+            base_dt = parse_longmemeval_datetime(date_text)
             session_keys.setdefault(sid, [])
             if self._granularity == "session":
                 key = f"{qid}/{key_sid}"
@@ -499,7 +499,7 @@ class LongMemEvalDataset(Dataset):
         return parts
 
     def _seed_metadata(self, sid: str, role: str, date_text: str) -> dict[str, str]:
-        occurred_at = _parse_dt(date_text)
+        occurred_at = parse_longmemeval_datetime(date_text)
         metadata = {
             "session": sid,
             "role": role,

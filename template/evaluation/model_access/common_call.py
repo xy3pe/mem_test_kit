@@ -411,7 +411,21 @@ def error_fields(payload: Mapping[str, Any], raw_text: str) -> tuple[str, str, s
     return provider_type, provider_code, message
 
 
+_request_audit_path: ContextVar[Path | None] = ContextVar("request_audit_path", default=None)
+
+
+@contextmanager
+def model_audit_destination(path: Path):
+    token = _request_audit_path.set(path)
+    try:
+        yield
+    finally:
+        _request_audit_path.reset(token)
+
+
 def audit_path() -> Path | None:
+    if (path := _request_audit_path.get()) is not None:
+        return path
     raw = os.getenv("LME_CLIENT_API_AUDIT_PATH", "").strip()
     return Path(raw) if raw else None
 

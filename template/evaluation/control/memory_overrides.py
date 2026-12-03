@@ -50,9 +50,13 @@ FUSION = "fuser.default.target"
 # The four undotted keys are existing suite/request controls. Dotted keys are relative
 # to memory_api. Defaults below describe this kit's profile over the referenced SDK.
 TREE = (
+    branch("流程插件", fields=(
+        setting("classifier", "记忆分类器", "keyword", "写入前判定记忆类别。", choices={"keyword": "关键词分类", "llm": "LLM 分类"}),
+        setting(FUSION, "融合算法", "weighted_rrf", "选择关键词与向量候选的合并方式。", choices={
+            "weighted_rrf": "加权 RRF", "rrf": "等权 RRF", "score_max": "归一化最大分", "BM25_scored_fuser": "BM25 词法融合"}),
+    )),
     branch("写入与构建", children=(
         branch("原文与索引", source="jiuwen_memory/ingest/ingestor_impl/simple_ingestor.py", fields=(
-            setting("classifier", "记忆分类器", "keyword", "写入前判定记忆类别。", choices={"keyword": "关键词分类", "llm": "LLM 分类"}),
             setting("globals.max_unit_chars", "原文预切分上限", 8000, "按字符切分过长的输入单元。0 表示关闭预切分。", 0, 1000000),
             setting("globals.chunk_size", "索引分块大小", 1024, "固定窗口分块器写入索引时使用的字符数。", 1, 65536),
             setting("globals.importance_category_prompt_enabled", "重要度分类提示", False, "在 LLM 分类或事实抽取提示中加入重要度类别；关键词直写时无此模型步骤。"),
@@ -89,10 +93,7 @@ TREE = (
             setting(R+"rerank_max", "复核与精排预算", 50, "与 Top K 取较大值，限定融合后用于复核和精排的候选数。", 1, 10000),
             setting("recaller.vector.params.min_similarity", "向量相似度下限", 0.0, "正值过滤低于阈值的命中；小于或等于 0 时关闭过滤。", -1, 1),
         )),
-        branch("通道融合", source="jiuwen_memory/retrieval/fuser_impl", fields=(
-            setting(FUSION, "融合算法", "weighted_rrf", "选择关键词与向量候选的合并方式。", choices={
-                "weighted_rrf": "加权 RRF", "rrf": "等权 RRF", "score_max": "归一化最大分", "BM25_scored_fuser": "BM25 词法融合"}),
-        ), children=(
+        branch("通道融合", source="jiuwen_memory/retrieval/fuser_impl", children=(
             branch("加权 RRF", when=(FUSION, ["weighted_rrf"]), fields=(
                 setting(F+"fusion_rrf_k", "加权 RRF 平滑常数", 20, "值越大，排名相邻的候选贡献越接近。", 1, 10000),
             )),

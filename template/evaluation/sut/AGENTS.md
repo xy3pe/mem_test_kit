@@ -15,6 +15,7 @@
 ## 文件
 
 - `harness.py`：薄 MemoryAPI adapter。
+- `message_visibility.py` 将数据集的提问时刻转换成 SDK 与 MCP 共用的消息时间过滤条件。LoCoMo Refined 的提示词参考日期单独处理。
 - `observer.py`：observer protocol、snapshot 和 artifact observer。
 - `backend_clients.py`：按 allocation 装配并关闭 Redis/ES/Milvus 客户端，只用于测量和人工删除。
 - `memory_store_inventory.py`：Redis/ES/Milvus 只读测量。
@@ -35,3 +36,5 @@
 
 使用 fake API/backend，不放宽到真实网络。observer-only 测试必须比较调用参数和返回结果前后
 完全一致；私有边界变化必须同步 adapter contract 和 Phase 记录。
+
+`mcp_client.py` 从上游原生 Streamable HTTP 服务发现并调用记忆工具，保留公开 ID、分页数量和检索轨迹。工具失败终止该阶段。私有存储耗时只在可观测时报告。

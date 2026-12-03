@@ -58,6 +58,8 @@ Mnemotree 全局操作锁的并发改造见
 
 单对象报告统一逐题工作台、分页排序与 Top-10 热点榜见 [Phase 58](phase-58-unified-question-workbench.md)：保持 `daily_eval_report.json` 全量零破坏，将 HTML/MD 第 3 节升级为融合结果/耗时/Token（含缓存等效）的分页可排序工作台，并将第 4/5 节重复逐题大表收敛为可点击精确跳转的 Top-10 热点榜（`implemented`）。
 
+Agent Memory 工作台配置与接入见 [配置文本编辑](phase-59-memory-config-text.md)、[SDK 配置与 YAML](phase-60-console-sdk-profile.md)、[插件流程画布](phase-61-plugin-flow-canvas.md)、[任务托管 MCP 服务](phase-62-task-mcp.md)、[回放评测消息可见时间](phase-63-message-time-visibility.md)。
+
 ## 流程
 
 1. 开始架构 Phase 前，复制 [phase-template.md](phase-template.md) 为 `phase-N-<slug>.md`。

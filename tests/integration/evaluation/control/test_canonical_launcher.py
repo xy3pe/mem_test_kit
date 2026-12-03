@@ -675,6 +675,7 @@ class CanonicalLauncherTests(unittest.TestCase):
         history = bundle.histories[0]
         query = replace(
             bundle.queries[0],
+            question_time="2026-05-02T23:14:00+08:00",
             evaluation=replace(
                 bundle.queries[0].evaluation,
                 profile_id="longmemeval-cleaned-2025-09",
@@ -815,6 +816,9 @@ class CanonicalLauncherTests(unittest.TestCase):
             ):
                 with self.assertRaisesRegex(RuntimeError, "mock QA failure"):
                     _query_job(args)
+            search_params = harness.sut.search.call_args.kwargs
+            self.assertIsNone(search_params["as_of"])
+            self.assertEqual(search_params["filters"], {"t_message": {"lte": 1777734840000}})
             result = json.loads(
                 (artifact_root / query_result_path(query.query_id)).read_text(
                     encoding="utf-8"

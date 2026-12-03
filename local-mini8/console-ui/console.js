@@ -387,6 +387,9 @@ async function configPage(id, copy, gen, requestedSubject) {
     id ? api(`/api/tasks/${id}`) : null,
     api("/api/cache-defaults"),
   ]);
+  const sdkYaml = task?.config.sdk_profile
+    ? (await api("/api/memory-profile/convert", {profile: task.config.sdk_profile})).yaml
+    : null;
   if (gen !== generation) return;
   if (task && !copy && task.status !== "draft") {
     location.hash = `/task/${id}`;
@@ -466,8 +469,22 @@ async function configPage(id, copy, gen, requestedSubject) {
     </div>
     ${
       agent
-        ? `<section class="panel" id="memory-editor"></section>
-    <section class="panel kv-panel"><div class="rowhead"><h2>自定义参数</h2><button type="button" id="add-kv">＋ 添加参数</button></div><p class="help">参数键相对于 memory_api，值支持数值、布尔值和枚举。</p><datalist id="known-parameters"></datalist><div id="kv"></div></section>`
+        ? `<div class="sdk-mode"><label>Agent Memory 配置方式 <select id="memory-mode"><option value="daily">日评参数 · JSON</option><option value="sdk">插件流程画布 · SDK YAML</option></select></label></div>
+    <fieldset id="daily-fields"><section class="panel memory-text-panel" aria-labelledby="memory-text-title">
+      <div class="rowhead"><h2 id="memory-text-title"><label for="memory-text">Agent Memory 纯文本配置</label></h2>
+        <div class="actions"><button type="button" data-memory-action="export">↑ 图形转文本</button><button type="button" data-memory-action="apply">↓ 文本转图形</button></div>
+      </div><p class="help" id="memory-text-help">使用 JSON 编辑。修改 defaults 中的默认值会生成覆盖项，删除 overrides 中的参数可恢复默认值。</p>
+      <textarea id="memory-text" rows="7" spellcheck="false" autocapitalize="off" aria-describedby="memory-text-help memory-text-status"></textarea>
+      <p id="memory-text-status" role="status" aria-live="polite"></p>
+    </section><section class="panel" id="memory-editor"></section>
+    <section class="panel kv-panel"><div class="rowhead"><h2>自定义参数</h2><button type="button" id="add-kv">＋ 添加参数</button></div><p class="help">参数键相对于 memory_api，值支持数值、布尔值和枚举。</p><datalist id="known-parameters"></datalist><div id="kv"></div></section></fieldset>
+    <fieldset id="sdk-fields" hidden disabled><section class="panel"><div class="rowhead"><h2>评测接入方式</h2><label><select id="memory-access" aria-label="评测接入方式"><option value="sdk">SDK 进程内调用</option><option value="mcp">MCP 独立服务</option></select></label></div><p id="memory-access-path" class="muted" role="status"></p></section><section class="panel" id="sdk-editor"></section><section class="panel memory-text-panel"><div class="rowhead"><h2><label for="sdk-text">Agent Memory 纯文本配置</label></h2><div class="actions"><button type="button" id="sdk-export">↓ 画布转 YAML</button><button type="button" id="sdk-apply">↑ YAML 转画布</button></div></div>
+    <textarea id="sdk-text" rows="8" spellcheck="false" aria-describedby="sdk-status"></textarea><p id="sdk-status" role="status"></p></section>
+    <section class="panel"><h2>本次评测</h2><div class="native-fields">
+    ${field("sdk-cutoff","检索深度 Top K",cfg.cutoff,"number",'min="1" max="200"')}
+    <label>Embedding API Key<input type="password" name="embedding-key" autocomplete="off" placeholder="可选，仅用于本次启动"></label>
+    <label>精排 API Key<input type="password" name="reranker-key" autocomplete="off" placeholder="可选，仅用于本次启动"></label>
+    </div></section></fieldset>`
         : `<section class="panel"><h2>${escapeHTML(meta.label)} 配置</h2><div class="native-fields">
     ${field("cutoff", "检索深度 Top K", cfg.cutoff, "number", 'min="1" max="200"')}
     ${Object.entries(meta.fields)
@@ -484,8 +501,7 @@ async function configPage(id, copy, gen, requestedSubject) {
       )
       .join("")}</div></section>`
     }`;
-    const kv = form.querySelector("#kv");
-    let editor;
+    const collectMemory = agent ? mountMemoryModes(form, settings, cfg, sdkYaml, task && cfg.subject_id === initial ? id : null, copy) : null;
     if (agent) {
       const modeSel = form.querySelector('select[name="backend_mode"]');
       const portsBox = form.querySelector("#storage-ports");
@@ -500,30 +516,6 @@ async function configPage(id, copy, gen, requestedSubject) {
       }
       modeSel.onchange = syncBackendMode;
       syncBackendMode();
-      editor = mountMemoryEditor(
-        form.querySelector("#memory-editor"),
-        settings,
-        cfg,
-      );
-      form.querySelector("#known-parameters").innerHTML = [
-        ...editor.fields.values(),
-      ]
-        .filter((spec) => spec.key.includes("."))
-        .map((spec) => opt(spec.key, spec.label, ""))
-        .join("");
-      const addRow = (key = "", value = "") => {
-        const row = document.createElement("div");
-        row.className = "kv";
-        row.innerHTML = `<input aria-label="参数键" list="known-parameters" value="${escapeHTML(key)}" required placeholder="输入或选择参数路径" /><input aria-label="参数值" type="text" required value="${escapeHTML(value)}" placeholder="数值、布尔或枚举" /><button type="button">移除</button>`;
-        const select = row.querySelector('[aria-label="参数键"]');
-        row.querySelector("button").onclick = () => row.remove();
-        kv.append(row);
-        return select;
-      };
-      Object.entries(cfg.overrides).forEach(([k, v]) => {
-        if (!editor.fields.has(k)) addRow(k, v);
-      });
-      form.querySelector("#add-kv").onclick = () => addRow().focus();
     }
     const collectSample = mountSampleEditor(
       form.querySelector("#sample-editor"),
@@ -555,10 +547,7 @@ async function configPage(id, copy, gen, requestedSubject) {
               ? Number(raw.get(key))
               : String(raw.get(key)).trim();
       }
-      if (agent) {
-        config.overrides = Object.create(null);
-        editor.collect(config);
-      } else {
+      if (!agent) {
         config.system_params = Object.fromEntries(
           Object.entries(meta.fields).map(([k, spec]) => [
             k,
@@ -567,26 +556,12 @@ async function configPage(id, copy, gen, requestedSubject) {
         );
       }
       try {
+        if (agent) Object.assign(config, collectMemory());
         config.sample = collectSample();
       } catch (err) {
         msg.textContent = err.message;
         notify(err.message);
         return;
-      }
-      for (const row of kv?.children || []) {
-        const k = row.querySelector('[aria-label="参数键"]').value.trim();
-        if (Object.hasOwn(config.overrides, k)) {
-          msg.textContent = `参数重复：${k}`;
-          return;
-        }
-        const rawValue = row
-          .querySelector('[aria-label="参数值"]')
-          .value.trim();
-        try {
-          config.overrides[k] = JSON.parse(rawValue);
-        } catch {
-          config.overrides[k] = rawValue;
-        }
       }
       const buttons = [...main.querySelectorAll("button:not(:disabled)")];
       buttons.forEach((b) => (b.disabled = true));
@@ -596,10 +571,12 @@ async function configPage(id, copy, gen, requestedSubject) {
           config,
         );
         taskId = saved.id;
+        collectMemory?.saveView(taskId);
         if (action === "start") {
           await api(`/api/tasks/${taskId}/start`, {
             config,
             key: String(raw.get("key") || ""),
+            service_keys: {embedding: raw.get("embedding-key") || "", reranker: raw.get("reranker-key") || ""},
           });
           form.elements.key.value = "";
           notify("评测已启动");
@@ -655,7 +632,11 @@ async function detail(id, gen) {
        }</dd>` : ""}
        ${t.has_report ? `<dt>报告文件</dt><dd><a href="/reports/${id}/daily_eval_report.html" target="_blank" rel="noopener">HTML 报告 ↗</a> · <a href="/reports/${id}/daily_eval_report.json" target="_blank" rel="noopener">JSON</a> · <a href="/reports/${id}/daily_eval_report.md" target="_blank" rel="noopener">Markdown</a></dd>` : ""}
        ${t.launch_environment ? `<dt>实际启动节点</dt><dd>${escapeHTML(t.launch_environment.launch_node)} · Python ${escapeHTML(t.launch_environment.python_version || "版本未记录")}</dd>` : ""}
-       <dt>测试对象</dt><dd>${escapeHTML(subjectLabel(cfg))}${revision ? ` · <code>${escapeHTML(revision)}</code>` : ""}</dd><dt>运行配置</dt><dd>Top ${cfg.cutoff}${
+       <dt>测试对象</dt><dd>${escapeHTML(subjectLabel(cfg))}${revision ? ` · <code>${escapeHTML(revision)}</code>` : ""}</dd>
+       ${agent ? `<dt>接入方式</dt><dd>${cfg.access_mode === "mcp" ? "MCP 独立服务 · Streamable HTTP" : "SDK 进程内调用"}</dd>` : ""}
+       ${(t.mcp_services || []).map(s => `<dt>MCP 服务地址</dt><dd><code>${escapeHTML(s.endpoint)}</code>
+         <small>执行机连接文件（含本次任务凭据）</small> <code>${escapeHTML(s.connection_file)}</code></dd>`).join("")}
+       <dt>运行配置</dt><dd>Top ${cfg.cutoff}${
          agent
            ? ` · ${cfg.classifier === "llm" ? "LLM" : "关键词"}分类 · 写入推理${cfg.infer ? "开启" : "关闭"} · 查询改写${cfg.rewrite ? "开启" : "关闭"}`
            : Object.entries(cfg.system_params)

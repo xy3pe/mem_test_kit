@@ -1,0 +1,109 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const test = require("node:test");
+
+const canvas = vm.createContext({});
+vm.runInContext(fs.readFileSync(path.resolve(__dirname, "../../../local-mini8/console-ui/plugin-canvas.js"), "utf8"), canvas);
+const edge = (source, dest) => ({source, dest});
+
+test("overview preserves each reachable node and folds shared dependencies and shortcuts", () => {
+  const a = edge("engine", "writer"), b = edge("writer", "storage");
+  const c = edge("engine", "storage"), d = edge("engine", "reader"), e = edge("reader", "storage");
+  const nodes = ["engine", "writer", "reader", "storage"];
+  const graph = canvas.canvasOverview(nodes, [a, b, c, d, e]);
+  assert.deepEqual(new Set(graph.primary), new Set([a, b, d]));
+  assert.deepEqual(Array.from(graph.extra.get("reader")), [e]);
+  assert.deepEqual(Array.from(graph.extra.get("engine")), [c]);
+  assert.ok(graph.positions.storage.x > graph.positions.writer.x);
+  assert.ok(graph.positions.reader.y !== graph.positions.writer.y);
+  assert.deepEqual(new Set(canvas.canvasOverview(nodes, [a, c, d]).primary), new Set([a, c, d]));
+});
+
+test("parallel dependencies get separate anchors and nearby vertical neighbors use facing sides", () => {
+  const boxes = {a:{x:30,y:30}, b:{x:32,y:180}, c:{x:240,y:10}, d:{x:240,y:95}};
+  const [vertical, upper, lower] = canvas.canvasConnections([edge("a","b"),edge("a","c"),edge("a","d")], boxes);
+  assert.equal(vertical.start.dy, 1);
+  assert.equal(vertical.end.dy, -1);
+  assert.equal(upper.start.dx, 1);
+  assert.ok(upper.start.y < lower.start.y);
+});
+
+test("horizontal routes are straight in clear space and round their detour past a blocking card", () => {
+  const boxes = {a:{x:35,y:50}, b:{x:620,y:50}};
+  const [line] = canvas.canvasConnections([edge("a","b")], boxes);
+  const direct = canvas.canvasRoute(line, boxes, []);
+  assert.match(direct, /^M[^CLQ]+L[^CLQ]+$/);
+  boxes.block = {x:305,y:50};
+  const segments = [];
+  const around = canvas.canvasRoute(line, boxes, segments);
+  assert.match(around, /Q/);
+  assert.ok(segments.some(([a,b]) => Math.min(a.x,b.x) <= 305 && Math.max(a.x,b.x) >= 471));
+  for (const [a,b] of segments) {
+    assert.ok(Math.max(a.x,b.x) < 305 || Math.min(a.x,b.x) > 471 ||
+      Math.max(a.y,b.y) < 50 || Math.min(a.y,b.y) > 114, "wire crosses the blocking card");
+  }
+});
+
+test("wide terminal fans fit in two columns without card collisions or invented edges", () => {
+  const leaves = ["llm","embedding","kv","vector","fulltext"];
+  const edges = leaves.map(id => edge("builder",id));
+  const graph = canvas.canvasOverview(["builder",...leaves],edges);
+  const columns = new Map();
+  for (const id of leaves) {
+    const {x,y} = graph.positions[id];
+    assert.ok(x > graph.positions.builder.x);
+    if (!columns.has(x)) columns.set(x,[]);
+    columns.get(x).push(y);
+  }
+  assert.equal(columns.size,2);
+  for (const rows of columns.values()) {
+    rows.sort((a,b) => a-b);
+    assert.ok(rows.slice(1).every((row,i) => row-rows[i] >= 64));
+  }
+  assert.deepEqual(new Set(graph.primary),new Set(edges));
+});
+
+test("removing disconnected units preserves required plugins and restores any unit that is needed again", () => {
+  const nodes = ["engine","writer","schema","schemaVector","index","shared","builtin"].map(
+    id => ({id, builtin:id === "builtin"}));
+  const edges = [edge("engine","writer"), edge("writer","builtin"), edge("builtin","shared"),
+    edge("schema","index")];
+  const dismissed = new Set(["schema","schemaVector","index"]);
+  const assemble = (links, removed = new Set(), hidden = dismissed) =>
+    canvas.canvasAssembly(nodes, links, removed, hidden, false);
+  const before = assemble(edges,new Set(),new Set());
+  assert.deepEqual(new Set(before.orphans), dismissed);
+  const cleaned = assemble(edges);
+  assert.deepEqual(new Set(cleaned.visible), new Set(["engine","writer","shared"]));
+  assert.deepEqual(Array.from(cleaned.missing), []);
+  const restored = assemble([...edges,edge("writer","schema")]);
+  assert.ok(restored.visible.has("schema") && restored.visible.has("index"));
+  assert.ok(!restored.visible.has("schemaVector"));
+  assert.deepEqual(Array.from(assemble(edges,new Set(["writer","schema"])).missing), ["writer"]);
+});
+
+test("only a completed tap on the canvas background returns to overview", () => {
+  const press = {x:20, y:30, moved:false};
+  const release = {type:"pointerup",clientX:22,clientY:30};
+  assert.equal(canvas.canvasBlankTap(press, release), true);
+  for (const gesture of [{id:"engine"},{unit:"writer"},{moved:true}])
+    assert.equal(canvas.canvasBlankTap({...press,...gesture},release), false);
+  assert.equal(canvas.canvasBlankTap(press,{...release,type:"pointercancel"}), false);
+  assert.equal(canvas.canvasBlankTap(press,{...release,clientX:80}), false);
+});
+
+test("returning a card to the plugin library removes only orphans and only at the release target", () => {
+  const item = {}, library = {contains: el => el === item || el === library};
+  const grid = {}, port = {contains: el => el === grid || el === port};
+  const destination = (id, hit) => canvas.canvasNodeDrop(id, hit, port, library, ["schema"]);
+  assert.equal(destination("schema", library), "dismiss");
+  assert.equal(destination("schema", item), "dismiss");
+  assert.equal(destination("writer", item), "cancel");
+  assert.equal(destination("schema", grid), "place");
+  assert.equal(destination("writer", port), "place");
+  assert.equal(destination("schema", null), "cancel");
+});

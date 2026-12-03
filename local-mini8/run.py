@@ -296,7 +296,8 @@ def check_storage() -> None:
     from redis import Redis
 
     redis_port, es_hosts, milvus_uris = _storage_defaults()
-    with Redis(host="127.0.0.1", port=redis_port, socket_timeout=5) as redis:
+    redis_url = os.getenv("MINI8_SDK_REDIS") or f"redis://127.0.0.1:{redis_port}"
+    with Redis.from_url(redis_url, socket_timeout=5) as redis:
         redis.ping()
     with Elasticsearch(es_hosts, request_timeout=5) as es:
         es.info()
@@ -308,6 +309,15 @@ def check_storage() -> None:
             client.close()
 
 
+def _managed_embedding_service(base_url: str) -> bool:
+    from response_transport import is_loopback_url
+    from urllib.parse import urlsplit
+
+    return is_loopback_url(base_url) and (
+        os.getenv("MINI8_SDK_PROFILE") != "1" or urlsplit(base_url).port == 11434
+    )
+
+
 def ensure_embedding(out: Path, *, expected_dimensions: int = 1024) -> None:
     if (
         os.getenv("MINI8_EMBED_CACHE_MODE", "read-write").strip().lower()
@@ -317,9 +327,10 @@ def ensure_embedding(out: Path, *, expected_dimensions: int = 1024) -> None:
     ):
         return
     import httpx
-    from response_transport import is_loopback_url, should_trust_env
+    from response_transport import should_trust_env
 
     endpoint = os.environ["EMBED_BASE_URL"].rstrip("/")
+    managed = _managed_embedding_service(endpoint)
     embed_key = os.getenv("EMBED_API_KEY", "").strip()
     headers = {"Authorization": f"Bearer {embed_key}"} if embed_key else {}
     with httpx.Client(
@@ -327,7 +338,7 @@ def ensure_embedding(out: Path, *, expected_dimensions: int = 1024) -> None:
     ) as client:
         try:
             models_resp = client.get(endpoint + "/models")
-            if models_resp.status_code not in {404, 405} or is_loopback_url(endpoint):
+            if models_resp.status_code not in {404, 405} or managed:
                 models_resp.raise_for_status()
         except httpx.ConnectError:
             launcher_path = Path(
@@ -336,7 +347,7 @@ def ensure_embedding(out: Path, *, expected_dimensions: int = 1024) -> None:
                     "/Volumes/data1/agent-memory/bin/start-embedding",
                 )
             )
-            if is_loopback_url(endpoint) and launcher_path.is_file():
+            if managed and launcher_path.is_file():
                 with (out / "embedding-service.log").open("ab") as log:
                     subprocess.Popen(
                         [str(launcher_path)],
@@ -373,13 +384,13 @@ def configure_cache() -> str:
     import httpx
     from response_transport import (
         init_vectors,
-        is_loopback_url,
         llm_store,
         should_trust_env,
     )
 
     embed_base = os.environ["EMBED_BASE_URL"].rstrip("/")
     endpoint = embed_base.removesuffix("/v1")
+    managed = _managed_embedding_service(endpoint)
     model_name = os.environ["EMBED_MODEL_NAME"]
     digest = os.getenv("MINI8_EMBED_DIGEST", "").strip()
     if not digest:
@@ -406,20 +417,20 @@ def configure_cache() -> str:
                             None,
                         )
                         if matched is None:
-                            if is_loopback_url(endpoint):
+                            if managed:
                                 raise RuntimeError(
                                     f"Embedding model {model_name!r} not found at {endpoint}/api/tags"
                                 )
                         elif matched.get("digest"):
                             digest = str(matched["digest"])
-                        elif is_loopback_url(endpoint):
+                        elif managed:
                             raise RuntimeError(
                                 f"Embedding model {model_name!r} missing digest at {endpoint}/api/tags"
                             )
-                elif is_loopback_url(endpoint):
+                elif managed:
                     tags.raise_for_status()
         except (httpx.HTTPError, ValueError):
-            if is_loopback_url(endpoint):
+            if managed:
                 raise
         if not digest:
             digest = f"remote:{embed_base}|{model_name}"
@@ -978,6 +989,31 @@ def main(argv=None) -> int:
         )
     )
     resolved_memory_cfg = _apply_target_memory_config(base_config, target)
+    method_params = dict(target.system_params)
+    access_mode = method_params.get("access_mode", "sdk")
+    if access_mode not in ("sdk", "mcp") or (access_mode == "mcp" and "sdk_profile_digest" not in method_params):
+        raise ValueError("MCP 运行需要冻结的画布配置和有效接入方式")
+    os.environ["MINI8_ACCESS_MODE"] = access_mode
+    if access_mode == "mcp":
+        method_params["mcp_adapter"] = sha(template / "evaluation/sut/mcp_client.py")
+    sdk_doc = None
+    if "sdk_profile_digest" in method_params:
+        from evaluation.control import console_sdk_profile as sdk
+        public = json.loads((Path(args.suite_config).resolve().parent / "sdk-profile.json").read_text())
+        if sdk.digest(public) != method_params.pop("sdk_profile_digest"):
+            raise ValueError("冻结的 SDK 配置校验失败")
+        sdk_doc = sdk.validate(public["profile"])
+        bindings = public["bindings"]
+        resolved_memory_cfg = sdk.assemble(resolved_memory_cfg["memory_api"], sdk_doc, bindings, target, sut)
+        storage = bindings["storage"]
+        os.environ.update(MINI8_SDK_REDIS=storage["REDIS_URL"], ES_HOSTS=storage["ES_HOSTS"],
+                          ES_URL=storage["ES_HOSTS"], MILVUS_LOW=storage["MEM2_MILVUS_URI"],
+                          MILVUS_HIGH=storage["MEM2_MILVUS_URI"], MINI8_SDK_PROFILE="1",
+                          MINI8_SDK_UNCAPPED=str(sdk_doc["globals"]["llm_max_tokens"] is None).lower())
+        for var, value in bindings["prefixes"].items():
+            os.environ["MINI8_PREFIX_" + var] = value
+        method_params.update(sdk_profile=sdk.method_fields(sdk_doc), reranker_model=bindings["rank"]["reranker_model"],
+                             schema_sha256=resolved_memory_cfg["entity_schema_sha256"])
     memory_config = out / "mini8-memory.json"
     write_immutable(memory_config, resolved_memory_cfg)
 
@@ -988,14 +1024,15 @@ def main(argv=None) -> int:
             "target_id": target.id,
             "config_group": target.config_group,
             "cutoffs": list(target.cutoffs),
-            "system_params": dict(target.system_params),
+            "system_params": method_params,
             "launcher": sha(launcher_script),
             "worker": sha(worker_script),
             "query": sha(HERE / "daily_query.py"),
+            "message_visibility": sha(template / "evaluation/sut/message_visibility.py"),
             "cache_transport": sha(HERE / "response_transport.py"),
             "kit": kit_rev,
             "sut": sut_rev,
-            "memory_config": sha(memory_config),
+            "memory_config": sha(memory_config) if sdk_doc is None else canonical_sha256(method_params),
             "manifest": sha(manifest_path),
             "llm": {
                 "model": target.llm.model,
@@ -1024,6 +1061,8 @@ def main(argv=None) -> int:
             )
         }
     )
+    if sdk_doc is not None:
+        deployment = canonical_sha256([deployment, bindings, target.system_params["sdk_profile_digest"]])
     run_date = args.run_date or datetime.now(SHANGHAI_TZ).strftime("%Y-%m-%d")
     if not identity_path.exists():
         write_immutable(

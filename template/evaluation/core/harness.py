@@ -44,9 +44,10 @@ class EvalHarness:
         self,
         config: Optional[Config] = None,
         artifact_dir: str | Path | None = None,
+        *, sut=None,
     ) -> None:
         self._observer = ArtifactObserver() if artifact_dir is not None else None
-        self._sut = SUTAdapter(config=config, observer=self._observer)
+        self._sut = sut if sut is not None else SUTAdapter(config=config, observer=self._observer)
         self._key2ids: Dict[str, List[str]] = {}
         self._key_sessions: Dict[str, List[str]] = {}
         self._unit_sessions: Dict[str, set[str]] = {}

@@ -27,6 +27,7 @@ from .memory_overrides import (DEFAULT_ENGINE, ENGINES, FEATURES, PARAMETERS, RE
                                active_overrides, validate_engine, validate_overrides)
 from .console_sampling import catalog, sample_count, sampling_contract, validate_sample
 from . import console_environment as environments
+from . import console_sdk_profile as sdk
 from ..storage.evaluation_jobs import EvaluationJobStore
 from ..storage.run_store import RunStore
 
@@ -37,6 +38,7 @@ BACKEND_MODES = ("external", "ephemeral-docker")
 DEFAULT = {
     "subject_id": "agent_memory",
     "engine": DEFAULT_ENGINE,
+    "access_mode": "sdk",
     "environment": environments.default_environment("agent_memory"),
     "cache": environments.profiles()["cache_defaults"],
     "cache_scope": "isolated",
@@ -136,6 +138,12 @@ def config_from_json(payload, bench=None, *, default_cache=None, default_engine=
     if not isinstance(subject, str) or subject not in subject_catalog():
         raise ValueError("未知的测试对象")
     if subject == "agent_memory":
+        sdk_profile = cfg.pop("sdk_profile", None)
+        cfg.setdefault("access_mode", "sdk")
+        if cfg["access_mode"] not in ("sdk", "mcp"):
+            raise ValueError("未知的 Agent Memory 接入方式")
+        if cfg["access_mode"] == "mcp" and sdk_profile is None:
+            raise ValueError("MCP 服务需要插件画布配置")
         cfg["engine"] = validate_engine(cfg.get("engine", default_engine))
         cfg["backend_mode"] = validate_backend_mode(cfg.get("backend_mode", "external"))
     cfg["environment"] = environments.validate_environment(
@@ -180,7 +188,20 @@ def config_from_json(payload, bench=None, *, default_cache=None, default_engine=
         if type(cfg[key]) is not int or not 1 <= cfg[key] <= upper:
             raise ValueError(f"{key} 必须是 1 至 {upper} 的整数")
     cfg["overrides"] = validate_overrides(cfg["overrides"])
+    if sdk_profile is not None:
+        cfg["sdk_profile"] = sdk.validate(sdk_profile)
+        cfg["rewrite"] = sdk_profile["query_parser"]["default"]["params"]["rewrite_enabled"]
+        if sdk_profile["globals"]["schema_enabled"]:
+            cfg["infer"] = True
     return cfg
+
+
+def validate_memory_config(payload):
+    fields = ("engine", "classifier", "cutoff", "infer", "rewrite", "overrides")
+    if set(payload) != set(fields):
+        raise ValueError("Agent Memory 配置需要且仅接受 " + ", ".join(fields))
+    cfg = config_from_json({**DEFAULT, **payload})
+    return {k: cfg[k] for k in fields}
 
 
 def write_json(path, obj):
@@ -225,6 +246,7 @@ def read_task(folder):
     task["config"].setdefault("cache_scope", "isolated")
     if task["config"].get("subject_id", "agent_memory") == "agent_memory":
         task["config"].setdefault("engine", "in_memory")
+        task["config"].setdefault("access_mode", "sdk")
         task["config"].setdefault("backend_mode", "external")
     return task
 
@@ -264,6 +286,14 @@ def inspect_task(folder):
             lock = lock_task(folder)
         except Conflict:
             run = folder / "run"
+            if task["config"].get("access_mode") == "mcp":
+                task["mcp_services"] = []
+                for metadata in sorted((run / "runtime/mcp").glob("*/endpoint.json")):
+                    private_file = metadata.with_name("connection.json")
+                    if private_file.is_file():
+                        info = read_json(metadata)
+                        task["mcp_services"].append({"endpoint": info["endpoint"], "scope": info["scope"],
+                                                     "connection_file": str(private_file)})
             identity = run / "mini8-run.json"
             db = run / "runtime/run_store.sqlite3"
             if identity.is_file() and db.is_file():
@@ -316,7 +346,7 @@ def active_running_count(root, *, exclude_id=None):
     return count
 
 
-def start(folder, script, credential, bench, expected_config, sut, revision, *, max_concurrent=0):
+def start(folder, script, credential, bench, expected_config, sut, revision, *, service_keys=None, max_concurrent=0):
     with lock_task(folder) as lock:
         task = read_json(folder / "task.json")
         cfg = config_from_json(expected_config, bench)
@@ -326,12 +356,16 @@ def start(folder, script, credential, bench, expected_config, sut, revision, *, 
             active = active_running_count(folder.parent, exclude_id=task["id"])
             if active >= max_concurrent:
                 raise Conflict(f"当前已有 {active} 个任务正在运行（并发上限 {max_concurrent}），请等待完成后再启动")
+        profile = cfg.get("sdk_profile")
+        if profile:
+            sdk.bind(profile, cfg, os.environ)
+            if not profile["globals"]["llm_api_key"]:
+                credential = "no-auth"
         if not credential:
             raise ValueError("该模型地址需要 API Key")
         if sut_revision(sut) != revision:
             raise Conflict("SUT 源码已变更，请重新启动控制台确认版本")
-        profile = cfg["environment"]["python_env"]
-        python = environments.interpreter_info(bench, profile)
+        python = environments.interpreter_info(bench, cfg["environment"]["python_env"])
         if not python["installed"] or not environments.python_path(bench, "daily").is_file():
             raise ValueError("本机依赖目录缺少所选环境或日评解释器")
         task.update(status="running", started=now(), sut_revision=revision, config=cfg,
@@ -341,6 +375,11 @@ def start(folder, script, credential, bench, expected_config, sut, revision, *, 
         env = {k: v for k, v in os.environ.items()
                if k not in {"MINI8_PROVIDER_KEYS", "MINI8_PROVIDER_KEYS_FILE", "MINI8_RECOVERY_SOURCE", "MINI8_RECOVERY_HISTORIES"}}
         env.update(API_KEY=credential, JUDGE_API_KEY=credential, MINI8_PROVIDER_KEY=credential)
+        if profile:
+            service_keys = service_keys or {}
+            env["EMBED_API_KEY"] = (service_keys.get("embedding") if profile["globals"]["embedder_api_key"] else None) or "no-auth"
+            rank_params = profile["reranker"]["default"]["params"]
+            env["MINI8_RERANK_KEY"] = (service_keys.get("reranker") if rank_params["reranker_api_key"] else None) or "no-auth"
         try:
             with (folder / "execution.log").open("ab") as log:
                 proc = subprocess.Popen(
@@ -383,7 +422,7 @@ def stop(folder):
     return inspect_task(folder)
 
 
-def write_suite(folder, kit, cfg):
+def write_suite(folder, kit, cfg, *, backend=None):
     local = kit / "local-mini8"
     suite = yaml.safe_load((local / "daily_suite.yml").read_text())
     subject = cfg.get("subject_id", "agent_memory")
@@ -403,10 +442,26 @@ def write_suite(folder, kit, cfg):
     )
     if subject == "agent_memory":
         target.update(workers=cfg["workers"], system_params={
+            "access_mode": cfg.get("access_mode", "sdk"),
             "engine": validate_engine(cfg.get("engine", "in_memory")),
             "infer": cfg["infer"], "classifier": cfg["classifier"],
             "query_rewrite_enabled": cfg["rewrite"], "feature_arm": "console",
             "memory_overrides": active_overrides(cfg)})
+        if cfg.get("sdk_profile"):
+            doc = cfg["sdk_profile"]
+            llm, embedding, bindings = sdk.bind(doc, cfg, os.environ)
+            if backend is not None:
+                bindings["storage"] = {
+                    "REDIS_URL": f"redis://127.0.0.1:{backend.redis_port}",
+                    "ES_HOSTS": f"http://127.0.0.1:{backend.es_port}",
+                    "MEM2_MILVUS_URI": f"http://127.0.0.1:{backend.milvus_port}",
+                }
+            target.update(llm=llm, embedding=embedding)
+            target["system_params"].pop("memory_overrides")
+            public_profile = {"profile": doc, "bindings": bindings}
+            write_json(folder / "sdk-profile.json", public_profile)
+            target["system_params"].update(sdk_profile_digest=sdk.digest(public_profile),
+                                           schema_temporal_enabled=doc["globals"]["schema_temporal_enabled"])
         suite["targets"] = [target]
     else:
         target["system_params"].update(cfg["system_params"])
@@ -484,43 +539,43 @@ def execute(folder, kit, bench, sut):
     env.setdefault("EMBED_MODEL_NAME", "bge-m3:567m")
     env.setdefault("EMBED_API_KEY", "ollama")
     try:
-        suite_path = write_suite(folder, kit, cfg)
-        local = kit / "local-mini8"
         selected = cfg.get("environment", environments.default_environment(cfg.get("subject_id", "agent_memory"), bench))
-        python = str(environments.python_path(bench, "daily"))
-        runner = [python, "-B", str(local / "run.py")]
-        options = ["--suite-config", str(suite_path), "--target"]
-        prep_cmd = [*runner, "prepare", str(frozen), *options, "console" if agent else "fixtures"]
-        mode = "prepare"
-        result = subprocess.run(prep_cmd, cwd=kit, env=env, check=False)
-        if result.returncode == 0:
-            manifest = read_json(frozen / "mini8-selection-manifest.json")
-            if sum(s["query_count"] for s in manifest["sources"].values()) != task["planned"]:
-                raise ValueError("冻结题量与任务配置不同")
-            if agent:
-                run_stages = [("run", [*runner, "run", str(run), *options, "console"])]
-            else:
-                native_python = environments.python_path(bench, selected["python_env"])
-                args = [*options, "console", "--frozen-dir", str(frozen), "--out", str(run)]
-                run_stages = [
-                    ("检索", [str(native_python), "-B",
-                            str(local / "competitors/memory_run.py"), *args]),
-                    ("评分", [python, "-B", str(local / "competitors/score.py"), *args]),
-                ]
-            backend_ctx = (
-                _load_ephemeral_backend(kit)(
-                    run,
-                    target_id=f"console-{task['id'][:8]}",
-                    image=selected.get("backend_image") or None,
-                )
-                if use_ephemeral
-                else nullcontext(None)
+        backend_ctx = (
+            _load_ephemeral_backend(kit)(
+                run,
+                target_id=f"console-{task['id'][:8]}",
+                image=selected.get("backend_image") or None,
             )
-            ephemeral_entered = False
-            try:
-                with backend_ctx as ep:
-                    ephemeral_entered = use_ephemeral
-                    run_env = {**env, **ep.env_overrides()} if ep is not None else env
+            if use_ephemeral
+            else nullcontext(None)
+        )
+        ephemeral_entered = False
+        try:
+            with backend_ctx as ep:
+                ephemeral_entered = use_ephemeral
+                run_env = {**env, **ep.env_overrides()} if ep is not None else env
+                suite_path = write_suite(folder, kit, cfg, backend=ep)
+                local = kit / "local-mini8"
+                python = str(environments.python_path(bench, "daily"))
+                runner = [python, "-B", str(local / "run.py")]
+                options = ["--suite-config", str(suite_path), "--target"]
+                prep_cmd = [*runner, "prepare", str(frozen), *options, "console" if agent else "fixtures"]
+                mode = "prepare"
+                result = subprocess.run(prep_cmd, cwd=kit, env=run_env, check=False)
+                if result.returncode == 0:
+                    manifest = read_json(frozen / "mini8-selection-manifest.json")
+                    if sum(s["query_count"] for s in manifest["sources"].values()) != task["planned"]:
+                        raise ValueError("冻结题量与任务配置不同")
+                    if agent:
+                        run_stages = [("run", [*runner, "run", str(run), *options, "console"])]
+                    else:
+                        native_python = environments.python_path(bench, selected["python_env"])
+                        args = [*options, "console", "--frozen-dir", str(frozen), "--out", str(run)]
+                        run_stages = [
+                            ("检索", [str(native_python), "-B",
+                                    str(local / "competitors/memory_run.py"), *args]),
+                            ("评分", [python, "-B", str(local / "competitors/score.py"), *args]),
+                        ]
                     for mode, cmd in run_stages:
                         stage_env = run_env
                         if mode == "检索" and selected["python_env"] != "daily":
@@ -532,9 +587,9 @@ def execute(folder, kit, bench, sut):
                         result = subprocess.run(cmd, cwd=kit, env=stage_env, check=False)
                         if result.returncode:
                             break
-            finally:
-                if ephemeral_entered:
-                    task["ephemeral_backend_destroyed"] = True
+        finally:
+            if ephemeral_entered:
+                task["ephemeral_backend_destroyed"] = True
         report_path = run / "daily_eval_report.json"
         if report_path.is_file():
             report = read_json(report_path)

@@ -21,6 +21,7 @@ import run as daily_run
 from evaluation.control import daily_console as tasks
 from evaluation.control import console_environment as envs
 from evaluation.control import memory_overrides as memory
+from evaluation.control import console_sdk_profile as sdk
 from suite_config import load_suite_config
 
 
@@ -30,6 +31,89 @@ class ConsoleTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.cfg = deepcopy(tasks.DEFAULT)
+
+    def test_mcp_canvas_mode_is_frozen_and_old_configs_use_sdk(self):
+        old = dict(self.cfg)
+        old.pop("access_mode")
+        self.assertEqual(tasks.config_from_json(old)["access_mode"], "sdk")
+        with self.assertRaisesRegex(ValueError, "画布"):
+            tasks.config_from_json({**old, "access_mode": "mcp"})
+        with self.assertRaisesRegex(ValueError, "接入"):
+            tasks.config_from_json({**old, "access_mode": "other"})
+        profile = deepcopy(sdk.EXAMPLE)
+        profile["globals"]["rerank_enabled"] = False
+        cfg = tasks.create(self.root, {**old, "sdk_profile": profile, "access_mode": "mcp"})["config"]
+        target = load_suite_config(tasks.write_suite(self.root, ROOT, cfg), env={}).targets[0]
+        self.assertEqual(target.system_params["access_mode"], "mcp")
+        self.assertEqual(json.loads((self.root / "sdk-profile.json").read_bytes())["profile"], profile)
+
+    def test_canvas_owns_every_sdk_field_and_resolves_dependencies(self):
+        graph = sdk.catalog()
+        nodes = {n["id"]: n for n in graph["nodes"]}
+        keys = [field["key"] for node in nodes.values() for field in node["fields"]]
+        self.assertCountEqual(keys, sdk.BASE.keys())
+        for node in nodes.values():
+            if node.get("target"):
+                self.assertEqual(node["target"], node["id"] + ".target")
+                self.assertIn(node["target"], {field["key"] for field in node["fields"]})
+            if node.get("gate"):
+                self.assertIs(type(sdk.BASE[node["gate"]]), bool)
+        for edge in graph["edges"]:
+            self.assertIn(edge["source"], nodes)
+            self.assertIn(edge["dest"], nodes)
+            for key in edge.get("when", {}):
+                self.assertIn(key, sdk.BASE)
+        edges = {(e["source"], e["dest"]): e for e in graph["edges"]}
+        rank = edges["retriever.default", "reranker.default"]
+        self.assertEqual(rank["when"], {"globals.rerank_enabled": True})
+        self.assertIn(("temporal", "vector_store.schema_entities"), edges)
+        self.assertIn(("query_parser.default", "llm.rewrite"), edges)
+        self.assertIn("retriever.default.params.schema_temporal_entity_top_k",
+                      [f["key"] for f in nodes["temporal"]["fields"]])
+
+    def test_sdk_profile_roundtrip_and_runtime_bindings(self):
+        original = (ROOT / "infra/competition_search_concurrency/simulation/runtime/memory.open-source.yml").read_text()
+        profile = sdk.convert({"yaml": original})["profile"]
+        self.assertEqual(len(dict(sdk.flatten(profile))), 124)
+        rank = profile["reranker"]["default"]["params"]
+        rank.update(reranker_base_url="http://localhost:8000/v1", reranker_model="local-rerank")
+        profile["retriever"]["default"]["params"]["schema_temporal_entity_top_k"] = 13
+        cfg = tasks.create(self.root, {**self.cfg, "sdk_profile": profile})["config"]
+        self.assertTrue(cfg["infer"])
+        self.assertEqual(sdk.convert({"yaml": sdk.convert({"profile": cfg["sdk_profile"]})["yaml"]})["profile"], profile)
+        target = load_suite_config(tasks.write_suite(self.root, ROOT, cfg), env={}).targets[0]
+        public = json.loads((self.root / "sdk-profile.json").read_text())
+        self.assertEqual(target.system_params["sdk_profile_digest"], sdk.digest(public))
+        base = yaml.safe_load((ROOT / "template/evaluation/configs/longmemeval_0804.yml").read_text())
+        (self.root / "examples").mkdir()
+        (self.root / "examples" / sdk.SCHEMAS[0]).write_text("[]")
+        prepared = sdk.assemble(base["memory_api"], profile, public["bindings"], target, self.root)
+        m = prepared["memory_api"]
+        self.assertEqual(m["extractor"]["default"]["params"]["schema_batch_size"], 10)
+        self.assertEqual(m["extractor"]["default"]["params"]["extractor_max_attempts"], 1)
+        self.assertEqual(m["evolver"]["default"]["target"], "schema_orchestrating")
+        self.assertTrue(m["globals"]["schema_temporal_force_enabled"])
+        self.assertEqual(m["retriever"]["default"]["params"]["schema_temporal_entity_top_k"], 13)
+        self.assertEqual(m["reranker"]["default"]["params"]["reranker_model"], "local-rerank")
+        self.assertEqual(m["fulltext_store"]["schema_entities"]["params"]["index"], "${ES_FULLTEXT_INDEX_L0}")
+        self.assertEqual(m["entity_store"]["default"]["params"]["index"], "${ES_FULLTEXT_INDEX_L1}")
+        anonymous = deepcopy(profile)
+        anonymous["globals"].update(llm_api_key="", embedder_api_key="")
+        anonymous["reranker"]["default"]["params"]["reranker_api_key"] = ""
+        built = sdk.assemble(base["memory_api"], anonymous, public["bindings"], target, self.root)["memory_api"]
+        self.assertEqual(built["globals"]["llm_api_key"], "no-auth")
+        self.assertEqual(built["globals"]["embedder_api_key"], "no-auth")
+        self.assertEqual(built["reranker"]["default"]["params"]["reranker_api_key"], "no-auth")
+        for key, bad in [("globals.llm_api_key", "raw-credential"), ("globals.embedder_model", "${PATH}"),
+                         ("vector_store.default.params.dim", 16), ("globals.vector_enabled", 1)]:
+            broken = deepcopy(profile)
+            sdk.put(broken, key, bad)
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                sdk.validate(broken)
+        with self.assertRaisesRegex(ValueError, "kv_store"):
+            sdk.bind(profile, cfg, {"AML_REDIS_URL": "redis://user:password@redis.example/0"})
+        with self.assertRaises(ValueError):
+            sdk.convert({"yaml": original + "\nglobals: {}\n"})
 
     def test_subject_drafts_and_suite_use_only_the_selected_method(self):
         subjects = tasks.defaults()["subjects"]
@@ -393,6 +477,19 @@ class ConsoleTests(unittest.TestCase):
                 return response.status, response.read()
 
         self.assertEqual(request("POST", "/api/tasks", self.cfg, origin=False)[0], 403)
+        memory_fields = ("engine", "classifier", "cutoff", "infer", "rewrite", "overrides")
+        config = {k: self.cfg[k] for k in memory_fields}
+        config.update(engine="cloud", overrides={memory.S+"recency_tau_days": 12, memory.R+"mode": "true"})
+        url = "/api/memory-config/validate"
+        status, body = request("POST", url, config)
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body), config)
+        self.assertEqual(request("POST", url, config, origin=False)[0], 403)
+        for invalid in ({**config, "key": "private"}, {**config, "engine": "bad"}, {**config, "cutoff": 0},
+                        {**config, "overrides": {memory.E+"dedup_medium_similarity": 0.99}},
+                        {k: v for k, v in config.items() if k != "infer"}):
+            self.assertEqual(request("POST", url, invalid)[0], 400)
+        self.assertEqual(list(self.root.iterdir()), [])
         self.assertEqual(json.loads(request("GET", "/api/explorer")[1]), {"tasks": [], "mcp": False})
         self.assertIn('id="tab-milvus"', request("GET", "/explorer")[1].decode())
         self.assertEqual(request("POST", "/api/explorer/mcp/search", {}, origin=False)[0], 403)
@@ -444,7 +541,10 @@ class ConsoleTests(unittest.TestCase):
             tasks.config_from_json({**self.cfg, "cache_scope": "global"})
 
         # Execute with ephemeral-docker + shared cache
-        cfg = {**self.cfg, "backend_mode": "ephemeral-docker", "cache_scope": "shared"}
+        profile = deepcopy(sdk.EXAMPLE)
+        profile["globals"]["rerank_enabled"] = False
+        cfg = {**self.cfg, "backend_mode": "ephemeral-docker", "cache_scope": "shared",
+               "access_mode": "mcp", "sdk_profile": profile}
         task = tasks.create(self.root, cfg)
         folder = self.root / task["id"]
         task.update(status="running", sut_revision="b" * 40)
@@ -493,6 +593,11 @@ class ConsoleTests(unittest.TestCase):
         self.assertEqual(stage_envs["run"]["MINI8_CACHE_DIR"], str(bench / "cache"))
         self.assertEqual(stage_envs["run"]["REDIS_PORT"], "26379")
         self.assertEqual(stage_envs["run"]["ES_URL"], "http://127.0.0.1:29200")
+        bindings = json.loads((folder / "sdk-profile.json").read_bytes())["bindings"]
+        self.assertEqual(bindings["storage"], {
+            "REDIS_URL": "redis://127.0.0.1:26379", "ES_HOSTS": "http://127.0.0.1:29200",
+            "MEM2_MILVUS_URI": "http://127.0.0.1:29530",
+        })
         self.assertEqual(stage_envs["run"]["MILVUS_LOW"], "http://127.0.0.1:29530")
         self.assertEqual(stage_envs["run"]["MINI8_BACKEND_MODE"], "external")
         inspected = tasks.inspect_task(folder)

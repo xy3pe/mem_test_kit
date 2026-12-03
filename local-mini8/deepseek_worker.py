@@ -68,7 +68,7 @@ class DailyLLMCall(LLMCall):
             reasoning_effort = request.reasoning_effort
         effective = replace(
             request,
-            max_tokens=_effective_max_tokens(),
+            max_tokens=request.max_tokens if _env_bool("MINI8_SDK_UNCAPPED", False) and history_job else _effective_max_tokens(),
             reasoning_effort=reasoning_effort,
             extra=extra,
         )
@@ -122,9 +122,10 @@ def recorded_ingest(harness, seeds, *args, **kwargs):
             path,
         )
         if not infer_flag:
-            classifier_name = type(
-                getattr(getattr(harness.sut.api, "_engine", None), "_classifier", None)
-            ).__name__
+            if os.getenv("MINI8_ACCESS_MODE") == "mcp":
+                classifier_name = harness.sut.classifier
+            else:
+                classifier_name = type(getattr(getattr(harness.sut.api, "_engine", None), "_classifier", None)).__name__
             if (
                 classifier_expected == "keyword"
                 and classifier_name != "KeywordClassifier"
@@ -173,4 +174,13 @@ if __name__ == "__main__":
     canonical_job_worker._native_history_job = canonical_job_worker._history_job
     canonical_job_worker._history_job = _history_job_with_telemetry
     canonical_job_worker._query_job = query_job
+    if os.getenv("MINI8_ACCESS_MODE") == "mcp":
+        from functools import partial
+        from evaluation.sut.mcp_client import McpAdapter
+        from response_transport import current_telemetry_scope
+        with McpAdapter(os.environ, current_telemetry_scope) as adapter:
+            harness = partial(EvalHarness, sut=adapter)
+            canonical_job_worker.EvalHarness = harness
+            canonical_job_worker._query_job = partial(query_job, harness_factory=harness)
+            raise SystemExit(canonical_job_worker.main())
     raise SystemExit(canonical_job_worker.main())

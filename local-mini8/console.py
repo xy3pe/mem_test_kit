@@ -150,6 +150,8 @@ def _daily_reports_catalog(reports_dir: Path) -> dict:
 ASSETS = Path(__file__).with_name("console-ui")
 STATIC = {"/": ("index.html", "text/html"), "/console.css": ("console.css", "text/css"),
           "/console.js": ("console.js", "text/javascript"),
+          "/plugin-canvas.js": ("plugin-canvas.js", "text/javascript"),
+          "/plugin-canvas.css": ("plugin-canvas.css", "text/css"),
           "/sample-editor.js": ("sample-editor.js", "text/javascript"),
           "/memory-editor.js": ("memory-editor.js", "text/javascript")}
 STATIC.update({"/explorer": ("explorer/index.html", "text/html"),
@@ -198,6 +200,10 @@ class Handler(BaseHTTPRequestHandler):
                 name, mime = STATIC[path]
                 return self.respond(200, (ASSETS / name).read_bytes(), mime, explorer_page=path == "/explorer")
             root = self.server.task_root
+            if post and path == "/api/memory-profile/convert":
+                return self.respond(200, tasks.sdk.convert(body))
+            if post and path == "/api/memory-config/validate":
+                return self.respond(200, tasks.validate_memory_config(body))
             remote_user = _request_user(self.headers, self.server)
             if path.startswith("/api/explorer"):
                 return self.explorer(path, dict(parse_qsl(url.query)), body if post else None)
@@ -210,7 +216,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200, {**tasks.defaults(self.server.bench, cache=tasks.cache_defaults(root)),
                                          "revision": self.server.revision, "tags": self.server.tags,
                                          "dataset_labels": DATASET_LABELS, "family_labels": TASK_FAMILY_LABELS,
-                                         "key_available": bool(self.server.credential),
+                                         "sdk_profile": tasks.sdk.catalog(), "key_available": bool(self.server.credential),
                                          "current_user": remote_user,
                                          "max_concurrent": getattr(self.server, "max_concurrent", 0)})
             if path == "/api/tasks":
@@ -330,8 +336,14 @@ class Handler(BaseHTTPRequestHandler):
                     key = body.get("key") or ""
                     if not isinstance(key, str) or len(key) > 2048 or any(ord(c) < 32 for c in key):
                         raise ValueError("API Key 格式无效")
-                    if not key and config["endpoint"] == tasks.DEFAULT["endpoint"]:
+                    endpoint = (tasks.sdk.llm_endpoint(config["sdk_profile"], config["endpoint"], os.environ)
+                                if config.get("sdk_profile") else config["endpoint"])
+                    if not key and endpoint == tasks.DEFAULT["endpoint"]:
                         key = self.server.credential
+                    keys = body.get("service_keys") or {}
+                    if (not isinstance(keys, dict) or set(keys) - {"embedding", "reranker"} or
+                        any(not isinstance(v, str) or len(v) > 2048 or any(ord(c) < 32 for c in v) for v in keys.values())):
+                        raise ValueError("服务凭据格式无效")
                     return self.respond(
                         202,
                         tasks.start(
@@ -342,6 +354,7 @@ class Handler(BaseHTTPRequestHandler):
                             config,
                             self.server.sut,
                             self.server.revision,
+                            service_keys=keys,
                             max_concurrent=getattr(self.server, "max_concurrent", 0),
                         ),
                     )

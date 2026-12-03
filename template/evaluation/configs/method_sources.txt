@@ -6,6 +6,7 @@ evaluation/benchmark/beam_source.py
 evaluation/configs/longmemeval_0804.yml
 evaluation/core/harness.py
 evaluation/sut/harness.py
+evaluation/sut/message_visibility.py
 evaluation/sut/schema_temporal.py
 evaluation/scripts/canonical_job_worker.py
 evaluation/core/runner.py
