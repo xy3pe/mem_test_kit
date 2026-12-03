@@ -377,6 +377,7 @@ def run_competitor_memory(
                         )
                         tick = time.perf_counter()
                         total = 0
+                        batch_timings: list[dict[str, object]] = []
                         for sid, group in itertools.groupby(
                             events, key=lambda x: x["session_id"]
                         ):
@@ -395,7 +396,12 @@ def run_competitor_memory(
                                     "request_id": f"{uid}-{total}",
                                     "messages": [message(evt) for evt in batch],
                                 }
+                                batch_tick = time.perf_counter()
                                 cli.post(prefix + "/add", json=request).raise_for_status()
+                                batch_wall_ms = round((time.perf_counter() - batch_tick) * 1000.0, 3)
+                                batch_timings.append(
+                                    {"size": len(batch), "wall_ms": batch_wall_ms}
+                                )
                                 total += len(batch)
                                 log_jsonl(
                                     out_dir / "progress.jsonl",
@@ -405,6 +411,8 @@ def run_competitor_memory(
                                         "phase": "history_build",
                                         "written": total,
                                         "expected": len(events),
+                                        "batch_size": len(batch),
+                                        "wall_ms": batch_wall_ms,
                                     },
                                 )
                             if time_boxed:
@@ -419,6 +427,8 @@ def run_competitor_memory(
                                 "history": hid,
                                 "status": "complete",
                                 "events": total,
+                                "batch_size": batch_size,
+                                "batches": batch_timings,
                                 "seconds": round(elapsed_s, 4),
                                 "wall_ms": round(elapsed_s * 1000.0, 3),
                             },

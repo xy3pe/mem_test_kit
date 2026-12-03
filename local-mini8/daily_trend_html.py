@@ -101,14 +101,21 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
 <div class="toolbar">
   <label for="sel-filter"><strong>样本集：</strong></label>
   <select id="sel-filter">{sel_options}</select>
-  <label style="margin-left:8px;font-size:13px;color:var(--muted);display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+  <div class="chip-group" id="metric-tabs" style="margin-left:8px" role="tablist" aria-label="趋势指标切换">
+    <button type="button" class="chip active" data-metric="score">综合均分 (%)</button>
+    <button type="button" class="chip" data-metric="retrieval_p95">检索 P95 (ms)</button>
+    <button type="button" class="chip" data-metric="retrieval_local_p95">本地检索 P95 (ms)</button>
+    <button type="button" class="chip" data-metric="add_turn_p50">写入 P50 (ms/turn)</button>
+    <button type="button" class="chip" data-metric="user_e2e_p50">用户 E2E P50 (s)</button>
+  </div>
+  <label style="margin-left:auto;font-size:13px;color:var(--muted);display:inline-flex;align-items:center;gap:6px;cursor:pointer">
     <input type="checkbox" id="show-incomplete"> 图表包含未完成（8h 兜底）记录
   </label>
 </div>
 
 <div class="cards" id="kpi-cards"></div>
 
-<h2>1. 综合均分跨天演进曲线（虚线标注代码版本变更，点击圆点打开报告）</h2>
+<h2 id="chart-heading">1. 综合均分跨天演进曲线（虚线标注代码版本变更，点击圆点打开报告）</h2>
 <div class="chart-wrap" id="chart-wrap">
   <div class="legend" id="chart-legend"></div>
   <svg class="trend-svg" id="trend-svg" viewBox="0 0 960 320" preserveAspectRatio="xMidYMid meet"></svg>
@@ -128,6 +135,8 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
         <th class="num">综合均分</th>
         <th class="num">较上次</th>
         <th class="num">金标召回率</th>
+        <th class="num">检索 P50/P95 (ms)</th>
+        <th class="num">写入 P50 (ms/turn)</th>
         <th class="col-nowrap">主要错因分布</th>
         <th class="num">LLM Token</th>
         <th class="num">总耗时（秒）</th>
@@ -171,7 +180,22 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
   var COLORS = ['#2563eb','#10b981','#f59e0b','#ef4444','#8b5cf6','#06b6d4','#64748b'];
   var selEl = document.getElementById('sel-filter');
   var incEl = document.getElementById('show-incomplete');
+  var metricTabs = document.getElementById('metric-tabs');
+  var chartHeading = document.getElementById('chart-heading');
+  var activeMetric = 'score';
+  var METRICS = {{
+    score: {{ field: 'overall_mean_score_percent', title: '1. 综合均分跨天演进曲线（虚线标注代码版本变更，点击圆点打开报告）', label: '综合均分', unit: '%', fixed100: true, digits: 2 }},
+    retrieval_p95: {{ field: 'retrieval_p95_ms', title: '1. 检索 P95 时延演进曲线（ms，越低越好）', label: '检索 P95', unit: ' ms', fixed100: false, digits: 1 }},
+    retrieval_local_p95: {{ field: 'retrieval_local_p95_ms', title: '1. 本地引擎检索 P95 时延演进曲线（ms，不含外部模型）', label: '本地检索 P95', unit: ' ms', fixed100: false, digits: 1 }},
+    add_turn_p50: {{ field: 'add_turn_p50_ms', title: '1. 单轮写入 P50 时延演进曲线（ms/turn，越低越好）', label: '写入 P50', unit: ' ms', fixed100: false, digits: 1 }},
+    user_e2e_p50: {{ field: 'user_e2e_p50_s', title: '1. 用户侧 E2E P50 时延演进曲线（秒，不含判分）', label: '用户 E2E P50', unit: ' s', fixed100: false, digits: 2 }}
+  }};
   var hiddenSeries = {{}};
+
+  function fmtMetric(v, cfg){{
+    if (typeof v !== 'number' || !isFinite(v)) return '—';
+    return v.toFixed(cfg.digits) + cfg.unit;
+  }}
 
   function esc(s){{ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }}
   function fmtPct(v, signed){{ if (typeof v !== 'number' || !isFinite(v)) return '—'; return (signed && v > 0 ? '+' : '') + v.toFixed(2) + '%'; }}
@@ -225,7 +249,10 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
       .slice().sort(function(a,b){{ return rowKey(a).localeCompare(rowKey(b)); }});
     var arch = DATA.archived_rows.filter(function(r){{ return (r.selection_key || 'default') === sk; }})
       .slice().sort(function(a,b){{ return rowKey(a).localeCompare(rowKey(b)); }});
-    var chartRows = inc ? prim.concat(arch.filter(function(r){{ return typeof r.overall_mean_score_percent === 'number' && isFinite(r.overall_mean_score_percent); }})) : prim;
+    var cfg = METRICS[activeMetric] || METRICS.score;
+    chartHeading.textContent = cfg.title;
+    var valOf = function(r){{ var v = r[cfg.field]; return (typeof v === 'number' && isFinite(v)) ? v : null; }};
+    var chartRows = inc ? prim.concat(arch.filter(function(r){{ return valOf(r) != null; }})) : prim;
     chartRows = chartRows.slice().sort(function(a,b){{ return rowKey(a).localeCompare(rowKey(b)); }});
 
     // KPI cards
@@ -265,7 +292,7 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
     }}
     var xKeyOf = function(r){{ return useBatchAxis ? String(r.date_dir || r.batch_id || r.run_date || '') : String(r.run_date || ''); }};
     chartRows.forEach(function(r){{
-      if (typeof r.overall_mean_score_percent !== 'number' || !isFinite(r.overall_mean_score_percent)) return;
+      if (valOf(r) == null) return;
       var s = (r.subject_name || r.subject_id) + ' (' + r.config_group + ')';
       if (!seriesMap[s]) seriesMap[s] = [];
       seriesMap[s].push(r);
@@ -284,25 +311,39 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
     }});
 
     if (!dates.length) {{
-      svg.innerHTML = '<text x="480" y="160" text-anchor="middle" fill="var(--muted)" font-size="14">当前筛选下暂无可绘制的评分数据</text>';
+      svg.innerHTML = '<text x="480" y="160" text-anchor="middle" fill="var(--muted)" font-size="14">当前筛选下暂无可绘制的数据</text>';
     }} else {{
-      var padL = 52, padR = 24, padT = 26, padB = 44, W = 960, H = 320;
+      var padL = 62, padR = 24, padT = 26, padB = 44, W = 960, H = 320;
       var plotW = W - padL - padR, plotH = H - padT - padB;
       var xOf = function(d){{
         var i = dates.indexOf(d);
         return dates.length === 1 ? padL + plotW / 2 : padL + (plotW * i) / (dates.length - 1);
       }};
-      var yOf = function(pct){{ return padT + plotH * (1 - Math.max(0, Math.min(100, pct)) / 100); }};
+      var maxY = 100;
+      if (!cfg.fixed100) {{
+        var obsMax = 0;
+        seriesNames.forEach(function(name){{
+          if (hiddenSeries[name]) return;
+          seriesMap[name].forEach(function(r){{
+            var v = valOf(r);
+            if (v != null && v > obsMax) obsMax = v;
+          }});
+        }});
+        maxY = obsMax > 0 ? obsMax * 1.15 : 100;
+      }}
+      var yOf = function(v){{ return padT + plotH * (1 - Math.max(0, Math.min(maxY, v)) / maxY); }};
       var defs = [];
       seriesNames.forEach(function(name, idx){{
         var col = COLORS[idx % COLORS.length];
         defs.push('<linearGradient id="grad-' + idx + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="' + col + '" stop-opacity="0.18"/><stop offset="100%" stop-color="' + col + '" stop-opacity="0.01"/></linearGradient>');
       }});
       var parts = ['<defs>' + defs.join('') + '</defs>'];
-      [0,25,50,75,100].forEach(function(g){{
-        var y = yOf(g);
-        parts.push('<line x1="' + padL + '" y1="' + y + '" x2="' + (W - padR) + '" y2="' + y + '" stroke="var(--line)" stroke-width="1" stroke-dasharray="' + (g === 0 ? '' : '3,3') + '"/>');
-        parts.push('<text x="' + (padL - 8) + '" y="' + (y + 4) + '" text-anchor="end" fill="var(--muted)" font-size="11">' + g + '%</text>');
+      [0, 0.25, 0.5, 0.75, 1.0].forEach(function(ratio){{
+        var gv = maxY * ratio;
+        var y = yOf(gv);
+        var tickTxt = cfg.fixed100 ? Math.round(gv) + '%' : (gv >= 100 ? Math.round(gv) : gv.toFixed(1)) + cfg.unit;
+        parts.push('<line x1="' + padL + '" y1="' + y + '" x2="' + (W - padR) + '" y2="' + y + '" stroke="var(--line)" stroke-width="1" stroke-dasharray="' + (ratio === 0 ? '' : '3,3') + '"/>');
+        parts.push('<text x="' + (padL - 8) + '" y="' + (y + 4) + '" text-anchor="end" fill="var(--muted)" font-size="11">' + esc(tickTxt) + '</text>');
       }});
       var step = Math.max(1, Math.ceil(dates.length / 8));
       dates.forEach(function(d, idx){{
@@ -314,7 +355,7 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
         if (hiddenSeries[name]) return;
         var col = COLORS[idx % COLORS.length];
         var pts = seriesMap[name];
-        var dAttr = pts.map(function(r, i){{ return (i === 0 ? 'M' : 'L') + xOf(xKeyOf(r)).toFixed(1) + ',' + yOf(r.overall_mean_score_percent).toFixed(1); }}).join(' ');
+        var dAttr = pts.map(function(r, i){{ return (i === 0 ? 'M' : 'L') + xOf(xKeyOf(r)).toFixed(1) + ',' + yOf(valOf(r)).toFixed(1); }}).join(' ');
         if (pts.length > 1) {{
           var firstX = xOf(xKeyOf(pts[0])).toFixed(1);
           var lastX = xOf(xKeyOf(pts[pts.length - 1])).toFixed(1);
@@ -325,19 +366,22 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
         var prevCommit = null;
         pts.forEach(function(r){{
           var xk = xKeyOf(r);
-          var cx = xOf(xk), cy = yOf(r.overall_mean_score_percent);
+          var mVal = valOf(r);
+          var cx = xOf(xk), cy = yOf(mVal);
           if (r.commit && prevCommit && r.commit !== prevCommit) {{
             parts.push('<line x1="' + cx + '" y1="' + padT + '" x2="' + cx + '" y2="' + (H - padB) + '" stroke="' + col + '" stroke-dasharray="3,3" opacity="0.45"/>');
             parts.push('<text x="' + cx + '" y="' + (padT - 8) + '" text-anchor="middle" fill="' + col + '" font-size="10" font-family="ui-monospace,monospace">' + esc(String(r.commit).slice(0, 7)) + '</text>');
           }}
           if (r.commit) prevCommit = r.commit;
           var batchLabel = r.date_dir || r.batch_id || r.run_date;
-          var info = name + ' | ' + batchLabel + ' | 均分 ' + fmtPct(r.overall_mean_score_percent) + ' | Commit ' + (r.commit || '—') + ' | 完成 ' + fmtDone(r) + ' | Token ' + fmtNum(r.llm_total_tokens);
+          var mDisp = fmtMetric(mVal, cfg);
+          var info = name + ' | ' + batchLabel + ' | ' + cfg.label + ' ' + mDisp + ' | Commit ' + (r.commit || '—') + ' | 完成 ' + fmtDone(r);
           var href = safeRelHref(r.report_html);
           parts.push(
             '<circle cx="' + cx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="4.8" fill="' + col + '" stroke="var(--surface)" stroke-width="2" style="cursor:pointer"'
             + ' data-info="' + esc(info) + '" data-href="' + esc(href) + '"'
             + ' data-series="' + esc(name) + '" data-batch="' + esc(batchLabel) + '"'
+            + ' data-metric-label="' + esc(cfg.label) + '" data-metric-val="' + esc(mDisp) + '"'
             + ' data-score="' + esc(fmtPct(r.overall_mean_score_percent)) + '" data-commit="' + esc(r.commit || '—') + '"'
             + ' data-done="' + esc(fmtDone(r)) + '" data-tokens="' + esc(fmtNum(r.llm_total_tokens)) + '"/>'
           );
@@ -349,6 +393,7 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
           tip.textContent = c.getAttribute('data-info');
           pop.innerHTML = '<div class="pop-title">' + esc(c.getAttribute('data-series')) + '</div>'
             + '<div class="pop-row"><span>批次</span><strong>' + esc(c.getAttribute('data-batch')) + '</strong></div>'
+            + '<div class="pop-row"><span>' + esc(c.getAttribute('data-metric-label')) + '</span><strong>' + esc(c.getAttribute('data-metric-val')) + '</strong></div>'
             + '<div class="pop-row"><span>综合均分</span><strong>' + esc(c.getAttribute('data-score')) + '</strong></div>'
             + '<div class="pop-row"><span>完成题数</span><strong>' + esc(c.getAttribute('data-done')) + '</strong></div>'
             + '<div class="pop-row"><span>代码版本</span><strong>' + esc(c.getAttribute('data-commit')) + '</strong></div>'
@@ -369,6 +414,12 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
 
     // Primary table
     document.getElementById('primary-tbody').innerHTML = prim.slice().reverse().map(function(r){{
+      var retPair = (typeof r.retrieval_p50_ms === 'number' || typeof r.retrieval_p95_ms === 'number')
+        ? fmtNum(r.retrieval_p50_ms, 1) + ' / ' + fmtNum(r.retrieval_p95_ms, 1)
+        : '—';
+      var writeTxt = (typeof r.add_turn_p50_ms === 'number')
+        ? fmtNum(r.add_turn_p50_ms, 1) + (r.write_mode === 'async' ? ' (异步)' : '')
+        : '—';
       return '<tr>'
         + '<td class="col-nowrap">' + esc(r.run_date) + '</td>'
         + '<td class="col-nowrap"><strong>' + esc((r.subject_name || r.subject_id) + ' (' + r.config_group + ')') + '</strong></td>'
@@ -377,13 +428,15 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
         + '<td class="num">' + scoreBar(r.overall_mean_score_percent) + '</td>'
         + '<td class="num">' + deltaBadge(r.delta_mean_score_percent) + '</td>'
         + '<td class="num">' + esc(fmtPct(r.evidence_recall_at_k_percent)) + '</td>'
+        + '<td class="num col-nowrap">' + esc(retPair) + '</td>'
+        + '<td class="num col-nowrap">' + esc(writeTxt) + '</td>'
         + '<td class="col-nowrap">' + esc(diagText(r.failure_diagnosis_counts)) + '</td>'
         + '<td class="num">' + esc(fmtNum(r.llm_total_tokens)) + '</td>'
         + '<td class="num">' + esc(fmtNum(r.total_wall_seconds, 1)) + '</td>'
         + '<td class="num col-nowrap">' + esc(fmtCache(r)) + '</td>'
         + '<td class="col-nowrap">' + reportLinks(r) + '</td>'
         + '</tr>';
-    }}).join('') || '<tr><td colspan="12" class="meta">暂无完整运行记录。</td></tr>';
+    }}).join('') || '<tr><td colspan="14" class="meta">暂无完整运行记录。</td></tr>';
 
     document.getElementById('archived-summary').textContent = '同日历史重跑与未完成/8h 兜底记录归档（共 ' + arch.length + ' 条）';
     document.getElementById('archived-tbody').innerHTML = arch.slice().reverse().map(function(r){{
@@ -403,6 +456,17 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
 
   selEl.addEventListener('change', render);
   incEl.addEventListener('change', render);
+  if (metricTabs) {{
+    metricTabs.addEventListener('click', function(ev){{
+      var btn = ev.target.closest('button[data-metric]');
+      if (!btn) return;
+      activeMetric = btn.getAttribute('data-metric') || 'score';
+      metricTabs.querySelectorAll('button[data-metric]').forEach(function(b){{
+        b.classList.toggle('active', b === btn);
+      }});
+      render();
+    }});
+  }}
   render();
 }})();
 </script>

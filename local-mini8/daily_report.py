@@ -38,6 +38,13 @@ from failure_diagnosis import (
     normalize_competitor_contexts,
     summarize_failure_diagnoses,
 )
+from latency_stats import (
+    HISTORY_LENGTH_BUCKETS,
+    classify_write_history,
+    compute_distribution,
+    history_length_bucket,
+    is_finite_number,
+)
 from report_theme import (
     REPORT_THEME_CSS,
     THEME_INIT_SCRIPT,
@@ -167,31 +174,7 @@ def _round_opt(value: float | None, digits: int = 4) -> float | None:
 
 
 def _percentile_summary(values: Sequence[float]) -> dict[str, float | int | None]:
-    ordered = sorted(float(v) for v in values if v is not None)
-    if not ordered:
-        return {
-            "count": 0,
-            "total": 0.0,
-            "mean": None,
-            "p50": None,
-            "p90": None,
-            "max": None,
-        }
-
-    def _pct(p: int) -> float:
-        idx = (len(ordered) - 1) * p / 100.0
-        lo = math.floor(idx)
-        hi = math.ceil(idx)
-        return ordered[lo] + (ordered[hi] - ordered[lo]) * (idx - lo)
-
-    return {
-        "count": len(ordered),
-        "total": round(sum(ordered), 4),
-        "mean": round(sum(ordered) / len(ordered), 4),
-        "p50": round(_pct(50), 4),
-        "p90": round(_pct(90), 4),
-        "max": round(ordered[-1], 4),
-    }
+    return compute_distribution(values, digits=4)
 
 
 def _rate(hits: int, lookups: int) -> tuple[float | None, float | None]:
@@ -373,6 +356,11 @@ class HistoryInfo:
     event_count: int
     build_seconds: float | None = None
     status: str = "unknown"
+    turn_ack_ms: tuple[float, ...] = ()
+    turn_ready_ms: tuple[float, ...] = ()
+    deferred_build_wall_ms: float | None = None
+    has_queued_state: bool = False
+    write_granularity: str = "turn"
 
 
 @dataclass(frozen=True)
@@ -687,6 +675,45 @@ def build_daily_report(
         float
     )
 
+    def _empty_latency_telemetry() -> dict[str, Any]:
+        return {
+            "transport_wall_ms": 0.0,
+            "upstream_http_ms": 0.0,
+            "admission_wait_ms": 0.0,
+            "has_admission_field": False,
+            "upstream_calls": 0,
+            "lookups": 0,
+            "hits": 0,
+            "misses": 0,
+        }
+
+    def _accum_latency_telemetry(bucket: dict[str, Any], raw_ev: Mapping[str, Any]) -> None:
+        wm = raw_ev.get("wall_ms")
+        up = int(raw_ev.get("upstream", 0) or 0)
+        if is_finite_number(wm):
+            bucket["transport_wall_ms"] += max(0.0, float(wm))
+        adm = raw_ev.get("admission_wait_ms")
+        if is_finite_number(adm):
+            bucket["admission_wait_ms"] += max(0.0, float(adm))
+            bucket["has_admission_field"] = True
+        uhttp = raw_ev.get("upstream_http_ms")
+        if is_finite_number(uhttp):
+            bucket["upstream_http_ms"] += max(0.0, float(uhttp))
+        elif up > 0 and is_finite_number(wm):
+            # Legacy cache-events without upstream_http_ms fall back to transport wall_ms.
+            bucket["upstream_http_ms"] += max(0.0, float(wm))
+        bucket["upstream_calls"] += up
+        bucket["lookups"] += int(raw_ev.get("lookups", 0) or 0)
+        bucket["hits"] += int(raw_ev.get("hits", 0) or 0)
+        bucket["misses"] += int(raw_ev.get("misses", 0) or 0)
+
+    history_latency_telemetry: dict[str, dict[str, Any]] = defaultdict(
+        _empty_latency_telemetry
+    )
+    query_cutoff_stage_telemetry: dict[tuple[str, int | None, str], dict[str, Any]] = (
+        defaultdict(_empty_latency_telemetry)
+    )
+
     llm_cache_total = _empty_llm_cache_bucket()
     llm_cache_by_stage: dict[str, dict[str, int]] = {
         stage: _empty_llm_cache_bucket()
@@ -729,10 +756,14 @@ def build_daily_report(
             _accumulate_event_into_token_bucket(
                 history_tokens.setdefault(ev.history_id, _empty_token_bucket()), raw
             )
+            _accum_latency_telemetry(history_latency_telemetry[ev.history_id], raw)
         elif phase == "retrieval" and ev.query_id:
             _accumulate_event_into_token_bucket(
                 query_retrieval_tokens.setdefault(ev.query_id, _empty_token_bucket()),
                 raw,
+            )
+            _accum_latency_telemetry(
+                query_cutoff_stage_telemetry[(ev.query_id, None, "retrieval")], raw
             )
             if isinstance(raw.get("wall_ms"), (int, float)):
                 query_cutoff_stage_wall_ms[(ev.query_id, None, "retrieval")] += float(
@@ -741,6 +772,9 @@ def build_daily_report(
         elif phase in ("answer", "judge") and ev.query_id:
             _accumulate_event_into_token_bucket(
                 query_cutoff_stage_tokens[(ev.query_id, ev.top_k, phase)], raw
+            )
+            _accum_latency_telemetry(
+                query_cutoff_stage_telemetry[(ev.query_id, ev.top_k, phase)], raw
             )
             if isinstance(raw.get("wall_ms"), (int, float)):
                 query_cutoff_stage_wall_ms[(ev.query_id, ev.top_k, phase)] += float(
@@ -774,12 +808,117 @@ def build_daily_report(
         "history_build": [],
         "retrieval": [],
         "answer": [],
+        "user_e2e": [],
         "judge": [],
         "query_total": [],
     }
+    write_history_profiles: list[dict[str, Any]] = []
+    write_ack_samples_ms: list[float] = []
+    write_first_turn_ms: list[float] = []
+    write_steady_turn_ms: list[float] = []
+    write_ready_samples_ms: list[float] = []
+    write_effective_turn_samples_ms: list[float] = []
+    write_async_drain_samples_ms: list[float] = []
+    write_tps_samples: list[float] = []
+    write_by_length: dict[str, dict[str, Any]] = {
+        key: {
+            "bucket": key,
+            "label": label,
+            "histories": 0,
+            "turns": 0,
+            "ack_ms": [],
+            "effective_turn_ms": [],
+            "history_wall_s": [],
+        }
+        for key, label, _, _ in HISTORY_LENGTH_BUCKETS
+    }
+    write_total_wall_ms = 0.0
+    write_total_turns = 0
+    write_total_upstream_http_ms = 0.0
+    write_total_admission_wait_ms = 0.0
+    write_total_transport_wall_ms = 0.0
+    write_has_admission_field = False
+    write_modes_seen: set[str] = set()
+    write_granularities_seen: set[str] = set()
+
     for h in sorted(data.histories, key=lambda item: (item.source_id, item.history_id)):
         if h.build_seconds is not None:
             stage_duration_samples["history_build"].append(float(h.build_seconds))
+        h_wall_ms = float(h.build_seconds) * 1000.0 if h.build_seconds is not None else None
+        h_prof = classify_write_history(
+            history_wall_ms=h_wall_ms,
+            turn_ack_ms=h.turn_ack_ms,
+            turn_ready_ms=h.turn_ready_ms,
+            deferred_build_wall_ms=h.deferred_build_wall_ms,
+            has_queued_state=h.has_queued_state,
+            event_count=h.event_count,
+            write_granularity=h.write_granularity,
+        )
+        write_history_profiles.append(h_prof)
+        if h_prof["history_wall_ms"] is not None:
+            write_modes_seen.add(h_prof["write_mode"])
+            write_granularities_seen.add(h_prof["write_granularity"])
+            write_total_wall_ms += float(h_prof["history_wall_ms"])
+            write_total_turns += int(h_prof["turns_count"])
+        if h.turn_ack_ms:
+            write_ack_samples_ms.extend(float(v) for v in h.turn_ack_ms if is_finite_number(v) and float(v) >= 0.0)
+        if h_prof["first_turn_ack_ms"] is not None:
+            write_first_turn_ms.append(float(h_prof["first_turn_ack_ms"]))
+        write_steady_turn_ms.extend(h_prof["steady_turn_ack_ms"])
+        if h_prof["turn_ready_ms"]:
+            write_ready_samples_ms.extend(h_prof["turn_ready_ms"])
+        elif h_prof["write_mode"] == "sync" and h.turn_ack_ms:
+            write_ready_samples_ms.extend(float(v) for v in h.turn_ack_ms if is_finite_number(v) and float(v) >= 0.0)
+        if h_prof["effective_turn_ms"] is not None:
+            write_effective_turn_samples_ms.append(float(h_prof["effective_turn_ms"]))
+        if h_prof["async_drain_ms"] is not None and float(h_prof["async_drain_ms"]) > 0.0:
+            write_async_drain_samples_ms.append(float(h_prof["async_drain_ms"]))
+        if h_prof["turns_per_second"] is not None:
+            write_tps_samples.append(float(h_prof["turns_per_second"]))
+
+        bkey, _ = history_length_bucket(h.event_count)
+        wb = write_by_length[bkey]
+        if h_prof["history_wall_ms"] is not None:
+            wb["histories"] += 1
+            wb["turns"] += int(h_prof["turns_count"])
+            wb["history_wall_s"].append(float(h_prof["history_wall_ms"]) / 1000.0)
+        if h.turn_ack_ms:
+            wb["ack_ms"].extend(float(v) for v in h.turn_ack_ms if is_finite_number(v) and float(v) >= 0.0)
+        if h_prof["effective_turn_ms"] is not None:
+            wb["effective_turn_ms"].append(float(h_prof["effective_turn_ms"]))
+
+        h_tel = history_latency_telemetry.get(h.history_id)
+        if h_tel:
+            write_total_upstream_http_ms += float(h_tel["upstream_http_ms"])
+            write_total_admission_wait_ms += float(h_tel["admission_wait_ms"])
+            write_total_transport_wall_ms += float(h_tel["transport_wall_ms"])
+            if h_tel["has_admission_field"]:
+                write_has_admission_field = True
+
+    retrieval_all_ms: list[float] = []
+    retrieval_net_ms: list[float] = []
+    retrieval_local_ms: list[float] = []
+    retrieval_cold_ms: list[float] = []
+    retrieval_warm_ms: list[float] = []
+    retrieval_local_only_ms: list[float] = []
+    retrieval_by_ds: dict[str, dict[str, list[float]]] = defaultdict(
+        lambda: {"all_ms": [], "local_ms": [], "cold_ms": [], "warm_ms": []}
+    )
+    retrieval_by_len: dict[str, dict[str, Any]] = {
+        key: {"bucket": key, "label": label, "all_ms": [], "local_ms": []}
+        for key, label, _, _ in HISTORY_LENGTH_BUCKETS
+    }
+    retrieval_tot_wall_ms = 0.0
+    retrieval_tot_local_ms = 0.0
+    retrieval_tot_upstream_ms = 0.0
+    retrieval_tot_admission_ms = 0.0
+    retrieval_has_admission_field = False
+
+    user_e2e_net_samples: list[float] = []
+    user_e2e_cold_ans_samples: list[float] = []
+    user_e2e_warm_ans_samples: list[float] = []
+    answer_cold_count = 0
+    answer_warm_count = 0
 
     for q in questions_ordered:
         hid = q.history_id
@@ -882,7 +1021,8 @@ def build_daily_report(
             )
 
             # Per-question stage durations
-            ret_sec = o.retrieval_seconds if o is not None else None
+            ret_sec_measured = o.retrieval_seconds if o is not None else None
+            ret_sec = ret_sec_measured
             ans_sec = o.answer_seconds if o is not None else None
             jdg_sec = o.judge_seconds if o is not None else None
             if (
@@ -903,6 +1043,54 @@ def build_daily_report(
             ):
                 jdg_sec = query_cutoff_stage_wall_ms[(q.query_id, k, "judge")] / 1000.0
 
+            ret_tel = query_cutoff_stage_telemetry.get((q.query_id, None, "retrieval"))
+            ans_tel_key = (q.query_id, k if has_tagged_cutoffs else None, "answer")
+            ans_tel = query_cutoff_stage_telemetry.get(ans_tel_key)
+
+            ret_transport_ms = float(ret_tel["transport_wall_ms"]) if ret_tel else 0.0
+            ret_upstream_ms = float(ret_tel["upstream_http_ms"]) if ret_tel else 0.0
+            ret_adm_ms = float(ret_tel["admission_wait_ms"]) if ret_tel else 0.0
+            ret_cache_state = (
+                "cold"
+                if (ret_tel and ret_tel["upstream_calls"] > 0)
+                else (
+                    "warm"
+                    if (ret_tel and ret_tel["lookups"] > 0)
+                    else "local_only"
+                )
+            )
+            ret_ms = (float(ret_sec) * 1000.0) if ret_sec is not None else None
+            ret_net_ms_val = (
+                max(0.0, ret_ms - ret_adm_ms) if ret_ms is not None else None
+            )
+            ret_local_ms_val = (
+                max(0.0, float(ret_sec_measured) * 1000.0 - ret_transport_ms)
+                if ret_sec_measured is not None
+                else None
+            )
+
+            ans_adm_ms = float(ans_tel["admission_wait_ms"]) if ans_tel else 0.0
+            ans_cache_state = (
+                "cold"
+                if (ans_tel and ans_tel["upstream_calls"] > 0)
+                else (
+                    "warm"
+                    if (ans_tel and ans_tel["lookups"] > 0)
+                    else "unknown"
+                )
+            )
+
+            user_e2e_sec = (
+                (float(ret_sec) + float(ans_sec))
+                if (ret_sec is not None and ans_sec is not None)
+                else None
+            )
+            user_e2e_net_sec = (
+                max(0.0, user_e2e_sec - (ret_adm_ms + ans_adm_ms) / 1000.0)
+                if user_e2e_sec is not None
+                else None
+            )
+
             h_sec_alloc = (h_sec_raw / hist_div) if h_sec_raw is not None else None
             known_query_parts = [
                 v for v in (ret_sec, ans_sec, jdg_sec) if v is not None
@@ -912,10 +1100,54 @@ def build_daily_report(
             alloc_total_sec = sum(alloc_parts) if alloc_parts else None
 
             if k == primary_cutoff:
-                if ret_sec is not None:
+                if ret_sec is not None and ret_ms is not None:
                     stage_duration_samples["retrieval"].append(float(ret_sec))
+                    retrieval_all_ms.append(ret_ms)
+                    if ret_net_ms_val is not None:
+                        retrieval_net_ms.append(ret_net_ms_val)
+                    if ret_local_ms_val is not None:
+                        retrieval_local_ms.append(ret_local_ms_val)
+                        retrieval_tot_local_ms += ret_local_ms_val
+                    retrieval_tot_wall_ms += ret_ms
+                    retrieval_tot_upstream_ms += ret_upstream_ms
+                    retrieval_tot_admission_ms += ret_adm_ms
+                    if ret_tel and ret_tel["has_admission_field"]:
+                        retrieval_has_admission_field = True
+                    if ret_cache_state == "cold":
+                        retrieval_cold_ms.append(
+                            ret_net_ms_val if ret_net_ms_val is not None else ret_ms
+                        )
+                        retrieval_by_ds[q.source_id]["cold_ms"].append(
+                            ret_net_ms_val if ret_net_ms_val is not None else ret_ms
+                        )
+                    elif ret_cache_state == "warm":
+                        retrieval_warm_ms.append(ret_ms)
+                        retrieval_by_ds[q.source_id]["warm_ms"].append(ret_ms)
+                    else:
+                        retrieval_local_only_ms.append(ret_ms)
+                    retrieval_by_ds[q.source_id]["all_ms"].append(ret_ms)
+                    if ret_local_ms_val is not None:
+                        retrieval_by_ds[q.source_id]["local_ms"].append(ret_local_ms_val)
+                    bkey, _ = history_length_bucket(
+                        h_info.event_count if h_info is not None else 0
+                    )
+                    retrieval_by_len[bkey]["all_ms"].append(ret_ms)
+                    if ret_local_ms_val is not None:
+                        retrieval_by_len[bkey]["local_ms"].append(ret_local_ms_val)
                 if ans_sec is not None:
                     stage_duration_samples["answer"].append(float(ans_sec))
+                    if ans_cache_state == "cold":
+                        answer_cold_count += 1
+                    elif ans_cache_state == "warm":
+                        answer_warm_count += 1
+                if user_e2e_sec is not None:
+                    stage_duration_samples["user_e2e"].append(float(user_e2e_sec))
+                    if user_e2e_net_sec is not None:
+                        user_e2e_net_samples.append(user_e2e_net_sec)
+                    if ans_cache_state == "cold" and user_e2e_net_sec is not None:
+                        user_e2e_cold_ans_samples.append(user_e2e_net_sec)
+                    elif ans_cache_state == "warm":
+                        user_e2e_warm_ans_samples.append(float(user_e2e_sec))
                 if jdg_sec is not None:
                     stage_duration_samples["judge"].append(float(jdg_sec))
                 if query_total_sec is not None:
@@ -936,6 +1168,13 @@ def build_daily_report(
                         "answer": _round_opt(ans_sec, 3),
                         "judge": _round_opt(jdg_sec, 3),
                     },
+                    "retrieval_ms": _round_opt(ret_ms, 2),
+                    "retrieval_net_ms": _round_opt(ret_net_ms_val, 2),
+                    "retrieval_local_ms": _round_opt(ret_local_ms_val, 2),
+                    "retrieval_cache_state": ret_cache_state,
+                    "answer_cache_state": ans_cache_state,
+                    "user_e2e_seconds": _round_opt(user_e2e_sec, 3),
+                    "user_e2e_net_seconds": _round_opt(user_e2e_net_sec, 3),
                     "query_total_seconds": _round_opt(query_total_sec, 3),
                     "allocated_total_seconds": _round_opt(alloc_total_sec, 3),
                 }
@@ -963,6 +1202,165 @@ def build_daily_report(
         "total_tokens": embed_cache_total["embedding_tokens"],
         "upstream_requests": embed_cache_total["upstream_requests"],
         "upstream_items": embed_cache_total["upstream_items"],
+    }
+
+    # Assemble Phase 49 structured latency_profile (write / retrieval / user_e2e / benchmark_wall).
+    write_mode_overall = (
+        "async"
+        if "async" in write_modes_seen
+        else ("sync" if "sync" in write_modes_seen else "unknown")
+    )
+    write_granularity_overall = (
+        "batch"
+        if "batch" in write_granularities_seen and "turn" not in write_granularities_seen
+        else ("mixed" if len(write_granularities_seen) > 1 else (next(iter(write_granularities_seen), "turn")))
+    )
+    weighted_effective_turn_ms = (
+        round(write_total_wall_ms / write_total_turns, 3)
+        if write_total_turns > 0 and write_total_wall_ms > 0.0
+        else None
+    )
+    overall_tps = (
+        round(write_total_turns / (write_total_wall_ms / 1000.0), 3)
+        if write_total_turns > 0 and write_total_wall_ms > 0.0
+        else None
+    )
+    ret_cold_n = len(retrieval_cold_ms)
+    ret_warm_n = len(retrieval_warm_ms)
+    ret_total_n = len(retrieval_all_ms)
+    ret_cold_ratio_pct = (
+        round(ret_cold_n * 100.0 / ret_total_n, 2) if ret_total_n > 0 else None
+    )
+    ans_classified = answer_cold_count + answer_warm_count
+    ans_cache_hit_pct = (
+        round(answer_warm_count * 100.0 / ans_classified, 2)
+        if ans_classified > 0
+        else None
+    )
+    stage_sum_s = {
+        "history_build": sum(stage_duration_samples["history_build"]),
+        "retrieval": sum(stage_duration_samples["retrieval"]),
+        "answer": sum(stage_duration_samples["answer"]),
+        "judge": sum(stage_duration_samples["judge"]),
+    }
+    stage_total_sum_s = sum(stage_sum_s.values())
+    stage_share_pct = {
+        k: (round(v * 100.0 / stage_total_sum_s, 2) if stage_total_sum_s > 0 else None)
+        for k, v in stage_sum_s.items()
+    }
+    succeeded_primary = int(overall_accuracy["succeeded_questions"])
+    effective_qpm = (
+        round(succeeded_primary / (float(data.total_wall_seconds) / 60.0), 2)
+        if data.total_wall_seconds is not None and float(data.total_wall_seconds) > 0
+        else None
+    )
+    latency_profile: dict[str, Any] = {
+        "write": {
+            "write_mode": write_mode_overall,
+            "write_granularity": write_granularity_overall,
+            "histories_count": len(stage_duration_samples["history_build"]),
+            "turns_count": write_total_turns,
+            "add_ack_ms": compute_distribution(write_ack_samples_ms, digits=2),
+            "first_turn_ack_ms": compute_distribution(write_first_turn_ms, digits=2),
+            "steady_turn_ack_ms": compute_distribution(write_steady_turn_ms, digits=2),
+            "add_ready_ms": compute_distribution(write_ready_samples_ms, digits=2),
+            "effective_turn_ms": compute_distribution(
+                write_effective_turn_samples_ms, digits=2
+            ),
+            "weighted_effective_turn_ms": weighted_effective_turn_ms,
+            "async_drain_ms": compute_distribution(write_async_drain_samples_ms, digits=2),
+            "turns_per_second": compute_distribution(write_tps_samples, digits=3),
+            "overall_turns_per_second": overall_tps,
+            "transport_totals_ms": {
+                "history_wall_ms": round(write_total_wall_ms, 2),
+                "sum_upstream_http_ms": round(write_total_upstream_http_ms, 2),
+                "sum_admission_wait_ms": (
+                    round(write_total_admission_wait_ms, 2)
+                    if write_has_admission_field
+                    else None
+                ),
+                "sum_transport_wall_ms": round(write_total_transport_wall_ms, 2),
+            },
+            "by_history_length": [
+                {
+                    "bucket": wb["bucket"],
+                    "label": wb["label"],
+                    "histories": wb["histories"],
+                    "turns": wb["turns"],
+                    "add_ack_ms": compute_distribution(wb["ack_ms"], digits=2),
+                    "effective_turn_ms": compute_distribution(
+                        wb["effective_turn_ms"], digits=2
+                    ),
+                    "history_build_seconds": compute_distribution(
+                        wb["history_wall_s"], digits=2
+                    ),
+                }
+                for wb in write_by_length.values()
+                if wb["histories"] > 0
+            ],
+        },
+        "retrieval": {
+            "all_ms": compute_distribution(retrieval_all_ms, digits=2),
+            "net_ms": compute_distribution(retrieval_net_ms, digits=2),
+            "local_engine_ms": compute_distribution(retrieval_local_ms, digits=2),
+            "cold_ms": compute_distribution(retrieval_cold_ms, digits=2),
+            "warm_ms": compute_distribution(retrieval_warm_ms, digits=2),
+            "local_only_ms": compute_distribution(retrieval_local_only_ms, digits=2),
+            "cold_count": ret_cold_n,
+            "warm_count": ret_warm_n,
+            "cold_ratio_percent": ret_cold_ratio_pct,
+            "transport_totals_ms": {
+                "retrieval_wall_ms": round(retrieval_tot_wall_ms, 2),
+                "local_engine_ms": round(retrieval_tot_local_ms, 2),
+                "upstream_http_ms": round(retrieval_tot_upstream_ms, 2),
+                "admission_wait_ms": (
+                    round(retrieval_tot_admission_ms, 2)
+                    if retrieval_has_admission_field
+                    else None
+                ),
+            },
+            "by_dataset": [
+                {
+                    "source_id": src,
+                    "dataset_name": DATASET_LABELS.get(src, src),
+                    "all_ms": compute_distribution(vals["all_ms"], digits=2),
+                    "local_engine_ms": compute_distribution(vals["local_ms"], digits=2),
+                    "cold_ms": compute_distribution(vals["cold_ms"], digits=2),
+                    "warm_ms": compute_distribution(vals["warm_ms"], digits=2),
+                }
+                for src, vals in sorted(retrieval_by_ds.items())
+            ],
+            "by_history_length": [
+                {
+                    "bucket": rb["bucket"],
+                    "label": rb["label"],
+                    "all_ms": compute_distribution(rb["all_ms"], digits=2),
+                    "local_engine_ms": compute_distribution(rb["local_ms"], digits=2),
+                }
+                for rb in retrieval_by_len.values()
+                if rb["all_ms"]
+            ],
+        },
+        "user_e2e": {
+            "all_seconds": compute_distribution(
+                stage_duration_samples["user_e2e"], digits=4
+            ),
+            "net_seconds": compute_distribution(user_e2e_net_samples, digits=4),
+            "cold_answer_seconds": compute_distribution(
+                user_e2e_cold_ans_samples, digits=4
+            ),
+            "warm_answer_seconds": compute_distribution(
+                user_e2e_warm_ans_samples, digits=4
+            ),
+            "answer_cold_count": answer_cold_count,
+            "answer_warm_count": answer_warm_count,
+            "answer_cache_hit_rate_percent": ans_cache_hit_pct,
+        },
+        "benchmark_wall": {
+            "run_wall_seconds": _round_opt(data.total_wall_seconds, 3),
+            "effective_qpm": effective_qpm,
+            "stage_time_share_percent": stage_share_pct,
+        },
     }
 
     report: dict[str, Any] = {
@@ -1039,8 +1437,8 @@ def build_daily_report(
         },
         "5_question_duration_by_stage": {
             "accounting_note": (
-                "记忆构建阶段统计所属对话历史的建库耗时；多题共享历史时同时列出原始耗时与按题均摊耗时。"
-                "单题查询总耗时 = 记忆检索 + 答案生成 + 自动判分。"
+                "记忆构建阶段统计所属对话历史的建库耗时与单轮写入时延（支持同步/异步双口径）；多题共享历史时同时列出原始耗时与按题均摊耗时。"
+                "用户侧端到端（User E2E）= 记忆检索 + 答案生成（不含判分）；单题评测总耗时 = 记忆检索 + 答案生成 + 自动判分。"
             ),
             "summary": {
                 "run_wall_seconds": _round_opt(data.total_wall_seconds, 3),
@@ -1049,6 +1447,7 @@ def build_daily_report(
                     for name, values in stage_duration_samples.items()
                 },
             },
+            "latency_profile": latency_profile,
             "questions": duration_rows,
         },
         "6_cache_hit_rate_stats": {
@@ -1887,7 +2286,30 @@ def render_daily_report_markdown(report: Mapping[str, Any]) -> str:
         ["", "## 5. 每道题的执行时间（分阶段）", "", f"> {s5['accounting_note']}", ""]
     )
     dur_sum = s5["summary"]["by_stage_seconds"]
+    lp = s5.get("latency_profile") if isinstance(s5.get("latency_profile"), Mapping) else {}
     lines.extend(["### 分阶段耗时统计（秒）", ""])
+    stage_rows_md = [
+        [
+            label,
+            dur_sum[key]["count"],
+            _fmt_num(dur_sum[key]["total"], digits=2),
+            _fmt_num(dur_sum[key]["mean"], digits=2),
+            _fmt_num(dur_sum[key]["p50"], digits=2),
+            _fmt_num(dur_sum[key]["p90"], digits=2),
+            _fmt_num(dur_sum[key].get("p95"), digits=2),
+            _fmt_num(dur_sum[key].get("p99"), digits=2),
+            _fmt_num(dur_sum[key]["max"], digits=2),
+        ]
+        for key, label in (
+            ("history_build", "记忆构建（按历史）"),
+            ("retrieval", "记忆检索"),
+            ("answer", "答案生成"),
+            ("user_e2e", "用户侧 E2E（检索+作答，不含判分）"),
+            ("judge", "自动判分"),
+            ("query_total", "单题评测总计"),
+        )
+        if key in dur_sum
+    ]
     lines.extend(
         _md_table(
             [
@@ -1895,30 +2317,85 @@ def render_daily_report_markdown(report: Mapping[str, Any]) -> str:
                 "样本数",
                 "累计（秒）",
                 "均值（秒）",
-                "中位数（秒）",
+                "P50（秒）",
                 "P90（秒）",
+                "P95（秒）",
+                "P99（秒）",
                 "最大（秒）",
             ],
-            [
-                [
-                    label,
-                    dur_sum[key]["count"],
-                    _fmt_num(dur_sum[key]["total"], digits=2),
-                    _fmt_num(dur_sum[key]["mean"], digits=2),
-                    _fmt_num(dur_sum[key]["p50"], digits=2),
-                    _fmt_num(dur_sum[key]["p90"], digits=2),
-                    _fmt_num(dur_sum[key]["max"], digits=2),
-                ]
-                for key, label in (
-                    ("history_build", "记忆构建（按历史）"),
-                    ("retrieval", "记忆检索"),
-                    ("answer", "答案生成"),
-                    ("judge", "自动判分"),
-                    ("query_total", "单题评测总计"),
-                )
-            ],
+            stage_rows_md,
         )
     )
+    if lp:
+        lw = lp.get("write") or {}
+        lr = lp.get("retrieval") or {}
+        le = lp.get("user_e2e") or {}
+        lb = lp.get("benchmark_wall") or {}
+        w_mode = lw.get("write_mode", "sync")
+        w_gran = lw.get("write_granularity", "turn")
+        w_mode_txt = "异步抽取" if w_mode == "async" else "同步写入"
+        w_gran_txt = "按批均摊" if w_gran == "batch" else "逐条"
+        lines.extend(["", "### 性能画像：写入 / 检索 / 用户侧 E2E（冷暖与同步/异步拆解）", ""])
+        prof_rows_md: list[list[Any]] = [
+            [
+                f"写入接口返回 ({w_mode_txt}/{w_gran_txt})",
+                (lw.get("add_ack_ms") or {}).get("count", 0),
+                _fmt_num((lw.get("add_ack_ms") or {}).get("mean"), digits=1) + " ms",
+                _fmt_num((lw.get("add_ack_ms") or {}).get("p50"), digits=1) + " ms",
+                _fmt_num((lw.get("add_ack_ms") or {}).get("p95"), digits=1) + " ms",
+                _fmt_num((lw.get("add_ack_ms") or {}).get("p99"), digits=1) + " ms",
+                f"首条 P50 {_fmt_num((lw.get('first_turn_ack_ms') or {}).get('p50'), digits=1)} ms · 稳态 P50 {_fmt_num((lw.get('steady_turn_ack_ms') or {}).get('p50'), digits=1)} ms",
+            ],
+            [
+                "写入端到端就绪均摊（含后台排空）",
+                lw.get("turns_count", 0),
+                _fmt_num(lw.get("weighted_effective_turn_ms"), digits=1) + " ms",
+                _fmt_num((lw.get("effective_turn_ms") or {}).get("p50"), digits=1) + " ms",
+                _fmt_num((lw.get("effective_turn_ms") or {}).get("p95"), digits=1) + " ms",
+                _fmt_num((lw.get("effective_turn_ms") or {}).get("p99"), digits=1) + " ms",
+                (
+                    f"吞吐 {_fmt_num(lw.get('overall_turns_per_second'), digits=2)} turns/s"
+                    + (
+                        f" · 后台排空累计 {_fmt_num((lw.get('async_drain_ms') or {}).get('total', 0) / 1000.0, digits=1)}s"
+                        if w_mode == "async"
+                        else ""
+                    )
+                ),
+            ],
+            [
+                "检索总耗时（去限流净值）",
+                (lr.get("net_ms") or {}).get("count", 0),
+                _fmt_num((lr.get("net_ms") or {}).get("mean"), digits=1) + " ms",
+                _fmt_num((lr.get("net_ms") or {}).get("p50"), digits=1) + " ms",
+                _fmt_num((lr.get("net_ms") or {}).get("p95"), digits=1) + " ms",
+                _fmt_num((lr.get("net_ms") or {}).get("p99"), digits=1) + " ms",
+                f"冷请求 {lr.get('cold_count', 0)} · 暖缓存 {lr.get('warm_count', 0)}（冷占比 {_fmt_pct(lr.get('cold_ratio_percent'))}）",
+            ],
+            [
+                "检索本地引擎耗时（ES/Milvus/排序）",
+                (lr.get("local_engine_ms") or {}).get("count", 0),
+                _fmt_num((lr.get("local_engine_ms") or {}).get("mean"), digits=1) + " ms",
+                _fmt_num((lr.get("local_engine_ms") or {}).get("p50"), digits=1) + " ms",
+                _fmt_num((lr.get("local_engine_ms") or {}).get("p95"), digits=1) + " ms",
+                _fmt_num((lr.get("local_engine_ms") or {}).get("p99"), digits=1) + " ms",
+                f"冷 P95 {_fmt_num((lr.get('cold_ms') or {}).get('p95'), digits=1)} ms · 暖 P95 {_fmt_num((lr.get('warm_ms') or {}).get('p95'), digits=1)} ms",
+            ],
+            [
+                "用户侧 E2E（检索+作答，不含判分）",
+                (le.get("net_seconds") or {}).get("count", 0),
+                _fmt_num((le.get("net_seconds") or {}).get("mean"), digits=2) + " s",
+                _fmt_num((le.get("net_seconds") or {}).get("p50"), digits=2) + " s",
+                _fmt_num((le.get("net_seconds") or {}).get("p95"), digits=2) + " s",
+                _fmt_num((le.get("net_seconds") or {}).get("p99"), digits=2) + " s",
+                f"冷作答 E2E P50/P95 {_fmt_num((le.get('cold_answer_seconds') or {}).get('p50'), digits=2)}/{_fmt_num((le.get('cold_answer_seconds') or {}).get('p95'), digits=2)} s · 吞吐 {_fmt_num(lb.get('effective_qpm'), digits=2)} 题/分",
+            ],
+        ]
+        lines.extend(
+            _md_table(
+                ["性能维度", "样本数", "均值", "P50", "P95", "P99", "关键拆解"],
+                prof_rows_md,
+            )
+        )
     lines.extend(["", "### 每道题分阶段耗时明细（秒）", ""])
     lines.extend(
         _md_table(
@@ -1931,8 +2408,9 @@ def render_daily_report_markdown(report: Mapping[str, Any]) -> str:
                 "记忆构建（均摊）",
                 "记忆检索",
                 "答案生成",
+                "用户 E2E",
                 "自动判分",
-                "单题查询总耗时",
+                "单题评测总计",
                 "均摊总耗时",
             ],
             [
@@ -1947,6 +2425,7 @@ def render_daily_report_markdown(report: Mapping[str, Any]) -> str:
                     ),
                     _fmt_num(row["stages_seconds"]["retrieval"], digits=2),
                     _fmt_num(row["stages_seconds"]["answer"], digits=2),
+                    _fmt_num(row.get("user_e2e_seconds"), digits=2),
                     _fmt_num(row["stages_seconds"]["judge"], digits=2),
                     _fmt_num(row["query_total_seconds"], digits=2),
                     _fmt_num(row["allocated_total_seconds"], digits=2),
@@ -2810,8 +3289,10 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
             "样本数",
             "累计（秒）",
             "均值（秒）",
-            "中位数（秒）",
+            "P50（秒）",
             "P90（秒）",
+            "P95（秒）",
+            "P99（秒）",
             "最大（秒）",
         ],
         [
@@ -2822,18 +3303,131 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
                 _fmt_num(dur_sum[key]["mean"], digits=2),
                 _fmt_num(dur_sum[key]["p50"], digits=2),
                 _fmt_num(dur_sum[key]["p90"], digits=2),
+                _fmt_num(dur_sum[key].get("p95"), digits=2),
+                _fmt_num(dur_sum[key].get("p99"), digits=2),
                 _fmt_num(dur_sum[key]["max"], digits=2),
             ]
             for key, label in (
                 ("history_build", "记忆构建（按历史）"),
                 ("retrieval", "记忆检索"),
                 ("answer", "答案生成"),
+                ("user_e2e", "用户侧 E2E（不含判分）"),
                 ("judge", "自动判分"),
                 ("query_total", "单题评测总计"),
             )
+            if key in dur_sum
         ],
-        col_classes=["col-nowrap", "num", "num", "num", "num", "num", "num"],
+        col_classes=["col-nowrap", *("num" for _ in range(8))],
     )
+    lp_html_blocks: list[str] = []
+    lp = s5.get("latency_profile") if isinstance(s5.get("latency_profile"), Mapping) else {}
+    if lp:
+        lw = lp.get("write") or {}
+        lr = lp.get("retrieval") or {}
+        le = lp.get("user_e2e") or {}
+        lb = lp.get("benchmark_wall") or {}
+        w_mode = lw.get("write_mode", "sync")
+        w_gran = lw.get("write_granularity", "turn")
+        w_mode_label = "异步抽取" if w_mode == "async" else "同步写入"
+        w_gran_label = "按批均摊" if w_gran == "batch" else "逐条"
+        rtot = lr.get("transport_totals_ms") or {}
+        ret_bar = render_stacked_bar_html(
+            [
+                {
+                    "label": "本地引擎（ES/Milvus/排序）",
+                    "value": rtot.get("local_engine_ms") or 0.0,
+                    "display": f"{_fmt_num((rtot.get('local_engine_ms') or 0.0) / 1000.0, digits=1)}s",
+                    "color": "#2563eb",
+                },
+                {
+                    "label": "上游模型/Embedding",
+                    "value": rtot.get("upstream_http_ms") or 0.0,
+                    "display": f"{_fmt_num((rtot.get('upstream_http_ms') or 0.0) / 1000.0, digits=1)}s",
+                    "color": "#f59e0b",
+                },
+                {
+                    "label": "限流排队等待",
+                    "value": rtot.get("admission_wait_ms") or 0.0,
+                    "display": f"{_fmt_num((rtot.get('admission_wait_ms') or 0.0) / 1000.0, digits=1)}s",
+                    "color": "#ef4444",
+                },
+            ],
+            title="检索阶段耗时构成（本地引擎 vs 上游模型 vs 限流排队）",
+            subtitle=(
+                f"冷请求 {lr.get('cold_count', 0)} · 暖缓存 {lr.get('warm_count', 0)}"
+                f"（冷占比 {_fmt_pct(lr.get('cold_ratio_percent'))}）"
+            ),
+        )
+        if ret_bar:
+            lp_html_blocks.append(ret_bar)
+        hist_scale_parts = [
+            f"{b['label']} P95 {_fmt_num((b.get('local_engine_ms') or {}).get('p95'), digits=1)}ms"
+            for b in (lr.get("by_history_length") or [])
+        ]
+        hist_scale_txt = " / ".join(hist_scale_parts) or "—"
+        lp_rows = [
+            [
+                f"写入接口返回（{w_mode_label} · {w_gran_label}）",
+                (lw.get("add_ack_ms") or {}).get("count", 0),
+                f"{_fmt_num((lw.get('add_ack_ms') or {}).get('mean'), digits=1)} ms",
+                f"{_fmt_num((lw.get('add_ack_ms') or {}).get('p50'), digits=1)} ms",
+                f"{_fmt_num((lw.get('add_ack_ms') or {}).get('p95'), digits=1)} ms",
+                f"{_fmt_num((lw.get('add_ack_ms') or {}).get('p99'), digits=1)} ms",
+                f"首条 P50 {_fmt_num((lw.get('first_turn_ack_ms') or {}).get('p50'), digits=1)} ms · 稳态 P50 {_fmt_num((lw.get('steady_turn_ack_ms') or {}).get('p50'), digits=1)} ms",
+            ],
+            [
+                "写入端到端就绪均摊（含后台排空）",
+                lw.get("turns_count", 0),
+                f"{_fmt_num(lw.get('weighted_effective_turn_ms'), digits=1)} ms",
+                f"{_fmt_num((lw.get('effective_turn_ms') or {}).get('p50'), digits=1)} ms",
+                f"{_fmt_num((lw.get('effective_turn_ms') or {}).get('p95'), digits=1)} ms",
+                f"{_fmt_num((lw.get('effective_turn_ms') or {}).get('p99'), digits=1)} ms",
+                (
+                    f"吞吐 {_fmt_num(lw.get('overall_turns_per_second'), digits=2)} turns/s"
+                    + (
+                        f" · 后台排空 {_fmt_num((lw.get('async_drain_ms') or {}).get('total', 0) / 1000.0, digits=1)}s"
+                        if w_mode == "async"
+                        else ""
+                    )
+                ),
+            ],
+            [
+                "检索耗时（去限流净值）",
+                (lr.get("net_ms") or {}).get("count", 0),
+                f"{_fmt_num((lr.get('net_ms') or {}).get('mean'), digits=1)} ms",
+                f"{_fmt_num((lr.get('net_ms') or {}).get('p50'), digits=1)} ms",
+                f"{_fmt_num((lr.get('net_ms') or {}).get('p95'), digits=1)} ms",
+                f"{_fmt_num((lr.get('net_ms') or {}).get('p99'), digits=1)} ms",
+                f"冷 P50/P95 {_fmt_num((lr.get('cold_ms') or {}).get('p50'), digits=1)}/{_fmt_num((lr.get('cold_ms') or {}).get('p95'), digits=1)} ms · 暖 P50/P95 {_fmt_num((lr.get('warm_ms') or {}).get('p50'), digits=1)}/{_fmt_num((lr.get('warm_ms') or {}).get('p95'), digits=1)} ms",
+            ],
+            [
+                "检索本地引擎（ES/Milvus/排序）",
+                (lr.get("local_engine_ms") or {}).get("count", 0),
+                f"{_fmt_num((lr.get('local_engine_ms') or {}).get('mean'), digits=1)} ms",
+                f"{_fmt_num((lr.get('local_engine_ms') or {}).get('p50'), digits=1)} ms",
+                f"{_fmt_num((lr.get('local_engine_ms') or {}).get('p95'), digits=1)} ms",
+                f"{_fmt_num((lr.get('local_engine_ms') or {}).get('p99'), digits=1)} ms",
+                f"历史规模扩展：{hist_scale_txt}",
+            ],
+            [
+                "用户侧 E2E（检索+作答，不含判分）",
+                (le.get("net_seconds") or {}).get("count", 0),
+                f"{_fmt_num((le.get('net_seconds') or {}).get('mean'), digits=2)} s",
+                f"{_fmt_num((le.get('net_seconds') or {}).get('p50'), digits=2)} s",
+                f"{_fmt_num((le.get('net_seconds') or {}).get('p95'), digits=2)} s",
+                f"{_fmt_num((le.get('net_seconds') or {}).get('p99'), digits=2)} s",
+                f"冷作答 P50/P95 {_fmt_num((le.get('cold_answer_seconds') or {}).get('p50'), digits=2)}/{_fmt_num((le.get('cold_answer_seconds') or {}).get('p95'), digits=2)} s · 答案缓存命中 {_fmt_pct(le.get('answer_cache_hit_rate_percent'))} · 吞吐 {_fmt_num(lb.get('effective_qpm'), digits=2)} 题/分",
+            ],
+        ]
+        lp_html_blocks.append(
+            "<h3>可比性能画像（写入 / 检索 / 用户侧 E2E）</h3>"
+            + _html_table(
+                ["性能维度", "样本数", "均值", "P50", "P95", "P99", "关键拆解"],
+                lp_rows,
+                col_classes=["col-nowrap", "num", "num", "num", "num", "num", ""],
+            )
+        )
+    sec5_profile_html = "\n".join(lp_html_blocks)
     sec5_q = _html_table(
         [
             "题目 ID",
@@ -2843,9 +3437,11 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
             "记忆构建\n（原始，秒）",
             "记忆构建\n（均摊，秒）",
             "记忆检索\n（秒）",
+            "检索冷暖",
             "答案生成\n（秒）",
+            "用户 E2E\n（秒）",
             "自动判分\n（秒）",
-            "单题查询\n总计（秒）",
+            "单题评测\n总计（秒）",
             "均摊总计\n（秒）",
         ],
         [
@@ -2857,14 +3453,38 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
                 _fmt_num(r["stages_seconds"]["history_build_raw"], digits=2),
                 _fmt_num(r["stages_seconds"]["history_build_allocated"], digits=2),
                 _fmt_num(r["stages_seconds"]["retrieval"], digits=2),
+                (
+                    "冷请求"
+                    if r.get("retrieval_cache_state") == "cold"
+                    else (
+                        "命中缓存"
+                        if r.get("retrieval_cache_state") == "warm"
+                        else "纯本地"
+                    )
+                ),
                 _fmt_num(r["stages_seconds"]["answer"], digits=2),
+                _fmt_num(r.get("user_e2e_seconds"), digits=2),
                 _fmt_num(r["stages_seconds"]["judge"], digits=2),
                 _fmt_num(r["query_total_seconds"], digits=2),
                 _fmt_num(r["allocated_total_seconds"], digits=2),
             ]
             for r in s5["questions"]
         ],
-        col_classes=["col-sticky", "col-nowrap", *("num" for _ in range(9))],
+        col_classes=[
+            "col-sticky",
+            "col-nowrap",
+            "num",
+            "num",
+            "num",
+            "num",
+            "num",
+            "col-nowrap",
+            "num",
+            "num",
+            "num",
+            "num",
+            "num",
+        ],
         table_class="wide-table",
     )
     sec6_sum = _html_table(
@@ -3033,6 +3653,7 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
 </section>
 <section id="s5"><h2>5. 每道题的执行时间（分阶段）</h2>
   <p class="note">{escape(s5["accounting_note"])}</p>
+  {sec5_profile_html}
   <h3>分阶段耗时统计（秒）</h3>{sec5_sum}
   <h3>每道题分阶段耗时明细（秒）</h3>{sec5_q}
 </section>
@@ -3844,6 +4465,10 @@ def collect_agent_memory_run(
     # Scan run_store + worker folders for history build durations and cache/audit events
     history_build_seconds: dict[str, float] = {}
     history_status: dict[str, str] = {}
+    history_turn_ack_ms: dict[str, list[float]] = defaultdict(list)
+    history_turn_ready_ms: dict[str, list[float]] = defaultdict(list)
+    history_deferred_wall_ms: dict[str, float] = {}
+    history_has_queued_state: dict[str, bool] = {}
     all_events: list[TelemetryEvent] = []
     started_dts: list[datetime] = []
     ended_dts: list[datetime] = []
@@ -3924,7 +4549,26 @@ def collect_agent_memory_run(
                     wm = add_metrics_doc.get("wall_ms")
                     if isinstance(wm, (int, float)):
                         wall_sec = float(wm) / 1000.0
-                if wall_sec is None and (folder / "history-events.jsonl").is_file():
+                    raw_turns = add_metrics_doc.get("turns")
+                    if isinstance(raw_turns, list):
+                        for item in raw_turns:
+                            if not isinstance(item, Mapping):
+                                continue
+                            if is_finite_number(item.get("wall_ms")):
+                                history_turn_ack_ms[hid].append(float(item["wall_ms"]))
+                            if is_finite_number(item.get("completed_wall_ms")):
+                                history_turn_ready_ms[hid].append(
+                                    float(item["completed_wall_ms"])
+                                )
+                            st_val = str(item.get("state") or "").strip().lower()
+                            if st_val in {"queued", "pending", "accepted", "async"}:
+                                history_has_queued_state[hid] = True
+                    dwm = add_metrics_doc.get("deferred_build_wall_ms")
+                    if is_finite_number(dwm) and float(dwm) > 0:
+                        history_deferred_wall_ms[hid] = (
+                            history_deferred_wall_ms.get(hid, 0.0) + float(dwm)
+                        )
+                if not history_turn_ack_ms.get(hid) and (folder / "history-events.jsonl").is_file():
                     ev_ms = [
                         float(item["wall_ms"])
                         for item in _iter_jsonl(folder / "history-events.jsonl")
@@ -3932,7 +4576,9 @@ def collect_agent_memory_run(
                         and isinstance(item.get("wall_ms"), (int, float))
                     ]
                     if ev_ms:
-                        wall_sec = sum(ev_ms) / 1000.0
+                        history_turn_ack_ms[hid].extend(ev_ms)
+                        if wall_sec is None:
+                            wall_sec = sum(ev_ms) / 1000.0
                 if wall_sec is None and claimed_dt and ended_dt:
                     wall_sec = max(0.0, (ended_dt - claimed_dt).total_seconds())
                 if wall_sec is not None:
@@ -4044,6 +4690,11 @@ def collect_agent_memory_run(
             event_count=len(doc["history"]["events"]),
             build_seconds=history_build_seconds.get(hid),
             status=history_status.get(hid, "unknown"),
+            turn_ack_ms=tuple(history_turn_ack_ms.get(hid, ())),
+            turn_ready_ms=tuple(history_turn_ready_ms.get(hid, ())),
+            deferred_build_wall_ms=history_deferred_wall_ms.get(hid),
+            has_queued_state=bool(history_has_queued_state.get(hid, False)),
+            write_granularity="turn",
         )
         for hid, doc in sorted(history_docs.items())
     )
@@ -4308,6 +4959,8 @@ def collect_competitor_run(
     # History build durations
     history_build_seconds: dict[str, float] = {}
     history_status: dict[str, str] = {}
+    history_turn_ack_ms: dict[str, list[float]] = defaultdict(list)
+    history_write_granularity: dict[str, str] = {}
     for path in sorted(root.glob("history-*.json")):
         item = _safe_read_json(path)
         if not isinstance(item, Mapping) or "history" not in item:
@@ -4318,6 +4971,17 @@ def collect_competitor_run(
             history_build_seconds[hid] = float(item["wall_ms"]) / 1000.0
         elif isinstance(item.get("seconds"), (int, float)):
             history_build_seconds[hid] = float(item["seconds"])
+        raw_batches = item.get("batches")
+        if isinstance(raw_batches, list) and raw_batches:
+            history_write_granularity[hid] = "batch"
+            for b in raw_batches:
+                if not isinstance(b, Mapping):
+                    continue
+                b_size = int(b.get("size") or 0)
+                b_ms = b.get("wall_ms")
+                if b_size > 0 and is_finite_number(b_ms) and float(b_ms) >= 0.0:
+                    unit_ms = float(b_ms) / b_size
+                    history_turn_ack_ms[hid].extend([unit_ms] * b_size)
 
     # Retrieval durations & hits
     retrieval_seconds: dict[str, float] = {}
@@ -4528,6 +5192,8 @@ def collect_competitor_run(
             event_count=len(doc["history"]["events"]),
             build_seconds=history_build_seconds.get(hid),
             status=history_status.get(hid, "unknown"),
+            turn_ack_ms=tuple(history_turn_ack_ms.get(hid, ())),
+            write_granularity=history_write_granularity.get(hid, "batch"),
         )
         for hid, doc in sorted(history_docs.items())
     )

@@ -62,6 +62,7 @@ git clone --depth 1 --branch mem2.0 https://gitcode.com/openJiuwen/agent-memory.
 | `daily_suite.yml` | 声明式每日测试矩阵（所有测试对象与配置组、模型/深度/缓存策略，配合 `local.env.example` 默认 422 题 daily 采样） |
 | `suite_config.py` | 配置解析与强校验（fail-closed） |
 | `daily_runner.py` | 每日编排 CLI（`plan` / `preflight` / `update` / `run` / `report` / `summary` / `trend` / `diff` / `prune`），全局跨天互斥锁、共享冻结样本、隔离单对象失败、永久留存与自动回归告警 |
+| `latency_stats.py` | 可比时延统计引擎（`P50/P90/P95/P99`、同步/异步写入 `Ack` vs `Ready/Effective` 双口径、历史长度分桶与防抖时延回归门禁） |
 | `report_theme.py` | 四类每日 HTML 报告共享的零 CDN 统一视觉设计系统（Light/Dark 主题切换、毛玻璃顶栏面包屑、内联进度条、双向 Delta 条与堆叠比例条） |
 | `daily_diff.py` | 严格配对交集 Diff 与回归门禁引擎（支持 8h 截断不完整运行隔离、根因迁移矩阵、Webhook 告警、输出 `daily-diff.{json,md,html}`，触发门禁可返回退出码 `4`） |
 | `daily_trend_html.py` | 零 CDN 跨天趋势交互式 HTML/SVG 看板渲染器（准确率曲线、SUT commit 变更锚点、金标召回、根因分布与缓存命中率） |

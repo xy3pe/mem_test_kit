@@ -395,8 +395,15 @@ def render_delta_bar_html(
     delta_pct: Any,
     *,
     max_abs: float = 25.0,
+    lower_is_better: bool = False,
+    unit: str = "%",
+    digits: int = 2,
 ) -> str:
-    """Render a centered diverging delta bar paired with a signed semantic badge."""
+    """Render a centered diverging delta bar paired with a signed semantic badge.
+
+    When `lower_is_better=True` (e.g., latency metrics), negative delta is styled as
+    improvement (green) and positive delta as regression (red).
+    """
     if (
         isinstance(delta_pct, bool)
         or not isinstance(delta_pct, (int, float))
@@ -404,21 +411,26 @@ def render_delta_bar_html(
     ):
         return '<span class="badge neutral">—</span>'
     val = float(delta_pct)
+    fmt = f"{{:.{digits}f}}{unit}"
     if abs(val) <= 1e-6:
         return (
             '<span class="delta-cell">'
             '<span class="delta-track" aria-hidden="true"></span>'
-            '<span class="badge neutral">0.00%</span>'
+            f'<span class="badge neutral">{escape(fmt.format(0.0))}</span>'
             "</span>"
         )
     span = min(50.0, (abs(val) / max(1.0, float(max_abs))) * 50.0)
     span = max(3.0, span)
-    if val > 0:
-        bar_html = f'<span class="delta-fill pos" style="width:{span:.1f}%"></span>'
-        badge = f'<span class="badge pass">+{val:.2f}%</span>'
+    improved = (val < 0) if lower_is_better else (val > 0)
+    sign_str = f"+{fmt.format(val)}" if val > 0 else fmt.format(val)
+    if improved:
+        bar_cls = "neg" if val < 0 else "pos"
+        bar_html = f'<span class="delta-fill {bar_cls}" style="width:{span:.1f}%;background:var(--pass-bar)"></span>'
+        badge = f'<span class="badge pass">{escape(sign_str)}</span>'
     else:
-        bar_html = f'<span class="delta-fill neg" style="width:{span:.1f}%"></span>'
-        badge = f'<span class="badge fail">{val:.2f}%</span>'
+        bar_cls = "pos" if val > 0 else "neg"
+        bar_html = f'<span class="delta-fill {bar_cls}" style="width:{span:.1f}%;background:var(--fail-bar)"></span>'
+        badge = f'<span class="badge fail">{escape(sign_str)}</span>'
     return (
         '<span class="delta-cell">'
         f'<span class="delta-track" aria-hidden="true">{bar_html}</span>'

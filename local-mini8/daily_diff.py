@@ -19,6 +19,12 @@ from typing import Any, Mapping, Sequence
 from zoneinfo import ZoneInfo
 
 from failure_diagnosis import failure_label, failure_tone
+from latency_stats import (
+    DEFAULT_LATENCY_GATE_MIN_SAMPLES,
+    compute_distribution,
+    compute_relative_increase_pct,
+    evaluate_latency_gate,
+)
 from report_theme import (
     REPORT_THEME_CSS,
     THEME_INIT_SCRIPT,
@@ -312,6 +318,60 @@ def _question_side_summary(q: Mapping[str, Any] | None) -> dict[str, Any]:
     }
 
 
+def _select_duration_rows_by_cutoff(
+    doc: Mapping[str, Any], *, cutoff: int
+) -> dict[tuple[str, str], dict[str, Any]]:
+    s5 = doc.get("5_question_duration_by_stage")
+    if not isinstance(s5, Mapping):
+        return {}
+    out: dict[tuple[str, str], dict[str, Any]] = {}
+    for row in s5.get("questions") or ():
+        if not isinstance(row, Mapping):
+            continue
+        raw_k = row.get("top_k") if row.get("top_k") is not None else row.get("cutoff")
+        q_k = _parse_optional_int(raw_k)
+        if q_k is not None and q_k != cutoff:
+            continue
+        src = str(row.get("source_id") or "")
+        qid = str(row.get("query_id") or "")
+        if qid:
+            out[(src, qid)] = dict(row)
+    return out
+
+
+def _extract_row_retrieval_ms(row: Mapping[str, Any] | None) -> tuple[float | None, float | None, str]:
+    """Return (retrieval_net_ms, retrieval_local_ms, cache_state) from a Section 5 row."""
+    if not isinstance(row, Mapping):
+        return None, None, "unknown"
+    net_ms = row.get("retrieval_net_ms")
+    if not _is_finite_number(net_ms):
+        net_ms = row.get("retrieval_ms")
+    if not _is_finite_number(net_ms):
+        st = row.get("stages_seconds") if isinstance(row.get("stages_seconds"), Mapping) else {}
+        if _is_finite_number(st.get("retrieval")):
+            net_ms = float(st["retrieval"]) * 1000.0
+    local_ms = row.get("retrieval_local_ms")
+    state = str(row.get("retrieval_cache_state") or "unknown")
+    return (
+        float(net_ms) if _is_finite_number(net_ms) else None,
+        float(local_ms) if _is_finite_number(local_ms) else None,
+        state,
+    )
+
+
+def _extract_row_user_e2e_s(row: Mapping[str, Any] | None) -> float | None:
+    if not isinstance(row, Mapping):
+        return None
+    val = row.get("user_e2e_net_seconds")
+    if not _is_finite_number(val):
+        val = row.get("user_e2e_seconds")
+    if not _is_finite_number(val):
+        st = row.get("stages_seconds") if isinstance(row.get("stages_seconds"), Mapping) else {}
+        if _is_finite_number(st.get("retrieval")) and _is_finite_number(st.get("answer")):
+            val = float(st["retrieval"]) + float(st["answer"])
+    return float(val) if _is_finite_number(val) else None
+
+
 def diff_runs(
     base_run: str | Path,
     head_run: str | Path,
@@ -320,6 +380,8 @@ def diff_runs(
     max_score_drop_pct: float | None = 2.0,
     max_regressed_count: int | None = None,
     max_root_cause_spike: int | None = None,
+    max_retrieval_p95_increase_pct: float | None = None,
+    max_add_turn_p95_increase_pct: float | None = None,
 ) -> dict[str, Any]:
     """Build a strict paired intersection diff + regression gate between two runs."""
     if max_score_drop_pct is not None:
@@ -337,6 +399,15 @@ def diff_runs(
             raise ValueError(
                 f"max_root_cause_spike must be a non-negative integer, got {max_root_cause_spike!r}"
             )
+    for opt_name, opt_val in (
+        ("max_retrieval_p95_increase_pct", max_retrieval_p95_increase_pct),
+        ("max_add_turn_p95_increase_pct", max_add_turn_p95_increase_pct),
+    ):
+        if opt_val is not None:
+            if not _is_finite_number(opt_val) or float(opt_val) < 0:
+                raise ValueError(
+                    f"{opt_name} must be a finite non-negative number, got {opt_val!r}"
+                )
     base_path, base_doc = _load_report_doc(base_run)
     head_path, head_doc = _load_report_doc(head_run)
     base_meta = _extract_run_meta(base_path, base_doc)
@@ -655,6 +726,158 @@ def diff_runs(
             return round(float(b) - float(a), digits)
         return None
 
+    # Paired latency comparison (strictly on paired succeeded questions for retrieval/E2E)
+    base_dur_rows = _select_duration_rows_by_cutoff(base_doc, cutoff=base_k)
+    head_dur_rows = _select_duration_rows_by_cutoff(head_doc, cutoff=head_k)
+    paired_ret_base: list[float] = []
+    paired_ret_head: list[float] = []
+    paired_local_base: list[float] = []
+    paired_local_head: list[float] = []
+    paired_cold_base: list[float] = []
+    paired_cold_head: list[float] = []
+    paired_warm_base: list[float] = []
+    paired_warm_head: list[float] = []
+    paired_e2e_base: list[float] = []
+    paired_e2e_head: list[float] = []
+    for pr in paired_rows:
+        pkey = (pr["source_id"], pr["query_id"])
+        b_row = base_dur_rows.get(pkey)
+        h_row = head_dur_rows.get(pkey)
+        b_ret, b_loc, b_state = _extract_row_retrieval_ms(b_row)
+        h_ret, h_loc, h_state = _extract_row_retrieval_ms(h_row)
+        if b_ret is not None and h_ret is not None:
+            paired_ret_base.append(b_ret)
+            paired_ret_head.append(h_ret)
+            if b_state == "cold" and h_state == "cold":
+                paired_cold_base.append(b_ret)
+                paired_cold_head.append(h_ret)
+            elif b_state == "warm" and h_state == "warm":
+                paired_warm_base.append(b_ret)
+                paired_warm_head.append(h_ret)
+        if b_loc is not None and h_loc is not None:
+            paired_local_base.append(b_loc)
+            paired_local_head.append(h_loc)
+        b_e2e = _extract_row_user_e2e_s(b_row)
+        h_e2e = _extract_row_user_e2e_s(h_row)
+        if b_e2e is not None and h_e2e is not None:
+            paired_e2e_base.append(b_e2e)
+            paired_e2e_head.append(h_e2e)
+
+    def _dist_pair(b_vals: list[float], h_vals: list[float], digits: int = 2) -> dict[str, Any]:
+        bd = compute_distribution(b_vals, digits=digits)
+        hd = compute_distribution(h_vals, digits=digits)
+        return {
+            "paired_count": min(bd["count"], hd["count"]),
+            "base": bd,
+            "head": hd,
+            "delta_p50": _opt_delta(bd["p50"], hd["p50"], digits),
+            "delta_p50_pct": compute_relative_increase_pct(bd["p50"], hd["p50"]),
+            "delta_p95": _opt_delta(bd["p95"], hd["p95"], digits),
+            "delta_p95_pct": compute_relative_increase_pct(bd["p95"], hd["p95"]),
+        }
+
+    ret_all_cmp = _dist_pair(paired_ret_base, paired_ret_head, digits=1)
+    ret_local_cmp = _dist_pair(paired_local_base, paired_local_head, digits=1)
+    ret_cold_cmp = _dist_pair(paired_cold_base, paired_cold_head, digits=1)
+    ret_warm_cmp = _dist_pair(paired_warm_base, paired_warm_head, digits=1)
+    e2e_cmp = _dist_pair(paired_e2e_base, paired_e2e_head, digits=3)
+
+    # Choose fairest retrieval gate basis: matched cold/warm cache state -> local engine -> net retrieval
+    if ret_cold_cmp["paired_count"] >= DEFAULT_LATENCY_GATE_MIN_SAMPLES:
+        ret_gate_basis = "paired_both_cold_net_ms"
+        ret_gate_label = "配对冷检索 P95"
+        ret_gate_pair = ret_cold_cmp
+    elif ret_warm_cmp["paired_count"] >= DEFAULT_LATENCY_GATE_MIN_SAMPLES:
+        ret_gate_basis = "paired_both_warm_net_ms"
+        ret_gate_label = "配对暖检索 P95"
+        ret_gate_pair = ret_warm_cmp
+    elif ret_local_cmp["paired_count"] >= DEFAULT_LATENCY_GATE_MIN_SAMPLES:
+        ret_gate_basis = "paired_local_engine_ms"
+        ret_gate_label = "配对本地引擎检索 P95（冷暖不可比，自动降级至本地引擎）"
+        ret_gate_pair = ret_local_cmp
+    else:
+        ret_gate_basis = "paired_all_net_ms"
+        ret_gate_label = "配对检索净耗时 P95"
+        ret_gate_pair = ret_all_cmp
+
+    ret_gate_eval = evaluate_latency_gate(
+        rule_name="max_retrieval_p95_increase_pct",
+        label=ret_gate_label,
+        base_ms=ret_gate_pair["base"]["p95"],
+        head_ms=ret_gate_pair["head"]["p95"],
+        sample_count=ret_gate_pair["paired_count"],
+        max_increase_pct=max_retrieval_p95_increase_pct,
+    )
+    if ret_gate_eval.get("triggered"):
+        triggered_rules.append(
+            {
+                "rule": "max_retrieval_p95_increase_pct",
+                "basis": ret_gate_basis,
+                "threshold": float(max_retrieval_p95_increase_pct),
+                "actual": ret_gate_eval["increase_pct"],
+                "message": ret_gate_eval["message"],
+            }
+        )
+
+    # Run-level write comparison (from latency_profile.write)
+    base_lp_w = ((base_doc.get("5_question_duration_by_stage") or {}).get("latency_profile") or {}).get("write") or {}
+    head_lp_w = ((head_doc.get("5_question_duration_by_stage") or {}).get("latency_profile") or {}).get("write") or {}
+    base_w_mode = str(base_lp_w.get("write_mode") or "unknown")
+    head_w_mode = str(head_lp_w.get("write_mode") or "unknown")
+    base_w_ack = base_lp_w.get("add_ack_ms") if isinstance(base_lp_w.get("add_ack_ms"), Mapping) else {}
+    head_w_ack = head_lp_w.get("add_ack_ms") if isinstance(head_lp_w.get("add_ack_ms"), Mapping) else {}
+    base_w_eff = base_lp_w.get("effective_turn_ms") if isinstance(base_lp_w.get("effective_turn_ms"), Mapping) else {}
+    head_w_eff = head_lp_w.get("effective_turn_ms") if isinstance(head_lp_w.get("effective_turn_ms"), Mapping) else {}
+    # For cross-mode or async runs, gate on effective_turn_ms P95 (includes async drain); for sync runs, add_ack_ms P95.
+    use_eff_write_gate = (base_w_mode == "async" or head_w_mode == "async")
+    w_gate_base_p95 = base_w_eff.get("p95") if use_eff_write_gate else base_w_ack.get("p95")
+    w_gate_head_p95 = head_w_eff.get("p95") if use_eff_write_gate else head_w_ack.get("p95")
+    w_gate_n = min(int(base_lp_w.get("turns_count") or 0), int(head_lp_w.get("turns_count") or 0))
+    write_gate_eval = evaluate_latency_gate(
+        rule_name="max_add_turn_p95_increase_pct",
+        label="写入端到端均摊 P95（含异步排空）" if use_eff_write_gate else "单轮写入 P95",
+        base_ms=w_gate_base_p95,
+        head_ms=w_gate_head_p95,
+        sample_count=w_gate_n,
+        max_increase_pct=max_add_turn_p95_increase_pct,
+    )
+    if write_gate_eval.get("triggered"):
+        triggered_rules.append(
+            {
+                "rule": "max_add_turn_p95_increase_pct",
+                "threshold": float(max_add_turn_p95_increase_pct),
+                "actual": write_gate_eval["increase_pct"],
+                "message": write_gate_eval["message"],
+            }
+        )
+
+    latency_comparison = {
+        "write": {
+            "base_mode": base_w_mode,
+            "head_mode": head_w_mode,
+            "base_ack_p50_ms": base_w_ack.get("p50"),
+            "head_ack_p50_ms": head_w_ack.get("p50"),
+            "delta_ack_p50_pct": compute_relative_increase_pct(base_w_ack.get("p50"), head_w_ack.get("p50")),
+            "base_ack_p95_ms": base_w_ack.get("p95"),
+            "head_ack_p95_ms": head_w_ack.get("p95"),
+            "delta_ack_p95_pct": compute_relative_increase_pct(base_w_ack.get("p95"), head_w_ack.get("p95")),
+            "base_effective_mean_ms": base_lp_w.get("weighted_effective_turn_ms"),
+            "head_effective_mean_ms": head_lp_w.get("weighted_effective_turn_ms"),
+            "delta_effective_mean_pct": compute_relative_increase_pct(
+                base_lp_w.get("weighted_effective_turn_ms"),
+                head_lp_w.get("weighted_effective_turn_ms"),
+            ),
+            "gate": write_gate_eval,
+        },
+        "retrieval_paired_net_ms": ret_all_cmp,
+        "retrieval_paired_local_ms": ret_local_cmp,
+        "retrieval_paired_both_cold_ms": ret_cold_cmp,
+        "retrieval_paired_both_warm_ms": ret_warm_cmp,
+        "retrieval_gate_basis": ret_gate_basis,
+        "retrieval_gate": ret_gate_eval,
+        "user_e2e_paired_seconds": e2e_cmp,
+    }
+
     cost_comparison = {
         "total_wall_seconds": {
             "base": base_meta["total_wall_seconds"],
@@ -719,6 +942,7 @@ def diff_runs(
         "root_cause_transitions": root_cause_transitions,
         "root_cause_deltas": root_cause_deltas,
         "cost_comparison": cost_comparison,
+        "latency_comparison": latency_comparison,
         "regression_gate": {
             "passed": len(triggered_rules) == 0,
             "triggered": len(triggered_rules) > 0,
@@ -727,6 +951,8 @@ def diff_runs(
                 "max_score_drop_pct": max_score_drop_pct,
                 "max_regressed_count": max_regressed_count,
                 "max_root_cause_spike": max_root_cause_spike,
+                "max_retrieval_p95_increase_pct": max_retrieval_p95_increase_pct,
+                "max_add_turn_p95_increase_pct": max_add_turn_p95_increase_pct,
             },
             "top_regressions": top_regressions,
         },
@@ -864,6 +1090,27 @@ def render_daily_diff_markdown(diff_doc: Mapping[str, Any]) -> str:
                 f"| {_md_cell(tr['from_label'])} | → | {_md_cell(tr['to_label'])} | {tr['count']} | {_md_cell(tr['direction'])} |"
             )
         lines.append("")
+
+    lat_cmp = diff_doc.get("latency_comparison") or {}
+    if lat_cmp:
+        lw = lat_cmp.get("write") or {}
+        lr = lat_cmp.get("retrieval_paired_net_ms") or {}
+        ll = lat_cmp.get("retrieval_paired_local_ms") or {}
+        le = lat_cmp.get("user_e2e_paired_seconds") or {}
+        lines.extend(
+            [
+                "## 配对时延对比（写入 / 检索 / 用户侧 E2E）",
+                "",
+                "| 指标 | 样本数 | Base | Head | 相对变化 |",
+                "| --- | ---: | ---: | ---: | ---: |",
+                f"| 写入单轮 P50 / P95（ms/turn） | — | {_fmt_num(lw.get('base_ack_p50_ms'), digits=1)} / {_fmt_num(lw.get('base_ack_p95_ms'), digits=1)} | {_fmt_num(lw.get('head_ack_p50_ms'), digits=1)} / {_fmt_num(lw.get('head_ack_p95_ms'), digits=1)} | {_fmt_pct(lw.get('delta_ack_p95_pct'), signed=True)} (P95) |",
+                f"| 写入端到端均摊（含异步排空，ms/turn） | — | {_fmt_num(lw.get('base_effective_mean_ms'), digits=1)} | {_fmt_num(lw.get('head_effective_mean_ms'), digits=1)} | {_fmt_pct(lw.get('delta_effective_mean_pct'), signed=True)} |",
+                f"| 配对检索净耗时 P50 / P95（ms） | {lr.get('paired_count', 0)} | {_fmt_num((lr.get('base') or {}).get('p50'), digits=1)} / {_fmt_num((lr.get('base') or {}).get('p95'), digits=1)} | {_fmt_num((lr.get('head') or {}).get('p50'), digits=1)} / {_fmt_num((lr.get('head') or {}).get('p95'), digits=1)} | {_fmt_pct(lr.get('delta_p95_pct'), signed=True)} (P95) |",
+                f"| 配对检索本地引擎 P50 / P95（ms） | {ll.get('paired_count', 0)} | {_fmt_num((ll.get('base') or {}).get('p50'), digits=1)} / {_fmt_num((ll.get('base') or {}).get('p95'), digits=1)} | {_fmt_num((ll.get('head') or {}).get('p50'), digits=1)} / {_fmt_num((ll.get('head') or {}).get('p95'), digits=1)} | {_fmt_pct(ll.get('delta_p95_pct'), signed=True)} (P95) |",
+                f"| 配对用户侧 E2E P50 / P95（s，不含判分） | {le.get('paired_count', 0)} | {_fmt_num((le.get('base') or {}).get('p50'), digits=2)} / {_fmt_num((le.get('base') or {}).get('p95'), digits=2)} | {_fmt_num((le.get('head') or {}).get('p50'), digits=2)} / {_fmt_num((le.get('head') or {}).get('p95'), digits=2)} | {_fmt_pct(le.get('delta_p95_pct'), signed=True)} (P95) |",
+                "",
+            ]
+        )
 
     changed_qs = [q for q in diff_doc["questions"] if q["change"] != "unchanged"]
     lines.extend(
@@ -1095,6 +1342,67 @@ def render_daily_diff_html(diff_doc: Mapping[str, Any]) -> str:
         if _is_finite_number(delta_val) and float(delta_val) > 1e-6
         else ("val-fail" if _is_finite_number(delta_val) and float(delta_val) < -1e-6 else "val-accent")
     )
+    lat_cmp = diff_doc.get("latency_comparison") or {}
+    lat_section_html = ""
+    if lat_cmp:
+        lw = lat_cmp.get("write") or {}
+        lr = lat_cmp.get("retrieval_paired_net_ms") or {}
+        ll = lat_cmp.get("retrieval_paired_local_ms") or {}
+        le = lat_cmp.get("user_e2e_paired_seconds") or {}
+        lat_rows = [
+            (
+                "写入单轮接口返回（ms/turn）",
+                "—",
+                f"{_fmt_num(lw.get('base_ack_p50_ms'), digits=1)} / {_fmt_num(lw.get('base_ack_p95_ms'), digits=1)}",
+                f"{_fmt_num(lw.get('head_ack_p50_ms'), digits=1)} / {_fmt_num(lw.get('head_ack_p95_ms'), digits=1)}",
+                lw.get("delta_ack_p95_pct"),
+            ),
+            (
+                "写入端到端均摊（含异步排空，ms/turn）",
+                "—",
+                _fmt_num(lw.get("base_effective_mean_ms"), digits=1),
+                _fmt_num(lw.get("head_effective_mean_ms"), digits=1),
+                lw.get("delta_effective_mean_pct"),
+            ),
+            (
+                "配对检索净耗时 P50 / P95（ms）",
+                str(lr.get("paired_count", 0)),
+                f"{_fmt_num((lr.get('base') or {}).get('p50'), digits=1)} / {_fmt_num((lr.get('base') or {}).get('p95'), digits=1)}",
+                f"{_fmt_num((lr.get('head') or {}).get('p50'), digits=1)} / {_fmt_num((lr.get('head') or {}).get('p95'), digits=1)}",
+                lr.get("delta_p95_pct"),
+            ),
+            (
+                "配对检索本地引擎 P50 / P95（ms）",
+                str(ll.get("paired_count", 0)),
+                f"{_fmt_num((ll.get('base') or {}).get('p50'), digits=1)} / {_fmt_num((ll.get('base') or {}).get('p95'), digits=1)}",
+                f"{_fmt_num((ll.get('head') or {}).get('p50'), digits=1)} / {_fmt_num((ll.get('head') or {}).get('p95'), digits=1)}",
+                ll.get("delta_p95_pct"),
+            ),
+            (
+                "配对用户侧 E2E P50 / P95（s，不含判分）",
+                str(le.get("paired_count", 0)),
+                f"{_fmt_num((le.get('base') or {}).get('p50'), digits=2)} / {_fmt_num((le.get('base') or {}).get('p95'), digits=2)}",
+                f"{_fmt_num((le.get('head') or {}).get('p50'), digits=2)} / {_fmt_num((le.get('head') or {}).get('p95'), digits=2)}",
+                le.get("delta_p95_pct"),
+            ),
+        ]
+        lat_tr = "".join(
+            f'<tr><td class="col-nowrap"><strong>{escape(lbl)}</strong></td>'
+            f'<td class="num">{escape(cnt)}</td>'
+            f'<td class="num">{escape(b_txt)}</td>'
+            f'<td class="num">{escape(h_txt)}</td>'
+            f'<td class="num">{render_delta_bar_html(pct, max_abs=50.0, lower_is_better=True, unit="%", digits=1)}</td></tr>'
+            for lbl, cnt, b_txt, h_txt, pct in lat_rows
+        )
+        lat_section_html = (
+            '<h2>配对时延对比（下降为绿 / 上升为红）</h2>'
+            '<div class="scroll"><table><thead><tr>'
+            '<th class="col-nowrap">时延指标</th><th class="num">配对样本</th>'
+            '<th class="num">Base (P50 / P95)</th><th class="num">Head (P50 / P95)</th>'
+            '<th class="num">P95 变化</th>'
+            f'</tr></thead><tbody>{lat_tr}</tbody></table></div>'
+        )
+
     topbar_html = render_topbar_html(
         breadcrumbs=[("评测报告", None), ("同题配对 Diff", None)],
         badges=[
@@ -1131,6 +1439,7 @@ def render_daily_diff_html(diff_doc: Mapping[str, Any]) -> str:
   <div class="card"><div class="label">LLM Token 变化</div><div class="val">{escape(_fmt_num(diff_doc["cost_comparison"]["llm_total_tokens"]["delta"]))}</div><div class="sub">{escape(_fmt_num(base["llm_total_tokens"]))} → {escape(_fmt_num(head["llm_total_tokens"]))}</div></div>
 </div>
 {outcome_bar_html}
+{lat_section_html}
 <h2>1. 分数据集与分题型配对对比</h2>
 <div class="scroll"><table><thead><tr><th class="col-nowrap">数据集</th><th class="num">配对题数</th><th class="num">Base 均分</th><th class="num">Head 均分</th><th class="num">净变化</th><th class="num">修复 / 退化</th></tr></thead><tbody>{ds_rows_html}</tbody></table></div>
 <div class="scroll" style="margin-top:12px"><table><thead><tr><th class="col-nowrap">题型</th><th class="num">配对题数</th><th class="num">Base 均分</th><th class="num">Head 均分</th><th class="num">净变化</th><th class="num">修复 / 退化</th></tr></thead><tbody>{fam_rows_html}</tbody></table></div>

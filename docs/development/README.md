@@ -54,6 +54,8 @@ Mnemotree 全局操作锁的并发改造见
 
 本地日评工作台的实现记录依次为[任务控制台](phase-49-local-task-console.md)、[特性配置](phase-50-memory-feature-config.md)、[多对象配置页](phase-51-console-subject-tabs.md)、[环境目录](phase-52-console-environments.md)、[缓存管理](phase-53-console-cache-controls.md)、[引擎选择](phase-54-console-engine-selection.md)、[存储浏览器](phase-55-console-storage-explorer.md)和[任务报告对比](phase-56-task-report-comparison.md)。
 
+可比时延观测体系、异步写入双口径与防抖性能门禁见 [Phase 49](phase-49-latency-observability.md)：新增 `latency_stats.py`，在 `response_transport.py` 拆分限流排队与上游 RTT，支持异步抽取 `Ack` vs `Ready/Effective` 双口径与冷暖/本地引擎拆解，贯通单报告、汇总、配对 Diff 门禁与趋势看板（`implemented`）。
+
 ## 流程
 
 1. 开始架构 Phase 前，复制 [phase-template.md](phase-template.md) 为 `phase-N-<slug>.md`。
