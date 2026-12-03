@@ -18,8 +18,96 @@ sys.path.insert(0, str(KIT / "template"))
 from evaluation.control import daily_console as tasks
 from evaluation.control import console_explorer as explorer
 from evaluation.sut.explorer_backends import BackendError, local_url
+from daily_diff import diff_runs, render_daily_diff_html, render_daily_diff_markdown
 from daily_report import DATASET_LABELS, TASK_FAMILY_LABELS
+from daily_runner import build_daily_trend
 from daily_summary import build_task_comparison, render_daily_summary_html
+from daily_trend_html import render_daily_trend_html
+
+DATE_DIR_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:_\d{2}-\d{2}-\d{2})?$")
+RUN_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,160}$")
+DAILY_REPORT_EXT_MIME = {"html": "text/html", "md": "text/plain", "json": "application/json"}
+
+
+def _daily_reports_root(server) -> Path:
+    custom = getattr(server, "daily_reports", None)
+    if custom is not None:
+        return Path(custom).resolve()
+    return (Path(server.bench) / "reports").resolve()
+
+
+def _safe_daily_child(base: Path, *parts: str) -> Path:
+    root = base.resolve()
+    candidate = root
+    for part in parts:
+        if not part or part in {".", ".."} or "/" in part or "\\" in part:
+            raise FileNotFoundError("无效的报告路径")
+        candidate = candidate / part
+    resolved = candidate.resolve()
+    if not resolved.is_relative_to(root):
+        raise FileNotFoundError("路径越界")
+    return resolved
+
+
+def _daily_reports_catalog(reports_dir: Path) -> dict:
+    root = reports_dir.resolve()
+    if not root.is_dir():
+        return {"available": False, "reports_dir": str(root), "has_trend": False, "days": []}
+    days = []
+    for day_dir in sorted(root.iterdir(), key=lambda p: p.name, reverse=True):
+        if not day_dir.is_dir() or not DATE_DIR_RE.fullmatch(day_dir.name):
+            continue
+        runs = []
+        for sub in sorted(day_dir.iterdir(), key=lambda p: p.name):
+            if not sub.is_dir() or not RUN_NAME_RE.fullmatch(sub.name):
+                continue
+            jpath = sub / "daily_eval_report.json"
+            if not jpath.is_file():
+                continue
+            try:
+                doc = json.loads(jpath.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            s1 = doc.get("1_test_subject") if isinstance(doc.get("1_test_subject"), dict) else {}
+            s2 = doc.get("2_config_group") if isinstance(doc.get("2_config_group"), dict) else {}
+            s3 = doc.get("3_question_results_and_accuracy") if isinstance(doc.get("3_question_results_and_accuracy"), dict) else {}
+            s4 = doc.get("4_question_token_usage_by_stage") if isinstance(doc.get("4_question_token_usage_by_stage"), dict) else {}
+            s5 = doc.get("5_question_duration_by_stage") if isinstance(doc.get("5_question_duration_by_stage"), dict) else {}
+            acc = s3.get("overall_accuracy") if isinstance(s3.get("overall_accuracy"), dict) else {}
+            sel = s1.get("selection") if isinstance(s1.get("selection"), dict) else {}
+            lp = s5.get("latency_profile") if isinstance(s5.get("latency_profile"), dict) else {}
+            lr = lp.get("retrieval") if isinstance(lp.get("retrieval"), dict) else {}
+            lw = lp.get("write") if isinstance(lp.get("write"), dict) else {}
+            le = lp.get("user_e2e") if isinstance(lp.get("user_e2e"), dict) else {}
+            tot = s4.get("totals_by_stage") if isinstance(s4.get("totals_by_stage"), dict) else {}
+            runs.append({
+                "date": day_dir.name,
+                "run_name": sub.name,
+                "run_dir": f"{day_dir.name}/{sub.name}",
+                "subject_name": str(s1.get("subject_name") or sub.name),
+                "config_group": str(s2.get("config_group") or ""),
+                "commit": str(s1.get("commit") or "")[:12],
+                "selection_key": str(sel.get("selection_key") or ""),
+                "cutoff": s2.get("primary_cutoff") or s3.get("primary_cutoff"),
+                "score": acc.get("overall_mean_score_percent"),
+                "succeeded": acc.get("succeeded_questions"),
+                "planned": acc.get("planned_questions"),
+                "ret_p50_ms": (lr.get("net_ms") or {}).get("p50"),
+                "ret_p95_ms": (lr.get("net_ms") or {}).get("p95"),
+                "write_p50_ms": (lw.get("add_ack_ms") or {}).get("p50"),
+                "e2e_p50_s": (le.get("net_seconds") or {}).get("p50"),
+                "llm_total_tokens": (tot.get("all_llm") or {}).get("total_tokens"),
+                "llm_logical_tokens": (tot.get("all_llm") or {}).get("logical_total_tokens"),
+                "has_html": (sub / "daily_eval_report.html").is_file(),
+            })
+        if runs:
+            days.append({
+                "date": day_dir.name,
+                "has_summary": (day_dir / "daily-summary.html").is_file(),
+                "runs": runs,
+            })
+    has_trend = (root / "daily-trend.html").is_file() or bool(days)
+    return {"available": True, "reports_dir": str(root), "has_trend": has_trend, "days": days}
 
 ASSETS = Path(__file__).with_name("console-ui")
 STATIC = {"/": ("index.html", "text/html"), "/console.css": ("console.css", "text/css"),
@@ -40,7 +128,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
-        csp = ("sandbox allow-scripts; default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'"
+        csp = ("sandbox allow-scripts allow-downloads allow-popups; default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'"
                if report else "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
         if explorer_page:
             csp = "default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'"
@@ -88,6 +176,87 @@ class Handler(BaseHTTPRequestHandler):
                     return self.respond(201, tasks.create(root, body, self.server.bench))
                 rows = [tasks.inspect_task(p.parent) for p in root.glob("*/task.json") if tasks.ID.fullmatch(p.parent.name)]
                 return self.respond(200, sorted(rows, key=lambda t: (t["created"], t["id"]), reverse=True))
+            if not post and path == "/api/daily-reports":
+                return self.respond(200, _daily_reports_catalog(_daily_reports_root(self.server)))
+            match = re.fullmatch(r"/diffs/([a-f0-9]{32})/([a-f0-9]{32})(?:/daily_diff\.(html|json|md))?", path)
+            if not post and match:
+                base_id, head_id, ext = match.groups()
+                ext = ext or "html"
+                pair = []
+                for role, ident in (("基线任务", base_id), ("对照任务", head_id)):
+                    folder = tasks.task_dir(root, ident)
+                    task = tasks.read_task(folder)
+                    if not task["has_report"]:
+                        raise FileNotFoundError("任务尚未生成报告")
+                    pair.append((role, ident, task["config"]["name"], folder / "run"))
+                diff_doc = diff_runs(pair[0][3], pair[1][3])
+                if ext == "json":
+                    return self.respond(200, json.dumps(diff_doc, ensure_ascii=False, indent=2).encode(), "application/json", report=True)
+                if ext == "md":
+                    return self.respond(200, render_daily_diff_markdown(diff_doc).encode(), "text/plain", report=True)
+                html = render_daily_diff_html(
+                    diff_doc,
+                    console_tasks=[
+                        {"role": role, "id": ident, "name": name, "report_href": f"/reports/{ident}/daily_eval_report.html"}
+                        for role, ident, name, _ in pair
+                    ],
+                    back_href="/#/tasks",
+                    back_label="任务管理",
+                    comparison_href=f"/comparisons/{base_id}/{head_id}",
+                    export_base_href=f"/diffs/{base_id}/{head_id}",
+                )
+                return self.respond(200, html.encode(), "text/html", report=True)
+            match = re.fullmatch(
+                r"/daily-diffs/(\d{4}-\d{2}-\d{2}(?:_\d{2}-\d{2}-\d{2})?)/([A-Za-z0-9][A-Za-z0-9._-]{0,160})/(\d{4}-\d{2}-\d{2}(?:_\d{2}-\d{2}-\d{2})?)/([A-Za-z0-9][A-Za-z0-9._-]{0,160})(?:/daily_diff\.(html|json|md))?",
+                path,
+            )
+            if not post and match:
+                d_a, r_a, d_b, r_b, ext = match.groups()
+                ext = ext or "html"
+                d_root = _daily_reports_root(self.server)
+                dir_a = _safe_daily_child(d_root, d_a, r_a)
+                dir_b = _safe_daily_child(d_root, d_b, r_b)
+                if not (dir_a / "daily_eval_report.json").is_file() or not (dir_b / "daily_eval_report.json").is_file():
+                    raise FileNotFoundError("日评报告不存在")
+                diff_doc = diff_runs(dir_a, dir_b)
+                if ext == "json":
+                    return self.respond(200, json.dumps(diff_doc, ensure_ascii=False, indent=2).encode(), "application/json", report=True)
+                if ext == "md":
+                    return self.respond(200, render_daily_diff_markdown(diff_doc).encode(), "text/plain", report=True)
+                html = render_daily_diff_html(
+                    diff_doc,
+                    console_tasks=[
+                        {"role": "基线日评", "id": f"{d_a}/{r_a}", "name": diff_doc["base"]["label"], "report_href": f"/daily-reports/{d_a}/{r_a}/daily_eval_report.html"},
+                        {"role": "对照日评", "id": f"{d_b}/{r_b}", "name": diff_doc["head"]["label"], "report_href": f"/daily-reports/{d_b}/{r_b}/daily_eval_report.html"},
+                    ],
+                    back_href="/#/daily",
+                    back_label="日评趋势",
+                    export_base_href=f"/daily-diffs/{d_a}/{r_a}/{d_b}/{r_b}",
+                )
+                return self.respond(200, html.encode(), "text/html", report=True)
+            match = re.fullmatch(r"/daily-reports/daily-trend\.(html|json|md)", path)
+            if not post and match:
+                ext = match[1]
+                d_root = _daily_reports_root(self.server)
+                target = _safe_daily_child(d_root, f"daily-trend.{ext}")
+                if target.is_file():
+                    return self.respond(200, target.read_bytes(), DAILY_REPORT_EXT_MIME[ext], report=True)
+                if ext in {"html", "json"} and _daily_reports_catalog(d_root)["days"]:
+                    trend_doc = build_daily_trend(d_root)
+                    if ext == "json":
+                        return self.respond(200, json.dumps(trend_doc, ensure_ascii=False, indent=2).encode(), "application/json", report=True)
+                    return self.respond(200, render_daily_trend_html(trend_doc).encode(), "text/html", report=True)
+                raise FileNotFoundError("跨天趋势看板尚未生成")
+            match = re.fullmatch(r"/daily-reports/(\d{4}-\d{2}-\d{2}(?:_\d{2}-\d{2}-\d{2})?)/daily-summary\.(html|json|md)", path)
+            if not post and match:
+                d_root = _daily_reports_root(self.server)
+                target = _safe_daily_child(d_root, match[1], f"daily-summary.{match[2]}")
+                return self.respond(200, target.read_bytes(), DAILY_REPORT_EXT_MIME[match[2]], report=True)
+            match = re.fullmatch(r"/daily-reports/(\d{4}-\d{2}-\d{2}(?:_\d{2}-\d{2}-\d{2})?)/([A-Za-z0-9][A-Za-z0-9._-]{0,160})/daily_eval_report\.(html|json|md)", path)
+            if not post and match:
+                d_root = _daily_reports_root(self.server)
+                target = _safe_daily_child(d_root, match[1], match[2], f"daily_eval_report.{match[3]}")
+                return self.respond(200, target.read_bytes(), DAILY_REPORT_EXT_MIME[match[3]], report=True)
             match = re.fullmatch(r"/comparisons/([a-f0-9]{32})/([a-f0-9]{32})", path)
             if not post and match:
                 selected = []
@@ -167,6 +336,7 @@ def main():
     parser.add_argument("--port", type=int, default=8744)
     parser.add_argument("--root", type=Path, default=KIT / "work/console-tasks")
     parser.add_argument("--bench", type=Path, default=Path(os.environ.get("DAILY_BENCH_ROOT", "/Volumes/data1/agent-memory-daily-bench")))
+    parser.add_argument("--daily-reports", type=Path, help="Optional scheduled daily reports directory (defaults to <bench>/reports)")
     parser.add_argument("--sut", type=Path, required=True, help="Clean Agent Memory source checkout")
     parser.add_argument("--task-dir", type=Path)
     parser.add_argument("--ask-key", action="store_true", help="Read a credential for the default endpoint without echo")
@@ -183,6 +353,7 @@ def main():
     key = getpass.getpass("Default provider key: ") if args.ask_key else ""
     with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as http:
         http.task_root, http.bench, http.sut, http.revision, http.credential = root, bench, sut, revision, key
+        http.daily_reports = args.daily_reports.resolve() if args.daily_reports else (bench / "reports").resolve()
         http.tags = tasks.sut_tags(sut, revision)
         http.explorer_mcp = local_url(args.explorer_mcp_url, "http") if args.explorer_mcp_url else ""
         print(f"http://127.0.0.1:{http.server_port}/   Agent Memory {revision}", flush=True)

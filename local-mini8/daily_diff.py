@@ -1246,7 +1246,15 @@ def _score_badge_html(side: Mapping[str, Any]) -> str:
     return f'<span class="badge neutral">{escape(label)}</span>'
 
 
-def render_daily_diff_html(diff_doc: Mapping[str, Any]) -> str:
+def render_daily_diff_html(
+    diff_doc: Mapping[str, Any],
+    *,
+    console_tasks: Sequence[Mapping[str, str]] | None = None,
+    back_href: str | None = None,
+    back_label: str | None = None,
+    comparison_href: str | None = None,
+    export_base_href: str | None = None,
+) -> str:
     base = diff_doc["base"]
     head = diff_doc["head"]
     ps = diff_doc["paired_summary"]
@@ -1466,13 +1474,50 @@ def render_daily_diff_html(diff_doc: Mapping[str, Any]) -> str:
             f'</tr></thead><tbody>{lat_tr}</tbody></table></div>'
         )
 
+    task_links_html = ""
+    if console_tasks:
+        parts = [
+            f'<p class="meta">{escape(str(t.get("role") or ""))} · '
+            f'<a href="{escape(str(t.get("report_href") or "#"))}">{escape(str(t.get("name") or ""))}'
+            + (f' · <code>{escape(str(t["id"]))}</code>' if t.get("id") else "")
+            + "</a></p>"
+            for t in console_tasks
+        ]
+        if comparison_href:
+            parts.append(
+                f'<p class="meta"><a href="{escape(comparison_href)}">切换至横向汇总对比（含全部阶段与缓存总表）↗</a></p>'
+            )
+        task_links_html = "".join(parts)
+
+    breadcrumbs_items: list[tuple[str, str | None]] = (
+        [(back_label or "任务管理", back_href or "/#/tasks"), ("同题配对 Diff", None)]
+        if (console_tasks or back_href)
+        else [("评测报告", None), ("同题配对 Diff", None)]
+    )
     topbar_html = render_topbar_html(
-        breadcrumbs=[("评测报告", None), ("同题配对 Diff", None)],
+        breadcrumbs=breadcrumbs_items,
         badges=[
             ("PASS" if gate["passed"] else "REGRESSION", "pass" if gate["passed"] else "fail"),
             (f"Top {cutoff_k}", "info"),
             (f"配对 {ps['paired_count']} 题", "neutral"),
         ],
+    )
+
+    footer_extra_parts: list[str] = []
+    if console_tasks or back_href:
+        footer_extra_parts.append(
+            f'<a href="{escape(back_href or "/#/tasks")}">返回{escape(back_label or "任务管理")}</a>'
+        )
+    if comparison_href:
+        footer_extra_parts.append(f'<a href="{escape(comparison_href)}">横向汇总对比</a>')
+    if export_base_href:
+        base_exp = export_base_href.rstrip("/")
+        footer_extra_parts.append(f'<a href="{escape(base_exp)}/daily_diff.json">数据文件 (JSON)</a>')
+        footer_extra_parts.append(f'<a href="{escape(base_exp)}/daily_diff.md">Markdown 版本</a>')
+    footer_extra_html = (
+        " <span>·</span> " + " <span>·</span> ".join(footer_extra_parts)
+        if footer_extra_parts
+        else ""
     )
 
     return f"""<!doctype html>
@@ -1492,6 +1537,7 @@ def render_daily_diff_html(diff_doc: Mapping[str, Any]) -> str:
 <header class="page-head">
   <div class="eyebrow">同题配对归因 Diff 报告</div>
   <h1>{escape(base["label"])} → {escape(head["label"])}</h1>
+  {task_links_html}
   <p class="meta">Base：{escape(base["run_date"])} (<code>{escape(base["commit"] or "—")}</code>) · Head：{escape(head["run_date"])} (<code>{escape(head["commit"] or "—")}</code>) · Top {escape(str(cutoff_k))} · 共同配对 {ps["paired_count"]} 题（Base 独有 {ps["unpaired_base_only_count"]} · Head 独有 {ps["unpaired_head_only_count"]}）</p>
 </header>
 <div class="{banner_cls}"><strong>{escape(banner_title)}</strong>{banner_body}</div>
@@ -1522,7 +1568,7 @@ def render_daily_diff_html(diff_doc: Mapping[str, Any]) -> str:
 <footer>
   <span>生成时间：{escape(diff_doc["generated_at"])}</span>
   <span>·</span>
-  <span>校验码：<code>{escape(str(diff_doc.get("diff_content_sha256", ""))[:12])}</code></span>
+  <span>校验码：<code>{escape(str(diff_doc.get("diff_content_sha256", ""))[:12])}</code></span>{footer_extra_html}
 </footer>
 </main>
 {THEME_TOGGLE_SCRIPT}
