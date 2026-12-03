@@ -600,6 +600,47 @@ label small,
 .compare-choice input { margin: 0; width: 16px; height: 16px; accent-color: var(--accent); }
 .compare-count { color: var(--muted); font-size: .85rem; }
 .task-links { display: inline-flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px 14px; }
+.progress-cell {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 126px;
+  vertical-align: middle;
+}
+.progress-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+.progress-head strong {
+  font-weight: 600;
+  font-size: 0.84rem;
+  color: var(--ink);
+}
+.progress-head small {
+  display: inline;
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+.progress-bar {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 0.25s ease;
+}
+.progress-fill.succeeded { background: var(--pass-ink); }
+.progress-fill.failed,
+.progress-fill.interrupted { background: var(--fail-ink); }
+.progress-fill.draft { background: var(--line-strong); }
 .selected-task { background: var(--soft); }
 .task-id { background: transparent; padding: 0; color: var(--muted); }
 .loading {

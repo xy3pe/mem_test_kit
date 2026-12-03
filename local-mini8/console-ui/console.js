@@ -172,10 +172,16 @@ async function listPage(gen) {
         actions.push(`<a href="${escapeHTML(b.diff_url)}" target="_blank" rel="noopener noreferrer" title="对比最新正式日评 ${escapeHTML(b.date)} ${escapeHTML(b.config_group)}">对比日评 Diff ↗</a>`);
       }
       if (hasStorage(t)) actions.push(storageLink(t.id));
+      const rate = countRate(t);
+      const pctWidth = rate == null ? 0 : Math.max(0, Math.min(100, rate));
+      const progressCell =
+        rate == null
+          ? `<span class="muted">—</span><small>— / ${t.planned} 题</small>`
+          : `<div class="progress-cell"><div class="progress-head"><strong>${percent(rate)}</strong><small>${t.completed ?? "—"} / ${t.planned} 题</small></div><div class="progress-bar" aria-hidden="true"><span class="progress-fill ${escapeHTML(t.status)}" style="width:${pctWidth.toFixed(2)}%"></span></div></div>`;
       return `<tr><td><div class="task-entry"><label class="compare-choice"><input type="checkbox" data-compare="${t.id}" aria-label="选择对比任务 ${t.id}"></label>
         <div><a href="#/task/${t.id}">${escapeHTML(t.config.name)}</a><code class="task-id">${t.id}</code>
         <small>${escapeHTML(sampleLabel(t.config.sample, settings.samples))} · Top ${t.config.cutoff}${t.created_by ? ` · 创建人 ${escapeHTML(t.created_by)}` : ""}</small></div></div></td>
-        <td>${badge(t)}</td><td class="mono">${time(t.started)}</td><td class="num">${duration(t)}</td><td class="num">${percent(countRate(t))}<small>${t.completed ?? "—"} / ${t.planned} 题</small></td>
+        <td>${badge(t)}</td><td class="mono">${time(t.started)}</td><td class="num">${duration(t)}</td><td class="num">${progressCell}</td>
         <td class="num">${percent(t.score)}</td><td class="col-actions"><div class="task-links">${actions.join("")}</div></td></tr>`;
     }).join("");
     rows.innerHTML = table
