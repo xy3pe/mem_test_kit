@@ -2077,13 +2077,13 @@ def render_daily_summary_html(summary: Mapping[str, Any]) -> str:
                     " · ".join(
                         link
                         for link in (
-                            f'<a href="{escape(r["report_html"])}">HTML</a>'
+                            f'<a href="{escape(r["report_html"])}" target="_blank" rel="noopener noreferrer">HTML</a>'
                             if r.get("report_html")
                             else "",
-                            f'<a href="{escape(r["report_md"])}">MD</a>'
+                            f'<a href="{escape(r["report_md"])}" target="_blank" rel="noopener noreferrer">MD</a>'
                             if r.get("report_md")
                             else "",
-                            f'<a href="{escape(r["report_json"])}">JSON</a>'
+                            f'<a href="{escape(r["report_json"])}" target="_blank" rel="noopener noreferrer">JSON</a>'
                             if r.get("report_json")
                             else "",
                         )
@@ -2380,13 +2380,13 @@ def render_daily_summary_html(summary: Mapping[str, Any]) -> str:
                         " · ".join(
                             link
                             for link in (
-                                f'<a href="{escape(h["report_html"])}">HTML</a>'
+                                f'<a href="{escape(h["report_html"])}" target="_blank" rel="noopener noreferrer">HTML</a>'
                                 if h.get("report_html")
                                 else "",
-                                f'<a href="{escape(h["report_md"])}">MD</a>'
+                                f'<a href="{escape(h["report_md"])}" target="_blank" rel="noopener noreferrer">MD</a>'
                                 if h.get("report_md")
                                 else "",
-                                f'<a href="{escape(h["report_json"])}">JSON</a>'
+                                f'<a href="{escape(h["report_json"])}" target="_blank" rel="noopener noreferrer">JSON</a>'
                                 if h.get("report_json")
                                 else "",
                             )

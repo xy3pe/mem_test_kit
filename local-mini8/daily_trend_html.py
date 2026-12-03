@@ -85,8 +85,32 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>每日评测历史趋势看板</title>
 {THEME_INIT_SCRIPT}
+<script>
+(function(){{try{{
+  var inFrame=false;
+  try{{inFrame=window.self!==window.top;}}catch(e){{inFrame=true;}}
+  if(inFrame||/[?&]embed=1(?:&|$)/.test(location.search)){{
+    document.documentElement.classList.add('is-embed');
+    document.documentElement.setAttribute('data-theme','light');
+  }}
+}}catch(e){{}}}})();
+</script>
 <style>
 {REPORT_THEME_CSS}
+html.is-embed{{
+  --bg:transparent;
+  --shadow-sm:none;
+  --radius:10px;
+  --radius-sm:7px;
+}}
+html.is-embed body{{background:transparent;overflow-x:hidden}}
+html.is-embed .topbar,html.is-embed header.page-head,html.is-embed footer{{display:none!important}}
+html.is-embed main{{max-width:none;margin:0;padding:0 0 8px}}
+html.is-embed .toolbar{{margin:0 0 14px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:10px 14px}}
+html.is-embed .cards{{margin:0 0 16px}}
+html.is-embed h2{{margin:20px 0 10px;font-size:15.5px}}
+html.is-embed .chart-wrap{{margin:0 0 16px}}
+html.is-embed .scroll{{margin:0 0 16px}}
 </style>
 </head>
 <body>
@@ -171,7 +195,7 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
 </details>
 
 <footer>
-  <a href="daily-trend.json">趋势数据 (JSON)</a> · <a href="daily-trend.md">Markdown 版本</a> · <a href="./">全部报告目录</a>
+  <a href="daily-trend.json" target="_blank" rel="noopener noreferrer">趋势数据 (JSON)</a> · <a href="daily-trend.md" target="_blank" rel="noopener noreferrer">Markdown 版本</a> · <a href="./" target="_blank" rel="noopener noreferrer">全部报告目录</a>
 </footer>
 </main>
 {THEME_TOGGLE_SCRIPT}
@@ -237,10 +261,23 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
   function reportLinks(r){{
     var links = [];
     var rh = safeRelHref(r.report_html);
-    if (rh) links.push('<a href="' + esc(rh) + '" rel="noopener noreferrer">报告</a>');
+    if (rh) links.push('<a href="' + esc(rh) + '" target="_blank" rel="noopener noreferrer">报告 ↗</a>');
     var dd = safeRelHref(r.date_dir || r.batch_id || '');
-    if (dd) links.push('<a href="' + esc(dd + '/daily-summary.html') + '" rel="noopener noreferrer">汇总</a>');
+    if (dd) links.push('<a href="' + esc(dd + '/daily-summary.html') + '" target="_blank" rel="noopener noreferrer">汇总 ↗</a>');
     return links.join(' · ') || '—';
+  }}
+
+  function notifyEmbedHeight(){{
+    if (!document.documentElement.classList.contains('is-embed')) return;
+    try {{
+      var mainEl = document.querySelector('main');
+      if (!mainEl) return;
+      var h = Math.ceil(mainEl.offsetTop + mainEl.offsetHeight + 16);
+      if (h > 0 && window.parent && window.parent !== window) {{
+        var targetOrigin = (location.origin && location.origin !== 'null') ? location.origin : '*';
+        window.parent.postMessage({{ type: 'mem2-daily-trend-height', height: h }}, targetOrigin);
+      }}
+    }} catch (e) {{}}
   }}
 
   function render(){{
@@ -460,6 +497,8 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
         + '<td class="col-nowrap">' + reportLinks(r) + '</td>'
         + '</tr>';
     }}).join('') || '<tr><td colspan="8" class="meta">暂无归档记录。</td></tr>';
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(notifyEmbedHeight);
+    else notifyEmbedHeight();
   }}
 
   selEl.addEventListener('change', render);
@@ -474,6 +513,13 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
       }});
       render();
     }});
+  }}
+  var archBox = document.getElementById('archived-box');
+  if (archBox) archBox.addEventListener('toggle', notifyEmbedHeight);
+  window.addEventListener('resize', notifyEmbedHeight);
+  if (typeof ResizeObserver === 'function') {{
+    var mainNode = document.querySelector('main');
+    if (mainNode) new ResizeObserver(notifyEmbedHeight).observe(mainNode);
   }}
   render();
 }})();
