@@ -323,7 +323,30 @@ def inspect_task(folder):
         with lock:
             task = read_task(folder)
             if task["status"] == "running":
-                task.update(status="interrupted", ended=now(), detail="执行进程已退出，可以复制配置后重新运行。")
+                run = folder / "run"
+                report_path = run / "daily_eval_report.json"
+                if report_path.is_file():
+                    try:
+                        report = read_json(report_path)
+                        acc = report["3_question_results_and_accuracy"]["overall_accuracy"]
+                        completed = acc.get("succeeded_questions")
+                        score = acc.get("overall_mean_score_percent")
+                        has_report = (run / "daily_eval_report.html").is_file()
+                        finished_at = report.get("1_test_subject", {}).get("finished_at") or now()
+                        run_status = read_json(run / "run-status.json") if (run / "run-status.json").is_file() else {}
+                        complete = has_report and completed == task.get("planned")
+                        task.update(
+                            status="succeeded" if complete else "interrupted",
+                            ended=finished_at,
+                            completed=completed,
+                            score=score,
+                            has_report=has_report,
+                            detail="" if complete else str(run_status.get("note") or "评测已结束并生成部分报告。"),
+                        )
+                    except (OSError, ValueError, KeyError, TypeError):
+                        task.update(status="interrupted", ended=now(), detail="执行进程已退出，可以复制配置后重新运行。")
+                else:
+                    task.update(status="interrupted", ended=now(), detail="执行进程已退出，可以复制配置后重新运行。")
                 write_json(folder / "task.json", task)
     return task
 
