@@ -102,7 +102,16 @@ async function listPage(gen) {
   const available = new Set(items.filter(t => t.has_report).map(t => t.id));
   for (const id of selectedReports) if (!available.has(id)) selectedReports.delete(id);
   let activeDailyBanner = "";
-  if (dailyActive?.active) {
+  const activeBatchId = dailyActive?.batch_id || "";
+  const alreadyInTaskList =
+    Boolean(activeBatchId) &&
+    items.some(
+      (t) =>
+        t.status === "running" &&
+        (t.daily_batch_id === activeBatchId ||
+          String(t.detail || "").includes(activeBatchId)),
+    );
+  if (dailyActive?.active && !alreadyInTaskList) {
     const t0 = (dailyActive.targets || [])[0];
     const hb = t0?.jobs?.history_build;
     const qe = t0?.jobs?.query_eval;
@@ -403,7 +412,11 @@ async function configLibrary(gen) {
       .map((t) => {
         const cfg = t.config;
         const isDraft = t.status === "draft";
-        return `<tr><td><strong>${escapeHTML(cfg.name)}</strong><small>${time(t.created)}</small></td><td>${escapeHTML(cfg.model)}</td><td>${t.planned} 题 · Top ${cfg.cutoff}</td><td>${badge(t)}</td><td>${btn(isDraft ? `#/config/${t.id}` : `#/copy/${t.id}`, isDraft ? "编辑草稿" : "复制为新任务")}</td></tr>`;
+        const targetHref = isDraft ? `#/config/${t.id}` : `#/task/${t.id}`;
+        const actionsHtml = isDraft
+          ? btn(`#/config/${t.id}`, "编辑草稿")
+          : `<div class="task-links"><a href="#/task/${t.id}">查看配置</a>${btn(`#/copy/${t.id}`, "复制为新任务")}</div>`;
+        return `<tr><td><a href="${targetHref}"><strong>${escapeHTML(cfg.name)}</strong></a><small>${time(t.created)}</small></td><td>${escapeHTML(cfg.model)}</td><td>${t.planned} 题 · Top ${cfg.cutoff}</td><td>${badge(t)}</td><td>${actionsHtml}</td></tr>`;
       })
       .join("");
     panel.innerHTML =
