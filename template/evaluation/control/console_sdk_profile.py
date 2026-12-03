@@ -315,6 +315,7 @@ def assemble(base, doc, bindings, target, sut):
     schema_bytes = schema.read_bytes()
     args = memory["extractor"]["default"]["params"]
     args["schema_path"] = str(schema)
+    args["extractor_max_attempts"] = base["extractor"]["default"]["params"]["extractor_max_attempts"]
     if memory["extractor"]["default"]["target"] == "entity_schema":
         args["schema_batch_size"] = args.pop("extract_batch_size")
     g.update(llm_model=target.llm.model, llm_base_url="${API_BASE}", llm_api_key="${API_KEY}" if g["llm_api_key"] else "no-auth",

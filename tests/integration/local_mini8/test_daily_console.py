@@ -52,6 +52,7 @@ class ConsoleTests(unittest.TestCase):
         prepared = sdk.assemble(base["memory_api"], profile, public["bindings"], target, self.root)
         m = prepared["memory_api"]
         self.assertEqual(m["extractor"]["default"]["params"]["schema_batch_size"], 10)
+        self.assertEqual(m["extractor"]["default"]["params"]["extractor_max_attempts"], 1)
         self.assertEqual(m["evolver"]["default"]["target"], "schema_orchestrating")
         self.assertTrue(m["globals"]["schema_temporal_force_enabled"])
         self.assertEqual(m["retriever"]["default"]["params"]["schema_temporal_entity_top_k"], 13)
