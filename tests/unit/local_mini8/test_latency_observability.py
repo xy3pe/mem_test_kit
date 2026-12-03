@@ -673,6 +673,18 @@ class TransportAndPipelineLatencyTests(unittest.TestCase):
         self.assertIn('data-jump-ds="longmemeval"', html)
         self.assertIn('data-jump-topk="50"', html)
         self.assertIn('data-topk="50"', html)
+        # 4-view column switcher + full stage latency/token columns + CSV export + Top-10 view linkage
+        self.assertIn('id="q-view-tabs"', html)
+        for v in ("overview", "latency", "token", "all"):
+            self.assertIn(f'data-view-set="{v}"', html)
+        self.assertIn('data-view="overview"', html)
+        self.assertIn('value="local_ret_desc"', html)
+        self.assertIn('id="q-export-csv"', html)
+        self.assertIn('data-local-ret-ms="', html)
+        self.assertIn('data-jump-view="token"', s4_part)
+        self.assertIn('data-jump-view="latency"', s5_part)
+        for stage_col_marker in ("v-lat", "v-tok", "本地引擎", "检索冷暖", "单题评测总计", "同历史", "记忆构建均摊", "均摊"):
+            self.assertIn(stage_col_marker, s3_part)
 
     def test_review_guards_slow_chip_scale_legacy_fallback_failed_history_and_diff_basis(self) -> None:
         # 1) High admission throttling: slow chip threshold MUST align with all_ms P95 (not net_ms P95),

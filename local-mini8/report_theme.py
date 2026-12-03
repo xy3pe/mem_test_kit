@@ -293,6 +293,14 @@ tr.diag-row>td,tr.detail-row>td{padding:0;background:var(--surface-2);border-bot
 .q-pager{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin:10px 0 18px;padding:8px 12px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-sm);font-size:12.5px;color:var(--muted)}
 .q-pager-controls{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .q-pager button.chip:disabled{opacity:.45;cursor:not-allowed}
+.view-tabs{display:inline-flex;flex-wrap:wrap;align-items:center;background:var(--surface-2);border:1px solid var(--line-strong);border-radius:999px;padding:2px;gap:2px}
+.view-tab{border:none;background:transparent;color:var(--ink-2);border-radius:999px;padding:4px 11px;font-size:12.5px;font-weight:600;cursor:pointer;font-family:inherit;transition:all .15s ease;white-space:nowrap}
+.view-tab:hover{color:var(--ink);background:var(--surface-hover)}
+.view-tab.active{background:var(--accent);color:#fff}
+table.wide-table[data-view="overview"] .v-col:not(.v-ov),
+table.wide-table[data-view="latency"] .v-col:not(.v-lat),
+table.wide-table[data-view="token"] .v-col:not(.v-tok){display:none}
+table.wide-table:not([data-view="overview"]) .only-ov{display:none}
 .jump-btn{border:1px solid var(--accent-border);background:var(--accent-soft);color:var(--accent);border-radius:999px;padding:3px 10px;font-size:12px;font-weight:600;cursor:pointer;font-family:inherit;margin-left:8px;vertical-align:middle}
 .jump-btn:hover{background:var(--accent);color:#fff}
 .hotspot-qid{background:none;border:none;padding:0;font:inherit;cursor:pointer;color:var(--accent);text-decoration:underline;text-underline-offset:2px}
