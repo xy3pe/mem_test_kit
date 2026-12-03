@@ -481,6 +481,8 @@ class DailyTrendHtmlTests(unittest.TestCase):
         self.assertIn('href="daily-trend.json" target="_blank" rel="noopener noreferrer"', html_text)
         self.assertIn("html.is-embed .topbar,html.is-embed header.page-head,html.is-embed footer{display:none!important}", html_text)
         self.assertIn("mem2-daily-trend-height", html_text)
+        self.assertIn("col-sticky-r", html_text)
+        self.assertIn('target="_blank" rel="noopener noreferrer">查看报告 ↗</a>', html_text)
 
 
 class UnifiedReportThemeTests(unittest.TestCase):

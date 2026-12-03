@@ -99,18 +99,45 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
 {REPORT_THEME_CSS}
 html.is-embed{{
   --bg:transparent;
-  --shadow-sm:none;
-  --radius:10px;
-  --radius-sm:7px;
+  --surface:#ffffff;
+  --surface-2:#f5f5f7;
+  --surface-hover:#efeff4;
+  --surface-open:#ececf0;
+  --ink:#1d1d1f;
+  --ink-2:#424245;
+  --muted:#86868b;
+  --line:#e5e5ea;
+  --line-strong:#d1d1d6;
+  --accent:#1d1d1f;
+  --accent-hover:#3a3a3c;
+  --accent-soft:#ececf0;
+  --accent-border:#c7c7cc;
+  --code-bg:#f2f2f5;
+  --code-ink:#1d1d1f;
+  --shadow-sm:0 1px 2px rgba(0,0,0,.04),0 0 0 1px rgba(0,0,0,.04);
+  --radius:14px;
+  --radius-sm:10px;
 }}
-html.is-embed body{{background:transparent;overflow-x:hidden}}
+html.is-embed body{{background:transparent;overflow-x:hidden;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif}}
 html.is-embed .topbar,html.is-embed header.page-head,html.is-embed footer{{display:none!important}}
-html.is-embed main{{max-width:none;margin:0;padding:0 0 8px}}
-html.is-embed .toolbar{{margin:0 0 14px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:10px 14px}}
+html.is-embed main{{max-width:none;margin:0;padding:1px 1px 10px}}
+html.is-embed .toolbar{{margin:0 0 14px;background:var(--surface);border:0;border-radius:var(--radius);box-shadow:var(--shadow-sm);padding:12px 16px}}
 html.is-embed .cards{{margin:0 0 16px}}
-html.is-embed h2{{margin:20px 0 10px;font-size:15.5px}}
+html.is-embed .card,html.is-embed .chart-wrap,html.is-embed .scroll,html.is-embed details{{border:0;box-shadow:var(--shadow-sm)}}
+html.is-embed h2{{margin:20px 0 10px;font-size:15px;font-weight:650}}
+html.is-embed h2::before{{display:none}}
 html.is-embed .chart-wrap{{margin:0 0 16px}}
 html.is-embed .scroll{{margin:0 0 16px}}
+html.is-embed .chip.active{{background:#1d1d1f;border-color:#1d1d1f;color:#ffffff}}
+.card-actions{{display:flex;align-items:center;gap:10px;margin-top:10px;padding-top:9px;border-top:1px solid var(--line);font-size:12px;font-weight:600}}
+.card-actions a{{color:var(--accent)}}
+th.col-sticky-r,td.col-sticky-r{{position:sticky;right:0;z-index:2;white-space:nowrap;box-shadow:-1px 0 0 var(--line)}}
+th.col-sticky-r{{background:var(--surface-2);z-index:3}}
+tbody tr td.col-sticky-r{{background:var(--surface)}}
+tbody tr:nth-child(even) td.col-sticky-r{{background:var(--surface-2)}}
+tbody tr:hover td.col-sticky-r{{background:var(--surface-hover)}}
+.subj-link{{color:var(--ink);font-weight:600}}
+.subj-link:hover{{color:var(--accent)}}
 </style>
 </head>
 <body>
@@ -166,7 +193,7 @@ html.is-embed .scroll{{margin:0 0 16px}}
         <th class="num">LLM Token</th>
         <th class="num">总耗时（秒）</th>
         <th class="num">LLM / Emb 缓存</th>
-        <th class="col-nowrap">报告链接</th>
+        <th class="col-nowrap col-sticky-r">报告链接</th>
       </tr>
     </thead>
     <tbody id="primary-tbody"></tbody>
@@ -186,7 +213,7 @@ html.is-embed .scroll{{margin:0 0 16px}}
           <th class="num">综合均分</th>
           <th class="col-nowrap">归档原因</th>
           <th class="num">LLM Token</th>
-          <th class="col-nowrap">报告链接</th>
+          <th class="col-nowrap col-sticky-r">报告链接</th>
         </tr>
       </thead>
       <tbody id="archived-tbody"></tbody>
@@ -202,7 +229,7 @@ html.is-embed .scroll{{margin:0 0 16px}}
 <script>
 (function(){{
   var DATA = {embedded_json};
-  var COLORS = ['#2563eb','#10b981','#f59e0b','#ef4444','#8b5cf6','#06b6d4','#64748b'];
+  var COLORS = ['#1d1d1f','#10b981','#f59e0b','#ef4444','#8b5cf6','#0891b2','#64748b'];
   var selEl = document.getElementById('sel-filter');
   var incEl = document.getElementById('show-incomplete');
   var metricTabs = document.getElementById('metric-tabs');
@@ -266,6 +293,13 @@ html.is-embed .scroll{{margin:0 0 16px}}
     if (dd) links.push('<a href="' + esc(dd + '/daily-summary.html') + '" target="_blank" rel="noopener noreferrer">汇总 ↗</a>');
     return links.join(' · ') || '—';
   }}
+  function subjectCell(r, bold){{
+    var label = (r.subject_name || r.subject_id) + ' (' + r.config_group + ')';
+    var inner = bold ? '<strong>' + esc(label) + '</strong>' : esc(label);
+    var rh = safeRelHref(r.report_html);
+    if (!rh) return inner;
+    return '<a class="subj-link" href="' + esc(rh) + '" target="_blank" rel="noopener noreferrer">' + inner + '</a>';
+  }}
 
   function notifyEmbedHeight(){{
     if (!document.documentElement.classList.contains('is-embed')) return;
@@ -305,10 +339,17 @@ html.is-embed .scroll{{margin:0 0 16px}}
       var pct = typeof r.overall_mean_score_percent === 'number' && isFinite(r.overall_mean_score_percent) ? r.overall_mean_score_percent : null;
       var barW = pct == null ? 0 : Math.max(0, Math.min(100, pct));
       var barCls = pct == null ? 'lo' : (pct >= 75 ? 'hi' : (pct >= 45 ? 'mid' : 'lo'));
+      var cardActs = [];
+      var rh = safeRelHref(r.report_html);
+      if (rh) cardActs.push('<a href="' + esc(rh) + '" target="_blank" rel="noopener noreferrer">查看报告 ↗</a>');
+      var dd = safeRelHref(r.date_dir || r.batch_id || '');
+      if (dd) cardActs.push('<a href="' + esc(dd + '/daily-summary.html') + '" target="_blank" rel="noopener noreferrer">当日汇总 ↗</a>');
       return '<div class="card"><div class="label">' + esc(k) + '</div>'
         + '<div class="val val-accent">' + esc(fmtPct(pct)) + '</div>'
         + '<div style="margin:2px 0 8px"><span class="score-track" style="width:100%"><span class="score-fill ' + barCls + '" style="width:' + barW.toFixed(1) + '%"></span></span></div>'
-        + '<div class="sub">' + esc(r.run_date) + ' · ' + deltaBadge(r.delta_mean_score_percent) + ' · <code>' + esc(r.commit || '—') + '</code></div></div>';
+        + '<div class="sub">' + esc(r.run_date) + ' · ' + deltaBadge(r.delta_mean_score_percent) + ' · <code>' + esc(r.commit || '—') + '</code></div>'
+        + (cardActs.length ? '<div class="card-actions">' + cardActs.join('<span class="muted">·</span>') + '</div>' : '')
+        + '</div>';
     }}).join('') || '<div class="card"><div class="label">当前样本集暂无完整记录</div><div class="val">—</div></div>';
     document.getElementById('kpi-cards').innerHTML = cardsHtml;
 
@@ -467,7 +508,7 @@ html.is-embed .scroll{{margin:0 0 16px}}
       }}
       return '<tr>'
         + '<td class="col-nowrap">' + esc(r.run_date) + '</td>'
-        + '<td class="col-nowrap"><strong>' + esc((r.subject_name || r.subject_id) + ' (' + r.config_group + ')') + '</strong></td>'
+        + '<td class="col-nowrap">' + subjectCell(r, true) + '</td>'
         + '<td class="col-nowrap"><code>' + esc(r.commit || '—') + '</code></td>'
         + '<td class="num">' + esc(fmtDone(r)) + '</td>'
         + '<td class="num">' + scoreBar(r.overall_mean_score_percent) + '</td>'
@@ -479,7 +520,7 @@ html.is-embed .scroll{{margin:0 0 16px}}
         + '<td class="num">' + esc(fmtNum(r.llm_total_tokens)) + '</td>'
         + '<td class="num">' + esc(fmtNum(r.total_wall_seconds, 1)) + '</td>'
         + '<td class="num col-nowrap">' + esc(fmtCache(r)) + '</td>'
-        + '<td class="col-nowrap">' + reportLinks(r) + '</td>'
+        + '<td class="col-nowrap col-sticky-r">' + reportLinks(r) + '</td>'
         + '</tr>';
     }}).join('') || '<tr><td colspan="14" class="meta">暂无完整运行记录。</td></tr>';
 
@@ -488,13 +529,13 @@ html.is-embed .scroll{{margin:0 0 16px}}
       var reason = r.completion_reason === 'time_boxed' ? '8h 兜底截断 (time_boxed)' : (r.archive_reason || '—');
       return '<tr>'
         + '<td class="col-nowrap">' + esc(r.date_dir || r.batch_id || r.run_date) + '</td>'
-        + '<td class="col-nowrap">' + esc((r.subject_name || r.subject_id) + ' (' + r.config_group + ')') + '</td>'
+        + '<td class="col-nowrap">' + subjectCell(r, false) + '</td>'
         + '<td class="col-nowrap"><code>' + esc(r.commit || '—') + '</code></td>'
         + '<td class="num">' + esc(fmtDone(r)) + '</td>'
         + '<td class="num">' + scoreBar(r.overall_mean_score_percent) + '</td>'
         + '<td class="col-nowrap">' + esc(reason) + '</td>'
         + '<td class="num">' + esc(fmtNum(r.llm_total_tokens)) + '</td>'
-        + '<td class="col-nowrap">' + reportLinks(r) + '</td>'
+        + '<td class="col-nowrap col-sticky-r">' + reportLinks(r) + '</td>'
         + '</tr>';
     }}).join('') || '<tr><td colspan="8" class="meta">暂无归档记录。</td></tr>';
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(notifyEmbedHeight);

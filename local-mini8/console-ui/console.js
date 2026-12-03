@@ -766,16 +766,33 @@ async function dailyPage(gen, query) {
     return;
   }
   const totalRuns = days.reduce((n, d) => n + (d.runs || []).length, 0);
-  const latestDate = days[0].date;
+  const latestDay = days[0];
+  const latestDate = latestDay.date;
   const params = new URLSearchParams(query || "");
   const initialTab =
     params.get("tab") === "archive" || !catalog.has_trend ? "archive" : "trend";
   const fmtMs = (v) => (v == null ? "—" : `${Number(v).toFixed(1)} ms`);
   const fmtSec = (v) => (v == null ? "—" : `${Number(v).toFixed(2)} s`);
   const fmtNum = (v) => (v == null ? "—" : Number(v).toLocaleString("zh-CN"));
-  const standaloneBtn = catalog.has_trend
-    ? `<a class="btn" href="/daily-reports/daily-trend.html" target="_blank" rel="noopener noreferrer">独立打开看板 ↗</a>`
+  const latestHtmlRuns = (latestDay.runs || []).filter((r) => r.has_html);
+  const latestChips = latestHtmlRuns
+    .map((r) => {
+      const rUrl = `/daily-reports/${encodeURIComponent(r.date)}/${encodeURIComponent(r.run_name)}/daily_eval_report.html`;
+      const cfgTag = r.config_group ? ` (${r.config_group})` : "";
+      const scoreTxt = r.score != null ? ` · ${percent(r.score)}` : "";
+      return `<a class="daily-report-chip" href="${rUrl}" target="_blank" rel="noopener noreferrer"><span>${escapeHTML(r.subject_name + cfgTag)}</span><strong>${escapeHTML(scoreTxt)}</strong><em>↗</em></a>`;
+    })
+    .join("");
+  const latestSummaryChip = latestDay.has_summary
+    ? `<a class="daily-report-chip daily-report-chip-summary" href="/daily-reports/${encodeURIComponent(latestDate)}/daily-summary.html" target="_blank" rel="noopener noreferrer"><span>当日汇总对比</span><em>↗</em></a>`
     : "";
+  const latestBarHtml =
+    latestChips || latestSummaryChip
+      ? `<section class="daily-latest-bar" aria-label="最新批次报告直达">
+           <div class="daily-latest-meta"><strong>最新报告直达</strong><code>${escapeHTML(latestDate)}</code></div>
+           <div class="daily-latest-links">${latestSummaryChip}${latestChips}</div>
+         </section>`
+      : "";
   main.innerHTML =
     `<div class="head daily-head">
        <div>
@@ -787,9 +804,9 @@ async function dailyPage(gen, query) {
            <button type="button" role="tab" data-daily-tab="trend" aria-selected="${initialTab === "trend"}">跨天趋势</button>
            <button type="button" role="tab" data-daily-tab="archive" aria-selected="${initialTab === "archive"}">历史批次与 Diff <span class="tab-count">${totalRuns}</span></button>
          </div>
-         ${standaloneBtn}
        </div>
      </div>
+     ${latestBarHtml}
      <div id="daily-pane-trend"${initialTab === "trend" ? "" : " hidden"}>
        ${
          catalog.has_trend
