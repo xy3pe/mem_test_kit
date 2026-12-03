@@ -76,7 +76,16 @@ function notify(msg) {
 function header(title, sub, action = "", back = "") {
   return `${back ? `<div class="crumb"><a href="#/tasks">任务管理</a> / ${escapeHTML(back)}</div>` : ""}<div class="head"><div><h1>${escapeHTML(title)}</h1><small>${escapeHTML(sub)}</small></div><div class="actions">${action}</div></div>`;
 }
+const cacheScopeLabels = {
+  isolated: "任务独立缓存",
+  shared: "复用日评共享缓存",
+};
+const backendModeLabels = {
+  external: "外部后端（本机端口）",
+  "ephemeral-docker": "按任务临时容器（ephemeral-docker）",
+};
 const selectedReports = new Set();
+const selectedDailyDiff = new Set();
 const reportUrl = (id) => `/reports/${id}/daily_eval_report.html`;
 const reportLink = (id) => `<a href="${reportUrl(id)}" target="_blank" rel="noopener">查看报告 ↗</a>`;
 const storageLink = (id) => `<a href="#/storage?task=${id}">浏览存储</a>`;
@@ -93,10 +102,11 @@ async function listPage(gen) {
      <section class="panel"><div class="rowhead"><h2>任务列表</h2><div class="toolbar">
      <input type="search" aria-label="搜索任务" placeholder="搜索任务 ID、名称或模型" value="${escapeHTML(taskFilter.q)}">
      <select aria-label="筛选状态">${opt("", "全部状态", taskFilter.s)}${Object.entries(statusLabels).map(([k,v]) => opt(k,v,taskFilter.s)).join("")}</select>
-     <span class="compare-count" aria-live="polite"></span><button type="button" id="compare" disabled>报告对比 ↗</button>
+     <span class="compare-count" aria-live="polite"></span><button type="button" id="compare" disabled>报告对比 ↗</button><button type="button" id="compare-diff" disabled title="同题交集配对对比：含根因迁移矩阵与时延退化门禁">配对 Diff ↗</button>
      </div></div><div id="rows"></div></section>`;
   const rows = main.querySelector("#rows");
   const compare = main.querySelector("#compare");
+  const compareDiff = main.querySelector("#compare-diff");
   const search = main.querySelector('input[type="search"]');
   const status = main.querySelector("select");
   function syncSelection() {
@@ -106,9 +116,10 @@ async function listPage(gen) {
       box.checked = selectedReports.has(id);
       box.disabled = !available.has(id) || (!box.checked && ids.length === 2);
       box.closest("tr").classList.toggle("selected-task", box.checked);
-      box.parentElement.title = !available.has(id) ? "任务尚无报告" : "选择此任务进行报告对比";
+      box.parentElement.title = !available.has(id) ? "任务尚无报告" : "选择此任务进行报告对比或配对 Diff";
     }
     compare.disabled = ids.length !== 2;
+    compareDiff.disabled = ids.length !== 2;
     main.querySelector(".compare-count").textContent = `已选 ${ids.length}/2 · 先选为基线`;
   }
   function renderRows() {
@@ -140,6 +151,9 @@ async function listPage(gen) {
   };
   compare.onclick = () => {
     if (selectedReports.size === 2) window.open("/comparisons/" + [...selectedReports].join("/"), "_blank", "noopener");
+  };
+  compareDiff.onclick = () => {
+    if (selectedReports.size === 2) window.open("/diffs/" + [...selectedReports].join("/"), "_blank", "noopener");
   };
   search.oninput = () => { taskFilter.q = search.value; renderRows(); };
   status.onchange = () => { taskFilter.s = status.value; renderRows(); };
@@ -426,17 +440,21 @@ async function configPage(id, copy, gen, requestedSubject) {
           <label>API Key<input type="password" name="key" autocomplete="off" placeholder="${settings.key_available ? "已配置本机凭据" : "启动时填写，仅用于本次执行"}"></label>
           ${field("max_tokens", "最大输出 Token", cfg.max_tokens, "number", 'min="1" max="131072"')}
         </div>
-        <div class="storage-title"><strong>缓存策略</strong><span>关闭后，本任务跳过对应缓存的读取和写入。</span></div>
+        <div class="storage-title"><strong>缓存策略</strong><span>关闭后跳过对应缓存读写；目录可选独立隔离或复用日评共享大缓存。</span></div>
         <div class="cache-settings">${Object.entries(cacheLabels)
           .map(
             ([key, label]) =>
               `<label>${label}${cacheSwitch(key, cfg.cache[key], label)}</label>`,
           )
-          .join("")}</div>
+          .join("")}<label>缓存目录<select name="cache_scope">${opt("isolated", "任务独立缓存（默认隔离）", cfg.cache_scope || "isolated")}${opt("shared", "复用日评共享缓存（$DAILY_BENCH_ROOT/cache）", cfg.cache_scope || "isolated")}</select></label></div>
         ${
           agent
-            ? `<div class="storage-title"><strong>存储后端</strong><span>127.0.0.1</span></div>
-        <div class="storage-settings">
+            ? `<div class="storage-title"><strong>存储后端</strong><span>支持连接本机外部服务，或按任务自动拉起并销毁隔离容器。</span></div>
+        <div class="storage-mode-row">
+          <label>启动模式<select name="backend_mode">${opt("external", "外部后端（连接本机端口）", cfg.backend_mode || "external")}${opt("ephemeral-docker", "按任务自动起删容器（ephemeral-docker）", cfg.backend_mode || "external")}</select></label>
+          <small id="backend-mode-note"></small>
+        </div>
+        <div class="storage-settings" id="storage-ports">
           ${field("redis_port", "Redis 端口", cfg.redis_port, "number", 'min="1" max="65535"')}
           ${field("es_port", "Elasticsearch 端口", cfg.es_port, "number", 'min="1" max="65535"')}
           ${field("milvus_port", "Milvus 端口", cfg.milvus_port, "number", 'min="1" max="65535"')}
@@ -468,6 +486,19 @@ async function configPage(id, copy, gen, requestedSubject) {
     const kv = form.querySelector("#kv");
     let editor;
     if (agent) {
+      const modeSel = form.querySelector('select[name="backend_mode"]');
+      const portsBox = form.querySelector("#storage-ports");
+      const modeNote = form.querySelector("#backend-mode-note");
+      function syncBackendMode() {
+        const ephem = modeSel.value === "ephemeral-docker";
+        portsBox.classList.toggle("storage-ports-disabled", ephem);
+        portsBox.querySelectorAll("input").forEach((inp) => { inp.disabled = ephem; });
+        modeNote.textContent = ephem
+          ? "启动时按所选检索后端镜像自动拉起独立容器并分配随机端口，任务结束后自动清理容器与卷（记忆快照与日志仍保留于存储浏览器）。"
+          : "连接 127.0.0.1 上已启动的 Redis / Elasticsearch / Milvus 端口。";
+      }
+      modeSel.onchange = syncBackendMode;
+      syncBackendMode();
       editor = mountMemoryEditor(
         form.querySelector("#memory-editor"),
         settings,
@@ -613,7 +644,15 @@ async function detail(id, gen) {
        ${agent ? `<dt>记忆引擎</dt><dd>${escapeHTML(settings.memory_engines[cfg.engine].label)}</dd>` : ""}
        <dt>缓存策略</dt><dd>${Object.entries(cacheLabels)
          .map(([key, label]) => label + (cfg.cache[key] ? "开启" : "关闭"))
-         .join(" · ")}</dd>
+         .join(" · ")} · ${escapeHTML(cacheScopeLabels[cfg.cache_scope || "isolated"] || cfg.cache_scope)}</dd>
+       ${agent ? `<dt>存储后端</dt><dd>${escapeHTML(backendModeLabels[cfg.backend_mode || "external"] || cfg.backend_mode)}${
+         (cfg.backend_mode || "external") === "external"
+           ? ` · 127.0.0.1（Redis ${cfg.redis_port} / ES ${cfg.es_port} / Milvus ${cfg.milvus_port}）`
+           : t.ephemeral_backend_destroyed
+             ? " · 临时容器已回收（记忆快照与日志保留）"
+             : ""
+       }</dd>` : ""}
+       ${t.has_report ? `<dt>报告文件</dt><dd><a href="/reports/${id}/daily_eval_report.html" target="_blank" rel="noopener">HTML 报告 ↗</a> · <a href="/reports/${id}/daily_eval_report.json" target="_blank" rel="noopener">JSON</a> · <a href="/reports/${id}/daily_eval_report.md" target="_blank" rel="noopener">Markdown</a></dd>` : ""}
        ${t.launch_environment ? `<dt>实际启动节点</dt><dd>${escapeHTML(t.launch_environment.launch_node)} · Python ${escapeHTML(t.launch_environment.python_version || "版本未记录")}</dd>` : ""}
        <dt>测试对象</dt><dd>${escapeHTML(subjectLabel(cfg))}${revision ? ` · <code>${escapeHTML(revision)}</code>` : ""}</dd><dt>运行配置</dt><dd>Top ${cfg.cutoff}${
          agent
@@ -693,6 +732,114 @@ async function storagePage(gen, query) {
   await loadStores(params.get("store"));
 }
 
+async function dailyPage(gen) {
+  const catalog = await api("/api/daily-reports");
+  if (gen !== generation) return;
+  const allKeys = new Set();
+  for (const d of catalog.days || []) {
+    for (const r of d.runs || []) allKeys.add(r.run_dir);
+  }
+  for (const key of selectedDailyDiff) if (!allKeys.has(key)) selectedDailyDiff.delete(key);
+  const trendAction = catalog.has_trend
+    ? `<a class="btn primary" href="/daily-reports/daily-trend.html" target="_blank" rel="noopener">新标签页打开趋势看板 ↗</a>`
+    : "";
+  main.innerHTML = header(
+    "日评趋势与历史归档",
+    `定时日评目录：${catalog.reports_dir}`,
+    trendAction,
+  );
+  if (!catalog.available || !(catalog.days || []).length) {
+    main.innerHTML += empty(
+      "尚无定时日评报告",
+      `当前日评目录 <code>${escapeHTML(catalog.reports_dir)}</code> 下未找到历史报告；可通过 <code>--daily-reports &lt;目录&gt;</code> 指定包含 <code>YYYY-MM-DD</code> 日评结果的目录。`,
+    );
+    return;
+  }
+  const totalRuns = catalog.days.reduce((n, d) => n + d.runs.length, 0);
+  const fmtMs = (v) => (v == null ? "—" : `${Number(v).toFixed(1)} ms`);
+  const fmtSec = (v) => (v == null ? "—" : `${Number(v).toFixed(2)} s`);
+  const fmtNum = (v) => (v == null ? "—" : Number(v).toLocaleString("zh-CN"));
+  main.innerHTML +=
+    `<div class="metrics">${metric("归档批次数", catalog.days.length)}${metric("历史报告总数", totalRuns)}${metric("最新批次", catalog.days[0].date)}${metric("趋势看板", catalog.has_trend ? "已就绪" : "未生成")}</div>
+     <div class="daily-tabs" role="tablist" aria-label="日评视图">
+       <button type="button" role="tab" data-daily-tab="trend" aria-selected="true">跨天趋势看板</button>
+       <button type="button" role="tab" data-daily-tab="archive" aria-selected="false">历史批次与配对 Diff</button>
+     </div>
+     <div id="daily-pane-trend"><iframe class="explorer-frame" title="跨天趋势看板" src="/daily-reports/daily-trend.html"></iframe></div>
+     <div id="daily-pane-archive" hidden>
+       <section class="panel"><div class="rowhead"><h2>按日期归档（勾选任意两份报告发起同题配对 Diff）</h2>
+         <div class="toolbar"><span id="daily-diff-count" class="compare-count" aria-live="polite"></span><button type="button" id="daily-diff-btn" disabled>配对 Diff ↗</button></div>
+       </div><div id="daily-batches"></div></section>
+     </div>`;
+  const paneTrend = main.querySelector("#daily-pane-trend");
+  const paneArchive = main.querySelector("#daily-pane-archive");
+  main.querySelectorAll("[data-daily-tab]").forEach((b) => {
+    b.onclick = () => {
+      const target = b.dataset.dailyTab;
+      main.querySelectorAll("[data-daily-tab]").forEach((x) => x.setAttribute("aria-selected", String(x === b)));
+      paneTrend.hidden = target !== "trend";
+      paneArchive.hidden = target !== "archive";
+    };
+  });
+  const batchesEl = main.querySelector("#daily-batches");
+  const diffBtn = main.querySelector("#daily-diff-btn");
+  const diffCnt = main.querySelector("#daily-diff-count");
+  batchesEl.innerHTML = catalog.days
+    .map((day) => {
+      const summaryLink = day.has_summary
+        ? `<a href="/daily-reports/${encodeURIComponent(day.date)}/daily-summary.html" target="_blank" rel="noopener">当日汇总对比 ↗</a>`
+        : '<span class="muted">无当日汇总</span>';
+      const rowsHtml = day.runs
+        .map((r) => {
+          const rUrl = `/daily-reports/${encodeURIComponent(r.date)}/${encodeURIComponent(r.run_name)}/daily_eval_report.html`;
+          const tokTxt =
+            r.llm_logical_tokens != null && r.llm_logical_tokens !== r.llm_total_tokens
+              ? `${fmtNum(r.llm_total_tokens)} / ${fmtNum(r.llm_logical_tokens)}`
+              : fmtNum(r.llm_total_tokens);
+          return `<tr>
+            <td><div class="task-entry"><label class="compare-choice"><input type="checkbox" data-daily-diff="${escapeHTML(r.run_dir)}" aria-label="选择日评报告 ${escapeHTML(r.run_dir)}"></label>
+              <div><strong>${escapeHTML(r.subject_name)}</strong>${r.config_group ? ` <small>（${escapeHTML(r.config_group)}）</small>` : ""}<code class="task-id">${escapeHTML(r.run_name)}</code>
+              <small>${escapeHTML(r.selection_key || "—")} · Top ${escapeHTML(r.cutoff ?? "—")}${r.commit ? ` · ${escapeHTML(r.commit)}` : ""}</small></div></div></td>
+            <td>${percent(r.score)}<small>${r.succeeded ?? "—"} / ${r.planned ?? "—"} 题</small></td>
+            <td>${fmtMs(r.ret_p50_ms)} / ${fmtMs(r.ret_p95_ms)}</td>
+            <td>${fmtMs(r.write_p50_ms)}</td>
+            <td>${fmtSec(r.e2e_p50_s)}</td>
+            <td>${escapeHTML(tokTxt)}</td>
+            <td>${r.has_html ? `<a href="${rUrl}" target="_blank" rel="noopener">查看报告 ↗</a>` : '<span class="muted">仅 JSON</span>'}</td>
+          </tr>`;
+        })
+        .join("");
+      return `<div class="daily-batch"><div class="daily-batch-head"><h3>${escapeHTML(day.date)}（${day.runs.length} 份报告）</h3>${summaryLink}</div>
+        <div class="tablewrap"><table class="task-table"><thead><tr><th>对象 / 配置组</th><th>综合均分</th><th>检索 P50/P95</th><th>写入 P50</th><th>用户 E2E P50</th><th>LLM Token (实际/等效)</th><th>操作</th></tr></thead><tbody>${rowsHtml}</tbody></table></div></div>`;
+    })
+    .join("");
+  function syncDailyDiff() {
+    const picked = [...selectedDailyDiff];
+    for (const box of batchesEl.querySelectorAll("[data-daily-diff]")) {
+      const key = box.dataset.dailyDiff;
+      box.checked = selectedDailyDiff.has(key);
+      box.disabled = !box.checked && picked.length === 2;
+      box.closest("tr").classList.toggle("selected-task", box.checked);
+    }
+    diffBtn.disabled = picked.length !== 2;
+    diffCnt.textContent = `已选 ${picked.length}/2 · 先选为基线`;
+  }
+  batchesEl.onchange = ({ target }) => {
+    if (!target.matches("[data-daily-diff]")) return;
+    const key = target.dataset.dailyDiff;
+    if (target.checked && selectedDailyDiff.size < 2) selectedDailyDiff.add(key);
+    else selectedDailyDiff.delete(key);
+    syncDailyDiff();
+  };
+  diffBtn.onclick = () => {
+    if (selectedDailyDiff.size === 2) {
+      const [a, b] = [...selectedDailyDiff];
+      window.open(`/daily-diffs/${a}/${b}`, "_blank", "noopener");
+    }
+  };
+  syncDailyDiff();
+}
+
 async function route() {
   clearTimeout(timer);
   const gen = ++generation;
@@ -701,21 +848,22 @@ async function route() {
   if (page === "reports") history.replaceState(null, "", "#/tasks");
   const active = ["configs", "config", "copy"].includes(page)
         ? "config"
-        : ["environments", "storage"].includes(page)
+        : ["environments", "storage", "daily"].includes(page)
           ? page
           : "tasks";
   document.querySelectorAll("[data-nav]").forEach((a) => {
     if (a.dataset.nav === active) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   });
-  document.title = `${{ tasks: "任务管理", config: "配置管理", environments: "环境管理", storage: "存储浏览器" }[active]} · Agent Memory`;
+  document.title = `${{ tasks: "任务管理", config: "配置管理", environments: "环境管理", storage: "存储浏览器", daily: "日评趋势" }[active]} · Agent Memory`;
   main.setAttribute("aria-busy", "true");
   try {
     if (!settings) {
       settings = await api("/api/defaults");
     }
     if (gen !== generation) return;
-    if (page === "storage") await storagePage(gen, query);
+    if (page === "daily") await dailyPage(gen);
+    else if (page === "storage") await storagePage(gen, query);
     else if (page === "environments") await environmentPage();
     else if (page === "configs") await configLibrary(gen);
     else if (page === "config" || page === "copy")

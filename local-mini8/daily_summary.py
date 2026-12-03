@@ -1952,11 +1952,26 @@ def render_daily_summary_html(summary: Mapping[str, Any]) -> str:
             f'<p class="meta">{t["role"]}任务 · <a href="/reports/{escape(t["id"])}/{REPORT_HTML_NAME}">'
             f'{escape(t["name"])} · <code>{escape(t["id"])}</code></a></p>' for t in tasks
         )
+        if len(tasks) == 2:
+            task_links += (
+                f'<p class="meta"><a href="/diffs/{escape(tasks[0]["id"])}/{escape(tasks[1]["id"])}">'
+                "切换至同题配对 Diff（根因迁移矩阵 + 配对时延门禁）↗</a></p>"
+            )
         if len(groups) > 1:
             task_links += '<p class="note">两个任务的样本集不同，以下分组展示各自的指标。</p>'
-    footer_links = ('<a href="/#/tasks">返回任务管理</a>' if tasks else
-                    '<a href="daily-summary.json">数据文件 (JSON)</a> · <a href="daily-summary.md">Markdown 版本</a> · '
-                    '<a href="daily-suite-index.md">当日报告目录</a>')
+    footer_links = (
+        (
+            '<a href="/#/tasks">返回任务管理</a>'
+            + (
+                f' · <a href="/diffs/{escape(tasks[0]["id"])}/{escape(tasks[1]["id"])}">同题配对 Diff</a>'
+                if len(tasks) == 2
+                else ""
+            )
+        )
+        if tasks
+        else '<a href="daily-summary.json">数据文件 (JSON)</a> · <a href="daily-summary.md">Markdown 版本</a> · '
+        '<a href="daily-suite-index.md">当日报告目录</a>'
+    )
     sections_html: list[str] = []
 
     for g_idx, group in enumerate(groups, start=1):

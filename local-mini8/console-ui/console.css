@@ -179,6 +179,15 @@ nav a:hover {
   border: 1px solid currentColor; border-radius: 2px;
 }
 .server::after { top: 9px; }
+.trend::before {
+  content: ""; position: absolute; left: 1px; bottom: 2px; width: 3px; height: 5px;
+  background: currentColor; border-radius: 1px;
+  box-shadow: 5px -3px 0 0 currentColor, 10px -6px 0 0 currentColor;
+}
+.trend::after {
+  content: ""; position: absolute; left: 1px; right: 1px; bottom: 0; height: 1.5px;
+  background: currentColor;
+}
 main { width: 100%; min-width: 0; padding: 18px clamp(16px, 2vw, 38px) 28px; }
 .head {
   display: flex;
@@ -744,7 +753,16 @@ label small,
 .feature-notes dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px 20px; margin: 10px 0 0; }
 .feature-notes dt { font-weight: 600; color: var(--ink); }
 .feature-notes dd { margin: 2px 0 0; }
+.daily-tabs { display: flex; gap: 6px; margin-bottom: 16px; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+.daily-tabs button[aria-selected="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.daily-batch { margin-bottom: 16px; }
+.daily-batch-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.daily-batch-head h3 { margin: 0; font-size: 1rem; }
+.storage-ports-disabled { opacity: 0.52; }
+.storage-mode-row { display: grid; grid-template-columns: minmax(220px, 340px) 1fr; gap: 10px 16px; align-items: end; margin-bottom: 10px; }
+.storage-mode-row small { color: var(--muted); font-size: 0.82rem; padding-bottom: 7px; }
 @media (max-width: 700px) {
+  .storage-mode-row { grid-template-columns: 1fr; }
   .map-viewport { --stem: 10px; }
   .map-canvas { padding: 9px; }
   .map-root > .engine-root { width: 154px; }
