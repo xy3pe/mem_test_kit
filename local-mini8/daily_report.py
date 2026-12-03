@@ -3848,7 +3848,7 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
                     "label": "本地引擎（ES/Milvus/排序）",
                     "value": rtot.get("local_engine_ms") or 0.0,
                     "display": f"{_fmt_num((rtot.get('local_engine_ms') or 0.0) / 1000.0, digits=1)}s",
-                    "color": "#2563eb",
+                    "color": "#0f766e",
                 },
                 {
                     "label": "上游模型/Embedding",
