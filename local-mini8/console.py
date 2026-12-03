@@ -71,6 +71,8 @@ class Handler(BaseHTTPRequestHandler):
                 name, mime = STATIC[path]
                 return self.respond(200, (ASSETS / name).read_bytes(), mime, explorer_page=path == "/explorer")
             root = self.server.task_root
+            if post and path == "/api/memory-config/validate":
+                return self.respond(200, tasks.validate_memory_config(body))
             if path.startswith("/api/explorer"):
                 return self.explorer(path, dict(parse_qsl(url.query)), body if post else None)
             if path == "/api/cache-defaults":

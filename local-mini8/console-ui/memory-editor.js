@@ -3,6 +3,7 @@
 function mountMemoryEditor(panel, settings, cfg) {
   const fields = new Map();
   const branches = [];
+  let explicitOverrides = cfg.overrides;
 
   function renderField(spec, gate = false) {
     const { key, type, label, help, choices } = spec;
@@ -165,13 +166,166 @@ function mountMemoryEditor(panel, settings, cfg) {
   refresh();
   return {
     fields,
-    collect(config) {
+    collect() {
+      const config = {
+        engine: engineOptions.querySelector(":checked").value,
+        overrides: Object.create(null),
+      };
       for (const [key, spec] of fields) {
         const value = read(key);
+        if (inputs.get(key).validity.badInput) throw Error(spec.label + " 需要有效数值");
         if (!key.includes(".")) config[key] = value;
-        else if (value !== spec.default || cfg.overrides[key] === value)
+        else if (value !== spec.default || explicitOverrides[key] === value)
           config.overrides[key] = value;
       }
+      return config;
     },
+    apply(config) {
+      explicitOverrides = config.overrides;
+      engineOptions.querySelectorAll("input").forEach((el) => {
+        el.checked = el.value === config.engine;
+      });
+      engineHelp.textContent = settings.memory_engines[config.engine].description;
+      for (const [key, spec] of fields) {
+        const value = key.includes(".") ? (config.overrides[key] ?? spec.default) : config[key];
+        const el = inputs.get(key);
+        if (spec.type === "boolean") el.checked = value;
+        else el.value = value;
+      }
+      refresh();
+    },
+  };
+}
+
+function mountMemoryConfig(form, settings, cfg) {
+  const tree = mountMemoryEditor(form.querySelector("#memory-editor"), settings, cfg);
+  const kv = form.querySelector("#kv");
+  const text = form.querySelector("#memory-text");
+  const status = form.querySelector("#memory-text-status");
+  const pendingMessage = "纯文本配置尚未应用，请先点击“文本转图形”。";
+  const parameters = new Map([...tree.fields].filter(([key]) => key.includes(".")));
+  form.querySelector("#known-parameters").innerHTML = [...parameters.values()]
+    .map((spec) => opt(spec.key, spec.label, "")).join("");
+
+  let lastText;
+  function feedback(message, error = false) {
+    status.textContent = message;
+    status.classList.toggle("formerror", error);
+    text.setAttribute("aria-invalid", String(error && text.value !== lastText));
+  }
+  function graphChanged() {
+    feedback(text.value === lastText ? "图形配置已修改，可重新生成文本。" : "文本和图形均已修改，请选择转换方向。");
+  }
+  function addRow(key = "", value = "") {
+    const row = document.createElement("div");
+    row.className = "kv";
+    row.innerHTML = '<input aria-label="参数键" list="known-parameters" required placeholder="输入或选择参数路径"><input aria-label="参数值" type="text" required placeholder="数值、布尔或枚举"><button type="button">移除</button>';
+    const [name, input] = row.querySelectorAll("input");
+    name.value = key;
+    input.value = key ? JSON.stringify(value) : "";
+    row.querySelector("button").onclick = () => {
+      row.remove();
+      graphChanged();
+    };
+    kv.append(row);
+    return name;
+  }
+  function showCustom(overrides) {
+    kv.replaceChildren();
+    for (const [key, value] of Object.entries(overrides)) {
+      if (!parameters.has(key)) addRow(key, value);
+    }
+  }
+  function collect() {
+    const config = tree.collect();
+    for (const row of kv.children) {
+      const [name, input] = row.querySelectorAll("input");
+      const key = name.value.trim(), raw = input.value.trim();
+      if (!key || !raw) throw Error("请补全自定义参数的键和值。");
+      if (Object.hasOwn(config.overrides, key)) throw Error("参数重复：" + key);
+      try {
+        config.overrides[key] = JSON.parse(raw);
+      } catch {
+        config.overrides[key] = raw;
+      }
+    }
+    return config;
+  }
+  function writeText(config) {
+    const { engine, overrides } = config;
+    const controls = Object.fromEntries([...tree.fields.keys()]
+      .filter((key) => !parameters.has(key)).map((key) => [key, config[key]]));
+    const defaults = Object.fromEntries([...parameters]
+      .filter(([key]) => !Object.hasOwn(overrides, key))
+      .map(([key, spec]) => [key, spec.default]));
+    lastText = JSON.stringify({ engine, ...controls, overrides, defaults }, null, 2);
+    text.value = lastText;
+    const formError = form.querySelector("[role=alert]");
+    if (formError.textContent === pendingMessage) formError.textContent = "";
+  }
+  function parseText() {
+    let doc;
+    try {
+      doc = JSON.parse(text.value);
+    } catch (err) {
+      throw Error("JSON 格式错误：" + err.message);
+    }
+    const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+    if (!isObject(doc) || !isObject(doc.overrides))
+      throw Error("配置和 overrides 均须为 JSON 对象。");
+    const { defaults = {}, ...config } = doc;
+    if (!isObject(defaults)) throw Error("defaults 须为 JSON 对象。");
+    for (const key of Object.keys(config)) {
+      if (key !== "engine" && key !== "overrides" && !(tree.fields.has(key) && !parameters.has(key)))
+        throw Error("未知的 Agent Memory 配置字段：" + key);
+    }
+    for (const [key, value] of Object.entries(defaults)) {
+      const spec = parameters.get(key);
+      if (!spec) throw Error("未知的默认参数：" + key);
+      if (value === spec.default) continue;
+      if (Object.hasOwn(config.overrides, key)) throw Error("参数重复：" + key);
+      config.overrides[key] = value;
+    }
+    return config;
+  }
+
+  showCustom(cfg.overrides);
+  writeText(collect());
+  form.querySelector("#add-kv").onclick = () => {
+    addRow().focus();
+    graphChanged();
+  };
+  form.addEventListener("input", (event) => {
+    if (event.target === text) {
+      feedback(text.value === lastText ? "" : "文本已修改，点击“文本转图形”应用。");
+    } else if (event.target.closest("#memory-editor, #kv")) graphChanged();
+  });
+  for (const button of form.querySelectorAll("[data-memory-action]")) {
+    button.onclick = async () => {
+      const apply = button.dataset.memoryAction === "apply";
+      form.inert = true;
+      try {
+        const config = await api("/api/memory-config/validate", apply ? parseText() : collect());
+        if (apply) {
+          tree.apply(config);
+          showCustom(config.overrides);
+        }
+        writeText(config);
+        feedback(apply ? "文本已应用到图形配置。" : "已从图形配置生成文本。");
+      } catch (err) {
+        feedback(err.message, true);
+      } finally {
+        form.inert = false;
+        if (form.isConnected) button.focus({ preventScroll: true });
+      }
+    };
+  }
+  return () => {
+    if (text.value !== lastText) {
+      feedback(pendingMessage);
+      text.focus();
+      throw Error(pendingMessage);
+    }
+    return collect();
   };
 }

@@ -447,7 +447,13 @@ async function configPage(id, copy, gen, requestedSubject) {
     </div>
     ${
       agent
-        ? `<section class="panel" id="memory-editor"></section>
+        ? `<section class="panel memory-text-panel" aria-labelledby="memory-text-title">
+      <div class="rowhead"><h2 id="memory-text-title"><label for="memory-text">Agent Memory 纯文本配置</label></h2>
+        <div class="actions"><button type="button" data-memory-action="export">↑ 图形转文本</button><button type="button" data-memory-action="apply">↓ 文本转图形</button></div>
+      </div><p class="help" id="memory-text-help">使用 JSON 编辑。修改 defaults 中的默认值会生成覆盖项，删除 overrides 中的参数可恢复默认值。</p>
+      <textarea id="memory-text" rows="7" spellcheck="false" autocapitalize="off" aria-describedby="memory-text-help memory-text-status"></textarea>
+      <p id="memory-text-status" role="status" aria-live="polite"></p>
+    </section><section class="panel" id="memory-editor"></section>
     <section class="panel kv-panel"><div class="rowhead"><h2>自定义参数</h2><button type="button" id="add-kv">＋ 添加参数</button></div><p class="help">参数键相对于 memory_api，值支持数值、布尔值和枚举。</p><datalist id="known-parameters"></datalist><div id="kv"></div></section>`
         : `<section class="panel"><h2>${escapeHTML(meta.label)} 配置</h2><div class="native-fields">
     ${field("cutoff", "检索深度 Top K", cfg.cutoff, "number", 'min="1" max="200"')}
@@ -465,34 +471,7 @@ async function configPage(id, copy, gen, requestedSubject) {
       )
       .join("")}</div></section>`
     }`;
-    const kv = form.querySelector("#kv");
-    let editor;
-    if (agent) {
-      editor = mountMemoryEditor(
-        form.querySelector("#memory-editor"),
-        settings,
-        cfg,
-      );
-      form.querySelector("#known-parameters").innerHTML = [
-        ...editor.fields.values(),
-      ]
-        .filter((spec) => spec.key.includes("."))
-        .map((spec) => opt(spec.key, spec.label, ""))
-        .join("");
-      const addRow = (key = "", value = "") => {
-        const row = document.createElement("div");
-        row.className = "kv";
-        row.innerHTML = `<input aria-label="参数键" list="known-parameters" value="${escapeHTML(key)}" required placeholder="输入或选择参数路径" /><input aria-label="参数值" type="text" required value="${escapeHTML(value)}" placeholder="数值、布尔或枚举" /><button type="button">移除</button>`;
-        const select = row.querySelector('[aria-label="参数键"]');
-        row.querySelector("button").onclick = () => row.remove();
-        kv.append(row);
-        return select;
-      };
-      Object.entries(cfg.overrides).forEach(([k, v]) => {
-        if (!editor.fields.has(k)) addRow(k, v);
-      });
-      form.querySelector("#add-kv").onclick = () => addRow().focus();
-    }
+    const collectMemory = agent ? mountMemoryConfig(form, settings, cfg) : null;
     const collectSample = mountSampleEditor(
       form.querySelector("#sample-editor"),
       settings,
@@ -523,10 +502,7 @@ async function configPage(id, copy, gen, requestedSubject) {
               ? Number(raw.get(key))
               : String(raw.get(key)).trim();
       }
-      if (agent) {
-        config.overrides = Object.create(null);
-        editor.collect(config);
-      } else {
+      if (!agent) {
         config.system_params = Object.fromEntries(
           Object.entries(meta.fields).map(([k, spec]) => [
             k,
@@ -535,26 +511,12 @@ async function configPage(id, copy, gen, requestedSubject) {
         );
       }
       try {
+        if (agent) Object.assign(config, collectMemory());
         config.sample = collectSample();
       } catch (err) {
         msg.textContent = err.message;
         notify(err.message);
         return;
-      }
-      for (const row of kv?.children || []) {
-        const k = row.querySelector('[aria-label="参数键"]').value.trim();
-        if (Object.hasOwn(config.overrides, k)) {
-          msg.textContent = `参数重复：${k}`;
-          return;
-        }
-        const rawValue = row
-          .querySelector('[aria-label="参数值"]')
-          .value.trim();
-        try {
-          config.overrides[k] = JSON.parse(rawValue);
-        } catch {
-          config.overrides[k] = rawValue;
-        }
       }
       const buttons = [...main.querySelectorAll("button:not(:disabled)")];
       buttons.forEach((b) => (b.disabled = true));

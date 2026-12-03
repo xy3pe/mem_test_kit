@@ -638,6 +638,25 @@ label small,
 .storage-title strong { font-size: .85rem; }
 .storage-title span, .map-title span { font-size: .78rem; color: var(--muted); }
 .kv-panel .help { margin-bottom: 0; }
+.memory-text-panel textarea {
+  display: block;
+  width: 100%;
+  min-height: 6em;
+  resize: vertical;
+  border: 1px solid #b7c9c3;
+  border-radius: 6px;
+  background: #f8faf9;
+  color: var(--ink);
+  padding: 9px 12px;
+  font: .86rem/1.45 var(--mono);
+  tab-size: 2;
+}
+#config-form .memory-text-panel h2 label { font: inherit; }
+.memory-text-panel textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.memory-text-panel textarea[aria-invalid=true] { border-color: #a13c29; }
+#memory-text-status { margin: 6px 0 0; font-size: .84rem; color: var(--accent); overflow-wrap: anywhere; }
+#memory-text-status.formerror { margin-top: 6px; color: #9b3923; }
+#memory-text-status:empty { display: none; }
 @media (min-width: 1850px) {
   .model-settings { grid-template-columns: 1.3fr 1.35fr 1fr .7fr; }
 }

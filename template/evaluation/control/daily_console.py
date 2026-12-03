@@ -163,6 +163,14 @@ def config_from_json(payload, bench=None, *, default_cache=None, default_engine=
     return cfg
 
 
+def validate_memory_config(payload):
+    fields = ("engine", "classifier", "cutoff", "infer", "rewrite", "overrides")
+    if set(payload) != set(fields):
+        raise ValueError("Agent Memory 配置需要且仅接受 " + ", ".join(fields))
+    cfg = config_from_json({**DEFAULT, **payload})
+    return {k: cfg[k] for k in fields}
+
+
 def write_json(path, obj):
     with NamedTemporaryFile("w", dir=path.parent, delete=False, encoding="utf8") as f:
         json.dump(obj, f, ensure_ascii=False, indent=2, allow_nan=False)

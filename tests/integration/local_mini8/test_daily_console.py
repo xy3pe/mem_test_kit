@@ -393,6 +393,19 @@ class ConsoleTests(unittest.TestCase):
                 return response.status, response.read()
 
         self.assertEqual(request("POST", "/api/tasks", self.cfg, origin=False)[0], 403)
+        memory_fields = ("engine", "classifier", "cutoff", "infer", "rewrite", "overrides")
+        config = {k: self.cfg[k] for k in memory_fields}
+        config.update(engine="cloud", overrides={memory.S+"recency_tau_days": 12, memory.R+"mode": "true"})
+        url = "/api/memory-config/validate"
+        status, body = request("POST", url, config)
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body), config)
+        self.assertEqual(request("POST", url, config, origin=False)[0], 403)
+        for invalid in ({**config, "key": "private"}, {**config, "engine": "bad"}, {**config, "cutoff": 0},
+                        {**config, "overrides": {memory.E+"dedup_medium_similarity": 0.99}},
+                        {k: v for k, v in config.items() if k != "infer"}):
+            self.assertEqual(request("POST", url, invalid)[0], 400)
+        self.assertEqual(list(self.root.iterdir()), [])
         self.assertEqual(json.loads(request("GET", "/api/explorer")[1]), {"tasks": [], "mcp": False})
         self.assertIn('id="tab-milvus"', request("GET", "/explorer")[1].decode())
         self.assertEqual(request("POST", "/api/explorer/mcp/search", {}, origin=False)[0], 403)
