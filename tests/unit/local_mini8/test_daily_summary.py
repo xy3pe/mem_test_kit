@@ -236,6 +236,43 @@ def _make_subject_report(
 
 
 class DailySummaryTests(unittest.TestCase):
+    def test_task_comparison_uses_selected_order_and_retains_both_runs(self):
+        from daily_summary import build_task_comparison
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inputs = []
+            for ident, date, score in [("b" * 32, "2026-12-01", 0.0), ("a" * 32, "2026-12-02", 1.0)]:
+                folder = root / ident / "run"
+                doc = _make_subject_report(
+                    subject_id="agent_memory", subject_name="Agent Memory", subject_type="agent_memory",
+                    config_group="console", run_date=date, selection_key="selected",
+                    q_outcomes=[("sample", "q1", "single_fact_recall", score, bool(score), "succeeded", "answer")],
+                    llm_tokens=10, embed_tokens=5, wall_seconds=1, llm_hit_pct=50, embed_hit_pct=0,
+                )
+                _write_json(folder / "daily_eval_report.json", doc)
+                (folder / "daily_eval_report.html").write_text("report")
+                inputs.append((ident, "同名 <任务>", folder))
+            summary = build_task_comparison(inputs)
+            group, = summary["selection_groups"]
+            baseline, other = group["1_overview"]
+            self.assertEqual([baseline["run_dir"], other["run_dir"]], [i[0] for i in inputs])
+            self.assertTrue(baseline["is_baseline"])
+            self.assertEqual(other["delta_vs_baseline_percent"], 100)
+            self.assertEqual(group["5_question_diffs"]["baseline_loss_count"], 1)
+            html = render_daily_summary_html(summary)
+            self.assertIn("同名 &lt;任务&gt;", html)
+            self.assertNotIn("daily-suite-index.md", html)
+            for ident, _, _ in inputs:
+                self.assertIn(f"/reports/{ident}/daily_eval_report.html", html)
+            doc["1_test_subject"]["selection"]["selection_digest"] = "different"
+            _write_json(folder / "daily_eval_report.json", doc)
+            self.assertEqual(build_task_comparison(inputs)["selection_group_count"], 2)
+            with self.assertRaises(ValueError):
+                build_task_comparison(inputs[:1] * 2)
+            _write_json(folder / "daily_eval_report.json", {})
+            with self.assertRaises(ValueError):
+                build_task_comparison(inputs)
+
     def test_multi_subject_summary_groups_selection_keys_and_highlights_diffs(
         self,
     ) -> None:

@@ -551,6 +551,11 @@ class DailyReportTests(unittest.TestCase):
 
         md = render_daily_report_markdown(report)
         html = render_daily_report_html(report)
+        console_report = {**report, "2_config_group": {**report["2_config_group"], "config_group": "console",
+                                                      "description": "本地任务控制台"}}
+        console_html = render_daily_report_html(console_report)
+        self.assertIn('href="/#/tasks"', console_html)
+        self.assertNotIn('href="../../daily-trend.html"', console_html)
         for heading in (
             "1. 测试对象",
             "2. 配置组",

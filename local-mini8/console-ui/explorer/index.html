@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>存储浏览器 · Agent Memory</title>
+  <link rel="stylesheet" href="/explorer/style.css">
+  <script type="module" src="/explorer/app.js"></script>
+</head>
+<body>
+  <main class="shell">
+    <form id="scope-form" hidden class="scope-bar" autocomplete="off">
+      <div class="scope-fields">
+        <label>组织 <input name="org" value="local" maxlength="128"></label>
+        <label>用户 <input name="user" value="developer" maxlength="128"></label>
+        <label>空间 <input name="space" placeholder="默认" maxlength="128"></label>
+      </div>
+      <details class="scope-extra">
+        <summary>更多范围选项</summary>
+        <div class="scope-fields">
+          <label>Agent <input name="agent" maxlength="128"></label>
+          <label>会话 <input name="session" maxlength="128"></label>
+          <label>API key <input id="api-key" type="password" placeholder="按需填写"></label>
+        </div>
+      </details>
+      <div class="scope-actions">
+        <button class="primary" type="submit">加载范围</button>
+        <span id="scope-label" class="muted"></span>
+      </div>
+    </form>
+
+    <nav class="tabs" aria-label="浏览视图">
+      <button type="button" id="tab-records" aria-controls="records" aria-pressed="true">记忆记录</button>
+      <button type="button" id="tab-search" aria-controls="search" aria-pressed="false">检索轨迹</button>
+      <button type="button" id="tab-redis" aria-controls="backend" aria-pressed="false" hidden>Redis</button>
+      <button type="button" id="tab-elasticsearch" aria-controls="backend" aria-pressed="false" hidden>Elasticsearch</button>
+      <button type="button" id="tab-milvus" aria-controls="backend" aria-pressed="false" hidden>Milvus</button>
+      <button type="button" id="tab-logs" aria-controls="logs" aria-pressed="false">日志</button>
+    </nav>
+    <p id="status" class="status muted" role="status" aria-live="polite"></p>
+
+    <div id="workspace" class="workspace">
+      <section id="records" class="panel results" aria-labelledby="records-title">
+        <div class="panel-heading">
+          <div><h2 id="records-title">记忆记录</h2><p id="count" class="muted">正在读取快照…</p></div>
+          <label class="filter">层级
+            <select id="tier">
+              <option value="">全部层级</option>
+              <option value="working">工作记忆</option>
+              <option value="core">核心记忆</option>
+              <option value="episodic">情景记忆</option>
+              <option value="semantic">语义记忆</option>
+              <option value="procedural">程序记忆</option>
+              <option value="archival">归档记忆</option>
+            </select>
+          </label>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>内容</th><th>层级</th><th>生命周期</th></tr></thead>
+            <tbody id="record-rows"></tbody>
+          </table>
+        </div>
+        <p class="empty" id="records-empty" hidden>当前范围和层级下没有记忆记录。</p>
+        <div class="pager">
+          <span id="page-range" class="muted"></span>
+          <div>
+            <button id="previous" type="button" disabled>上一页</button>
+            <button id="next" type="button" disabled>下一页</button>
+          </div>
+        </div>
+      </section>
+
+      <section id="search" class="panel results" aria-labelledby="search-title" hidden>
+        <div class="panel-heading"><div><h2 id="search-title">检索轨迹</h2>
+          <p id="search-help" class="muted">调用活动 MemoryAPI，查看各检索阶段的候选数与耗时。</p></div></div>
+        <form id="search-form" class="search-form">
+          <label>查询 <input name="query" required maxlength="4000" placeholder="输入要检索的内容"></label>
+          <div class="search-options">
+            <label>Top K <input name="top-k" type="number" value="5" min="1" max="50" required></label>
+            <label id="pipeline-option">检索管线 <input name="pipeline" maxlength="128" placeholder="服务默认管线"></label>
+            <button class="primary" type="submit">检索</button>
+          </div>
+        </form>
+        <div id="search-output" hidden>
+          <h3 id="hit-count"></h3>
+          <ul id="hit-list" class="hits"></ul>
+          <p id="channel-errors" class="errors" hidden></p>
+          <h3>检索阶段</h3>
+          <ol id="trace-list" class="trace"></ol>
+          <details id="search-json"><summary>原始检索响应</summary><pre></pre></details>
+        </div>
+      </section>
+
+      <section class="panel detail" aria-labelledby="detail-title">
+        <div class="panel-heading"><div><h2 id="detail-title">记忆详情</h2>
+          <p id="detail-subtitle" class="muted">选择左侧记忆查看详情。</p></div></div>
+        <div id="detail-body" hidden></div>
+      </section>
+    </div>
+    <section id="backend" class="workspace" aria-labelledby="backend-title" hidden>
+      <div class="panel">
+        <div class="panel-heading">
+          <div><h2 id="backend-title"></h2><p id="backend-scope" class="muted"></p></div>
+          <button id="backend-refresh" type="button">刷新</button>
+        </div>
+        <form id="backend-filter" class="search-form" hidden>
+          <label id="layer-choice" hidden>索引层级 <select id="backend-layer"><option value="0">L0 · 摘要</option><option value="1">L1 · 概览</option><option value="2" selected>L2 · 正文</option></select></label>
+          <label id="backend-scope-choice" hidden>范围 <select id="backend-scope-select"></select></label>
+          <label><span id="backend-query-label">关键词</span>
+            <input name="query" maxlength="1000" placeholder="输入关键词">
+          </label>
+          <button id="backend-search" type="submit">查询文档</button>
+        </form>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>记录 ID</th><th id="backend-score-heading">得分</th></tr></thead>
+            <tbody id="backend-rows"></tbody>
+          </table>
+        </div>
+        <p class="empty" id="backend-empty" hidden></p>
+        <div class="pager">
+          <span id="backend-page" class="muted"></span>
+          <div>
+            <button id="backend-previous" type="button" disabled>上一页</button>
+            <button id="backend-next" type="button" disabled>下一页</button>
+          </div>
+        </div>
+      </div>
+      <div class="panel detail">
+        <div class="panel-heading"><div><h2>存储记录详情</h2>
+          <p id="backend-detail-label" class="muted"></p></div></div>
+        <div id="backend-detail" hidden><pre tabindex="0" aria-label="存储记录内容"></pre></div>
+      </div>
+    </section>
+    <section id="logs" class="panel" aria-labelledby="logs-title" hidden>
+      <div class="panel-heading">
+        <div><h2 id="logs-title">日志</h2>
+          <p id="log-range" class="muted">当前日志文件的输出。</p></div>
+        <div class="log-controls">
+          <button id="log-earlier" type="button" disabled>加载更早日志</button>
+          <button id="log-follow" type="button" aria-pressed="true">实时跟随</button>
+        </div>
+      </div>
+      <pre id="log-output" tabindex="0" aria-label="日志输出"></pre>
+    </section>
+    <noscript>请启用 JavaScript 以浏览记忆记录。</noscript>
+  </main>
+</body>
+</html>

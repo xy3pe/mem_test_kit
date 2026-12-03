@@ -8,6 +8,7 @@
 
 | 目标 | 入口 | 当前状态 |
 | --- | --- | --- |
+| 在本机配置 Agent Memory 任务、查看执行进度与单组报告 | [本地任务控制台](local-mini8/README.md#本地任务控制台) | 支持草稿、真实评测及原生 HTML 报告 |
 | 四数据集 canonical 评测、family quota 采样、多协议报告 | `evaluation.scripts.run_canonical_eval` | 核心链路已实现；Phase 33 正式 campaign/日常入口切换待完成 |
 | LongMemEval 定时夜跑、全量构建、Top-k Answer/Judge | `./mem2-lme` | 当前 LongMemEval 生产运维入口 |
 | 在固定 construction/retrieval 结果上重跑 Answer/Judge | `evaluation.scripts.run_qa_cutoff_replay` | 已实现，支持隔离的多 cutoff replay |

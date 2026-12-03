@@ -1,0 +1,433 @@
+"""Local daily task lifecycle. The existing daily runner owns all evaluation work."""
+
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import re
+import socket
+import sqlite3
+import subprocess
+import sys
+from copy import deepcopy
+from datetime import datetime, timezone
+from functools import lru_cache
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from threading import Thread
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+import yaml
+
+from .memory_overrides import (DEFAULT_ENGINE, ENGINES, FEATURES, PARAMETERS, REFERENCE_REVISION, TREE,
+                               active_overrides, validate_engine, validate_overrides)
+from .console_sampling import catalog, sample_count, sampling_contract, validate_sample
+from . import console_environment as environments
+from ..storage.evaluation_jobs import EvaluationJobStore
+from ..storage.run_store import RunStore
+
+
+HISTORICAL_CACHE = {"llm": True, "embedding": True}
+DEFAULT = {
+    "subject_id": "agent_memory",
+    "engine": DEFAULT_ENGINE,
+    "environment": environments.default_environment("agent_memory"),
+    "cache": environments.profiles()["cache_defaults"],
+    "name": "Agent Memory 单题验证", "sample": "one",
+    "endpoint": "http://113.46.219.251/v1", "model": "DeepSeek-V4.1-Flash-1017",
+    "max_tokens": 4096, "workers": 1, "cutoff": 10, "infer": False,
+    "classifier": "keyword", "rewrite": False, "redis_port": 16483,
+    "es_port": 19200, "milvus_port": 19539, "overrides": {},
+}
+ID = re.compile(r"[0-9a-f]{32}")
+SUITE = Path(__file__).resolve().parents[3] / "local-mini8/daily_suite.yml"
+COMMON = ("endpoint", "model", "max_tokens", "sample", "cache")
+COMPETITOR_FIELDS = {
+    "resurface": {
+        "batch_size": ("写入批大小", 1, 256),
+        "embed_max_concurrency": ("向量请求并发数", 1, 256),
+        "rerank_enabled": ("启用重排",), "stem_english": ("英语词干提取",),
+        "neighbour_candidates": ("召回相邻片段",),
+    },
+    "mnemotree": {
+        "batch_size": ("写入批大小", 1, 256), "chunk_size": ("分块大小", 1, 65536),
+        "chunk_overlap": ("分块重叠长度", 0, 65535),
+    },
+}
+
+
+@lru_cache(maxsize=1)
+def subject_catalog():
+    targets = yaml.safe_load(SUITE.read_text())["targets"]
+    subjects = {"agent_memory": {"label": "Agent Memory", "config": DEFAULT}}
+    for subject, fields in COMPETITOR_FIELDS.items():
+        target = next(t for t in targets if t["subject_id"] == subject and t["enabled"])
+        label = target["subject_name"]
+        subjects[subject] = {
+            "label": label, "fields": fields, "checkout": target["system_params"]["adapter"],
+            "config": {**{k: DEFAULT[k] for k in COMMON}, "subject_id": subject,
+                       "environment": environments.default_environment(subject),
+                       "name": f"{label} 单题验证", "cutoff": target["primary_cutoff"],
+                       "system_params": {k: target["system_params"][k] for k in fields}},
+        }
+    return subjects
+
+
+class Conflict(ValueError):
+    """The task has started or is being edited."""
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def defaults(bench=None, *, cache=None):
+    subjects = deepcopy(subject_catalog())
+    if cache is not None:
+        for spec in subjects.values():
+            spec["config"]["cache"] = dict(cache)
+    deployment = {}
+    if bench is not None:
+        deployment["environments"] = environments.inventory(bench)
+        for subject, spec in subjects.items():
+            spec["config"]["environment"] = environments.default_environment(subject, bench)
+            if subject in COMPETITOR_FIELDS:
+                spec["revision"] = environments.checkout_revision(bench / "env" / spec["checkout"])
+    return {
+        **deployment, "config": subjects["agent_memory"]["config"], "samples": catalog(), "subjects": subjects,
+        "memory_engines": ENGINES, "memory_tree": TREE, "memory_features": FEATURES, "catalog_revision": REFERENCE_REVISION,
+        "parameters": {k: {"integer": f["type"] == "integer", "min": f["min"], "max": f["max"]}
+                       for k, f in PARAMETERS.items() if f["type"] in ("integer", "number")},
+    }
+
+
+def validate_cache(value):
+    if (not isinstance(value, dict) or value.keys() != environments.CACHE_DATABASES.keys()
+            or not all(type(v) is bool for v in value.values())):
+        raise ValueError("LLM 和 Embedding 缓存开关必须分别为布尔值")
+    return dict(value)
+
+
+def config_from_json(payload, bench=None, *, default_cache=None, default_engine=DEFAULT_ENGINE):
+    if not isinstance(payload, dict):
+        raise ValueError("任务配置必须是对象")
+    cfg = {"subject_id": "agent_memory", **payload}
+    subject = cfg["subject_id"]
+    if not isinstance(subject, str) or subject not in subject_catalog():
+        raise ValueError("未知的测试对象")
+    if subject == "agent_memory":
+        cfg["engine"] = validate_engine(cfg.get("engine", default_engine))
+    cfg["environment"] = environments.validate_environment(
+        cfg.get("environment", environments.default_environment(subject, bench)), subject)
+    cfg["cache"] = validate_cache(cfg.get("cache", HISTORICAL_CACHE if default_cache is None else default_cache))
+    if set(cfg) != set(subject_catalog()[subject]["config"]):
+        raise ValueError("任务配置字段不完整或包含未知字段")
+    for field in ("name", "model", "endpoint"):
+        val = cfg[field]
+        if not isinstance(val, str) or not val.strip() or len(val) > 240 or any(ord(c) < 32 for c in val) or "$" in val:
+            raise ValueError(f"无效的 {field}")
+        cfg[field] = val.strip()
+    url = urlsplit(cfg["endpoint"])
+    if url.scheme not in {"http", "https"} or not url.hostname or url.username is not None or url.password is not None or url.query or url.fragment:
+        raise ValueError("模型地址应为不含凭据和查询参数的 HTTP(S) API 地址")
+    cfg["endpoint"] = cfg["endpoint"].rstrip("/")
+    cfg["sample"] = validate_sample(cfg["sample"])
+    for key, upper in {"max_tokens": 131072, "cutoff": 200}.items():
+        if type(cfg[key]) is not int or not 1 <= cfg[key] <= upper:
+            raise ValueError(f"{key} 必须是 1 至 {upper} 的整数")
+    if subject in COMPETITOR_FIELDS:
+        params, fields = cfg["system_params"], COMPETITOR_FIELDS[subject]
+        if not isinstance(params, dict) or set(params) != set(fields):
+            raise ValueError("测试对象的原生参数不匹配")
+        for key, (label, *bounds) in fields.items():
+            val = params[key]
+            if bounds and (type(val) is not int or not bounds[0] <= val <= bounds[1]):
+                raise ValueError(f"{label}必须为 {bounds[0]} 至 {bounds[1]} 的整数")
+            if not bounds and type(val) is not bool:
+                raise ValueError(f"{label}必须是布尔值")
+        if subject == "mnemotree" and params["chunk_overlap"] >= params["chunk_size"]:
+            raise ValueError("分块重叠长度必须小于分块大小")
+        return cfg
+    if cfg["classifier"] not in ("llm", "keyword"):
+        raise ValueError("未知的分类器")
+    for key in ("infer", "rewrite"):
+        if type(cfg[key]) is not bool:
+            raise ValueError(f"{key} 必须是布尔值")
+    for key, upper in {"workers": 40,
+                       "redis_port": 65535, "es_port": 65535, "milvus_port": 65535}.items():
+        if type(cfg[key]) is not int or not 1 <= cfg[key] <= upper:
+            raise ValueError(f"{key} 必须是 1 至 {upper} 的整数")
+    cfg["overrides"] = validate_overrides(cfg["overrides"])
+    return cfg
+
+
+def write_json(path, obj):
+    with NamedTemporaryFile("w", dir=path.parent, delete=False, encoding="utf8") as f:
+        json.dump(obj, f, ensure_ascii=False, indent=2, allow_nan=False)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(f.name, path)
+
+
+def read_json(path):
+    return json.loads(path.read_text(encoding="utf8"))
+
+
+def cache_defaults(root):
+    try:
+        return validate_cache(read_json(root / "cache-defaults.json"))
+    except FileNotFoundError:
+        return validate_cache(environments.profiles()["cache_defaults"])
+
+
+def update_cache_default(root, change):
+    if not isinstance(change, dict) or len(change) != 1 or not change.keys() <= environments.CACHE_DATABASES.keys():
+        raise ValueError("请选择一个缓存开关")
+    with (root / ".cache-defaults.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        settings = validate_cache({**cache_defaults(root), **change})
+        write_json(root / "cache-defaults.json", settings)
+    return settings
+
+
+def cache_usage(root, bench):
+    directories = (p.parent / "cache" for p in root.glob("*/task.json") if ID.fullmatch(p.parent.name))
+    return {"shared": environments.cache_storage([bench / "cache"]),
+            "tasks": environments.cache_storage(directories)}
+
+
+def read_task(folder):
+    task = read_json(folder / "task.json")
+    task["config"].setdefault("cache", dict(HISTORICAL_CACHE))
+    if task["config"].get("subject_id", "agent_memory") == "agent_memory":
+        task["config"].setdefault("engine", "in_memory")
+    return task
+
+
+def task_dir(root, ident):
+    if not ID.fullmatch(ident) or not (root / ident / "task.json").is_file():
+        raise FileNotFoundError("找不到任务")
+    return root / ident
+
+
+def create(root, payload, bench=None):
+    cfg = config_from_json(payload, bench, default_cache=cache_defaults(root))
+    ident = uuid4().hex
+    folder = root / ident
+    folder.mkdir(mode=0o700)
+    task = dict(id=ident, config=cfg, status="draft", created=now(), started=None,
+                ended=None, completed=None, planned=sample_count(cfg["sample"]), score=None,
+                has_report=False, detail="")
+    write_json(folder / "task.json", task)
+    return task
+
+
+def lock_task(folder):
+    lock = (folder / ".lock").open("a")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError as exc:
+        lock.close()
+        raise Conflict("任务正在执行或保存") from exc
+    return lock
+
+
+def inspect_task(folder):
+    task = read_task(folder)
+    if task["status"] == "running":
+        try:
+            lock = lock_task(folder)
+        except Conflict:
+            run = folder / "run"
+            identity = run / "mini8-run.json"
+            db = run / "runtime/run_store.sqlite3"
+            if identity.is_file() and db.is_file():
+                try:
+                    store = EvaluationJobStore(RunStore(db, read_only=True), read_only=True)
+                    jobs = store.list_jobs(read_json(identity)["run_id"])
+                    task["completed"] = sum(job.kind == "query_eval" and job.status == "succeeded" for job in jobs)
+                except sqlite3.OperationalError:
+                    # The launcher creates the projection after publishing run identity.
+                    pass
+            return task
+        with lock:
+            task = read_task(folder)
+            if task["status"] == "running":
+                task.update(status="interrupted", ended=now(), detail="执行进程已退出，可以复制配置后重新运行。")
+                write_json(folder / "task.json", task)
+    return task
+
+
+def save(folder, payload, bench=None):
+    with lock_task(folder):
+        task = read_task(folder)
+        if task["status"] != "draft":
+            raise Conflict("任务已启动，配置已冻结")
+        cfg = config_from_json(payload, bench, default_cache=task["config"]["cache"],
+                               default_engine=task["config"].get("engine", DEFAULT_ENGINE))
+        task.update(config=cfg, planned=sample_count(cfg["sample"]))
+        write_json(folder / "task.json", task)
+    return task
+
+
+def start(folder, script, credential, bench, expected_config, sut, revision):
+    with lock_task(folder) as lock:
+        task = read_json(folder / "task.json")
+        cfg = config_from_json(expected_config, bench)
+        if task["status"] != "draft" or config_from_json(task["config"], bench) != cfg:
+            raise Conflict("任务状态或配置已变更，请刷新后确认")
+        if not credential:
+            raise ValueError("该模型地址需要 API Key")
+        if sut_revision(sut) != revision:
+            raise Conflict("SUT 源码已变更，请重新启动控制台确认版本")
+        profile = cfg["environment"]["python_env"]
+        python = environments.interpreter_info(bench, profile)
+        if not python["installed"] or not environments.python_path(bench, "daily").is_file():
+            raise ValueError("本机依赖目录缺少所选环境或日评解释器")
+        task.update(status="running", started=now(), sut_revision=revision, config=cfg,
+                    launch_environment={**cfg["environment"], "launch_node": socket.gethostname(),
+                                        "python_version": python["version"]})
+        write_json(folder / "task.json", task)
+        env = {k: v for k, v in os.environ.items()
+               if k not in {"MINI8_PROVIDER_KEYS", "MINI8_PROVIDER_KEYS_FILE", "MINI8_RECOVERY_SOURCE", "MINI8_RECOVERY_HISTORIES"}}
+        env.update(API_KEY=credential, JUDGE_API_KEY=credential, MINI8_PROVIDER_KEY=credential)
+        try:
+            with (folder / "execution.log").open("ab") as log:
+                proc = subprocess.Popen(
+                    [sys.executable, str(script), "worker", "--task-dir", str(folder), "--bench", str(bench), "--sut", str(sut)],
+                    env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                    start_new_session=True, pass_fds=(lock.fileno(),),
+                )
+            Thread(target=proc.wait, daemon=True).start()
+        except OSError:
+            task.update(status="failed", ended=now(), detail="本机无法启动评测进程")
+            write_json(folder / "task.json", task)
+            raise
+    return task
+
+
+def write_suite(folder, kit, cfg):
+    local = kit / "local-mini8"
+    suite = yaml.safe_load((local / "daily_suite.yml").read_text())
+    subject = cfg.get("subject_id", "agent_memory")
+    target = next(t for t in suite["targets"] if t["subject_id"] == subject and t["enabled"])
+    cache = cfg.get("cache", HISTORICAL_CACHE)
+    target.setdefault("cache", {}).update({f"{key}_cache_mode": "read-write" if enabled else "bypass"
+                                          for key, enabled in cache.items()})
+    sampling_path, document = sampling_contract(kit, cfg["sample"])
+    if document is not None:
+        sampling_path = folder / "sampling.json"
+        write_json(sampling_path, document)
+    target.update(
+        id="console", config_group="console", description="本地任务控制台",
+        sampling_config=str(sampling_path),
+        cutoffs=[cfg["cutoff"]], primary_cutoff=cfg["cutoff"],
+        llm={"model": cfg["model"], "endpoint": cfg["endpoint"], "max_tokens": cfg["max_tokens"]},
+    )
+    if subject == "agent_memory":
+        target.update(workers=cfg["workers"], system_params={
+            "engine": validate_engine(cfg.get("engine", "in_memory")),
+            "infer": cfg["infer"], "classifier": cfg["classifier"],
+            "query_rewrite_enabled": cfg["rewrite"], "feature_arm": "console",
+            "memory_overrides": active_overrides(cfg)})
+        suite["targets"] = [target]
+    else:
+        target["system_params"].update(cfg["system_params"])
+        prep = next(t for t in suite["targets"] if t["subject_type"] == "agent_memory")
+        prep.update(id="fixtures", sampling_config=str(sampling_path), workers=1, enabled=False)
+        suite["targets"] = [prep, target]
+    path = folder / "suite.json"
+    write_json(path, suite)  # JSON is a YAML document accepted by load_suite_config.
+    return path
+
+
+def sut_revision(sut):
+    if not (sut / "jiuwen_memory/api").is_dir():
+        raise ValueError("需要指定包含 jiuwen_memory/api 的 Agent Memory 源码目录")
+    changes = subprocess.check_output(["git", "-C", str(sut), "status", "--porcelain"], text=True)
+    if changes.strip():
+        raise ValueError("Agent Memory 工作区有未提交的改动")
+    return subprocess.check_output(["git", "-C", str(sut), "rev-parse", "HEAD"], text=True).strip()
+
+
+def sut_tags(sut, revision):
+    return subprocess.check_output(
+        ["git", "-C", str(sut), "tag", "--sort=refname", "--points-at", revision], text=True
+    ).splitlines()
+
+
+def execute(folder, kit, bench, sut):
+    task = read_json(folder / "task.json")
+    cfg = task["config"]
+    run = folder / "run"
+    agent = cfg.get("subject_id", "agent_memory") == "agent_memory"
+    frozen = run if agent else folder / "frozen"
+    env = dict(os.environ)
+    env.update(
+        MINI8_KIT=str(kit), MINI8_SUT=str(sut), MINI8_DATA=str(bench / "datasets"),
+        MINI8_SUT_REV=task["sut_revision"],
+        MINI8_CACHE_DIR=str(folder / "cache"), MINI8_BACKEND_MODE="external",
+        MINI8_WORK=str(bench / "env"), DAILY_BENCH_ROOT=str(bench), PYTHONUNBUFFERED="1",
+        PYTHONPATH=os.pathsep.join(map(str, (kit / "local-mini8", kit / "template", sut))),
+    )
+    if agent:
+        env.update(REDIS_PORT=str(cfg["redis_port"]), ES_URL=f"http://127.0.0.1:{cfg['es_port']}",
+                   ES_HOSTS=f"http://127.0.0.1:{cfg['es_port']}", MILVUS_LOW=f"http://127.0.0.1:{cfg['milvus_port']}",
+                   MILVUS_HIGH=f"http://127.0.0.1:{cfg['milvus_port']}")
+    env.setdefault("EMBED_BASE_URL", "http://127.0.0.1:11434/v1")
+    env.setdefault("EMBED_MODEL_NAME", "bge-m3:567m")
+    env.setdefault("EMBED_API_KEY", "ollama")
+    try:
+        suite_path = write_suite(folder, kit, cfg)
+        local = kit / "local-mini8"
+        selected = cfg.get("environment", environments.default_environment(cfg.get("subject_id", "agent_memory"), bench))
+        python = str(environments.python_path(bench, "daily"))
+        runner = [python, "-B", str(local / "run.py")]
+        options = ["--suite-config", str(suite_path), "--target"]
+        stages = [("prepare", [*runner, "prepare", str(frozen), *options, "console" if agent else "fixtures"])]
+        if agent:
+            stages.append(("run", [*runner, "run", str(run), *options, "console"]))
+        else:
+            native_python = environments.python_path(bench, selected["python_env"])
+            args = [*options, "console", "--frozen-dir", str(frozen), "--out", str(run)]
+            stages.extend([
+                ("检索", [str(native_python), "-B",
+                        str(local / "competitors/memory_run.py"), *args]),
+                ("评分", [python, "-B", str(local / "competitors/score.py"), *args]),
+            ])
+        for mode, cmd in stages:
+            stage_env = env
+            if mode == "检索" and selected["python_env"] != "daily":
+                # The bench keeps native extensions in a second venv of the same Python version.
+                base_lib = Path(python).parents[1] / "lib"
+                shared = [p for p in base_lib.glob("python*/site-packages")
+                          if (native_python.parents[1] / "lib" / p.relative_to(base_lib)).is_dir()]
+                stage_env = {**env, "PYTHONPATH": os.pathsep.join([env["PYTHONPATH"], *map(str, shared)])}
+            result = subprocess.run(cmd, cwd=kit, env=stage_env, check=False)
+            if result.returncode:
+                break
+            if mode == "prepare":
+                manifest = read_json(frozen / "mini8-selection-manifest.json")
+                if sum(s["query_count"] for s in manifest["sources"].values()) != task["planned"]:
+                    raise ValueError("冻结题量与任务配置不同")
+        report_path = run / "daily_eval_report.json"
+        if report_path.is_file():
+            report = read_json(report_path)
+            if not agent:
+                task["subject_revision"] = report.get("1_test_subject", {}).get("commit")
+            acc = report["3_question_results_and_accuracy"]["overall_accuracy"]
+            task.update(completed=acc["succeeded_questions"], score=acc["overall_mean_score_percent"],
+                        has_report=(run / "daily_eval_report.html").is_file())
+        complete = result.returncode == 0 and task["has_report"] and task["planned"] == task["completed"]
+        task.update(status="succeeded" if complete else "failed",
+                    detail="" if complete else f"{mode} 阶段未完成（退出码 {result.returncode}），请查看本次任务的 execution.log。")
+    except Exception as exc:
+        task.update(status="failed", detail=f"本地执行失败（{type(exc).__name__}），请查看 execution.log。")
+        import traceback
+        traceback.print_exc()
+    finally:
+        task["ended"] = now()
+        write_json(folder / "task.json", task)
+    return 0 if task["status"] == "succeeded" else 1

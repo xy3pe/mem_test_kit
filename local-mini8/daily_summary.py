@@ -22,7 +22,7 @@ import re
 import sys
 import tempfile
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from html import escape
 from pathlib import Path
@@ -308,128 +308,108 @@ def _load_previous_complete_scores(
     return latest
 
 
+def _read_subject_report(child: Path, rel: str) -> LoadedSubjectReport:
+    json_path = child / REPORT_JSON_NAME
+    doc = json.loads(json_path.read_text(encoding="utf-8"))
+    if not isinstance(doc, dict):
+        raise ValueError("report root must be a JSON object")
+    for section_key in (
+        "1_test_subject",
+        "2_config_group",
+        "3_question_results_and_accuracy",
+        "4_question_token_usage_by_stage",
+        "5_question_duration_by_stage",
+        "6_cache_hit_rate_stats",
+    ):
+        if not isinstance(doc.get(section_key), dict):
+            raise ValueError(f"missing or invalid section {section_key}")
+    s1 = doc["1_test_subject"]
+    s2 = doc["2_config_group"]
+    s3 = doc["3_question_results_and_accuracy"]
+    s4 = doc["4_question_token_usage_by_stage"]
+    if not isinstance(s3.get("overall_accuracy"), dict):
+        raise ValueError(
+            "missing or invalid 3_question_results_and_accuracy.overall_accuracy"
+        )
+    if s3.get("questions") is not None and not isinstance(
+        s3.get("questions"), list
+    ):
+        raise ValueError(
+            "invalid 3_question_results_and_accuracy.questions"
+        )
+    if not isinstance(s4.get("totals_by_stage"), dict):
+        raise ValueError(
+            "missing or invalid 4_question_token_usage_by_stage.totals_by_stage"
+        )
+    raw_pc = s3.get("primary_cutoff")
+    if raw_pc is None:
+        raw_pc = s2.get("primary_cutoff")
+    if raw_pc is None:
+        primary_cutoff = 50
+    else:
+        if isinstance(raw_pc, bool):
+            raise ValueError("primary_cutoff must not be boolean")
+        primary_cutoff = int(raw_pc)
+        if primary_cutoff <= 0:
+            raise ValueError("primary_cutoff must be positive")
+    subject_id = str(s1.get("subject_id") or "").strip() or "unknown"
+    subject_name = str(s1.get("subject_name") or "").strip() or subject_id
+    subject_type = (
+        str(s1.get("subject_type") or "").strip() or "agent_memory"
+    )
+    config_group = str(s2.get("config_group") or "").strip() or "default"
+    sel = _as_dict(s1.get("selection"))
+    selection_key = _normalize_selection_key(s1)
+    selection_digest = str(sel.get("selection_digest") or "")
+    acc = s3["overall_accuracy"]
+    planned_q = acc.get("planned_questions")
+    succeeded_q = acc.get("succeeded_questions")
+    is_complete = (
+        _is_strict_int(planned_q)
+        and _is_strict_int(succeeded_q)
+        and planned_q > 0
+        and succeeded_q == planned_q
+    )
+    sort_ts = str(
+        s1.get("started_at")
+        or doc.get("generated_at")
+        or datetime.fromtimestamp(
+            json_path.stat().st_mtime, tz=SHANGHAI_TZ
+        ).isoformat(timespec="seconds")
+    )
+    return LoadedSubjectReport(
+        run_dir_rel=rel, label=f"{subject_name} ({config_group})", subject_id=subject_id,
+        subject_name=subject_name, subject_type=subject_type, config_group=config_group,
+        selection_key=selection_key, selection_digest=selection_digest, primary_cutoff=primary_cutoff,
+        report=doc, report_json=f"{rel}/{REPORT_JSON_NAME}",
+        report_md=f"{rel}/{REPORT_MD_NAME}" if (child / REPORT_MD_NAME).is_file() else None,
+        report_html=f"{rel}/{REPORT_HTML_NAME}" if (child / REPORT_HTML_NAME).is_file() else None,
+        sort_ts=sort_ts, is_complete=is_complete,
+    )
+
+
 def collect_date_subject_reports(
     date_dir: Path,
 ) -> tuple[list[LoadedSubjectReport], list[dict[str, str]]]:
-    """Load all valid `daily_eval_report.json` files inside `date_dir`."""
+    """Load all valid daily reports inside a date directory."""
     root = date_dir.resolve()
-    parsed_items: list[dict[str, Any]] = []
+    parsed: list[LoadedSubjectReport] = []
     skipped: list[dict[str, str]] = []
-
     if root.is_dir():
         for child in sorted(root.iterdir()):
-            if (
-                not child.is_dir()
-                or child.name.startswith(".")
-                or child.name.startswith("_")
-            ):
+            if child.name.startswith((".", "_")) or not (child / REPORT_JSON_NAME).is_file():
                 continue
-            json_path = child / REPORT_JSON_NAME
-            if not json_path.is_file():
-                continue
-            rel = os.path.relpath(child, root)
             try:
-                doc = json.loads(json_path.read_text(encoding="utf-8"))
-                if not isinstance(doc, dict):
-                    raise ValueError("report root must be a JSON object")
-                for section_key in (
-                    "1_test_subject",
-                    "2_config_group",
-                    "3_question_results_and_accuracy",
-                    "4_question_token_usage_by_stage",
-                    "5_question_duration_by_stage",
-                    "6_cache_hit_rate_stats",
-                ):
-                    if not isinstance(doc.get(section_key), dict):
-                        raise ValueError(f"missing or invalid section {section_key}")
-                s1 = doc["1_test_subject"]
-                s2 = doc["2_config_group"]
-                s3 = doc["3_question_results_and_accuracy"]
-                s4 = doc["4_question_token_usage_by_stage"]
-                if not isinstance(s3.get("overall_accuracy"), dict):
-                    raise ValueError(
-                        "missing or invalid 3_question_results_and_accuracy.overall_accuracy"
-                    )
-                if s3.get("questions") is not None and not isinstance(
-                    s3.get("questions"), list
-                ):
-                    raise ValueError(
-                        "invalid 3_question_results_and_accuracy.questions"
-                    )
-                if not isinstance(s4.get("totals_by_stage"), dict):
-                    raise ValueError(
-                        "missing or invalid 4_question_token_usage_by_stage.totals_by_stage"
-                    )
-                raw_pc = s3.get("primary_cutoff")
-                if raw_pc is None:
-                    raw_pc = s2.get("primary_cutoff")
-                if raw_pc is None:
-                    primary_cutoff = 50
-                else:
-                    if isinstance(raw_pc, bool):
-                        raise ValueError("primary_cutoff must not be boolean")
-                    primary_cutoff = int(raw_pc)
-                    if primary_cutoff <= 0:
-                        raise ValueError("primary_cutoff must be positive")
-                subject_id = str(s1.get("subject_id") or "").strip() or "unknown"
-                subject_name = str(s1.get("subject_name") or "").strip() or subject_id
-                subject_type = (
-                    str(s1.get("subject_type") or "").strip() or "agent_memory"
-                )
-                config_group = str(s2.get("config_group") or "").strip() or "default"
-                sel = _as_dict(s1.get("selection"))
-                selection_key = _normalize_selection_key(s1)
-                selection_digest = str(sel.get("selection_digest") or "")
-                acc = s3["overall_accuracy"]
-                planned_q = acc.get("planned_questions")
-                succeeded_q = acc.get("succeeded_questions")
-                is_complete = (
-                    _is_strict_int(planned_q)
-                    and _is_strict_int(succeeded_q)
-                    and planned_q > 0
-                    and succeeded_q == planned_q
-                )
-                sort_ts = str(
-                    s1.get("started_at")
-                    or doc.get("generated_at")
-                    or datetime.fromtimestamp(
-                        json_path.stat().st_mtime, tz=SHANGHAI_TZ
-                    ).isoformat(timespec="seconds")
-                )
-                parsed_items.append(
-                    {
-                        "rel": rel,
-                        "child": child,
-                        "doc": doc,
-                        "subject_id": subject_id,
-                        "subject_name": subject_name,
-                        "subject_type": subject_type,
-                        "config_group": config_group,
-                        "selection_key": selection_key,
-                        "selection_digest": selection_digest,
-                        "primary_cutoff": primary_cutoff,
-                        "sort_ts": sort_ts,
-                        "is_complete": is_complete,
-                    }
-                )
+                parsed.append(_read_subject_report(child, child.name))
             except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
-                skipped.append(
-                    {"run_dir": rel, "reason": f"{type(exc).__name__}: {exc}"}
-                )
+                skipped.append({"run_dir": child.name, "reason": f"{type(exc).__name__}: {exc}"})
 
-    # Disambiguate column labels using the exact normalized (subject_name, config_group)
-    # and guarantee strict uniqueness via `used_labels`.
-    base_label_counts: Counter[tuple[str, str]] = Counter(
-        (item["subject_name"], item["config_group"]) for item in parsed_items
-    )
+    base_label_counts = Counter((r.subject_name, r.config_group) for r in parsed)
     used_labels: set[str] = set()
     loaded: list[LoadedSubjectReport] = []
-    for item in parsed_items:
-        rel = item["rel"]
-        child = item["child"]
-        subject_id = item["subject_id"]
-        subject_name = item["subject_name"]
-        config_group = item["config_group"]
+    for item in parsed:
+        rel, subject_id = item.run_dir_rel, item.subject_id
+        subject_name, config_group = item.subject_name, item.config_group
         base_label = f"{subject_name} ({config_group})"
         if base_label_counts[(subject_name, config_group)] > 1:
             expected_prefix = f"{subject_id}__{config_group}__"
@@ -448,29 +428,7 @@ def collect_date_subject_reports(
             label = f"{label} #{suffix_num}"
         used_labels.add(label)
 
-        md_path = child / REPORT_MD_NAME
-        html_path = child / REPORT_HTML_NAME
-        loaded.append(
-            LoadedSubjectReport(
-                run_dir_rel=rel,
-                label=label,
-                subject_id=subject_id,
-                subject_name=subject_name,
-                subject_type=item["subject_type"],
-                config_group=config_group,
-                selection_key=item["selection_key"],
-                selection_digest=item["selection_digest"],
-                primary_cutoff=item["primary_cutoff"],
-                report=item["doc"],
-                report_json=os.path.relpath(child / REPORT_JSON_NAME, root),
-                report_md=os.path.relpath(md_path, root) if md_path.is_file() else None,
-                report_html=os.path.relpath(html_path, root)
-                if html_path.is_file()
-                else None,
-                sort_ts=item["sort_ts"],
-                is_complete=item["is_complete"],
-            )
-        )
+        loaded.append(replace(item, label=label))
 
     # Stable ordering: agent_memory first (baseline first), then competitors alphabetically.
     def _sort_key(item: LoadedSubjectReport) -> tuple[int, int, str, str, str]:
@@ -618,12 +576,13 @@ def _build_selection_group(
     *,
     prev_scores: Mapping[tuple[str, str, str], float],
     include_all_runs: bool = False,
+    first_is_baseline: bool = False,
 ) -> dict[str, Any]:
     active_runs, historical_runs = _partition_latest_runs(
         runs, include_all_runs=include_all_runs
     )
     runs = active_runs
-    baseline = _pick_baseline_run(runs)
+    baseline = runs[0] if first_is_baseline else _pick_baseline_run(runs)
     base_acc = baseline.report["3_question_results_and_accuracy"]["overall_accuracy"]
     base_mean_pct = base_acc.get("overall_mean_score_percent")
     base_planned = base_acc.get("planned_questions")
@@ -1152,9 +1111,40 @@ def build_daily_summary(
         else {}
     )
 
+    return _assemble_summary(loaded, skipped, resolved_date, now_iso, str(root), prev_scores, include_all_runs)
+
+
+def build_task_comparison(tasks: Sequence[tuple[str, str, Path]]) -> dict[str, Any]:
+    """Compare the two explicitly selected task reports, in selection order."""
+    if len(tasks) != 2 or tasks[0][0] == tasks[1][0]:
+        raise ValueError("请选择两个不同的任务")
+    loaded = []
+    compared = []
+    for (ident, name, directory), role in zip(tasks, ("基线", "对照"), strict=True):
+        if not re.fullmatch(r"[a-f0-9]{32}", ident):
+            raise ValueError("无效的任务 ID")
+        report = _read_subject_report(directory, ident)
+        if not report.report_html:
+            raise FileNotFoundError("任务尚未生成报告")
+        loaded.append(replace(report, label=f"{role} · {report.label}",
+                              report_html="/reports/" + report.report_html,
+                              report_json="/reports/" + report.report_json,
+                              report_md="/reports/" + report.report_md if report.report_md else None))
+        compared.append({"id": ident, "name": name, "role": role})
+    dates = [str(r.report["1_test_subject"].get("run_date") or r.sort_ts[:10]) for r in loaded]
+    return _assemble_summary(loaded, [], " / ".join(dict.fromkeys(dates)),
+                             datetime.now(SHANGHAI_TZ).isoformat(timespec="seconds"), "", {}, True, compared)
+
+
+def _assemble_summary(loaded, skipped, resolved_date, now_iso, date_dir, prev_scores, include_all_runs, compared=()):
     grouped: dict[str, list[LoadedSubjectReport]] = defaultdict(list)
+    split_digest = (bool(compared) and loaded[0].selection_key == loaded[1].selection_key
+                    and loaded[0].selection_digest != loaded[1].selection_digest)
     for item in loaded:
-        grouped[item.selection_key].append(item)
+        group_key = item.selection_key
+        if split_digest:
+            group_key += " · " + (item.selection_digest or "无样本摘要")
+        grouped[group_key].append(item)
 
     def _group_order(key: str) -> tuple[int, str]:
         if key == "daily-v1":
@@ -1169,6 +1159,7 @@ def build_daily_summary(
             grouped[sel_key],
             prev_scores=prev_scores,
             include_all_runs=include_all_runs,
+            first_is_baseline=bool(compared),
         )
         for sel_key in sorted(grouped, key=_group_order)
     ]
@@ -1182,7 +1173,7 @@ def build_daily_summary(
         "report_kind": DAILY_SUMMARY_KIND,
         "run_date": resolved_date,
         "generated_at": now_iso,
-        "date_dir": str(root),
+        "date_dir": date_dir,
         "total_subject_runs": len(loaded),
         "active_subject_runs": active_runs_count,
         "archived_subject_runs": archived_runs_count,
@@ -1190,6 +1181,8 @@ def build_daily_summary(
         "skipped_runs": skipped,
         "selection_groups": selection_groups,
     }
+    if compared:
+        summary["compared_tasks"] = compared
     summary["summary_content_sha256"] = _canonical_sha256(summary)
     return summary
 
@@ -1929,6 +1922,20 @@ def _delta_badge(val: float | None, *, is_baseline: bool = False) -> str:
 def render_daily_summary_html(summary: Mapping[str, Any]) -> str:
     """Render the self-contained offline HTML daily multi-subject comparison report."""
     groups = summary.get("selection_groups") or []
+    tasks = summary.get("compared_tasks") or []
+    title = "任务报告对比" if tasks else "每日评测汇总报告"
+    overview_title = "任务总览对比" if tasks else "当日总览对比"
+    task_links = ""
+    if tasks:
+        task_links = "".join(
+            f'<p class="meta">{t["role"]}任务 · <a href="/reports/{escape(t["id"])}/{REPORT_HTML_NAME}">'
+            f'{escape(t["name"])} · <code>{escape(t["id"])}</code></a></p>' for t in tasks
+        )
+        if len(groups) > 1:
+            task_links += '<p class="note">两个任务的样本集不同，以下分组展示各自的指标。</p>'
+    footer_links = ('<a href="/#/tasks">返回任务管理</a>' if tasks else
+                    '<a href="daily-summary.json">数据文件 (JSON)</a> · <a href="daily-summary.md">Markdown 版本</a> · '
+                    '<a href="daily-suite-index.md">当日报告目录</a>')
     sections_html: list[str] = []
 
     for g_idx, group in enumerate(groups, start=1):
@@ -1963,7 +1970,7 @@ def render_daily_summary_html(summary: Mapping[str, Any]) -> str:
                 base_label,
             ),
             (
-                "当日最高正确率",
+                "最高正确率" if tasks else "当日最高正确率",
                 _fmt_pct(best_row.get("overall_mean_score_percent"))
                 if best_row
                 else "—",
@@ -2380,7 +2387,7 @@ def render_daily_summary_html(summary: Mapping[str, Any]) -> str:
 <section id="g{g_idx}">
   <h2>样本集：{escape(sel_key)}</h2>
   {cards_html}
-  <h3 id="g{g_idx}-s1">1. 当日总览对比</h3>{t1}
+  <h3 id="g{g_idx}-s1">1. {overview_title}</h3>{t1}
   <h3 id="g{g_idx}-s2">2. 分数据集 &amp; 分题型得分矩阵</h3>
   <h4>按数据集对比</h4>{t2_ds}
   <h4>按题型对比</h4>{t2_fam}
@@ -2396,8 +2403,8 @@ def render_daily_summary_html(summary: Mapping[str, Any]) -> str:
 
     nav_html = ""
     if len(groups) == 1:
-        nav_html = """  <nav>
-    <a href="#g1-s1">1. 当日总览对比</a>
+        nav_html = f"""  <nav>
+    <a href="#g1-s1">1. {overview_title}</a>
     <a href="#g1-s2">2. 分数据集与题型矩阵</a>
     <a href="#g1-s3">3. 分阶段 Token 与耗时</a>
     <a href="#g1-s4">4. 缓存命中率对比</a>
@@ -2432,7 +2439,7 @@ def render_daily_summary_html(summary: Mapping[str, Any]) -> str:
     )
 
     topbar_html = render_topbar_html(
-        breadcrumbs=[
+        breadcrumbs=[("任务管理", "/#/tasks"), (title, None)] if tasks else [
             ("报告总目录", "../"),
             ("跨天趋势看板", "../daily-trend.html"),
             (f"当日汇总 · {summary['run_date']}", None),
@@ -2448,7 +2455,7 @@ def render_daily_summary_html(summary: Mapping[str, Any]) -> str:
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>每日评测汇总报告 · {escape(str(summary["run_date"]))}</title>
+<title>{title} · {escape(str(summary["run_date"]))}</title>
 {THEME_INIT_SCRIPT}
 <style>
 {REPORT_THEME_CSS}
@@ -2458,15 +2465,16 @@ def render_daily_summary_html(summary: Mapping[str, Any]) -> str:
 {topbar_html}
 <main>
 <header class="page-head">
-  <div class="eyebrow">每日评测汇总报告 · {escape(str(summary["run_date"]))}</div>
-  <h1>多对象评测横向对比汇总</h1>
+  <div class="eyebrow">{title} · {escape(str(summary["run_date"]))}</div>
+  <h1>{"任务报告对比" if tasks else "多对象评测横向对比汇总"}</h1>
+  {task_links}
   <p class="meta">{escape(runs_meta)} · {summary["selection_group_count"]} 个样本集分组 · 生成时间 {escape(str(summary["generated_at"]))}</p>
 {nav_html}
 </header>
 {body_content}
 <footer>
   评测日期：{escape(str(summary["run_date"]))} · 生成时间：{escape(str(summary["generated_at"]))} · 校验码：{escape(str(summary["summary_content_sha256"])[:12])} ·
-  <a href="daily-summary.json">数据文件 (JSON)</a> · <a href="daily-summary.md">Markdown 版本</a> · <a href="daily-suite-index.md">当日报告目录</a>
+  {footer_links}
 </footer>
 </main>
 {THEME_TOGGLE_SCRIPT}

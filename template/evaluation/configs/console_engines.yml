@@ -1,0 +1,22 @@
+default_engine: in_memory
+engines:
+  in_memory:
+    label: InMemoryEngine
+    description: 在空 space 内编排对话写入和检索，记忆数据使用已配置的存储后端。
+  cloud:
+    label: CloudEngine
+    description: 支持按空间与消息类型路由，本次对话评测使用默认聊天路径。
+  agent:
+    label: AgentEngine
+    description: 面向个人智能体，当前对话评测使用 KV 存储与混合检索。
+
+# SDK 的具名实例承载评测的检索参数、演进器与索引配置。
+dependencies:
+  ingestor: default
+  index_builder: default
+  retriever: default
+  scheduler: default
+  evolver: default
+  lifecycle: default
+  job_factory: default
+  executor: default

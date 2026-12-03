@@ -500,6 +500,14 @@ def _apply_target_memory_config(
                 parser_cfg["params"] = params
             if isinstance(params, dict):
                 params["rewrite_enabled"] = rewrite_enabled
+    if "engine" in target.system_params:
+        from evaluation.control.memory_overrides import apply_engine
+
+        apply_engine(config["memory_api"], target.system_params["engine"])
+    if target.system_params.get("memory_overrides"):
+        from evaluation.control.memory_overrides import apply_overrides
+
+        apply_overrides(config["memory_api"], target.system_params["memory_overrides"])
     return config
 
 

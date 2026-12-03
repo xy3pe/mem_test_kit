@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <title>任务管理 · Agent Memory</title>
+    <link rel="stylesheet" href="/console.css" />
+    <script defer src="/memory-editor.js"></script>
+    <script defer src="/sample-editor.js"></script>
+    <script defer src="/console.js"></script>
+  </head>
+  <body>
+    <header class="mast">
+      <a class="brand" href="#/tasks"
+        ><i class="mark" aria-hidden="true"><b></b><b></b><b></b></i> Agent
+        Memory <span>评测工作台</span></a
+      >
+      <nav aria-label="工作台导航">
+        <a href="#/tasks" data-nav="tasks"><i class="icon list"></i>任务管理</a>
+        <a href="#/configs" data-nav="config"
+          ><i class="icon sliders"></i>配置管理</a
+        >
+        <a href="#/environments" data-nav="environments"
+          ><i class="icon server"></i>环境管理</a
+        >
+        <a href="#/storage" data-nav="storage"><i class="icon server"></i>存储浏览器</a>
+      </nav>
+      <div class="instance"><i></i> 本地实例</div>
+    </header>
+    <main id="main" tabindex="-1" aria-busy="true"></main>
+    <div id="notice" role="status" aria-live="polite"></div>
+  </body>
+</html>

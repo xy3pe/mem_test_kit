@@ -1135,6 +1135,7 @@ def _fmt_cache_mode(mode: Any) -> str:
 _SYSTEM_PARAM_KEY_LABELS = {
     "infer": "记忆推理",
     "classifier": "分类器",
+    "engine": "记忆引擎",
     "query_rewrite_enabled": "查询改写",
     "schema_temporal_enabled": "时序结构化",
     "feature_arm": "实验分组",
@@ -1156,7 +1157,7 @@ _SYSTEM_PARAM_VAL_LABELS = {
     "dense": "向量",
 }
 
-_TASK_FAMILY_LABELS = {
+TASK_FAMILY_LABELS = {
     "single_fact_recall": "单事实召回",
     "multi_fact_synthesis": "多事实综合",
     "inferential_reasoning": "推理判断",
@@ -1194,7 +1195,7 @@ def _fmt_task_family(family: Any) -> str:
     text = str(family or "").strip()
     if not text:
         return "—"
-    return _TASK_FAMILY_LABELS.get(text, text)
+    return TASK_FAMILY_LABELS.get(text, text)
 
 
 def _fmt_metric_name(metric: Any) -> str:
@@ -2979,13 +2980,11 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
         top_badges.append((str(s1["commit"])[:8], "neutral"))
     if s1.get("completion_reason") == "time_boxed":
         top_badges.append(("8h 兜底截断", "warn"))
+    parents = [("报告总目录", "../../"), ("跨天趋势看板", "../../daily-trend.html"), ("当日汇总", "../daily-summary.html")]
+    if s2["config_group"] == "console" and s2.get("description") == "本地任务控制台":
+        parents = [("任务管理", "/#/tasks")]
     topbar_html = render_topbar_html(
-        breadcrumbs=[
-            ("报告总目录", "../../"),
-            ("跨天趋势看板", "../../daily-trend.html"),
-            ("当日汇总", "../daily-summary.html"),
-            (f"{s1['subject_name']} ({s2['config_group']})", None),
-        ],
+        breadcrumbs=[*parents, (f"{s1['subject_name']} ({s2['config_group']})", None)],
         badges=top_badges,
     )
 

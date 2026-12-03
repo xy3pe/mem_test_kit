@@ -47,11 +47,18 @@
 - `stage_executor.py`：fenced lease、artifact、event 和 state 提交。
 - `sample_pipeline.py`：单 sample 正式 Stage pipeline 与失败 attempt seal。
 - `run_status.py`：run/sample 状态、导出、验收和完成校验。
+- `daily_console.py` 管理本地日评任务草稿、进程锁与配置冻结，校验所选测试对象的配置，读取 RunStore 进度及单组报告。Agent Memory 和竞品分别委派给对应的日评执行器。
+- `memory_overrides.py` 定义有来源的配置树、父子激活关系与参数边界，在方法身份计算前组装有效 Jiuwen 配置。
+- 控制台选择的引擎属于任务方法配置。装配时校验工厂名、绑定同一套评测组件，存储后端由任务环境另行提供。
+- `console_sampling.py` 从日评 YAML 读取样本目录，校验所选来源和维度的配额，并构造独立的子集抽样契约。
+- `console_environment.py` 读取控制台部署目录、解释器元信息和竞品 checkout，校验任务的执行机、Python 环境与后端组合。
+- 控制台缓存统计只读取已登记目录的文件元数据。`daily_console.py` 将环境默认值复制到新任务，并将任务自身的两个开关映射为运行器缓存模式。
 - `scheduler.py`：RunStore persistent job claim/finish、lease renewal、tail 顺序和 worker pool。
 - `campaign.py`：多 run active admission、共享 Gateway 校验和 worker budget 分配。
 - `finalize.py`：attempt validation、Gateway/cache 门禁和 run terminal finalize。
 - `doctor.py`：artifact integrity、projection 对账和 event replay。
 - `memory_store_lifecycle.py`：memory store allocation/seal/inventory record/delete audit。
+- `console_explorer.py`：只读解析工作台任务的分配清单、记忆快照与执行日志，绑定单个任务范围或显式配置的回环 MCP Explorer。
 - `memory_store_reuse.py`：terminal run 的逐样本 source resolver、read-only reuse provenance 和 live backends gate。
 - `audit_observability.py`：run health 的 append-only audit 只读聚合和窗口统计。
 - `canonical_comparison.py`：多个 canonical report 的兼容性校验、配对汇总和 Markdown 渲染。
