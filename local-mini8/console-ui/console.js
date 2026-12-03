@@ -44,12 +44,44 @@ const duration = (t) => {
         1000,
     ),
   );
-  if (secs < 60) return `${secs} 秒`;
-  return `${Math.floor(secs / 60)} 分 ${secs % 60} 秒`;
+  return formatElapsedSeconds(secs);
 };
 let settings,
   timer,
+  clockTimer,
   generation = 0;
+function formatElapsedSeconds(secs) {
+  const s = Math.max(0, Math.floor(secs));
+  if (s < 60) return `${s} 秒`;
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const rem = s % 60;
+  if (h > 0) return `${h} 时 ${String(m).padStart(2, "0")} 分 ${String(rem).padStart(2, "0")} 秒`;
+  return `${m} 分 ${String(rem).padStart(2, "0")} 秒`;
+}
+function tickLiveClocks() {
+  const now = Date.now();
+  for (const el of main.querySelectorAll("[data-live-since]")) {
+    const startMs = Number(el.dataset.liveSince);
+    if (!Number.isFinite(startMs)) continue;
+    const secs = (now - startMs) / 1000;
+    el.textContent =
+      el.dataset.liveFmt === "clock"
+        ? formatClockDuration(secs)
+        : formatElapsedSeconds(secs);
+  }
+  for (const el of main.querySelectorAll("[data-live-until]")) {
+    const endMs = Number(el.dataset.liveUntil);
+    if (!Number.isFinite(endMs)) continue;
+    el.textContent = formatClockDuration((endMs - now) / 1000);
+  }
+}
+function startLiveClockTicker() {
+  clearInterval(clockTimer);
+  if (main.querySelector("[data-live-since], [data-live-until]")) {
+    clockTimer = setInterval(tickLiveClocks, 1000);
+  }
+}
 const taskFilter = { q: "", s: "" };
 async function api(path, data) {
   const response = await fetch(
@@ -178,16 +210,29 @@ async function listPage(gen) {
         rate == null
           ? `<span class="muted">—</span><small>— / ${t.planned} 题</small>`
           : `<div class="progress-cell"><div class="progress-head"><strong>${percent(rate)}</strong><small>${t.completed ?? "—"} / ${t.planned} 题</small></div><div class="progress-bar" aria-hidden="true"><span class="progress-fill ${escapeHTML(t.status)}" style="width:${pctWidth.toFixed(2)}%"></span></div></div>`;
+      const metaParts = [
+        sampleLabel(t.config.sample, settings.samples),
+        `Top ${t.config.cutoff}`,
+      ];
+      if (t.created_by) metaParts.push(`创建人 ${t.created_by}`);
+      const idChip = t.daily_batch_id
+        ? `批次 ${t.daily_batch_id}`
+        : `#${String(t.id || "").slice(0, 8)}`;
+      const liveStartAttr =
+        t.status === "running" && t.started && Number.isFinite(Date.parse(t.started))
+          ? ` data-live-since="${Date.parse(t.started)}"`
+          : "";
       return `<tr><td><div class="task-entry"><label class="compare-choice"><input type="checkbox" data-compare="${t.id}" aria-label="选择对比任务 ${t.id}"></label>
-        <div><a href="#/task/${t.id}">${escapeHTML(t.config.name)}</a><code class="task-id">${t.id}</code>
-        <small>${escapeHTML(sampleLabel(t.config.sample, settings.samples))} · Top ${t.config.cutoff}${t.created_by ? ` · 创建人 ${escapeHTML(t.created_by)}` : ""}</small></div></div></td>
-        <td>${badge(t)}</td><td class="mono">${time(t.started)}</td><td class="num">${duration(t)}</td><td class="num">${progressCell}</td>
+        <div><a href="#/task/${t.id}">${escapeHTML(t.config.name)}</a>
+        <small title="任务 ID：${escapeHTML(t.id)}">${escapeHTML(metaParts.join(" · "))} · <span class="mono">${escapeHTML(idChip)}</span></small></div></div></td>
+        <td>${badge(t)}</td><td class="mono">${time(t.started)}</td><td class="num"${liveStartAttr}>${duration(t)}</td><td class="num">${progressCell}</td>
         <td class="num">${percent(t.score)}</td><td class="col-actions"><div class="task-links">${actions.join("")}</div></td></tr>`;
     }).join("");
     rows.innerHTML = table
-      ? `<div class="tablewrap"><table class="task-table"><thead><tr><th>任务名称 / ID</th><th>状态</th><th>开始时间（上海）</th><th class="num">执行耗时</th><th class="num">执行成功率</th><th class="num">评测均分</th><th class="col-actions">操作</th></tr></thead><tbody>${table}</tbody></table></div>`
+      ? `<div class="tablewrap"><table class="task-table"><thead><tr><th>任务名称</th><th>状态</th><th>开始时间（上海）</th><th class="num">执行耗时</th><th class="num">执行进度</th><th class="num">评测均分</th><th class="col-actions">操作</th></tr></thead><tbody>${table}</tbody></table></div>`
       : items.length ? empty("没有匹配的任务", "调整搜索条件后即可查看。") : empty("还没有评测任务", btn("#/config", "配置第一个任务"));
     syncSelection();
+    startLiveClockTicker();
   }
   rows.onchange = ({target}) => {
     if (!target.matches("[data-compare]")) return;
@@ -788,6 +833,10 @@ async function detail(id, gen) {
     t.status === "running" &&
     (t.daily_batch_id === activeBatchId ||
       String(t.detail || "").includes(activeBatchId));
+  const detailLiveDuration =
+    t.status === "running" && t.started && Number.isFinite(Date.parse(t.started))
+      ? `<div class="metric"><span>执行耗时</span><strong data-live-since="${Date.parse(t.started)}">${escapeHTML(duration(t))}</strong></div>`
+      : metric("执行耗时", duration(t));
   main.innerHTML =
     header(
       cfg.name,
@@ -798,7 +847,7 @@ async function detail(id, gen) {
       ) + (t.status === "running" ? '<button type="button" id="stop-task" class="danger-btn">停止任务</button>' : "") + dailyDiffBtn + reportBtn + storageBtn,
       "任务详情",
     ) +
-    `<div class="metrics">${metric("任务状态", statusLabels[t.status])}${metric("执行成功率", percent(countRate(t)))}${metric("评测均分", percent(t.score))}${metric("执行耗时", duration(t))}</div>` +
+    `<div class="metrics">${metric("任务状态", statusLabels[t.status])}${metric("执行成功率", percent(countRate(t)))}${metric("评测均分", percent(t.score))}${detailLiveDuration}</div>` +
     (showLiveDaily ? renderDailyLiveBar(dailyActive) : "") +
     `<section class="panel"><div class="rowhead"><h2>本次执行</h2>${badge(t)}</div><dl class="meta">
        <dt>任务 ID</dt><dd><code>${id}</code></dd>${t.created_by ? `<dt>创建人</dt><dd>${escapeHTML(t.created_by)}</dd>` : ""}<dt>开始 / 结束</dt><dd>${time(t.started)} / ${time(t.ended)}</dd><dt>完成题数</dt><dd>${t.completed ?? "—"} / ${t.planned}</dd>
@@ -874,6 +923,7 @@ async function detail(id, gen) {
       }
     };
   }
+  startLiveClockTicker();
   if (t.status === "running") timer = setTimeout(() => route(), 4000);
 }
 async function storagePage(gen, query) {
@@ -933,7 +983,7 @@ function formatClockDuration(secs) {
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
   const rem = s % 60;
-  if (h > 0) return `${h}h ${String(m).padStart(2, "0")}m`;
+  if (h > 0) return `${h}h ${String(m).padStart(2, "0")}m ${String(rem).padStart(2, "0")}s`;
   if (m > 0) return `${m}m ${String(rem).padStart(2, "0")}s`;
   return `${rem}s`;
 }
@@ -989,6 +1039,15 @@ function renderDailyLiveBar(status) {
   const logHtml = status.log_tail
     ? `<details class="daily-live-log"><summary>查看最近运行日志（最新 40 行）</summary><pre>${escapeHTML(status.log_tail)}</pre></details>`
     : "";
+  const nowMs = Date.now();
+  const elapsedAttr =
+    status.elapsed_seconds != null && Number.isFinite(Number(status.elapsed_seconds))
+      ? ` data-live-since="${Math.round(nowMs - Number(status.elapsed_seconds) * 1000)}" data-live-fmt="clock"`
+      : "";
+  const remainingAttr =
+    status.remaining_seconds != null && Number.isFinite(Number(status.remaining_seconds))
+      ? ` data-live-until="${Math.round(nowMs + Number(status.remaining_seconds) * 1000)}"`
+      : "";
   return `<section class="daily-live-card" aria-label="例行评测实时进度">
     <div class="daily-live-head">
       <div class="daily-live-title">
@@ -1002,8 +1061,8 @@ function renderDailyLiveBar(status) {
       </div>
     </div>
     <div class="daily-live-meta">
-      <span>已耗时 <strong>${escapeHTML(formatClockDuration(status.elapsed_seconds))}</strong></span>
-      ${status.deadline_at ? `<span>截止时间 <strong>${escapeHTML(status.deadline_at)}</strong>${status.remaining_seconds != null ? `（剩余 ${escapeHTML(formatClockDuration(status.remaining_seconds))}）` : ""}</span>` : ""}
+      <span>已耗时 <strong${elapsedAttr}>${escapeHTML(formatClockDuration(status.elapsed_seconds))}</strong></span>
+      ${status.deadline_at ? `<span>截止时间 <strong>${escapeHTML(status.deadline_at)}</strong>${status.remaining_seconds != null ? `（剩余 <span${remainingAttr}>${escapeHTML(formatClockDuration(status.remaining_seconds))}</span>）` : ""}</span>` : ""}
       ${cacheParts.length ? `<span>${escapeHTML(cacheParts.join(" · "))}</span>` : ""}
     </div>
     ${targetsHtml ? `<div class="daily-live-targets">${targetsHtml}</div>` : '<p class="muted daily-live-empty">正在初始化例行任务目录与环境预检…</p>'}
@@ -1364,6 +1423,7 @@ async function dailyPage(gen, query) {
       if (gen !== generation) return;
       liveSlot.innerHTML = renderDailyLiveBar(next);
       wireStopBtn();
+      startLiveClockTicker();
       launchBtn.disabled = Boolean(next.active);
       triggerToggle.textContent = next.active ? "例行运行中" : "触发例行评测";
       triggerToggle.className = next.active ? "" : "primary";
@@ -1384,6 +1444,7 @@ async function dailyPage(gen, query) {
     }
   }
   wireStopBtn();
+  startLiveClockTicker();
   if (wasActive) {
     timer = setTimeout(() => refreshLive(true), 4000);
   }
@@ -1518,6 +1579,7 @@ async function dailyPage(gen, query) {
 
 async function route() {
   clearTimeout(timer);
+  clearInterval(clockTimer);
   if (dailyResizeListener) {
     window.removeEventListener("message", dailyResizeListener);
     dailyResizeListener = null;
