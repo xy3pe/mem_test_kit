@@ -122,6 +122,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.deadline_epoch is not None
         else None
     )
+    services = None
+    if not args.prepare_only and os.environ.get("MINI8_ACCESS_MODE") == "mcp":
+        from evaluation.control.mcp_services import TaskMemoryServices
+        services = TaskMemoryServices(root, Path(args.memory_config), args.workers, Path(__file__).with_name("daily_mcp_host.py"))
     launcher = CanonicalLauncher(
         identity=identity,
         run_store=RunStore(args.run_store),
@@ -138,11 +142,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         lease_seconds=args.lease_seconds,
         poll_seconds=args.poll_seconds,
         should_stop=should_stop,
+        worker_runtime=services.worker if services else None,
     )
     if args.prepare_only:
         print("Prepared", launcher.prepare().enqueued, "jobs")
         return 0
-    result = launcher.run()
+    try:
+        result = launcher.run()
+    finally:
+        if services:
+            services.close()
     print(result.report_markdown, flush=True)
     if result.complete:
         return 0

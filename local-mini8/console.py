@@ -24,6 +24,8 @@ from daily_summary import build_task_comparison, render_daily_summary_html
 ASSETS = Path(__file__).with_name("console-ui")
 STATIC = {"/": ("index.html", "text/html"), "/console.css": ("console.css", "text/css"),
           "/console.js": ("console.js", "text/javascript"),
+          "/plugin-canvas.js": ("plugin-canvas.js", "text/javascript"),
+          "/plugin-canvas.css": ("plugin-canvas.css", "text/css"),
           "/sample-editor.js": ("sample-editor.js", "text/javascript"),
           "/memory-editor.js": ("memory-editor.js", "text/javascript")}
 STATIC.update({"/explorer": ("explorer/index.html", "text/html"),

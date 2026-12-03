@@ -843,3 +843,7 @@ diagnostics      # requested / eligible / actual / history reuse
 - 完成 baseline 与 feature arm campaign。
 - 完成 daily、shard、release 验收。
 - 完成 Phase 36 Schema/Temporal 全量测评。
+
+本地日评工作台支持进程内 SDK 和任务托管的原生 MCP 服务。两者采用同一组冻结样本、构建与评分协议。MCP 客户端使用 Streamable HTTP 跨进程调用，命名实例和实际存储分配在服务端装配，报告保留接入方式与工具调用证据。详见[任务托管 MCP 服务](../development/phase-60-task-mcp.md)。
+
+两种接入方式及 canonical 的 Agent Memory 检索均按数据集提问时刻限制消息可见性。在召回前应用 `t_message <= 提问时刻`，包含同一毫秒的消息，版本读取采用当前回放状态。无提问时刻的题使用完整给定历史。LoCoMo Refined 的首场会话日期仅作提示词参考。详见[回放评测的消息可见时间](../development/phase-61-message-time-visibility.md)。

@@ -32,11 +32,49 @@ class ConsoleTests(unittest.TestCase):
         self.root = Path(temp.name)
         self.cfg = deepcopy(tasks.DEFAULT)
 
+    def test_mcp_canvas_mode_is_frozen_and_old_configs_use_sdk(self):
+        old = dict(self.cfg)
+        old.pop("access_mode")
+        self.assertEqual(tasks.config_from_json(old)["access_mode"], "sdk")
+        with self.assertRaisesRegex(ValueError, "画布"):
+            tasks.config_from_json({**old, "access_mode": "mcp"})
+        with self.assertRaisesRegex(ValueError, "接入"):
+            tasks.config_from_json({**old, "access_mode": "other"})
+        profile = deepcopy(sdk.EXAMPLE)
+        profile["globals"]["rerank_enabled"] = False
+        cfg = tasks.create(self.root, {**old, "sdk_profile": profile, "access_mode": "mcp"})["config"]
+        target = load_suite_config(tasks.write_suite(self.root, ROOT, cfg), env={}).targets[0]
+        self.assertEqual(target.system_params["access_mode"], "mcp")
+        self.assertEqual(json.loads((self.root / "sdk-profile.json").read_bytes())["profile"], profile)
+
+    def test_canvas_owns_every_sdk_field_and_resolves_dependencies(self):
+        graph = sdk.catalog()
+        nodes = {n["id"]: n for n in graph["nodes"]}
+        keys = [field["key"] for node in nodes.values() for field in node["fields"]]
+        self.assertCountEqual(keys, sdk.BASE.keys())
+        for node in nodes.values():
+            if node.get("target"):
+                self.assertEqual(node["target"], node["id"] + ".target")
+                self.assertIn(node["target"], {field["key"] for field in node["fields"]})
+            if node.get("gate"):
+                self.assertIs(type(sdk.BASE[node["gate"]]), bool)
+        for edge in graph["edges"]:
+            self.assertIn(edge["source"], nodes)
+            self.assertIn(edge["dest"], nodes)
+            for key in edge.get("when", {}):
+                self.assertIn(key, sdk.BASE)
+        edges = {(e["source"], e["dest"]): e for e in graph["edges"]}
+        rank = edges["retriever.default", "reranker.default"]
+        self.assertEqual(rank["when"], {"globals.rerank_enabled": True})
+        self.assertIn(("temporal", "vector_store.schema_entities"), edges)
+        self.assertIn(("query_parser.default", "llm.rewrite"), edges)
+        self.assertIn("retriever.default.params.schema_temporal_entity_top_k",
+                      [f["key"] for f in nodes["temporal"]["fields"]])
+
     def test_sdk_profile_roundtrip_and_runtime_bindings(self):
         original = (ROOT / "infra/competition_search_concurrency/simulation/runtime/memory.open-source.yml").read_text()
         profile = sdk.convert({"yaml": original})["profile"]
         self.assertEqual(len(dict(sdk.flatten(profile))), 124)
-        self.assertEqual({f["key"] for f in memory.iter_settings(sdk.catalog()["tree"])}, set(sdk.BASE))
         rank = profile["reranker"]["default"]["params"]
         rank.update(reranker_base_url="http://localhost:8000/v1", reranker_model="local-rerank")
         profile["retriever"]["default"]["params"]["schema_temporal_entity_top_k"] = 13

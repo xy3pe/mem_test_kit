@@ -74,6 +74,7 @@ from evaluation.sut.backend_clients import open_memory_store_backends
 from evaluation.sut.factory import build_memory_sut
 from evaluation.sut.observer import snapshot_value
 from evaluation.sut.schema_temporal import ranked_provenance_units, temporal_extensions
+from evaluation.sut.message_visibility import question_message_filter
 
 
 def _read_json(path: str | Path) -> Mapping[str, Any]:
@@ -1190,12 +1191,8 @@ def _query_job(args: argparse.Namespace) -> int:
                         outcome = harness.sut.search(
                             query.question,
                             Context(scope=scope, extensions=extensions),
-                            filters=None,
-                            as_of=(
-                                None
-                                if extensions
-                                else _parse_datetime(query.question_time)
-                            ),
+                            filters=question_message_filter(str(query_payload["source_id"]), query.question_time),
+                            as_of=None,
                             top_k=top_k,
                             disclosure=(
                                 DisclosureLevel.L2

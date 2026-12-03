@@ -34,6 +34,7 @@ HISTORICAL_CACHE = {"llm": True, "embedding": True}
 DEFAULT = {
     "subject_id": "agent_memory",
     "engine": DEFAULT_ENGINE,
+    "access_mode": "sdk",
     "environment": environments.default_environment("agent_memory"),
     "cache": environments.profiles()["cache_defaults"],
     "name": "Agent Memory 单题验证", "sample": "one",
@@ -120,6 +121,11 @@ def config_from_json(payload, bench=None, *, default_cache=None, default_engine=
         raise ValueError("未知的测试对象")
     if subject == "agent_memory":
         sdk_profile = cfg.pop("sdk_profile", None)
+        cfg.setdefault("access_mode", "sdk")
+        if cfg["access_mode"] not in ("sdk", "mcp"):
+            raise ValueError("未知的 Agent Memory 接入方式")
+        if cfg["access_mode"] == "mcp" and sdk_profile is None:
+            raise ValueError("MCP 服务需要插件画布配置")
         cfg["engine"] = validate_engine(cfg.get("engine", default_engine))
     cfg["environment"] = environments.validate_environment(
         cfg.get("environment", environments.default_environment(subject, bench)), subject)
@@ -218,6 +224,7 @@ def read_task(folder):
     task["config"].setdefault("cache", dict(HISTORICAL_CACHE))
     if task["config"].get("subject_id", "agent_memory") == "agent_memory":
         task["config"].setdefault("engine", "in_memory")
+        task["config"].setdefault("access_mode", "sdk")
     return task
 
 
@@ -256,6 +263,14 @@ def inspect_task(folder):
             lock = lock_task(folder)
         except Conflict:
             run = folder / "run"
+            if task["config"].get("access_mode") == "mcp":
+                task["mcp_services"] = []
+                for metadata in sorted((run / "runtime/mcp").glob("*/endpoint.json")):
+                    private_file = metadata.with_name("connection.json")
+                    if private_file.is_file():
+                        info = read_json(metadata)
+                        task["mcp_services"].append({"endpoint": info["endpoint"], "scope": info["scope"],
+                                                     "connection_file": str(private_file)})
             identity = run / "mini8-run.json"
             db = run / "runtime/run_store.sqlite3"
             if identity.is_file() and db.is_file():
@@ -352,6 +367,7 @@ def write_suite(folder, kit, cfg):
     )
     if subject == "agent_memory":
         target.update(workers=cfg["workers"], system_params={
+            "access_mode": cfg.get("access_mode", "sdk"),
             "engine": validate_engine(cfg.get("engine", "in_memory")),
             "infer": cfg["infer"], "classifier": cfg["classifier"],
             "query_rewrite_enabled": cfg["rewrite"], "feature_arm": "console",

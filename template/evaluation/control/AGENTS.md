@@ -50,7 +50,7 @@
 - `daily_console.py` 管理本地日评任务草稿、进程锁与配置冻结，校验所选测试对象的配置，读取 RunStore 进度及单组报告。Agent Memory 和竞品分别委派给对应的日评执行器。
 - 纯文本配置转换复用草稿的 Agent Memory 参数校验，接口只返回引擎、对话参数和覆盖项。
 - `memory_overrides.py` 定义有来源的配置树、父子激活关系与参数边界，在方法身份计算前组装有效 Jiuwen 配置。
-- `console_sdk_profile.py` 校验完整开源 SDK 文档并将其绑定到任务的模型、Schema 与隔离存储。
+- `console_sdk_profile.py` 提供 SDK 插件、实例字段与有向依赖目录，校验完整开源 SDK 文档并将其绑定到任务的模型、Schema 与隔离存储。
 - 控制台选择的引擎属于任务方法配置。装配时校验工厂名、绑定同一套评测组件，存储后端由任务环境另行提供。
 - `console_sampling.py` 从日评 YAML 读取样本目录，校验所选来源和维度的配额，并构造独立的子集抽样契约。
 - `console_environment.py` 读取控制台部署目录、解释器元信息和竞品 checkout，校验任务的执行机、Python 环境与后端组合。
@@ -76,3 +76,5 @@
 临时 SQLite、artifact 原子性、Stage resume、doctor 和 memory store lifecycle 放在
 `tests/integration/evaluation/control/`。任何身份字段、Stage commit、恢复或删除保护变化都必须
 先更新 Phase 指南并补对应不变量测试。
+
+工作台 MCP 任务通过 `mcp_services.py` 管理与历史存储绑定的回环服务。连接信息按任务隔离，凭据仅在运行期间可用。接入方式随配置冻结，控制层不调用记忆工具。

@@ -37,7 +37,7 @@ PRIVATE_BOUNDARIES = (
 class SearchExecution:
     result: Any
     public_wall_ms: float
-    storage_recall_wall_ms: float
+    storage_recall_wall_ms: float | None
     storage_recall_call_count: int
     observation: Mapping[str, Any]
 
@@ -297,7 +297,7 @@ class SUTAdapter:
         query: str,
         context: Context,
         *,
-        filters: list | None,
+        filters: dict | list | None,
         as_of,
         top_k: int,
         disclosure,

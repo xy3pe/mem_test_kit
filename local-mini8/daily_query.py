@@ -18,7 +18,6 @@ from evaluation.scripts.canonical_job_worker import (
     TaskProtocolRunner,
     _build_adapters,
     _load_memory_config,
-    _parse_datetime,
     _provenance_index,
     _read_json,
     _runtime_scope,
@@ -33,6 +32,7 @@ from evaluation.scripts.canonical_job_worker import (
     snapshot_value,
     temporal_extensions,
 )
+from evaluation.sut.message_visibility import question_message_filter
 from failure_diagnosis import (
     extract_history_build_index,
     normalize_agent_memory_contexts,
@@ -52,7 +52,7 @@ def configured_cutoffs() -> tuple[int, ...]:
     return values
 
 
-def query_job(args) -> int:
+def query_job(args, *, harness_factory=EvalHarness) -> int:
     cutoffs = configured_cutoffs()
     history_payload = _read_json(args.history_artifact)
     query_payload = _read_json(args.query_artifact)
@@ -75,12 +75,13 @@ def query_job(args) -> int:
         for key, values in build_payload["key_sessions"].items()
     }
     config, memory_payload = _load_memory_config(args.memory_config)
-    harness = EvalHarness(config=config, artifact_dir=args.output_dir)
+    harness = harness_factory(config=config, artifact_dir=args.output_dir)
     schema_enabled = (
         memory_payload.get("globals", {}).get("schema_temporal_enabled") is True
     )
     extensions = temporal_extensions(query.question, enabled=schema_enabled,
                                      force=memory_payload.get("globals", {}).get("schema_temporal_force_enabled") is True)
+    message_filter = question_message_filter(source_id, query.question_time)
     call_context = ModelCallContext.from_environment(
         query_id=query.query_id,
         metadata={"history_id": history.history_id, "source_id": source_id},
@@ -95,9 +96,8 @@ def query_job(args) -> int:
             outcome = harness.sut.search(
                 query.question,
                 Context(scope=scope, extensions=extensions),
-                # Dataset question time is an event anchor, not SUT transaction time.
-                filters=None,
-                as_of=None if extensions else _parse_datetime(query.question_time),
+                filters=message_filter,
+                as_of=None,
                 top_k=cutoffs[-1],
                 disclosure=DisclosureLevel.L2 if schema_enabled else DisclosureLevel.L0,
                 query_id=query.query_id,
@@ -236,7 +236,8 @@ def query_job(args) -> int:
             ),
             metrics={
                 "memory_retrieval_e2e_wall_ms": outcome.public_wall_ms,
-                "storage_recall_wall_ms": outcome.storage_recall_wall_ms,
+                **({"storage_recall_wall_ms": outcome.storage_recall_wall_ms}
+                   if outcome.storage_recall_wall_ms is not None else {}),
                 "answer_latency_ms": execution.answer_latency_ms,
                 "judge_latency_ms": execution.judge_latency_ms,
                 "retrieved_context_count": float(len(items[:top_k])),
@@ -286,6 +287,7 @@ def query_job(args) -> int:
             "history_id": history.history_id,
             "extensions": snapshot_value(extensions),
             "ranked_unit_ids": [item.unit_id for item in items],
+            "filters": message_filter,
             "ranked_items": ranked_snapshot,
             "events_by_item": events_by_item,
             "context_session_ids": sessions_by_item,

@@ -11,6 +11,7 @@ import tempfile
 import time
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -867,6 +868,7 @@ class CanonicalLauncher:
         reuse_result_root: str | Path | None = None,
         reuse_run_id: str | None = None,
         should_stop: Callable[[], bool] | None = None,
+        worker_runtime=None,
     ) -> None:
         if workers <= 0 or lease_seconds <= 0 or poll_seconds <= 0:
             raise ValueError("workers, lease, and poll interval must be positive")
@@ -893,6 +895,7 @@ class CanonicalLauncher:
         self.reuse_result_root = reuse_root_value
         self.reuse_run_id = reuse_run_value
         self.should_stop = should_stop
+        self.worker_runtime = worker_runtime
         self.job_store = EvaluationJobStore(run_store)
         self.scheduler = HistoryQueryScheduler(identity.run_id, self.job_store)
         self.artifacts: CanonicalArtifacts | None = None
@@ -1145,15 +1148,12 @@ class CanonicalLauncher:
         timeout = float(os.getenv("CANONICAL_JOB_TIMEOUT_SECONDS", "43200"))
         with (output_dir / "worker.log").open("w", encoding="utf-8") as log:
             try:
-                completed = subprocess.run(
-                    command,
-                    cwd=self.experiment_root,
-                    env=env,
-                    stdout=log,
-                    stderr=subprocess.STDOUT,
-                    timeout=timeout,
-                    check=False,
-                )
+                runtime = self.worker_runtime(job, env, self.artifact_store.root / history_path) if self.worker_runtime else nullcontext()
+                with runtime:
+                    completed = subprocess.run(
+                        command, cwd=self.experiment_root, env=env, stdout=log,
+                        stderr=subprocess.STDOUT, timeout=timeout, check=False,
+                    )
             except subprocess.TimeoutExpired:
                 _atomic_write_json(
                     output_dir / "outcome.json",

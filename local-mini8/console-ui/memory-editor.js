@@ -1,6 +1,6 @@
 "use strict";
 
-function mountMemoryEditor(panel, settings, cfg, sdk = false) {
+function mountMemoryEditor(panel, settings, cfg) {
   const fields = new Map();
   const branches = [];
   let explicitOverrides = cfg.overrides;
@@ -12,7 +12,7 @@ function mountMemoryEditor(panel, settings, cfg, sdk = false) {
       ? (cfg.overrides[key] ?? spec.default)
       : cfg[key];
     const descId = panel.id + "-help-" + fields.size;
-    const attr = `data-memory-key="${escapeHTML(key)}" aria-label="${escapeHTML(label)}" aria-describedby="${descId}"`;
+    const attr = `id="${descId}-input" data-memory-key="${escapeHTML(key)}" aria-label="${escapeHTML(label)}" aria-describedby="${descId}"`;
     const helpText = `<small id="${descId}">${escapeHTML(help)}</small>`;
     if (type === "boolean") {
       const toggle = `<label class="memory-switch"><input type="checkbox" role="switch" ${attr} ${value ? "checked" : ""}><span aria-hidden="true"></span></label>`;
@@ -27,11 +27,20 @@ function mountMemoryEditor(panel, settings, cfg, sdk = false) {
       : ["text", "temperature", "nullable_integer"].includes(type)
         ? `<input ${attr} type="text" value="${escapeHTML(value ?? "null")}" autocomplete="off">`
         : `<input ${attr} type="number" min="${spec.min}" max="${spec.max}" step="${type === "integer" ? "1" : "any"}" value="${escapeHTML(value)}" placeholder="${spec.default}">`;
-    return `<label class="map-field map-value" title="${escapeHTML(help)}"><strong>${escapeHTML(label)}</strong>${input}${helpText}</label>`;
+    return `<div class="map-field map-value" title="${escapeHTML(help)}"><label class="field-label" for="${descId}-input">${escapeHTML(label)}</label>${input}${helpText}</div>`;
   }
 
   function disclosure(label, id, open) {
     return `<button type="button" class="map-disclosure" aria-controls="${id}" aria-expanded="${open}">${escapeHTML(label)}<i aria-hidden="true"></i></button>`;
+  }
+
+  function dailyScope(key) {
+    if (key === "classifier" || key.endsWith(".target")) return "流程插件";
+    if (key.startsWith("globals.")) return "全局配置";
+    if (!key.includes(".")) return "评测与请求参数";
+    const owners = {retriever: "检索器", extractor: "抽取器", evolver: "演进器", query_parser: "查询解析器",
+      recaller: "召回器", fuser: "融合器", secondary_scorer: "次级排序器"};
+    return "插件参数 · " + (owners[key.split(".")[0]] || key.split(".")[0]);
   }
 
   function renderBranch(node, depth, open) {
@@ -42,28 +51,34 @@ function mountMemoryEditor(panel, settings, cfg, sdk = false) {
       ? disclosure(node.title, id, open)
       : `<strong>${escapeHTML(node.title)}</strong>`;
     const gate = node.gate ? renderField(node.gate, true) : "";
-    const leaves = node.fields.length
-      ? `<li class="map-item"><div class="map-fields">${node.fields.map((spec) => renderField(spec)).join("")}</div></li>`
-      : "";
+    const scopes = new Map();
+    for (const spec of node.fields) {
+      const scope = dailyScope(spec.key);
+      if (!scopes.has(scope)) scopes.set(scope, []);
+      scopes.get(scope).push(spec);
+    }
+    const leaves = [...scopes].map(([scope, specs]) =>
+      `<li class="map-item"><div class="map-fields"><div class="map-group-heading">${escapeHTML(scope)}</div>${specs.map((spec) => renderField(spec)).join("")}</div></li>`
+    ).join("");
     const children = node.children
       .map((child, i) => renderBranch(child, depth + 1, depth === 0 && i === 0))
       .join("");
     return `<li class="map-item ${depth === 0 ? "map-domain" : ""}" data-branch="${index}">
-      <div class="map-node ${gate ? "map-gate" : ""}">${title}${gate}<span class="map-condition"></span></div>
+      <div class="map-node ${gate ? "map-gate" : ""}">${gate ? `<small class="node-scope">${escapeHTML(dailyScope(node.gate.key))}</small>` : ""}${title}${gate}<span class="map-condition"></span></div>
       ${expandable ? `<ul class="map-group" id="${id}" ${open ? "" : "hidden"}>${leaves}${children}</ul>` : ""}
     </li>`;
   }
 
   const tree = settings.memory_tree
-    .map((node, i) => renderBranch(node, 0, !sdk || i === 0))
+    .map((node, i) => renderBranch(node, 0, i === 0))
     .join("");
   const engines = Object.entries(settings.memory_engines)
     .map(
       ([id, spec]) =>
-        `<label class="engine-choice"><input type="radio" name="${sdk ? "sdk-engine" : "engine"}" required value="${escapeHTML(id)}"${id === cfg.engine ? " checked" : ""}><span>${escapeHTML(spec.label)}</span></label>`,
+        `<label class="engine-choice"><input type="radio" name="engine" required value="${escapeHTML(id)}"${id === cfg.engine ? " checked" : ""}><span>${escapeHTML(spec.label)}</span></label>`,
     )
     .join("");
-  panel.innerHTML = `<div class="rowhead"><div class="map-title"><h2>Agent Memory 配置</h2><span>${Object.keys(settings.memory_engines).length} 种引擎 · ${fields.size} 项${sdk ? " SDK 配置" : "对话参数"}</span></div><button type="button" class="tree-expand">全部展开</button></div>
+  panel.innerHTML = `<div class="rowhead"><div class="map-title"><h2>Agent Memory 配置</h2><span>${Object.keys(settings.memory_engines).length} 种引擎 · ${fields.size} 项对话参数</span></div><button type="button" class="tree-expand">全部展开</button></div>
     <div class="map-viewport" tabindex="0" role="region" aria-label="Agent Memory 配置思维导图">
       <div class="map-canvas"><div class="map-item map-root">
         <div class="map-node engine-root">
@@ -113,7 +128,7 @@ function mountMemoryEditor(panel, settings, cfg, sdk = false) {
         const [key, allowed] = node.when;
         if (!allowed.includes(read(key)))
           reason =
-            "适用于" +
+            "适用于 " +
             allowed.map((v) => fields.get(key).choices[v]).join(" / ");
       }
       if (node.gate) inputs.get(node.gate.key).disabled = Boolean(reason);
@@ -337,7 +352,16 @@ function mountMemoryConfig(form, settings, cfg) {
   };
 }
 
-function mountMemoryModes(form, settings, cfg, sdkYaml) {
+function mountMemoryModes(form, settings, cfg, sdkYaml, sourceId, copy) {
+  const access = form.querySelector("#memory-access");
+  access.value = cfg.access_mode || "sdk";
+  const showAccess = () => {
+    form.querySelector("#memory-access-path").textContent = access.value === "mcp"
+      ? "评测客户端 → MCP（Streamable HTTP）→ 独立 Agent Memory 服务 → 下方插件流程"
+      : "评测进程 → Agent Memory SDK → 下方插件流程";
+  };
+  access.onchange = showAccess;
+  showAccess();
   const daily = mountMemoryConfig(form, settings, cfg);
   const mode = form.querySelector("#memory-mode");
   const dailyFields = form.querySelector("#daily-fields");
@@ -345,25 +369,7 @@ function mountMemoryModes(form, settings, cfg, sdkYaml) {
   const catalog = settings.sdk_profile;
   const box = form.querySelector("#sdk-text");
   const status = form.querySelector("#sdk-status");
-  let lastText, tree;
-  const flatten = (object, prefix = "") => Object.entries(object).flatMap(([key, v]) => {
-    const path = prefix + key;
-    return v && typeof v === "object" ? flatten(v, path + ".") : [[path, v]];
-  });
-  function treeConfig(profile, engine) {
-    return {engine, overrides: Object.fromEntries(flatten(profile))};
-  }
-  function readProfile() {
-    const collected = tree.collect();
-    const profile = structuredClone(catalog.example);
-    for (const [path, value] of Object.entries(collected.overrides)) {
-      const parts = path.split(".");
-      const key = parts.pop();
-      const parent = parts.reduce((node, part) => node[part], profile);
-      parent[key] = value;
-    }
-    return {engine: collected.engine, profile};
-  }
+  let lastText, canvas;
   function showText(value) {
     box.value = lastText = value;
     box.removeAttribute("aria-invalid");
@@ -372,31 +378,33 @@ function mountMemoryModes(form, settings, cfg, sdkYaml) {
     const sdk = mode.value === "sdk";
     dailyFields.disabled = dailyFields.hidden = sdk;
     sdkFields.disabled = sdkFields.hidden = !sdk;
-    if (!sdk || tree) return;
-    const profile = cfg.sdk_profile || catalog.example;
-    tree = mountMemoryEditor(form.querySelector("#sdk-editor"), {
-      ...settings, memory_tree: catalog.tree, memory_features: [],
-    }, treeConfig(profile, cfg.engine), true);
+    if (!sdk || canvas) return;
+    canvas = mountPluginCanvas(form.querySelector("#sdk-editor"), catalog, settings.memory_engines,
+      cfg.sdk_profile || catalog.example, cfg.engine, sourceId, copy);
+    const accessPanel = access.closest("section");
+    accessPanel.className = "flow-access";
+    form.querySelector(".flow-top").after(accessPanel);
     showText(cfg.sdk_profile ? sdkYaml : catalog.yaml);
   }
-  mode.value = cfg.sdk_profile || (!cfg.sdk_profile && location.hash.includes("profile=sdk")) ? "sdk" : "daily";
+  const requested = new URLSearchParams(location.hash.split("?")[1]).get("profile");
+  mode.value = sourceId ? (cfg.sdk_profile ? "sdk" : "daily") : (requested === "daily" ? "daily" : "sdk");
   mode.onchange = render;
   render();
   box.oninput = () => {
-    status.textContent = box.value === lastText ? "" : "YAML 已修改，点击“YAML 转图形”应用。";
+    status.textContent = box.value === lastText ? "" : "YAML 已修改，点击“YAML 转画布”应用。";
     box.removeAttribute("aria-invalid");
   };
-  form.querySelector("#sdk-editor").addEventListener("input", () => {
-    status.textContent = "配置树已修改，可重新生成 YAML。";
+  form.querySelector("#sdk-editor").addEventListener("profilechange", () => {
+    status.textContent = "画布配置已修改，可重新生成 YAML。";
   });
   async function convert(apply) {
     form.inert = true;
     try {
-      const input = apply ? {yaml: box.value} : {profile: readProfile().profile};
+      const input = apply ? {yaml: box.value} : {profile: canvas.collect().profile};
       const result = await api("/api/memory-profile/convert", input);
-      if (apply) tree.apply(treeConfig(result.profile, form.elements["sdk-engine"].value));
+      if (apply) canvas.apply(result.profile);
       showText(result.yaml);
-      status.textContent = apply ? "YAML 已应用到配置树。" : "已从配置树生成 YAML。";
+      status.textContent = apply ? "YAML 已应用到流程画布。" : "已从流程画布生成 YAML。";
     } catch (err) {
       status.textContent = err.message;
       if (apply) box.setAttribute("aria-invalid", "true");
@@ -406,14 +414,16 @@ function mountMemoryModes(form, settings, cfg, sdkYaml) {
   }
   form.querySelector("#sdk-export").onclick = () => convert(false);
   form.querySelector("#sdk-apply").onclick = () => convert(true);
-  return () => {
-    if (mode.value !== "sdk") return {...daily(), sdk_profile: null};
+  const collect = () => {
+    if (mode.value !== "sdk") return {...daily(), access_mode: "sdk", sdk_profile: null};
     if (box.value !== lastText) {
       box.focus();
-      throw Error("请先将修改后的 YAML 应用到配置树。");
+      throw Error("请先将修改后的 YAML 应用到流程画布。");
     }
-    const {engine, profile} = readProfile();
-    return {sdk_profile: profile, engine, overrides: {}, cutoff: Number(form.elements["sdk-cutoff"].value),
+    const {engine, profile} = canvas.collect();
+    return {sdk_profile: profile, access_mode: access.value, engine, overrides: {}, cutoff: Number(form.elements["sdk-cutoff"].value),
       infer: profile.globals.schema_enabled || cfg.infer, rewrite: profile.query_parser.default.params.rewrite_enabled};
   };
+  collect.saveView = (id) => canvas?.saveView(id);
+  return collect;
 }

@@ -450,7 +450,7 @@ async function configPage(id, copy, gen, requestedSubject) {
     </div>
     ${
       agent
-        ? `<div class="sdk-mode"><label>Agent Memory 配置方式 <select id="memory-mode"><option value="daily">日评参数 · JSON</option><option value="sdk">开源 SDK 完整配置 · YAML</option></select></label></div>
+        ? `<div class="sdk-mode"><label>Agent Memory 配置方式 <select id="memory-mode"><option value="daily">日评参数 · JSON</option><option value="sdk">插件流程画布 · SDK YAML</option></select></label></div>
     <fieldset id="daily-fields"><section class="panel memory-text-panel" aria-labelledby="memory-text-title">
       <div class="rowhead"><h2 id="memory-text-title"><label for="memory-text">Agent Memory 纯文本配置</label></h2>
         <div class="actions"><button type="button" data-memory-action="export">↑ 图形转文本</button><button type="button" data-memory-action="apply">↓ 文本转图形</button></div>
@@ -459,9 +459,9 @@ async function configPage(id, copy, gen, requestedSubject) {
       <p id="memory-text-status" role="status" aria-live="polite"></p>
     </section><section class="panel" id="memory-editor"></section>
     <section class="panel kv-panel"><div class="rowhead"><h2>自定义参数</h2><button type="button" id="add-kv">＋ 添加参数</button></div><p class="help">参数键相对于 memory_api，值支持数值、布尔值和枚举。</p><datalist id="known-parameters"></datalist><div id="kv"></div></section></fieldset>
-    <fieldset id="sdk-fields" hidden disabled><section class="panel memory-text-panel"><div class="rowhead"><h2><label for="sdk-text">开源 SDK 纯文本配置</label></h2><div class="actions"><button type="button" id="sdk-export">↑ 图形转 YAML</button><button type="button" id="sdk-apply">↓ YAML 转图形</button></div></div>
+    <fieldset id="sdk-fields" hidden disabled><section class="panel"><div class="rowhead"><h2>评测接入方式</h2><label><select id="memory-access" aria-label="评测接入方式"><option value="sdk">SDK 进程内调用</option><option value="mcp">MCP 独立服务</option></select></label></div><p id="memory-access-path" class="muted" role="status"></p></section><section class="panel" id="sdk-editor"></section><section class="panel memory-text-panel"><div class="rowhead"><h2><label for="sdk-text">Agent Memory 纯文本配置</label></h2><div class="actions"><button type="button" id="sdk-export">↓ 画布转 YAML</button><button type="button" id="sdk-apply">↑ YAML 转画布</button></div></div>
     <textarea id="sdk-text" rows="8" spellcheck="false" aria-describedby="sdk-status"></textarea><p id="sdk-status" role="status"></p></section>
-    <section class="panel" id="sdk-editor"></section><section class="panel"><h2>本次评测</h2><div class="native-fields">
+    <section class="panel"><h2>本次评测</h2><div class="native-fields">
     ${field("sdk-cutoff","检索深度 Top K",cfg.cutoff,"number",'min="1" max="200"')}
     <label>Embedding API Key<input type="password" name="embedding-key" autocomplete="off" placeholder="可选，仅用于本次启动"></label>
     <label>精排 API Key<input type="password" name="reranker-key" autocomplete="off" placeholder="可选，仅用于本次启动"></label>
@@ -482,7 +482,7 @@ async function configPage(id, copy, gen, requestedSubject) {
       )
       .join("")}</div></section>`
     }`;
-    const collectMemory = agent ? mountMemoryModes(form, settings, cfg, sdkYaml) : null;
+    const collectMemory = agent ? mountMemoryModes(form, settings, cfg, sdkYaml, task && cfg.subject_id === initial ? id : null, copy) : null;
     const collectSample = mountSampleEditor(
       form.querySelector("#sample-editor"),
       settings,
@@ -537,6 +537,7 @@ async function configPage(id, copy, gen, requestedSubject) {
           config,
         );
         taskId = saved.id;
+        collectMemory?.saveView(taskId);
         if (action === "start") {
           await api(`/api/tasks/${taskId}/start`, {
             config,
@@ -589,7 +590,11 @@ async function detail(id, gen) {
          .map(([key, label]) => label + (cfg.cache[key] ? "开启" : "关闭"))
          .join(" · ")}</dd>
        ${t.launch_environment ? `<dt>实际启动节点</dt><dd>${escapeHTML(t.launch_environment.launch_node)} · Python ${escapeHTML(t.launch_environment.python_version || "版本未记录")}</dd>` : ""}
-       <dt>测试对象</dt><dd>${escapeHTML(subjectLabel(cfg))}${revision ? ` · <code>${escapeHTML(revision)}</code>` : ""}</dd><dt>运行配置</dt><dd>Top ${cfg.cutoff}${
+       <dt>测试对象</dt><dd>${escapeHTML(subjectLabel(cfg))}${revision ? ` · <code>${escapeHTML(revision)}</code>` : ""}</dd>
+       ${agent ? `<dt>接入方式</dt><dd>${cfg.access_mode === "mcp" ? "MCP 独立服务 · Streamable HTTP" : "SDK 进程内调用"}</dd>` : ""}
+       ${(t.mcp_services || []).map(s => `<dt>MCP 服务地址</dt><dd><code>${escapeHTML(s.endpoint)}</code>
+         <small>执行机连接文件（含本次任务凭据）</small> <code>${escapeHTML(s.connection_file)}</code></dd>`).join("")}
+       <dt>运行配置</dt><dd>Top ${cfg.cutoff}${
          agent
            ? ` · ${cfg.classifier === "llm" ? "LLM" : "关键词"}分类 · 写入推理${cfg.infer ? "开启" : "关闭"} · 查询改写${cfg.rewrite ? "开启" : "关闭"}`
            : Object.entries(cfg.system_params)

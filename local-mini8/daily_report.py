@@ -973,6 +973,8 @@ def build_daily_report(
             "subject_id": str(data.subject.get("subject_id", "unknown")),
             "subject_name": str(data.subject.get("subject_name", "Unknown")),
             "subject_type": str(data.subject.get("subject_type", "agent_memory")),
+            **({"access_mode": data.subject["access_mode"]} if data.subject.get("access_mode") else {}),
+            **({"mcp_calls": data.subject["mcp_calls"]} if "mcp_calls" in data.subject else {}),
             "repository": str(data.subject.get("repository", "")),
             "commit": str(data.subject.get("commit", "")),
             "kit_commit": str(data.subject.get("kit_commit", "")),
@@ -1562,6 +1564,7 @@ def render_daily_report_markdown(report: Mapping[str, Any]) -> str:
                     if s1["subject_type"] == "agent_memory"
                     else "竞品",
                 ],
+                *_mcp_report_rows(s1),
                 ["代码仓库", s1["repository"] or "—"],
                 ["被测代码版本", f"`{s1['commit']}`" if s1["commit"] else "—"],
                 [
@@ -2365,7 +2368,8 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
         (
             "测试对象",
             s1["subject_name"],
-            "Agent Memory（自研）" if s1["subject_type"] == "agent_memory" else "竞品",
+            ("MCP 独立服务" if s1.get("access_mode") == "mcp" else "SDK 进程内调用")
+            if s1["subject_type"] == "agent_memory" else "竞品",
         ),
         ("配置组", s2["config_group"], f"主评 Top {s2['primary_cutoff']}"),
         (
@@ -2417,6 +2421,7 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
                 if s1["subject_type"] == "agent_memory"
                 else "竞品",
             ],
+            *_mcp_report_rows(s1),
             ["代码仓库", s1["repository"] or "—"],
             [
                 "被测代码版本 / 评测工具版本",
@@ -3560,6 +3565,15 @@ def _discover_worker_job_rows(
     return rows
 
 
+def _mcp_report_rows(subject):
+    if subject.get("access_mode") != "mcp":
+        return []
+    calls = subject.get("mcp_calls", {})
+    return [["接入方式", "MCP 独立服务 · Streamable HTTP"],
+            ["运行时发现工具数", str(calls.get("available_tools", 0))],
+            ["成功工具调用", " · ".join(f"{k} × {n}" for k, n in calls.get("succeeded", {}).items()) or "无记录"]]
+
+
 def collect_agent_memory_run(
     run_dir: str | Path,
     *,
@@ -4163,6 +4177,19 @@ def collect_agent_memory_run(
 
     if spec_cg:
         config_group_meta = dict(spec_cg)
+        if subject_meta["subject_type"] == "agent_memory":
+            subject_meta["access_mode"] = (spec_cg.get("system_params") or {}).get("access_mode", "sdk")
+            if subject_meta["access_mode"] == "mcp":
+                tools, succeeded = set(), {}
+                for attempt_root in attempts:
+                    for audit in (attempt_root / "canonical-worker").glob("*/*/mcp-calls.jsonl"):
+                        for row in _iter_jsonl(audit):
+                            if row.get("method") == "initialize":
+                                tools.update(row.get("tools", []))
+                            elif row.get("success") is True:
+                                name = row["method"]
+                                succeeded[name] = succeeded.get(name, 0) + 1
+                subject_meta["mcp_calls"] = {"available_tools": len(tools), "succeeded": dict(sorted(succeeded.items()))}
     else:
         inferred_cg_name = (
             spec.get("feature_arm")

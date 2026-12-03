@@ -990,6 +990,12 @@ def main(argv=None) -> int:
     )
     resolved_memory_cfg = _apply_target_memory_config(base_config, target)
     method_params = dict(target.system_params)
+    access_mode = method_params.get("access_mode", "sdk")
+    if access_mode not in ("sdk", "mcp") or (access_mode == "mcp" and "sdk_profile_digest" not in method_params):
+        raise ValueError("MCP 运行需要冻结的画布配置和有效接入方式")
+    os.environ["MINI8_ACCESS_MODE"] = access_mode
+    if access_mode == "mcp":
+        method_params["mcp_adapter"] = sha(template / "evaluation/sut/mcp_client.py")
     sdk_doc = None
     if "sdk_profile_digest" in method_params:
         from evaluation.control import console_sdk_profile as sdk
@@ -1022,6 +1028,7 @@ def main(argv=None) -> int:
             "launcher": sha(launcher_script),
             "worker": sha(worker_script),
             "query": sha(HERE / "daily_query.py"),
+            "message_visibility": sha(template / "evaluation/sut/message_visibility.py"),
             "cache_transport": sha(HERE / "response_transport.py"),
             "kit": kit_rev,
             "sut": sut_rev,

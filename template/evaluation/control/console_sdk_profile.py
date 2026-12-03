@@ -11,16 +11,31 @@ from urllib.parse import urlsplit
 
 import yaml
 
-from .memory_overrides import PARAMETERS, apply_engine, branch
+from .memory_overrides import PARAMETERS, apply_engine
 
 EXAMPLE = yaml.safe_load((Path(__file__).resolve().parents[1] / "configs/console_sdk_profile.yml").read_text())
 SCHEMAS = ("entity_schema_locomo_person.json", "entity_schema_mab.json")
-GROUPS = {
-    "globals": "全局功能与模型", "llm": "LLM", "embedder": "Embedding", "reranker": "外部精排",
-    "tokenizer": "分词器", "extractor": "实体 Schema 抽取", "evolver": "记忆演进",
-    "constructor": "索引构建", "kv_store": "Redis 存储", "fulltext_store": "全文索引",
-    "vector_store": "向量集合", "entity_store": "实体存储", "query_parser": "查询解析",
-    "fuser": "融合", "retriever": "检索与时序",
+COMPONENTS = {
+    "llm": "LLM", "embedder": "Embedding", "reranker": "精排器", "tokenizer": "分词器",
+    "extractor": "抽取器", "evolver": "演进器", "constructor": "索引构建器",
+    "kv_store": "键值存储", "fulltext_store": "全文存储", "vector_store": "向量存储",
+    "entity_store": "实体存储", "query_parser": "查询解析器", "fuser": "融合器", "retriever": "检索器",
+    "chunker": "分块器", "index_builder": "索引构建器", "message_store": "消息存储",
+    "dedup": "去重器", "feature_extractor": "特征抽取器", "discloser": "结果展开器",
+}
+STAGES = {
+    "写入与构建": ("evolver", "extractor", "constructor"),
+    "查询与检索": ("retriever", "query_parser", "fuser", "reranker", "tokenizer"),
+    "模型服务": ("llm", "embedder"),
+    "存储后端": ("kv_store", "fulltext_store", "vector_store", "entity_store"),
+}
+# Named-instance lookups made by the SDK factories. Other params are local settings.
+DEPENDENCIES = {
+    "extractor": ("llm", "chunker"),
+    "evolver": ("extractor", "index_builder", "message_store", "dedup", "llm"),
+    "constructor": ("chunker", "embedder"),
+    "query_parser": ("tokenizer", "embedder", "feature_extractor", "llm"),
+    "retriever": ("query_parser", "fuser", "reranker", "discloser"),
 }
 LABELS = {
     "schema_enabled": "实体 Schema", "entity_enabled": "实体索引与关联召回", "schema_temporal_enabled": "时序检索",
@@ -141,24 +156,93 @@ SPECS = {p: spec(p, v) for p, v in BASE.items()}
 
 
 def catalog():
-    tree = []
-    for group, title in GROUPS.items():
-        sections = {}
-        for path, field in SPECS.items():
-            parts = path.split(".")
-            if parts[0] != group:
-                continue
-            key = parts[-1]
-            section = parts[1] if group != "globals" else "功能"
-            if group == "globals":
-                for role in ("llm", "embedder", "reranker"):
-                    if key.startswith(role + "_"):
-                        section = GROUPS[role]
-            if key.startswith("schema_temporal_") and group == "retriever":
-                section = "时序检索"
-            sections.setdefault(section, []).append(field)
-        tree.append(branch(title, children=[branch(name, fields=fields) for name, fields in sections.items()]))
-    return {"example": EXAMPLE, "tree": tree, "yaml": yaml.safe_dump(EXAMPLE, allow_unicode=True, sort_keys=False)}
+    nodes, edges = {}, []
+
+    def unit(ident, label, stage, **attrs):
+        nodes[ident] = dict(id=ident, label=label, stage=stage, fields=[], **attrs)
+        return nodes[ident]
+
+    def link(source, dest, label, when=None):
+        edges.append(dict(source=source, dest=dest, label=label, when=when or {}))
+
+    unit("engine", "记忆引擎", "主流程")
+    unit("globals", "全局设置", "主流程")
+    for stage, components in STAGES.items():
+        for component in components:
+            for instance in EXAMPLE[component]:
+                ident = f"{component}.{instance}"
+                name = COMPONENTS[component] + (" · Schema" if instance == "schema_entities" else "")
+                unit(ident, name, stage, target=ident + ".target")
+    unit("temporal", "时序检索", "查询与检索", gate="globals.schema_temporal_enabled")
+    nodes["reranker.default"]["gate"] = "globals.rerank_enabled"
+
+    # A field belongs to exactly one inspector, even when shared via globals.
+    for path, spec_ in SPECS.items():
+        component, instance, *parts = path.split(".")
+        field = dict(spec_)
+        ident = f"{component}.{instance}"
+        section = "实例参数"
+        if component == "globals":
+            prefix = instance.split("_", 1)[0]
+            if prefix in {"llm", "embedder", "reranker"}:
+                ident, section = prefix + ".default", "共享默认值"
+            elif instance.startswith("schema_temporal_"):
+                ident, section = "temporal", "时序检索"
+            elif instance == "rerank_enabled":
+                ident, section = "reranker.default", "接入主流程"
+            else:
+                ident, section = "globals", "流程设置"
+        elif parts == ["target"]:
+            section = "插件实现"
+        elif component == "retriever" and parts[-1].startswith("schema_temporal_"):
+            ident, section = "temporal", "检索参数"
+        elif parts[-1] in DEPENDENCIES.get(component, ()):
+            section = "依赖实例"
+            dep = parts[-1]
+            dep_component = "constructor" if dep == "index_builder" else dep
+            dest = dep_component + "." + field["default"]
+            condition = {}
+            if component == "query_parser" and dep == "llm":
+                dest = "llm.rewrite"
+                field["help"] = "评测装配时绑定到 rewrite 模型实例。"
+            if dep == "reranker":
+                condition = {"globals.rerank_enabled": True}
+            if dep == "embedder" and component == "query_parser":
+                condition = {"globals.vector_enabled": True}
+            # Both supported extractors accept messages directly; this YAML key is unused.
+            if component == "extractor" and dep == "chunker":
+                field["help"] = "当前两个抽取实现均直接处理消息，此引用保留在 YAML 中。"
+            else:
+                if dest not in nodes:
+                    label = "改写 LLM" if dest == "llm.rewrite" else COMPONENTS[dep]
+                    unit(dest, label, "内置依赖", builtin=True)
+                link(ident, dest, COMPONENTS[dep] + "实例", condition)
+            field["label"] = COMPONENTS[dep] + "实例"
+        elif component == "fuser":
+            field["targets"] = (["weighted_rrf"] if parts[-1] == "fusion_rrf_k"
+                                else ["weighted_rrf", "score_max", "BM25_scored_fuser"])
+        elif component == "extractor" and parts[-1] != "extract_batch_size":
+            field["targets"] = ["entity_schema"]
+        elif component == "reranker":
+            field["targets"] = ["api"]
+        field["section"] = section
+        nodes[ident]["fields"].append(field)
+
+    for dest, label in (("evolver", "写入与演进"), ("constructor", "索引构建"), ("retriever", "查询与检索")):
+        link("engine", dest + ".default", label)
+    link("retriever.default", "temporal", "时序分支", {"globals.schema_temporal_enabled": True})
+    for store in ("fulltext_store.schema_entities", "vector_store.schema_entities"):
+        link("temporal", store, "实体召回")
+        link("evolver.default", store, "写入 Schema 实体", {"evolver.default.target": "schema_orchestrating"})
+    link("constructor.default", "kv_store.default", "保存记忆本体")
+    link("constructor.default", "fulltext_store.default", "构建全文索引")
+    link("constructor.default", "vector_store.default", "构建向量索引", {"globals.vector_enabled": True})
+    link("retriever.default", "kv_store.default", "回读记忆本体")
+    link("evolver.default", "embedder.default", "实体向量化", {"evolver.default.target": "schema_orchestrating"})
+    link("temporal", "kv_store.default", "读取时序属性索引")
+    link("constructor.default", "entity_store.default", "构建实体索引", {"globals.entity_enabled": True})
+    return {"example": EXAMPLE, "nodes": list(nodes.values()), "edges": edges,
+            "yaml": yaml.safe_dump(EXAMPLE, allow_unicode=True, sort_keys=False)}
 
 
 def valid_address(path, value):
