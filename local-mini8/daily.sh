@@ -49,7 +49,7 @@ if [[ "${1:-}" == "run" && "${DAILY_AUTO_UPDATE:-false}" == "true" ]]; then
     fi
   done
   if [[ "$_skip_auto_update" == "false" ]]; then
-    "$python_bin" -B "$here/daily_runner.py" update
+    "$python_bin" -B "$here/daily_runner.py" update --allow-stale-non-sut
   fi
 fi
 
