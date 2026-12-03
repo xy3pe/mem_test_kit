@@ -133,7 +133,7 @@ async function listPage(gen) {
       if (hasStorage(t)) actions.push(storageLink(t.id));
       return `<tr><td><div class="task-entry"><label class="compare-choice"><input type="checkbox" data-compare="${t.id}" aria-label="选择对比任务 ${t.id}"></label>
         <div><a href="#/task/${t.id}">${escapeHTML(t.config.name)}</a><code class="task-id">${t.id}</code>
-        <small>${escapeHTML(sampleLabel(t.config.sample, settings.samples))} · Top ${t.config.cutoff}</small></div></div></td>
+        <small>${escapeHTML(sampleLabel(t.config.sample, settings.samples))} · Top ${t.config.cutoff}${t.created_by ? ` · 创建人 ${escapeHTML(t.created_by)}` : ""}</small></div></div></td>
         <td>${badge(t)}</td><td class="mono">${time(t.started)}</td><td>${duration(t)}</td><td>${percent(countRate(t))}<small>${t.completed ?? "—"} / ${t.planned} 题</small></td>
         <td>${percent(t.score)}</td><td><div class="task-links">${actions.join("")}</div></td></tr>`;
     }).join("");
@@ -634,12 +634,12 @@ async function detail(id, gen) {
       btn(
         t.status === "draft" ? `#/config/${id}` : `#/copy/${id}`,
         t.status === "draft" ? "编辑并启动" : "复制配置",
-      ) + (t.has_report ? reportLink(id) : "") + (hasStorage(t) ? storageLink(id) : ""),
+      ) + (t.status === "running" ? '<button type="button" id="stop-task">停止任务</button>' : "") + (t.has_report ? reportLink(id) : "") + (hasStorage(t) ? storageLink(id) : ""),
       "任务详情",
     ) +
     `<div class="metrics">${metric("任务状态", statusLabels[t.status])}${metric("执行成功率", percent(countRate(t)))}${metric("评测均分", percent(t.score))}${metric("执行耗时", duration(t))}</div>
        <section class="panel"><div class="rowhead"><h2>本次执行</h2>${badge(t)}</div><dl class="meta">
-       <dt>任务 ID</dt><dd><code>${id}</code></dd><dt>开始 / 结束</dt><dd>${time(t.started)} / ${time(t.ended)}</dd><dt>完成题数</dt><dd>${t.completed ?? "—"} / ${t.planned}</dd>
+       <dt>任务 ID</dt><dd><code>${id}</code></dd>${t.created_by ? `<dt>创建人</dt><dd>${escapeHTML(t.created_by)}</dd>` : ""}<dt>开始 / 结束</dt><dd>${time(t.started)} / ${time(t.ended)}</dd><dt>完成题数</dt><dd>${t.completed ?? "—"} / ${t.planned}</dd>
        ${env ? `<dt>配置环境</dt><dd>${escapeHTML(env.machine)} · ${escapeHTML(settings.environments.python_envs[env.python_env]?.name ?? env.python_env)} · ${escapeHTML(env.backend_image)}</dd>` : ""}
        ${agent ? `<dt>记忆引擎</dt><dd>${escapeHTML(settings.memory_engines[cfg.engine].label)}</dd>` : ""}
        <dt>缓存策略</dt><dd>${Object.entries(cacheLabels)
@@ -679,6 +679,20 @@ async function detail(id, gen) {
            : ""
        }
        ${t.detail ? `<dt>执行说明</dt><dd>${escapeHTML(t.detail)}</dd>` : ""}</dl></section>`;
+  const stopBtn = main.querySelector("#stop-task");
+  if (stopBtn) {
+    stopBtn.onclick = async () => {
+      stopBtn.disabled = true;
+      try {
+        await api(`/api/tasks/${id}/stop`, {});
+        notify("已发送停止信号，正在清理任务资源");
+        route();
+      } catch (err) {
+        notify(`停止失败：${err.message}`);
+        stopBtn.disabled = false;
+      }
+    };
+  }
   if (t.status === "running") timer = setTimeout(() => route(), 4000);
 }
 async function storagePage(gen, query) {
@@ -860,6 +874,10 @@ async function route() {
   try {
     if (!settings) {
       settings = await api("/api/defaults");
+      const inst = document.querySelector(".instance");
+      if (inst && settings.current_user) {
+        inst.innerHTML = `<i></i> ${escapeHTML(settings.current_user)}`;
+      }
     }
     if (gen !== generation) return;
     if (page === "daily") await dailyPage(gen);

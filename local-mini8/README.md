@@ -12,7 +12,7 @@ git clone --depth 1 --branch mem2.0 https://gitcode.com/openJiuwen/agent-memory.
   --sut work/console-sut --ask-key
 ```
 
-打开 `http://127.0.0.1:8744/`。可用 `--port` 更换监听端口，`--bench` 指定包含 `env/venv` 和 `datasets` 的本地依赖目录，`--root` 更换任务目录（默认 `work/console-tasks`），`--daily-reports` 指定定时日评报告目录（默认 `<bench>/reports`）。`--ask-key` 在终端隐藏输入，只向默认模型地址提供这份凭据。其他模型地址在配置页启动时输入自己的 Key。任务文件、报告和配置副本只保存公开配置。
+打开 `http://127.0.0.1:8744/`。可用 `--port` 更换监听端口，`--bench` 指定包含 `env/venv` 和 `datasets` 的本地依赖目录，`--root` 更换任务目录（默认 `work/console-tasks`），`--daily-reports` 指定定时日评报告目录（默认 `<bench>/reports`），`--max-concurrent` 限制同时运行的任务数（默认 `2`）。多人通过 HTTPS 反向代理（如 Nginx Basic Auth）共享访问时，追加 `--public-origin https://<host>` 显式放行精确来源并记录代理透传的 `X-Remote-User` 作为任务创建人；`--ask-key` 或 `--credential-env <VAR>` 只向默认模型地址提供凭据（不下发到浏览器），其他模型地址在配置页启动时输入自己的 Key。运行中的任务可在详情页点击“停止任务”终止进程组并回收临时容器。任务文件、报告和配置副本只保存公开配置。
 
 - **任务管理**提供状态、开始时间、耗时、执行成功率及评测均分。执行成功率按成功执行题数除以计划题数计算，均分来自现有日报的已评分题。
 - **评测样本配置**提供按数据集和按测试维度两种列表，两种视图共用同一选区。组内有已选题时拨片开启，旁边显示已选题数和总题数。关闭清空该组，重新开启选入整组。新建任务默认选一题，旧草稿保留其题量。自选范围从全量日评各来源的已选题池物化，具体题目 ID 随任务冻结在 `mini8-selection-manifest.json`。
