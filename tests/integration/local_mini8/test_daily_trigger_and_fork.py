@@ -400,6 +400,91 @@ class ConsoleDailyTriggerAndForkTests(unittest.TestCase):
         diff_doc = json.loads(jdata)
         self.assertAlmostEqual(diff_doc["paired_summary"]["delta_mean_score_percent"], 10.0, places=1)
 
+        # Bidirectional task-vs-daily diff: task as base, daily as head -> delta flips sign to -10.0!
+        status, ctype, jdata_rev = self._req("GET", matched["diff_url"] + "/task-base/daily_diff.json")
+        self.assertEqual(status, 200)
+        self.assertIn("application/json", ctype)
+        diff_rev = json.loads(jdata_rev)
+        self.assertAlmostEqual(diff_rev["paired_summary"]["delta_mean_score_percent"], -10.0, places=1)
+
+    def test_daily_runs_list_detail_rerun_dedup_and_official_only_filter(self):
+        # Day 1 official formal run
+        _write_minimal_eval_report(
+            self.reports_dir / "2026-12-01" / "agent_memory__baseline_top50",
+            run_date="2026-12-01",
+            score=80.0,
+            cutoff=50,
+            is_official_main=True,
+        )
+        # Day 1 smoke rerun -> must be filtered out of official_only=1 and collapsed as archived_runs!
+        _write_minimal_eval_report(
+            self.reports_dir / "2026-12-01" / "agent_memory__baseline_top50__smoke",
+            run_date="2026-12-01",
+            score=55.0,
+            cutoff=50,
+            selection_key="mini8-v1",
+            is_official_main=True,
+        )
+        # Day 2 custom fork suite -> kind=custom_suite, excluded from official_only=1
+        _write_minimal_eval_report(
+            self.reports_dir / "2026-12-02_14-00-00" / "agent_memory__baseline_top50",
+            run_date="2026-12-02",
+            score=70.0,
+            cutoff=50,
+            is_official_main=False,
+        )
+        # Day 3 official formal run (with a same-day older rerun)
+        _write_minimal_eval_report(
+            self.reports_dir / "2026-12-03_00-00-01" / "agent_memory__baseline_top50",
+            run_date="2026-12-03",
+            score=86.0,
+            cutoff=50,
+            is_official_main=True,
+        )
+        _write_minimal_eval_report(
+            self.reports_dir / "2026-12-03_00-00-01" / "agent_memory__baseline_top50__010203",
+            run_date="2026-12-03",
+            score=84.0,
+            cutoff=50,
+            is_official_main=True,
+        )
+
+        # 1) GET /api/daily-reports?official_only=1 -> excludes fork & __smoke!
+        st, _, raw = self._req("GET", "/api/daily-reports?official_only=1")
+        self.assertEqual(st, 200)
+        cat = json.loads(raw)
+        dates = [d["date"] for d in cat["days"]]
+        self.assertEqual(dates, ["2026-12-03_00-00-01", "2026-12-01"])
+        day1_runs = [r["run_name"] for r in cat["days"][1]["runs"]]
+        self.assertEqual(day1_runs, ["agent_memory__baseline_top50"])
+
+        # 2) GET /api/daily/runs -> unified list with kind & rerun dedup
+        st2, _, raw2 = self._req("GET", "/api/daily/runs")
+        self.assertEqual(st2, 200)
+        runs_doc = json.loads(raw2)
+        by_id = {r["batch_id"]: r for r in runs_doc["runs"]}
+        self.assertEqual(by_id["2026-12-03_00-00-01"]["kind"], "daily_routine")
+        self.assertEqual(len(by_id["2026-12-03_00-00-01"]["targets"]), 1)
+        self.assertEqual(len(by_id["2026-12-03_00-00-01"]["archived_runs"]), 1)
+        self.assertEqual(by_id["2026-12-02_14-00-00"]["kind"], "custom_suite")
+        self.assertFalse(by_id["2026-12-02_14-00-00"]["is_official_main"])
+        self.assertEqual(by_id["2026-12-01"]["kind"], "daily_routine")
+        self.assertEqual(by_id["2026-12-01"]["targets"][0]["run_name"], "agent_memory__baseline_top50")
+        self.assertEqual(by_id["2026-12-01"]["archived_runs"][0]["run_name"], "agent_memory__baseline_top50__smoke")
+
+        # 3) GET /api/daily/runs/<batch_id> -> links prev_official_baseline skipping fork day 2!
+        st3, _, raw3 = self._req("GET", "/api/daily/runs/2026-12-03_00-00-01")
+        self.assertEqual(st3, 200)
+        detail = json.loads(raw3)
+        prev = detail["targets"][0]["prev_official_baseline"]
+        self.assertIsNotNone(prev)
+        self.assertEqual(prev["batch_id"], "2026-12-01")
+        self.assertIn("/daily-diffs/2026-12-01/agent_memory__baseline_top50/2026-12-03_00-00-01/", prev["diff_url"])
+
+        # 4) Unknown batch_id -> 404
+        st4, _, _ = self._req("GET", "/api/daily/runs/2099-01-01")
+        self.assertEqual(st4, 404)
+
     def test_daily_schedule_api_and_scheduler_invariants(self):
         from datetime import datetime
 

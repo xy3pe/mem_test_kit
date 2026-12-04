@@ -89,7 +89,7 @@ def _safe_daily_child(base: Path, *parts: str) -> Path:
     return resolved
 
 
-def _daily_reports_catalog(reports_dir: Path) -> dict:
+def _daily_reports_catalog(reports_dir: Path, *, official_only: bool = False) -> dict:
     root = reports_dir.resolve()
     if not root.is_dir():
         return {"available": False, "reports_dir": str(root), "has_trend": False, "days": []}
@@ -124,6 +124,12 @@ def _daily_reports_catalog(reports_dir: Path) -> dict:
             sut_ref = str(s1.get("ref") or s1.get("sut_branch") or "").strip()
             sut_mr = str(s1.get("sut_mr") or "").strip()
             is_official_main = sut_source.is_report_official_main(s1)
+            selection_key = str(sel.get("selection_key") or "")
+            planned = acc.get("planned_questions")
+            is_smoke = daily_trigger.is_smoke_or_mini_run(sub.name, selection_key, planned)
+            is_formal_daily = bool(is_official_main and not is_smoke)
+            if official_only and not is_formal_daily:
+                continue
             runs.append({
                 "date": day_dir.name,
                 "run_name": sub.name,
@@ -136,12 +142,14 @@ def _daily_reports_catalog(reports_dir: Path) -> dict:
                 "sut_ref": sut_ref,
                 "sut_mr": sut_mr,
                 "is_official_main": is_official_main,
+                "is_smoke": is_smoke,
+                "is_formal_daily": is_formal_daily,
                 "commit": str(s1.get("commit") or "")[:12],
-                "selection_key": str(sel.get("selection_key") or ""),
+                "selection_key": selection_key,
                 "cutoff": s2.get("primary_cutoff") or s3.get("primary_cutoff"),
                 "score": acc.get("overall_mean_score_percent"),
                 "succeeded": acc.get("succeeded_questions"),
-                "planned": acc.get("planned_questions"),
+                "planned": planned,
                 "ret_p50_ms": (lr.get("net_ms") or {}).get("p50"),
                 "ret_p95_ms": (lr.get("net_ms") or {}).get("p95"),
                 "write_p50_ms": (lw.get("add_ack_ms") or {}).get("p50"),
@@ -335,7 +343,39 @@ class Handler(BaseHTTPRequestHandler):
                     rows.append(item)
                 return self.respond(200, sorted(rows, key=lambda t: (t["created"], t["id"]), reverse=True))
             if not post and path == "/api/daily-reports":
-                return self.respond(200, _daily_reports_catalog(_daily_reports_root(self.server)))
+                query_params = dict(parse_qsl(url.query))
+                official_only = str(query_params.get("official_only") or "").strip().lower() in {"1", "true", "yes"}
+                return self.respond(200, _daily_reports_catalog(_daily_reports_root(self.server), official_only=official_only))
+            if not post and path == "/api/daily/runs":
+                live_rev, _ = sut_source.latest_official_main_revision(
+                    self.server.bench, self.server.revision, self.server.tags
+                )
+                return self.respond(
+                    200,
+                    daily_trigger.list_daily_runs(
+                        _daily_reports_root(self.server),
+                        self.server.bench,
+                        KIT,
+                        task_root=root,
+                        sut_revision_sha=live_rev,
+                    ),
+                )
+            match = re.fullmatch(r"/api/daily/runs/(\d{4}-\d{2}-\d{2}(?:_\d{2}-\d{2}-\d{2})?)", path)
+            if not post and match:
+                live_rev, _ = sut_source.latest_official_main_revision(
+                    self.server.bench, self.server.revision, self.server.tags
+                )
+                return self.respond(
+                    200,
+                    daily_trigger.get_daily_run_detail(
+                        _daily_reports_root(self.server),
+                        self.server.bench,
+                        KIT,
+                        match[1],
+                        task_root=root,
+                        sut_revision_sha=live_rev,
+                    ),
+                )
             if not post and path == "/api/daily/trigger-defaults":
                 live_rev, _ = sut_source.latest_official_main_revision(
                     self.server.bench, self.server.revision, self.server.tags
@@ -420,12 +460,14 @@ class Handler(BaseHTTPRequestHandler):
                     ),
                 )
             match = re.fullmatch(
-                r"/task-vs-daily-diff/([a-f0-9]{32})/(\d{4}-\d{2}-\d{2}(?:_\d{2}-\d{2}-\d{2})?)/([A-Za-z0-9][A-Za-z0-9._-]{0,160})(?:/daily_diff\.(html|json|md))?",
+                r"/task-vs-daily-diff/([a-f0-9]{32})/(\d{4}-\d{2}-\d{2}(?:_\d{2}-\d{2}-\d{2})?)/([A-Za-z0-9][A-Za-z0-9._-]{0,160})(?:/(task-base))?(?:/daily_diff\.(html|json|md))?",
                 path,
             )
             if not post and match:
-                task_id, d_date, d_run, ext = match.groups()
+                task_id, d_date, d_run, order_seg, ext = match.groups()
                 ext = ext or "html"
+                query_params = dict(parse_qsl(url.query))
+                task_is_base = bool(order_seg == "task-base") or str(query_params.get("base") or "").strip().lower() == "task"
                 folder = tasks.task_dir(root, task_id)
                 task = tasks.read_task(folder)
                 if not task["has_report"]:
@@ -434,20 +476,32 @@ class Handler(BaseHTTPRequestHandler):
                 daily_dir = _safe_daily_child(d_root, d_date, d_run)
                 if not (daily_dir / "daily_eval_report.json").is_file():
                     raise FileNotFoundError("日评报告不存在")
-                diff_doc = diff_runs(daily_dir, folder / "run")
+                if task_is_base:
+                    diff_doc = diff_runs(folder / "run", daily_dir)
+                    pair_tasks = [
+                        {"role": "基线任务", "id": task_id, "name": task["config"]["name"], "report_href": f"/reports/{task_id}/daily_eval_report.html"},
+                        {"role": "对照日评", "id": f"{d_date}/{d_run}", "name": diff_doc["head"]["label"], "report_href": f"/daily-reports/{d_date}/{d_run}/daily_eval_report.html"},
+                    ]
+                    back_href, back_label = "/#/tasks", "任务管理"
+                    export_href = f"/task-vs-daily-diff/{task_id}/{d_date}/{d_run}/task-base"
+                else:
+                    diff_doc = diff_runs(daily_dir, folder / "run")
+                    pair_tasks = [
+                        {"role": "正式日评基线", "id": f"{d_date}/{d_run}", "name": diff_doc["base"]["label"], "report_href": f"/daily-reports/{d_date}/{d_run}/daily_eval_report.html"},
+                        {"role": "当前任务", "id": task_id, "name": task["config"]["name"], "report_href": f"/reports/{task_id}/daily_eval_report.html"},
+                    ]
+                    back_href, back_label = f"/#/task/{task_id}", "任务详情"
+                    export_href = f"/task-vs-daily-diff/{task_id}/{d_date}/{d_run}"
                 if ext == "json":
                     return self.respond(200, json.dumps(diff_doc, ensure_ascii=False, indent=2).encode(), "application/json", report=True)
                 if ext == "md":
                     return self.respond(200, render_daily_diff_markdown(diff_doc).encode(), "text/plain", report=True)
                 html = render_daily_diff_html(
                     diff_doc,
-                    console_tasks=[
-                        {"role": "正式日评基线", "id": f"{d_date}/{d_run}", "name": diff_doc["base"]["label"], "report_href": f"/daily-reports/{d_date}/{d_run}/daily_eval_report.html"},
-                        {"role": "当前任务", "id": task_id, "name": task["config"]["name"], "report_href": f"/reports/{task_id}/daily_eval_report.html"},
-                    ],
-                    back_href=f"/#/task/{task_id}",
-                    back_label="任务详情",
-                    export_base_href=f"/task-vs-daily-diff/{task_id}/{d_date}/{d_run}",
+                    console_tasks=pair_tasks,
+                    back_href=back_href,
+                    back_label=back_label,
+                    export_base_href=export_href,
                 )
                 return self.respond(200, html.encode(), "text/html", report=True)
             match = re.fullmatch(r"/diffs/([a-f0-9]{32})/([a-f0-9]{32})(?:/daily_diff\.(html|json|md))?", path)
