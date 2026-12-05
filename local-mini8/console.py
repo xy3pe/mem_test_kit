@@ -28,7 +28,7 @@ from evaluation.control import sut_source
 from evaluation.sut.explorer_backends import BackendError, local_url
 from daily_diff import diff_runs, render_daily_diff_html, render_daily_diff_markdown
 from daily_report import DATASET_LABELS, TASK_FAMILY_LABELS
-from daily_runner import build_daily_trend, render_daily_trend_markdown
+from daily_runner import build_daily_trend, render_daily_trend_markdown, write_daily_trend
 from daily_summary import build_task_comparison, render_daily_summary_html
 from daily_trend_html import render_daily_trend_html
 from report_theme import sanitize_json_value
@@ -228,31 +228,30 @@ def _match_daily_baseline(folder: Path, task: dict, daily_catalog: dict) -> dict
     def _pick(predicate):
         return next((r for r in official_candidates if predicate(r)), None)
 
+    def _same_cutoff(r):
+        return task_cutoff is None or r.get("cutoff") == task_cutoff
+
     matched = (
         _pick(
             lambda r: r.get("subject_id") == task_subject
             and task_sel
             and r.get("selection_key") == task_sel
-            and r.get("cutoff") == task_cutoff
+            and _same_cutoff(r)
             and r.get("succeeded") == r.get("planned")
         )
         or _pick(
             lambda r: r.get("subject_id") == task_subject
             and task_sel
             and r.get("selection_key") == task_sel
-            and r.get("cutoff") == task_cutoff
+            and _same_cutoff(r)
         )
         or _pick(
             lambda r: r.get("subject_id") == task_subject
-            and task_sel
-            and r.get("selection_key") == task_sel
-        )
-        or _pick(
-            lambda r: r.get("subject_id") == task_subject
+            and _same_cutoff(r)
             and r.get("config_group") == "baseline_top50"
             and r.get("succeeded") == r.get("planned")
         )
-        or _pick(lambda r: r.get("subject_id") == task_subject)
+        or _pick(lambda r: r.get("subject_id") == task_subject and _same_cutoff(r))
     )
     if matched is None:
         return None
@@ -281,6 +280,31 @@ STATIC = {"/": ("index.html", "text/html"), "/console.css": ("console.css", "tex
 STATIC.update({"/explorer": ("explorer/index.html", "text/html"),
                "/explorer/app.js": ("explorer/app.js", "text/javascript"),
                "/explorer/style.css": ("explorer/style.css", "text/css")})
+
+
+def _inject_console_report_meta(
+    raw: bytes,
+    *,
+    task_id: str | None = None,
+    route: str = "daily",
+) -> bytes:
+    """Inject console-only <meta> markers into HTML reports served by console.py.
+
+    Avoids sandboxed fetch() calls (blocked by default-src 'none' / Origin: null)
+    while keeping offline static HTML files completely free of console-only hooks.
+    """
+    tags = ['<meta name="mem2-console" content="1">']
+    if route:
+        tags.append(f'<meta name="mem2-console-route" content="{route}">')
+    if task_id and re.fullmatch(r"[a-f0-9]{32}", str(task_id)):
+        tags.append(f'<meta name="mem2-console-task" content="{task_id}">')
+    inject = ("\n" + "\n".join(tags)).encode("utf-8")
+    marker = b"<head>"
+    idx = raw.find(marker)
+    if idx != -1:
+        pos = idx + len(marker)
+        return raw[:pos] + inject + raw[pos:]
+    return raw
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -318,7 +342,7 @@ class Handler(BaseHTTPRequestHandler):
                 if req_origin not in allowed_origins or self.headers.get_content_type() != "application/json":
                     return self.respond(403, {"error": "仅接受同源页面提交的 JSON"})
                 length = int(self.headers.get("Content-Length") or 0)
-                if not 0 < length <= 65536:
+                if not 0 < length <= 262144:
                     return self.respond(413, {"error": "无效的请求长度"})
                 body = json.loads(self.rfile.read(length))
                 if not isinstance(body, dict):
@@ -338,22 +362,61 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200, canonical_profile.catalog(extra_schema=loaded_schema))
             if post and path == "/api/canonical-profile/resolve":
                 loaded_schema = sut_schema.load_sut_schema(self.server.sut)
-                return self.respond(
-                    200,
-                    canonical_profile.resolve_canonical_method(body, extra_specs=loaded_schema.get("parameters")),
-                )
+                resolved = canonical_profile.resolve_canonical_method(body, extra_specs=loaded_schema.get("parameters"))
+                try:
+                    raw_cutoff = body.get("cutoff", 50)
+                    cutoff_val = int(raw_cutoff) if str(raw_cutoff).isdigit() else 50
+                    raw_cutoffs = body.get("cutoffs")
+                    if isinstance(raw_cutoffs, list) and raw_cutoffs:
+                        cutoffs_val = sorted({int(c) for c in raw_cutoffs if str(c).isdigit()} | {cutoff_val})
+                    else:
+                        cutoffs_val = [cutoff_val]
+                    resolved["system_config_fingerprint"] = profiles.compute_system_config_fingerprint(
+                        "agent_memory", cutoff_val, cutoffs_val, resolved["canonical"],
+                    )
+                except (ValueError, TypeError, KeyError):
+                    pass
+                return self.respond(200, resolved)
             if post and path == "/api/canonical-profile/from-yaml":
                 loaded_schema = sut_schema.load_sut_schema(self.server.sut)
-                return self.respond(
-                    200,
-                    canonical_profile.canonical_from_full_yaml(
-                        str(body.get("yaml") or ""),
-                        base_preset=str(body.get("base_preset") or "baseline_top50"),
-                        engine=str(body.get("engine") or "in_memory"),
-                        access_mode=str(body.get("access_mode") or "sdk"),
-                        extra_specs=loaded_schema.get("parameters"),
-                    ),
+                resolved = canonical_profile.canonical_from_full_yaml(
+                    str(body.get("yaml") or ""),
+                    base_preset=str(body.get("base_preset") or "baseline_top50"),
+                    engine=str(body.get("engine") or "in_memory"),
+                    access_mode=str(body.get("access_mode") or "sdk"),
+                    extra_specs=loaded_schema.get("parameters"),
                 )
+                try:
+                    raw_cutoff = body.get("cutoff", 50)
+                    cutoff_val = int(raw_cutoff) if str(raw_cutoff).isdigit() else 50
+                    raw_cutoffs = body.get("cutoffs")
+                    cutoffs_val = sorted({int(c) for c in raw_cutoffs if str(c).isdigit()} | {cutoff_val}) if isinstance(raw_cutoffs, list) and raw_cutoffs else [cutoff_val]
+                    resolved["system_config_fingerprint"] = profiles.compute_system_config_fingerprint(
+                        "agent_memory", cutoff_val, cutoffs_val, resolved["canonical"],
+                    )
+                except (ValueError, TypeError, KeyError):
+                    pass
+                return self.respond(200, resolved)
+            if post and path == "/api/canonical-profile/from-sdk":
+                loaded_schema = sut_schema.load_sut_schema(self.server.sut)
+                resolved = canonical_profile.canonical_from_sdk_profile(
+                    body.get("sdk_profile") if isinstance(body.get("sdk_profile"), dict) else {},
+                    base_preset=str(body.get("base_preset") or "baseline_top50"),
+                    engine=str(body.get("engine") or "in_memory"),
+                    access_mode=str(body.get("access_mode") or "sdk"),
+                    extra_specs=loaded_schema.get("parameters"),
+                )
+                try:
+                    raw_cutoff = body.get("cutoff", 50)
+                    cutoff_val = int(raw_cutoff) if str(raw_cutoff).isdigit() else 50
+                    raw_cutoffs = body.get("cutoffs")
+                    cutoffs_val = sorted({int(c) for c in raw_cutoffs if str(c).isdigit()} | {cutoff_val}) if isinstance(raw_cutoffs, list) and raw_cutoffs else [cutoff_val]
+                    resolved["system_config_fingerprint"] = profiles.compute_system_config_fingerprint(
+                        "agent_memory", cutoff_val, cutoffs_val, resolved["canonical"],
+                    )
+                except (ValueError, TypeError, KeyError):
+                    pass
+                return self.respond(200, resolved)
             if post and path == "/api/maintenance/prune":
                 keep_days = body.get("keep_days", 7)
                 apply_flag = body.get("apply", False)
@@ -394,7 +457,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200, profiles.diff_system_profiles(root, id_a, id_b, kit=KIT))
             if path == "/api/system-profiles":
                 if post:
-                    saved = profiles.save_system_profile(root, body, kit=KIT, created_by=remote_user)
+                    extra_specs = sut_schema.load_sut_schema(self.server.sut).get("parameters")
+                    saved = profiles.save_system_profile(root, body, kit=KIT, created_by=remote_user, extra_specs=extra_specs)
                     if saved.get("daily_routine"):
                         daily_trigger.sync_schedule_routine_targets(
                             _daily_reports_root(self.server),
@@ -432,7 +496,8 @@ class Handler(BaseHTTPRequestHandler):
                         prev_tid = str(profiles.get_system_profile(root, sp_id, kit=KIT).get("routine_target_id") or "")
                     except FileNotFoundError:
                         pass
-                    saved = profiles.save_system_profile(root, body, profile_id=sp_id, kit=KIT, created_by=remote_user)
+                    extra_specs = sut_schema.load_sut_schema(self.server.sut).get("parameters")
+                    saved = profiles.save_system_profile(root, body, profile_id=sp_id, kit=KIT, created_by=remote_user, extra_specs=extra_specs)
                     if saved.get("daily_routine"):
                         daily_trigger.sync_schedule_routine_targets(
                             _daily_reports_root(self.server),
@@ -501,8 +566,31 @@ class Handler(BaseHTTPRequestHandler):
                 sample_spec = body.get("sample", "mini")
                 sut_src_cfg = body.get("sut_source")
                 rt_cfg = body.get("runtime") if isinstance(body.get("runtime"), dict) else {}
-                svc_keys = body.get("service_keys") if isinstance(body.get("service_keys"), dict) else {}
+                raw_svc_keys = body.get("service_keys")
+                if raw_svc_keys is None:
+                    svc_keys = {}
+                else:
+                    allowed_svc = {
+                        "api_key",
+                        "qa_api_key",
+                        "judge_api_key",
+                        "embedding",
+                        "embedding_api_key",
+                        "reranker",
+                        "reranker_api_key",
+                    }
+                    if (
+                        not isinstance(raw_svc_keys, dict)
+                        or set(raw_svc_keys) - allowed_svc
+                        or any(
+                            not isinstance(v, str) or len(v) > 2048 or any(ord(c) < 32 for c in v)
+                            for v in raw_svc_keys.values()
+                        )
+                    ):
+                        raise ValueError("服务凭据格式无效")
+                    svc_keys = raw_svc_keys
                 allow_local_sut = bool(getattr(self.server, "allow_local_sut", False))
+                is_sweep_launch = bool(isinstance(sweep_spec, dict) and sweep_spec.get("param_key"))
                 if len(sys_profs) == 1:
                     started = tasks.launch_from_profile(
                         root,
@@ -540,6 +628,7 @@ class Handler(BaseHTTPRequestHandler):
                     triggered_by=remote_user or "console",
                     credential=self.server.credential,
                     allow_local=allow_local_sut,
+                    is_sweep=is_sweep_launch,
                 )
                 return self.respond(202, {"mode": "suite", "batch": batch})
             if path.startswith("/api/explorer"):
@@ -863,13 +952,21 @@ class Handler(BaseHTTPRequestHandler):
                             stale = True
                     if stale:
                         trend_doc = build_daily_trend(d_root)
+                        try:
+                            write_daily_trend(d_root)
+                        except OSError:
+                            pass
                         if ext == "json":
                             return self.respond(200, json.dumps(sanitize_json_value(trend_doc), ensure_ascii=False, indent=2, allow_nan=False).encode(), "application/json", report=True)
                         if ext == "md":
                             return self.respond(200, render_daily_trend_markdown(trend_doc).encode(), "text/plain", report=True)
-                        return self.respond(200, render_daily_trend_html(trend_doc).encode(), "text/html", report=True)
-                if target.is_file():
-                    return self.respond(200, target.read_bytes(), DAILY_REPORT_EXT_MIME[ext], report=True)
+                        html_bytes = _inject_console_report_meta(render_daily_trend_html(trend_doc).encode(), route="trend")
+                        return self.respond(200, html_bytes, "text/html", report=True)
+                    if target.is_file():
+                        data = target.read_bytes()
+                        if ext == "html":
+                            data = _inject_console_report_meta(data, route="trend")
+                        return self.respond(200, data, DAILY_REPORT_EXT_MIME[ext], report=True)
                 raise FileNotFoundError("跨天趋势看板尚未生成")
             match = re.fullmatch(r"/daily-reports/(\d{4}-\d{2}-\d{2}(?:_\d{2}-\d{2}-\d{2})?)/daily-suite-index\.md", path)
             if not post and match:
@@ -885,7 +982,11 @@ class Handler(BaseHTTPRequestHandler):
             if not post and match:
                 d_root = _daily_reports_root(self.server)
                 target = _safe_daily_child(d_root, match[1], match[2], f"daily_eval_report.{match[3]}")
-                return self.respond(200, target.read_bytes(), DAILY_REPORT_EXT_MIME[match[3]], report=True)
+                data = target.read_bytes()
+                if match[3] == "html":
+                    resolved_tid = explorer.resolve_report_task(root, date=match[1], run_name=match[2])
+                    data = _inject_console_report_meta(data, task_id=resolved_tid, route="daily")
+                return self.respond(200, data, DAILY_REPORT_EXT_MIME[match[3]], report=True)
             match = re.fullmatch(r"/comparisons/([a-f0-9]{32})/([a-f0-9]{32})", path)
             if not post and match:
                 selected = []
@@ -902,7 +1003,10 @@ class Handler(BaseHTTPRequestHandler):
                 folder = tasks.task_dir(root, match[1])
                 ext = match[2] or "html"
                 mime = {"html": "text/html", "md": "text/plain", "json": "application/json"}[ext]
-                return self.respond(200, (folder / "run" / f"daily_eval_report.{ext}").read_bytes(), mime, report=True)
+                data = (folder / "run" / f"daily_eval_report.{ext}").read_bytes()
+                if ext == "html":
+                    data = _inject_console_report_meta(data, task_id=match[1], route="task")
+                return self.respond(200, data, mime, report=True)
             match = re.fullmatch(r"/api/tasks/([a-f0-9]{32})(?:/(save|start|stop|routine|delete))?", path)
             if match:
                 folder = tasks.task_dir(root, match[1])

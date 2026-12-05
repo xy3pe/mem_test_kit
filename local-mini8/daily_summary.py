@@ -32,6 +32,7 @@ from zoneinfo import ZoneInfo
 from failure_diagnosis import _safe_rank
 from report_theme import (
     REPORT_THEME_CSS,
+    TASK_FAMILY_LABELS,
     THEME_INIT_SCRIPT,
     THEME_TOGGLE_SCRIPT,
     render_topbar_html,
@@ -224,7 +225,7 @@ def _is_strict_int(value: Any) -> bool:
 
 
 def _is_strict_number(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value))
 
 
 def _as_dict(value: Any) -> Mapping[str, Any]:
@@ -637,6 +638,7 @@ def _build_selection_group(
             _round_opt(float(mean_pct) - float(base_mean_pct), 2)
             if (
                 run.run_dir_rel != baseline.run_dir_rel
+                and run.primary_cutoff == baseline.primary_cutoff
                 and is_complete
                 and baseline_is_complete
                 and _is_strict_number(mean_pct)
@@ -1184,10 +1186,14 @@ def _assemble_summary(loaded, skipped, resolved_date, now_iso, date_dir, prev_sc
     grouped: dict[str, list[LoadedSubjectReport]] = defaultdict(list)
     split_digest = (bool(compared) and loaded[0].selection_key == loaded[1].selection_key
                     and loaded[0].selection_digest != loaded[1].selection_digest)
+    split_cutoff = (bool(compared) and loaded[0].selection_key == loaded[1].selection_key
+                    and loaded[0].primary_cutoff != loaded[1].primary_cutoff)
     for item in loaded:
         group_key = item.selection_key
         if split_digest:
             group_key += " · " + (item.selection_digest or "无样本摘要")
+        if split_cutoff:
+            group_key += f" · Top {item.primary_cutoff}"
         grouped[group_key].append(item)
 
     def _group_order(key: str) -> tuple[int, str]:
@@ -1232,14 +1238,11 @@ def _assemble_summary(loaded, skipped, resolved_date, now_iso, date_dir, prev_sc
 
 
 _TASK_FAMILY_LABELS = {
+    **TASK_FAMILY_LABELS,
     "single_fact_recall": "单事实召回",
     "multi_fact_synthesis": "多事实综合",
     "inferential_reasoning": "推理判断",
-    "temporal_reasoning": "时序推理",
-    "knowledge_update": "知识更新",
-    "preference_personalization": "偏好与个性化",
     "ownership_attribution": "归属辨别",
-    "abstention": "拒答（信息不足）",
     "contradiction_resolution": "矛盾消解",
     "forget_compliance": "遗忘指令遵循",
     "sensitive_protection": "敏感信息保护",

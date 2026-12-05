@@ -302,7 +302,13 @@ async function listPage(gen, query) {
               .map(
                 (t) => `<label class="daily-target-item">
                   <input type="checkbox" name="sched_target" value="${escapeHTML(t.id)}"${schedSelectedSet.has(t.id) ? " checked" : ""}>
-                  <div><span>${escapeHTML(t.name || `${t.subject_name} · ${t.config_group}`)}${t.task_id ? ` <a class="inline-edit-link" href="#/config/${escapeHTML(t.task_id)}">编辑 ↗</a>` : ""}</span><small>${escapeHTML(t.description || t.id)}</small></div>
+                  <div><span>${escapeHTML(t.name || `${t.subject_name} · ${t.config_group}`)}${
+                    t.profile_id
+                      ? ` <a class="inline-edit-link" href="#/configs?profile=${encodeURIComponent(t.profile_id)}">编辑方案 ↗</a>`
+                      : t.task_id
+                        ? ` <a class="inline-edit-link" href="#/config/${escapeHTML(t.task_id)}">编辑 ↗</a>`
+                        : ""
+                  }</span><small>${escapeHTML(t.description || t.id)}</small></div>
                 </label>`,
               )
               .join("")}
@@ -491,7 +497,12 @@ async function listPage(gen, query) {
   schedToggle.onclick = () => {
     schedPanel.hidden = !schedPanel.hidden;
   };
-  schedClose.onclick = () => { schedPanel.hidden = true; };
+  schedClose.onclick = () => {
+    schedPanel.hidden = true;
+    if (location.hash.includes("schedule=1")) {
+      history.replaceState(null, "", "#/tasks");
+    }
+  };
   schedForm.querySelectorAll("[data-sched-preset]").forEach((b) => {
     b.onclick = () => {
       const mode = b.dataset.schedPreset;
@@ -615,7 +626,16 @@ async function listPage(gen, query) {
     } else if (sub.status === "running") {
       actions.push(`<a href="#/suite/${encodeURIComponent(sub.batch_id)}">进度详情</a>`);
     }
-    if (sub.routine_config_id) {
+    const matchedAvail = (dailyActive?.available_targets || []).find(
+      (item) =>
+        (sub.target_id && item.id === sub.target_id) ||
+        (sub.run_name && item.output_dir === sub.run_name) ||
+        (sub.routine_config_id && item.task_id === sub.routine_config_id),
+    );
+    const subProfileId = sub.profile_id || matchedAvail?.profile_id || "";
+    if (subProfileId) {
+      actions.push(`<a href="#/configs?profile=${encodeURIComponent(subProfileId)}">编辑方案</a>`);
+    } else if (sub.routine_config_id) {
       actions.push(`<a href="#/config/${escapeHTML(sub.routine_config_id)}?from=configs">编辑模板</a>`);
     } else if (sub.console_task_id) {
       actions.push(`<a href="#/task/${escapeHTML(sub.console_task_id)}">查看配置</a>`);
@@ -980,7 +1000,12 @@ async function suiteDetailPage(batchId, gen) {
       if (t.json_url) links.push(`<a href="${escapeHTML(t.json_url)}" target="_blank" rel="noopener noreferrer">JSON</a>`);
       if (t.md_url) links.push(`<a href="${escapeHTML(t.md_url)}" target="_blank" rel="noopener noreferrer">MD</a>`);
       if (t.console_task_id) links.push(`<a href="#/task/${escapeHTML(t.console_task_id)}">查看配置</a>`);
-      if (t.routine_config_id) links.push(`<a href="#/config/${escapeHTML(t.routine_config_id)}">${t.console_task_id ? "编辑配置" : "查看配置"}</a>`);
+      const targetProfId = t.profile_id || (t.subject_id && t.config_group ? `${t.subject_id}__${t.config_group}` : "");
+      if (targetProfId && isRoutine) {
+        links.push(`<a href="#/configs?profile=${encodeURIComponent(targetProfId)}">编辑方案</a>`);
+      } else if (t.routine_config_id) {
+        links.push(`<a href="#/config/${escapeHTML(t.routine_config_id)}">${t.console_task_id ? "编辑配置" : "查看配置"}</a>`);
+      }
       if (t.prev_official_baseline?.diff_url) {
         links.push(`<a href="${escapeHTML(t.prev_official_baseline.diff_url)}" target="_blank" rel="noopener noreferrer" title="对比上期正式主干 ${escapeHTML(t.prev_official_baseline.batch_id)}">对比上期主干 ↗</a>`);
       }
@@ -2072,10 +2097,13 @@ async function detail(id, gen) {
       (t.daily_target_id && item.id === t.daily_target_id) ||
       (t.daily_run_dir && item.output_dir === t.daily_run_dir),
   );
-  const routineConfigId = t.routine_config_id || matchedRoutineTarget?.task_id || "";
-  const routineEditBtn = routineConfigId
-    ? btn(`#/config/${routineConfigId}`, "编辑例行配置")
-    : "";
+  const routineProfileId = matchedRoutineTarget?.profile_id || t.system_profile_id || "";
+  const routineConfigId = !routineProfileId ? (t.routine_config_id || matchedRoutineTarget?.task_id || "") : "";
+  const routineEditBtn = routineProfileId
+    ? btn(`#/configs?profile=${encodeURIComponent(routineProfileId)}`, "编辑例行方案")
+    : routineConfigId
+      ? btn(`#/config/${routineConfigId}`, "编辑例行配置")
+      : "";
   const detailLiveDuration =
     t.status === "running" && t.started && Number.isFinite(Date.parse(t.started))
       ? `<div class="metric"><span>执行耗时</span><strong data-live-since="${Date.parse(t.started)}">${escapeHTML(duration(t))}</strong></div>`
@@ -2489,6 +2517,7 @@ async function route(opts = {}) {
   const [path, query] = location.hash.replace(/^#\/?/, "").split("?");
   const [page = "tasks", id] = path.split("/");
   main.classList.toggle("is-inspector-page", page === "storage");
+  document.body.classList.toggle("is-inspector-page", page === "storage");
   if (page === "reports") history.replaceState(null, "", "#/tasks");
   const active = ["configs", "profiles", "config", "copy"].includes(page)
         ? "config"

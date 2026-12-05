@@ -382,10 +382,13 @@ async function launchPage(gen, query) {
     targetedSummary.textContent = "正在解析题单...";
     try {
       const res = await api("/api/eval-sets/preview", { query_ids: qids });
+      if (gen !== generation || !targetedSummary.isConnected) return;
       const missingTxt = res.missing_ids?.length ? `（未找到 ${res.missing_ids.length} 题）` : "";
       targetedSummary.textContent = `命中 ${res.query_count} 题 / 涉及 ${res.history_count} 段对话历史${missingTxt}`;
     } catch (e) {
-      targetedSummary.textContent = `预估失败：${e.message}`;
+      if (gen === generation && targetedSummary.isConnected) {
+        targetedSummary.textContent = `预估失败：${e.message}`;
+      }
     }
   }
   document.getElementById("launch-preview-targeted").onclick = previewTargeted;
@@ -393,6 +396,7 @@ async function launchPage(gen, query) {
   if (evalSetId) {
     try {
       const es = await api(`/api/eval-sets/${encodeURIComponent(evalSetId)}`);
+      if (gen !== generation || !qidsInput.isConnected) return;
       if (Array.isArray(es.query_ids) && es.query_ids.length) {
         qidsInput.value = es.query_ids.join("\n");
         previewTargeted();
@@ -456,7 +460,7 @@ async function launchPage(gen, query) {
         reranker: document.getElementById("launch-rerank-key").value.trim(),
       },
     };
-    if (typeof window.collectSweepPayload === "function") {
+    if (pids.length === 1 && typeof window.collectSweepPayload === "function") {
       const sw = window.collectSweepPayload();
       if (sw) payload.sweep = sw;
     }
@@ -553,6 +557,11 @@ async function profilesPage(gen, query) {
         </div>
         <div class="actions">
           <button type="button" id="sp-diff-btn" ${selectedForDiff.size === 2 ? "" : "disabled"}>对比所选 2 份方案（Config Diff）</button>
+          <select id="sp-new-subj" aria-label="新建方案对象">
+            <option value="agent_memory">Agent Memory</option>
+            <option value="resurface">Resurface</option>
+            <option value="mnemotree">mnemotree</option>
+          </select>
           <button type="button" class="primary" id="sp-new-btn">+ 新建记忆方案</button>
         </div>
       </div>
@@ -598,7 +607,11 @@ async function profilesPage(gen, query) {
         notify(e.message);
       }
     };
-    document.getElementById("sp-new-btn").onclick = () => openSystemProfileEditor(null, false);
+    document.getElementById("sp-new-btn").onclick = () => {
+      const subjSel = document.getElementById("sp-new-subj");
+      const chosenSubj = subjSel?.value || "agent_memory";
+      openSystemProfileEditor(chosenSubj === "agent_memory" ? null : { subject_id: chosenSubj }, false);
+    };
     bodyEl.querySelectorAll(".sp-edit").forEach((b) => {
       b.onclick = () => {
         const found = sysProfiles.find((x) => x.id === b.dataset.id);
@@ -614,14 +627,18 @@ async function profilesPage(gen, query) {
     bodyEl.querySelectorAll(".sp-del").forEach((b) => {
       b.onclick = async () => {
         if (!window.confirm(`确认删除记忆方案「${b.dataset.id}」？`)) return;
+        b.disabled = true;
         try {
           await api(`/api/system-profiles/${encodeURIComponent(b.dataset.id)}/delete`, {});
+          if (gen !== generation) return;
           selectedForDiff.delete(b.dataset.id);
           notify("已删除记忆方案");
           sysProfiles = (await api("/api/system-profiles")).profiles || [];
+          if (gen !== generation) return;
           refreshTabCounts();
           renderSystemTab();
         } catch (e) {
+          b.disabled = false;
           notify(e.message);
         }
       };
@@ -629,19 +646,27 @@ async function profilesPage(gen, query) {
   }
 
   function openSystemProfileEditor(existing, asCopy = false) {
+    const isRealEdit = Boolean(existing?.id) && !asCopy;
     const seed = asCopy && existing
-      ? { ...existing, id: "", name: `${existing.name}（副本）`, daily_routine: false }
+      ? { ...existing, id: "", name: `${existing.name}（副本）`, daily_routine: false, routine_config_group: "", routine_target_id: "", routine_order: null }
       : existing;
     window.renderCanonicalProfileEditor(editorSlot, {
       existing: seed,
-      isEdit: Boolean(existing) && !asCopy,
+      isEdit: isRealEdit,
+      isCurrent: () => gen === generation && editorSlot.isConnected,
       onSaved: async () => {
+        if (gen !== generation) return;
+        activeFormDirtyCheck = null;
         editorSlot.innerHTML = "";
         sysProfiles = (await api("/api/system-profiles")).profiles || [];
+        if (gen !== generation) return;
         refreshTabCounts();
         renderSystemTab();
       },
-      onCancel: () => { editorSlot.innerHTML = ""; },
+      onCancel: () => {
+        activeFormDirtyCheck = null;
+        editorSlot.innerHTML = "";
+      },
     });
     editorSlot.scrollIntoView({ behavior: "smooth", block: "start" });
   }
@@ -686,13 +711,17 @@ async function profilesPage(gen, query) {
     bodyEl.querySelectorAll(".mp-del").forEach((b) => {
       b.onclick = async () => {
         if (!window.confirm(`确认删除模型预设「${b.dataset.id}」？`)) return;
+        b.disabled = true;
         try {
           await api(`/api/model-profiles/${encodeURIComponent(b.dataset.id)}/delete`, {});
+          if (gen !== generation) return;
           notify("已删除模型预设");
           modProfiles = (await api("/api/model-profiles")).profiles || [];
+          if (gen !== generation) return;
           refreshTabCounts();
           renderModelsTab();
         } catch (e) {
+          b.disabled = false;
           notify(e.message);
         }
       };
@@ -709,6 +738,8 @@ async function profilesPage(gen, query) {
       reranker: { enabled: false, model: "", base_url: "", api_key_env: "", dialect: "cohere" },
     };
     const r = baseRoles;
+    let mpDirty = false;
+    activeFormDirtyCheck = () => mpDirty;
     editorSlot.innerHTML = `<section class="panel">
       <div class="rowhead">
         <h2>${isEdit ? "编辑模型预设" : "新建模型预设"}</h2>
@@ -729,9 +760,10 @@ async function profilesPage(gen, query) {
             <label>Base URL<input type="text" id="mp-c-url" required value="${escapeHTML(r.construction_llm?.base_url || "")}" /></label>
             <label>Key 环境变量名<input type="text" id="mp-c-env" value="${escapeHTML(r.construction_llm?.api_key_env || "")}" placeholder="CONSOLE_DEFAULT_API_KEY" /></label>
           </div>
-          <div class="mp-role-grid-2">
-            <label>max_tokens<input type="number" id="mp-c-max" value="${r.construction_llm?.max_tokens || 65536}" /></label>
-            <label>RPM（限流）<input type="number" id="mp-c-rpm" value="${r.construction_llm?.rpm || 45}" /></label>
+          <div class="mp-role-grid-3">
+            <label>max_tokens<input type="number" id="mp-c-max" value="${r.construction_llm?.max_tokens ?? 65536}" /></label>
+            <label>RPM（限流）<input type="number" id="mp-c-rpm" value="${r.construction_llm?.rpm ?? 45}" /></label>
+            <label>Temperature<input type="number" id="mp-c-temp" step="0.05" min="0" max="2" value="${r.construction_llm?.temperature ?? 0}" /></label>
           </div>
         </fieldset>
         <fieldset class="wb-fieldset"><legend>问答 LLM（qa_llm）</legend>
@@ -740,6 +772,11 @@ async function profilesPage(gen, query) {
             <label>Base URL<input type="text" id="mp-q-url" required value="${escapeHTML(r.qa_llm?.base_url || "")}" /></label>
             <label>Key 环境变量名<input type="text" id="mp-q-env" value="${escapeHTML(r.qa_llm?.api_key_env || "")}" /></label>
           </div>
+          <div class="mp-role-grid-3">
+            <label>max_tokens<input type="number" id="mp-q-max" value="${r.qa_llm?.max_tokens ?? 65536}" /></label>
+            <label>RPM（限流）<input type="number" id="mp-q-rpm" value="${r.qa_llm?.rpm ?? 45}" /></label>
+            <label>Temperature<input type="number" id="mp-q-temp" step="0.05" min="0" max="2" value="${r.qa_llm?.temperature ?? 0}" /></label>
+          </div>
         </fieldset>
         <fieldset class="wb-fieldset"><legend>判分 Judge LLM（judge_llm · 独立指纹追踪）</legend>
           <div class="mp-role-grid-3">
@@ -747,12 +784,17 @@ async function profilesPage(gen, query) {
             <label>Base URL<input type="text" id="mp-j-url" required value="${escapeHTML(r.judge_llm?.base_url || "")}" /></label>
             <label>Key 环境变量名<input type="text" id="mp-j-env" value="${escapeHTML(r.judge_llm?.api_key_env || "")}" /></label>
           </div>
+          <div class="mp-role-grid-3">
+            <label>max_tokens<input type="number" id="mp-j-max" value="${r.judge_llm?.max_tokens ?? 65536}" /></label>
+            <label>RPM（限流）<input type="number" id="mp-j-rpm" value="${r.judge_llm?.rpm ?? 45}" /></label>
+            <label>Temperature<input type="number" id="mp-j-temp" step="0.05" min="0" max="2" value="${r.judge_llm?.temperature ?? 0}" /></label>
+          </div>
         </fieldset>
         <fieldset class="wb-fieldset"><legend>Embedding 向量模型</legend>
           <div class="mp-role-grid-4">
             <label>Model<input type="text" id="mp-e-model" required value="${escapeHTML(r.embedding?.model || "")}" /></label>
             <label>Base URL<input type="text" id="mp-e-url" required value="${escapeHTML(r.embedding?.base_url || "")}" /></label>
-            <label>向量维度<input type="number" id="mp-e-dim" value="${r.embedding?.dimensions || 1024}" /></label>
+            <label>向量维度<input type="number" id="mp-e-dim" value="${r.embedding?.dimensions ?? 1024}" /></label>
             <label>Key 环境变量名<input type="text" id="mp-e-env" value="${escapeHTML(r.embedding?.api_key_env || "")}" /></label>
           </div>
         </fieldset>
@@ -766,88 +808,111 @@ async function profilesPage(gen, query) {
           </div>
         </fieldset>
         <div class="wb-form-footer">
-          <button type="submit" class="primary">保存模型预设</button>
+          <button type="submit" class="primary" id="mp-ed-submit">保存模型预设</button>
           <button type="button" id="mp-ed-cancel-foot">取消</button>
           <span id="mp-ed-err" class="error-inline" role="alert"></span>
         </div>
       </form>
     </section>`;
-    const closeMpEditor = () => { editorSlot.innerHTML = ""; };
+    const mpForm = document.getElementById("mp-ed-form");
+    mpForm.addEventListener("input", () => { mpDirty = true; });
+    mpForm.addEventListener("change", () => { mpDirty = true; });
+    const closeMpEditor = () => { activeFormDirtyCheck = null; editorSlot.innerHTML = ""; };
     document.getElementById("mp-ed-cancel").onclick = closeMpEditor;
     document.getElementById("mp-ed-cancel-foot").onclick = closeMpEditor;
     document.getElementById("mp-sync-main").onclick = () => {
+      mpDirty = true;
       const m = document.getElementById("mp-c-model").value;
       const u = document.getElementById("mp-c-url").value;
       const e = document.getElementById("mp-c-env").value;
+      const mt = document.getElementById("mp-c-max").value;
+      const rp = document.getElementById("mp-c-rpm").value;
+      const tp = document.getElementById("mp-c-temp").value;
       document.getElementById("mp-q-model").value = m;
       document.getElementById("mp-q-url").value = u;
       document.getElementById("mp-q-env").value = e;
+      document.getElementById("mp-q-max").value = mt;
+      document.getElementById("mp-q-rpm").value = rp;
+      document.getElementById("mp-q-temp").value = tp;
       document.getElementById("mp-j-model").value = m;
       document.getElementById("mp-j-url").value = u;
       document.getElementById("mp-j-env").value = e;
+      document.getElementById("mp-j-max").value = mt;
+      document.getElementById("mp-j-rpm").value = rp;
+      document.getElementById("mp-j-temp").value = tp;
       notify("已同步主模型配置到问答与 Judge");
     };
-    document.getElementById("mp-ed-form").onsubmit = async (ev) => {
+    mpForm.onsubmit = async (ev) => {
       ev.preventDefault();
       const errEl = document.getElementById("mp-ed-err");
+      const subBtn = document.getElementById("mp-ed-submit");
       errEl.textContent = "";
+      if (subBtn) subBtn.disabled = true;
       try {
-        const maxTok = Number(document.getElementById("mp-c-max").value) || 65536;
-        const rpm = Number(document.getElementById("mp-c-rpm").value) || 45;
+        const mergeRole = (prev, patch) => ({ ...(prev && typeof prev === "object" ? prev : {}), ...patch });
+        const rolesOut = {
+          construction_llm: mergeRole(r.construction_llm, {
+            model: document.getElementById("mp-c-model").value.trim(),
+            base_url: document.getElementById("mp-c-url").value.trim(),
+            api_key_env: document.getElementById("mp-c-env").value.trim(),
+            max_tokens: Number(document.getElementById("mp-c-max").value) || 65536,
+            temperature: Number(document.getElementById("mp-c-temp").value || 0),
+            rpm: Number(document.getElementById("mp-c-rpm").value) || 45,
+          }),
+          qa_llm: mergeRole(r.qa_llm, {
+            model: document.getElementById("mp-q-model").value.trim(),
+            base_url: document.getElementById("mp-q-url").value.trim(),
+            api_key_env: document.getElementById("mp-q-env").value.trim(),
+            max_tokens: Number(document.getElementById("mp-q-max").value) || 65536,
+            temperature: Number(document.getElementById("mp-q-temp").value || 0),
+            rpm: Number(document.getElementById("mp-q-rpm").value) || 45,
+          }),
+          judge_llm: mergeRole(r.judge_llm, {
+            model: document.getElementById("mp-j-model").value.trim(),
+            base_url: document.getElementById("mp-j-url").value.trim(),
+            api_key_env: document.getElementById("mp-j-env").value.trim(),
+            max_tokens: Number(document.getElementById("mp-j-max").value) || 65536,
+            temperature: Number(document.getElementById("mp-j-temp").value || 0),
+            rpm: Number(document.getElementById("mp-j-rpm").value) || 45,
+          }),
+          embedding: mergeRole(r.embedding, {
+            model: document.getElementById("mp-e-model").value.trim(),
+            base_url: document.getElementById("mp-e-url").value.trim(),
+            api_key_env: document.getElementById("mp-e-env").value.trim(),
+            dimensions: Number(document.getElementById("mp-e-dim").value) || 1024,
+            max_batch: r.embedding?.max_batch ?? 64,
+          }),
+          reranker: mergeRole(r.reranker, {
+            enabled: document.getElementById("mp-r-en").checked,
+            model: document.getElementById("mp-r-model").value.trim(),
+            base_url: document.getElementById("mp-r-url").value.trim(),
+            api_key_env: document.getElementById("mp-r-env").value.trim(),
+            dialect: document.getElementById("mp-r-dialect").value,
+          }),
+        };
+        if (r.rewrite_llm && typeof r.rewrite_llm === "object") {
+          rolesOut.rewrite_llm = structuredClone(r.rewrite_llm);
+        }
         const payload = {
           name: document.getElementById("mp-name").value.trim(),
           description: document.getElementById("mp-desc").value.trim(),
           is_default: document.getElementById("mp-def").checked,
-          roles: {
-            construction_llm: {
-              model: document.getElementById("mp-c-model").value.trim(),
-              base_url: document.getElementById("mp-c-url").value.trim(),
-              api_key_env: document.getElementById("mp-c-env").value.trim(),
-              max_tokens: maxTok,
-              temperature: 0.0,
-              rpm,
-            },
-            qa_llm: {
-              model: document.getElementById("mp-q-model").value.trim(),
-              base_url: document.getElementById("mp-q-url").value.trim(),
-              api_key_env: document.getElementById("mp-q-env").value.trim(),
-              max_tokens: maxTok,
-              temperature: 0.0,
-              rpm,
-            },
-            judge_llm: {
-              model: document.getElementById("mp-j-model").value.trim(),
-              base_url: document.getElementById("mp-j-url").value.trim(),
-              api_key_env: document.getElementById("mp-j-env").value.trim(),
-              max_tokens: maxTok,
-              temperature: 0.0,
-              rpm,
-            },
-            embedding: {
-              model: document.getElementById("mp-e-model").value.trim(),
-              base_url: document.getElementById("mp-e-url").value.trim(),
-              api_key_env: document.getElementById("mp-e-env").value.trim(),
-              dimensions: Number(document.getElementById("mp-e-dim").value) || 1024,
-              max_batch: 64,
-            },
-            reranker: {
-              enabled: document.getElementById("mp-r-en").checked,
-              model: document.getElementById("mp-r-model").value.trim(),
-              base_url: document.getElementById("mp-r-url").value.trim(),
-              api_key_env: document.getElementById("mp-r-env").value.trim(),
-              dialect: document.getElementById("mp-r-dialect").value,
-            },
-          },
+          roles: rolesOut,
         };
         const url = isEdit ? `/api/model-profiles/${encodeURIComponent(existing.id)}` : "/api/model-profiles";
         await api(url, payload);
+        if (gen !== generation) return;
+        activeFormDirtyCheck = null;
         notify("模型预设已保存");
         editorSlot.innerHTML = "";
         modProfiles = (await api("/api/model-profiles")).profiles || [];
+        if (gen !== generation) return;
         refreshTabCounts();
         renderModelsTab();
       } catch (e) {
         errEl.textContent = e.message;
+      } finally {
+        if (subBtn) subBtn.disabled = false;
       }
     };
     editorSlot.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -902,14 +967,38 @@ async function profilesPage(gen, query) {
 
   if (activeTab === "models") renderModelsTab();
   else if (activeTab === "legacy") await renderLegacyTab();
-  else renderSystemTab();
+  if (activeTab === "models") renderModelsTab();
+  else if (activeTab === "legacy") renderLegacyTab();
+  else {
+    renderSystemTab();
+    const wantedProfileId = params.get("profile") || "";
+    if (wantedProfileId) {
+      const targetProf = sysProfiles.find((x) => x.id === wantedProfileId || x.routine_target_id === wantedProfileId);
+      if (targetProf) openSystemProfileEditor(targetProf, false);
+    }
+  }
 }
 
 /* =========================================================================
  * Phase 65: 3-Level Progressive Canonical Agent Memory Profile Editor
  * ========================================================================= */
-window.renderCanonicalProfileEditor = async function renderCanonicalProfileEditor(container, { existing, isEdit = Boolean(existing), onSaved, onCancel }) {
+window.renderCanonicalProfileEditor = async function renderCanonicalProfileEditor(container, { existing, isEdit = Boolean(existing?.id), isCurrent = () => container.isConnected, onSaved, onCancel }) {
   const initialSubject = existing?.subject_id || "agent_memory";
+  const preserveRoutineMeta = (payload, cutoffVal) => {
+    if (isEdit && existing) {
+      if (Array.isArray(existing.cutoffs) && existing.cutoffs.length > 1) {
+        payload.cutoffs = [...new Set([...existing.cutoffs, cutoffVal])].sort((a, b) => a - b);
+      }
+      if (payload.daily_routine) {
+        if (existing.routine_config_group) payload.routine_config_group = existing.routine_config_group;
+        if (existing.routine_target_id) payload.routine_target_id = existing.routine_target_id;
+        if (existing.routine_order != null) payload.routine_order = existing.routine_order;
+      }
+    }
+    return payload;
+  };
+  let editorDirty = false;
+  activeFormDirtyCheck = () => editorDirty;
   if (initialSubject !== "agent_memory") {
     const sp = existing?.method?.system_params || (initialSubject === "resurface"
       ? { batch_size: 32, embed_max_concurrency: 64, rerank_enabled: false, stem_english: false, neighbour_candidates: true }
@@ -932,40 +1021,51 @@ window.renderCanonicalProfileEditor = async function renderCanonicalProfileEdito
           <textarea id="cp-sp-json" class="wb-textarea" rows="6" spellcheck="false">${escapeHTML(JSON.stringify(sp, null, 2))}</textarea>
         </label>
         <div class="wb-form-footer">
-          <button type="submit" class="primary">保存方案</button>
+          <button type="submit" class="primary" id="cp-comp-submit">保存方案</button>
           <button type="button" id="cp-cancel-foot">取消</button>
           <span id="cp-err" class="error-inline" role="alert"></span>
         </div>
       </form>
     </section>`;
+    const compForm = container.querySelector("#cp-comp-form");
+    compForm.addEventListener("input", () => { editorDirty = true; });
+    compForm.addEventListener("change", () => { editorDirty = true; });
     container.querySelector("#cp-cancel").onclick = onCancel;
     container.querySelector("#cp-cancel-foot").onclick = onCancel;
-    container.querySelector("#cp-comp-form").onsubmit = async (ev) => {
+    compForm.onsubmit = async (ev) => {
       ev.preventDefault();
       const errEl = container.querySelector("#cp-err");
+      const subBtn = container.querySelector("#cp-comp-submit");
       errEl.textContent = "";
+      if (subBtn) subBtn.disabled = true;
       try {
         const parsed = JSON.parse(container.querySelector("#cp-sp-json").value);
-        const payload = {
+        const cutoffVal = Number(container.querySelector("#cp-cutoff").value);
+        const payload = preserveRoutineMeta({
           name: container.querySelector("#cp-name").value.trim(),
           description: container.querySelector("#cp-desc").value.trim(),
           subject_id: initialSubject,
-          cutoff: Number(container.querySelector("#cp-cutoff").value),
+          cutoff: cutoffVal,
           daily_routine: container.querySelector("#cp-routine").checked,
           method: { system_params: parsed },
-        };
+        }, cutoffVal);
         const url = isEdit ? `/api/system-profiles/${encodeURIComponent(existing.id)}` : "/api/system-profiles";
         await api(url, payload);
+        if (!isCurrent()) return;
+        editorDirty = false;
         notify("记忆方案已保存");
         await onSaved();
       } catch (e) {
         errEl.textContent = e.message;
+      } finally {
+        if (subBtn) subBtn.disabled = false;
       }
     };
     return;
   }
 
   const cat = await api("/api/canonical-profile/catalog");
+  if (!isCurrent()) return;
   const curMethod = existing?.method && (existing.method.base_preset || existing.method.feature_packs)
     ? existing.method
     : {
@@ -982,9 +1082,15 @@ window.renderCanonicalProfileEditor = async function renderCanonicalProfileEdito
     feature_packs: [...(curMethod.feature_packs || ["write_infer", "hybrid_recall"])],
     overrides: { ...(curMethod.overrides || {}) },
   };
-  let resolvedCache = await api("/api/canonical-profile/resolve", state);
+  let currentCutoff = Number(existing?.cutoff || 50);
+  const existingCutoffs = Array.isArray(existing?.cutoffs) && existing.cutoffs.length > 1 ? existing.cutoffs : undefined;
+  let resolvedCache = await api("/api/canonical-profile/resolve", { ...state, cutoff: currentCutoff, ...(existingCutoffs ? { cutoffs: existingCutoffs } : {}) });
+  if (!isCurrent()) return;
   let activeLevel = "packs";
   let yamlMode = "diff";
+  let canvasHandle = null;
+  let canvasDirty = false;
+  let yamlDirty = false;
 
   const presetOpts = (cat.base_presets || [])
     .map((p) => `<option value="${escapeHTML(p.id)}" ${p.id === state.base_preset ? "selected" : ""}>${escapeHTML(p.label)}</option>`)
@@ -997,7 +1103,7 @@ window.renderCanonicalProfileEditor = async function renderCanonicalProfileEdito
     <div class="rowhead">
       <h2>${isEdit ? "编辑 Agent Memory 方案（单一纯方法真源）" : "新建 Agent Memory 方案（单一纯方法真源）"}</h2>
       <div class="actions">
-        <code id="cp-live-fp" title="纯方法指纹">${escapeHTML(shortFp(resolvedCache.config_fingerprint))}</code>
+        <code id="cp-live-fp" title="方案配置指纹">${escapeHTML(shortFp(resolvedCache.system_config_fingerprint || resolvedCache.config_fingerprint))}</code>
         <button type="button" id="cp-cancel">取消</button>
       </div>
     </div>
@@ -1042,13 +1148,66 @@ window.renderCanonicalProfileEditor = async function renderCanonicalProfileEdito
     return dotted.split(".").reduce((acc, part) => (acc && typeof acc === "object" ? acc[part] : undefined), obj);
   }
 
+  function updateLiveFp(res) {
+    fpEl.textContent = shortFp(res.system_config_fingerprint || res.config_fingerprint);
+  }
+
   async function syncResolved(nextState) {
     errEl.textContent = "";
-    const res = await api("/api/canonical-profile/resolve", nextState);
+    const cutoffEl = container.querySelector("#cp-cutoff");
+    currentCutoff = Number(cutoffEl?.value || currentCutoff || 50);
+    const res = await api("/api/canonical-profile/resolve", {
+      ...nextState,
+      cutoff: currentCutoff,
+      ...(existingCutoffs ? { cutoffs: existingCutoffs } : {}),
+    });
+    if (!isCurrent()) return;
     state = res.canonical;
     resolvedCache = res;
-    fpEl.textContent = shortFp(res.config_fingerprint);
+    canvasDirty = false;
+    yamlDirty = false;
+    editorDirty = true;
+    updateLiveFp(res);
     renderActiveLevel();
+  }
+
+  async function flushActiveLevelEdits() {
+    const cutoffEl = container.querySelector("#cp-cutoff");
+    currentCutoff = Number(cutoffEl?.value || currentCutoff || 50);
+    if (activeLevel === "canvas" && canvasDirty && canvasHandle) {
+      const collected = canvasHandle.collect();
+      const res = await api("/api/canonical-profile/from-sdk", {
+        sdk_profile: collected.profile,
+        base_preset: state.base_preset,
+        engine: state.engine,
+        access_mode: state.access_mode,
+        cutoff: currentCutoff,
+        ...(existingCutoffs ? { cutoffs: existingCutoffs } : {}),
+      });
+      if (!isCurrent()) return false;
+      state = res.canonical;
+      resolvedCache = res;
+      canvasDirty = false;
+      updateLiveFp(res);
+    } else if (activeLevel === "yaml" && yamlMode === "full" && yamlDirty) {
+      const ta = yamlView.querySelector("#cp-yaml-text");
+      if (ta) {
+        const res = await api("/api/canonical-profile/from-yaml", {
+          yaml: ta.value,
+          base_preset: state.base_preset,
+          engine: state.engine,
+          access_mode: state.access_mode,
+          cutoff: currentCutoff,
+          ...(existingCutoffs ? { cutoffs: existingCutoffs } : {}),
+        });
+        if (!isCurrent()) return false;
+        state = res.canonical;
+        resolvedCache = res;
+        yamlDirty = false;
+        updateLiveFp(res);
+      }
+    }
+    return true;
   }
 
   function renderPacksView() {
@@ -1114,10 +1273,16 @@ window.renderCanonicalProfileEditor = async function renderCanonicalProfileEdito
   }
 
   function renderCanvasView() {
-    canvasView.innerHTML = `<p class="help wb-help-flush">画布实时映射当前纯方法配置；用于查看插件拓扑、替换实现或检查组件依赖。</p><div id="cp-canvas-host"></div>`;
+    canvasView.innerHTML = `<p class="help wb-help-flush">画布实时映射当前纯方法配置；用于查看插件拓扑、替换实现或检查组件依赖（改动在切换层级或保存时自动同步）。</p><div id="cp-canvas-host"></div>`;
     const host = canvasView.querySelector("#cp-canvas-host");
+    canvasHandle = null;
+    canvasDirty = false;
     if (typeof mountPluginCanvas === "function" && cat.sdk_canvas) {
-      mountPluginCanvas(host, cat.sdk_canvas, cat.engines || {}, resolvedCache.sdk_profile, state.engine, existing?.id || "canonical", false);
+      canvasHandle = mountPluginCanvas(host, cat.sdk_canvas, cat.engines || {}, resolvedCache.sdk_profile, state.engine, existing?.id || "canonical", false);
+      host.addEventListener("profilechange", () => {
+        canvasDirty = true;
+        editorDirty = true;
+      });
     } else {
       host.innerHTML = '<p class="wb-empty-note">画布组件未加载，请使用 Level 1 或 Level 3 YAML 视图。</p>';
     }
@@ -1125,6 +1290,7 @@ window.renderCanonicalProfileEditor = async function renderCanonicalProfileEdito
 
   function renderYamlView() {
     const text = yamlMode === "diff" ? resolvedCache.diff_yaml : resolvedCache.full_yaml;
+    yamlDirty = false;
     yamlView.innerHTML = `<div class="rowhead">
       <div class="kind-pills" role="group">
         <button type="button" id="cp-yaml-diff" aria-pressed="${yamlMode === "diff"}">仅看相对基线 Diff</button>
@@ -1133,25 +1299,34 @@ window.renderCanonicalProfileEditor = async function renderCanonicalProfileEdito
       ${yamlMode === "full" ? '<button type="button" id="cp-yaml-apply">&uarr; 应用完整 YAML 到能力开关</button>' : '<span class="wb-muted-sm">切换至「完整纯方法 YAML」可反向编辑</span>'}
     </div>
     <textarea id="cp-yaml-text" class="wb-textarea" rows="14" spellcheck="false" ${yamlMode === "diff" ? "readonly" : ""}>${escapeHTML(text || "")}</textarea>`;
-    yamlView.querySelector("#cp-yaml-diff").onclick = () => { yamlMode = "diff"; renderYamlView(); };
+    const yamlTa = yamlView.querySelector("#cp-yaml-text");
+    if (yamlMode === "full" && yamlTa) {
+      yamlTa.addEventListener("input", () => {
+        yamlDirty = true;
+        editorDirty = true;
+      });
+    }
+    yamlView.querySelector("#cp-yaml-diff").onclick = async () => {
+      if (yamlDirty) {
+        try { await flushActiveLevelEdits(); } catch (e) { errEl.textContent = e.message; return; }
+      }
+      yamlMode = "diff";
+      renderYamlView();
+    };
     yamlView.querySelector("#cp-yaml-full").onclick = () => { yamlMode = "full"; renderYamlView(); };
     const applyBtn = yamlView.querySelector("#cp-yaml-apply");
     if (applyBtn) {
       applyBtn.onclick = async () => {
         errEl.textContent = "";
+        applyBtn.disabled = true;
         try {
-          const res = await api("/api/canonical-profile/from-yaml", {
-            yaml: yamlView.querySelector("#cp-yaml-text").value,
-            base_preset: state.base_preset,
-            engine: state.engine,
-            access_mode: state.access_mode,
-          });
-          state = res.canonical;
-          resolvedCache = res;
-          fpEl.textContent = shortFp(res.config_fingerprint);
-          notify("YAML 已同步至能力开关与画布");
+          yamlDirty = true;
+          const ok = await flushActiveLevelEdits();
+          if (ok) notify("YAML 已同步至能力开关与画布");
         } catch (e) {
           errEl.textContent = e.message;
+        } finally {
+          applyBtn.disabled = false;
         }
       };
     }
@@ -1166,13 +1341,25 @@ window.renderCanonicalProfileEditor = async function renderCanonicalProfileEdito
     else renderYamlView();
   }
 
-  container.querySelector("#cp-level-pills").addEventListener("click", (ev) => {
+  container.querySelector("#cp-level-pills").addEventListener("click", async (ev) => {
     const btn = ev.target.closest("button[data-clevel]");
-    if (!btn) return;
+    if (!btn || btn.dataset.clevel === activeLevel) return;
+    errEl.textContent = "";
+    try {
+      await flushActiveLevelEdits();
+    } catch (e) {
+      errEl.textContent = e.message;
+      return;
+    }
     activeLevel = btn.dataset.clevel;
     container.querySelectorAll("#cp-level-pills button").forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
     renderActiveLevel();
   });
+  const cpForm = container.querySelector("#cp-form");
+  cpForm.addEventListener("input", () => { editorDirty = true; });
+  container.querySelector("#cp-cutoff").onchange = async () => {
+    try { await syncResolved(state); } catch (e) { errEl.textContent = e.message; }
+  };
   container.querySelector("#cp-preset").onchange = async (ev) => {
     const preset = (cat.base_presets || []).find((p) => p.id === ev.target.value);
     if (!preset) return;
@@ -1191,24 +1378,33 @@ window.renderCanonicalProfileEditor = async function renderCanonicalProfileEdito
   };
   container.querySelector("#cp-cancel").onclick = onCancel;
   container.querySelector("#cp-cancel-foot").onclick = onCancel;
-  container.querySelector("#cp-form").onsubmit = async (ev) => {
+  cpForm.onsubmit = async (ev) => {
     ev.preventDefault();
     errEl.textContent = "";
+    const subBtn = cpForm.querySelector('button[type="submit"]');
+    if (subBtn) subBtn.disabled = true;
     try {
-      const payload = {
+      const synced = await flushActiveLevelEdits();
+      if (!synced) return;
+      const cutoffVal = Number(container.querySelector("#cp-cutoff").value);
+      const payload = preserveRoutineMeta({
         name: container.querySelector("#cp-name").value.trim(),
         description: container.querySelector("#cp-desc").value.trim(),
         subject_id: "agent_memory",
-        cutoff: Number(container.querySelector("#cp-cutoff").value),
+        cutoff: cutoffVal,
         daily_routine: container.querySelector("#cp-routine").checked,
         method: state,
-      };
+      }, cutoffVal);
       const url = isEdit ? `/api/system-profiles/${encodeURIComponent(existing.id)}` : "/api/system-profiles";
       await api(url, payload);
+      if (!isCurrent()) return;
+      editorDirty = false;
       notify("记忆方案已保存");
       await onSaved();
     } catch (e) {
       errEl.textContent = e.message;
+    } finally {
+      if (subBtn) subBtn.disabled = false;
     }
   };
   renderActiveLevel();
@@ -1392,8 +1588,12 @@ window.mountEnvironmentOpsPanels = async function mountEnvironmentOpsPanels(envG
 
   const pruneStatus = host.querySelector("#ops-prune-status");
   const pruneOut = host.querySelector("#ops-prune-out");
+  const pruneDryBtn = host.querySelector("#ops-prune-dry");
+  const pruneApplyBtn = host.querySelector("#ops-prune-apply");
   async function runPrune(applyFlag) {
     if (applyFlag && !window.confirm("确认执行清理？将回收超期重型中间产物（全部正式报告永久保留）。")) return;
+    if (pruneDryBtn) pruneDryBtn.disabled = true;
+    if (pruneApplyBtn) pruneApplyBtn.disabled = true;
     pruneStatus.textContent = applyFlag ? "正在执行清理..." : "正在扫描可回收空间...";
     try {
       const res = await api("/api/maintenance/prune", {
@@ -1401,22 +1601,30 @@ window.mountEnvironmentOpsPanels = async function mountEnvironmentOpsPanels(envG
         apply: applyFlag,
         skip_backend: host.querySelector("#ops-skip-backend").checked,
       });
+      if (!host.isConnected) return;
       const t = res.totals || {};
-      const mb = ((t.bytes_reclaimable || t.bytes_freed || 0) / (1024 * 1024)).toFixed(2);
+      const bytes = t.reclaimed_bytes ?? t.bytes_reclaimable ?? t.bytes_freed ?? 0;
+      const mb = (bytes / (1024 * 1024)).toFixed(2);
       pruneStatus.textContent = `${applyFlag ? "清理完成" : "预览完成"}：扫描 ${t.runs_inspected || 0} 个目录，过期 ${(res.expired_dates || []).length} 天，约 ${mb} MiB。`;
       pruneOut.hidden = false;
       pruneOut.textContent = JSON.stringify({ mode: res.mode, cutoff_date: res.cutoff_date, expired_dates: res.expired_dates, totals: t }, null, 2);
     } catch (e) {
-      pruneStatus.textContent = `失败：${e.message}`;
+      if (host.isConnected) pruneStatus.textContent = `失败：${e.message}`;
+    } finally {
+      if (pruneDryBtn) pruneDryBtn.disabled = false;
+      if (pruneApplyBtn) pruneApplyBtn.disabled = false;
     }
   }
-  host.querySelector("#ops-prune-dry").onclick = () => runPrune(false);
-  host.querySelector("#ops-prune-apply").onclick = () => runPrune(true);
+  pruneDryBtn.onclick = () => runPrune(false);
+  pruneApplyBtn.onclick = () => runPrune(true);
 
-  host.querySelector("#ops-alert-form").onsubmit = async (ev) => {
+  const alertForm = host.querySelector("#ops-alert-form");
+  alertForm.onsubmit = async (ev) => {
     ev.preventDefault();
     const st = host.querySelector("#ops-alert-status");
+    const subBtn = alertForm.querySelector('button[type="submit"]');
     st.textContent = "";
+    if (subBtn) subBtn.disabled = true;
     try {
       const saved = await api("/api/alerts/policy", {
         enabled: host.querySelector("#ops-alert-enabled").checked,
@@ -1425,13 +1633,16 @@ window.mountEnvironmentOpsPanels = async function mountEnvironmentOpsPanels(envG
         max_retrieval_p95_increase_pct: Number(host.querySelector("#ops-alert-p95").value),
         notify_on_judge_change: host.querySelector("#ops-alert-judge").checked,
       });
+      if (!host.isConnected) return;
       const badge = host.querySelector("#ops-alert-badge");
       badge.textContent = saved.enabled ? "已启用" : "未启用";
       badge.className = `badge ${saved.enabled ? "succeeded" : ""}`;
       st.textContent = "已保存，下次例行评测自动生效。";
       notify("告警策略已保存");
     } catch (e) {
-      st.textContent = `保存失败：${e.message}`;
+      if (host.isConnected) st.textContent = `保存失败：${e.message}`;
+    } finally {
+      if (subBtn) subBtn.disabled = false;
     }
   };
 };

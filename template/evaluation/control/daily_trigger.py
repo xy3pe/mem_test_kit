@@ -108,6 +108,12 @@ export MINI8_CACHE_DIR="$_CONSOLE_MINI8_CACHE_DIR"
 export DAILY_DEADLINE_AT="$_CONSOLE_DAILY_DEADLINE_AT"
 export DAILY_AUTO_UPDATE="false"
 export PYTHONUNBUFFERED="1"
+for _ov_k in API_KEY MINI8_PROVIDER_KEY QA_API_KEY JUDGE_API_KEY EMBED_API_KEY MINI8_RERANK_KEY DAILY_NOTIFY_WEBHOOK_URL DAILY_GATE_MAX_SCORE_DROP_PCT DAILY_GATE_MAX_RETRIEVAL_P95_INCREASE_PCT DAILY_NOTIFY_ON_JUDGE_CHANGE MINI8_BACKEND_MODE MINI8_BACKEND_IMAGE; do
+  _ov_var="_CONSOLE_OVERRIDE_${_ov_k}"
+  if [[ -n "${!_ov_var:-}" ]]; then
+    export "${_ov_k}=${!_ov_var}"
+  fi
+done
 exec "$@"
 """
 
@@ -1173,14 +1179,25 @@ def start_daily_run(
 
     raw_preset = payload.get("sampling_preset")
     explicit_sampling_override = False
+    sample_kind_hint = str(payload.get("sample_kind") or "").strip().lower()
+    is_sweep_run = bool(payload.get("is_sweep", False))
     if raw_preset is None or raw_preset == "from_config":
-        sampling_preset = "daily_422"
+        if trigger_source == "profile_suite":
+            if sample_kind_hint == "mini":
+                sampling_preset = "smoke_8"
+            elif sample_kind_hint in ("targeted", "custom"):
+                sampling_preset = sample_kind_hint
+            else:
+                sampling_preset = "daily_422"
+        else:
+            sampling_preset = "daily_422"
     elif isinstance(raw_preset, str) and raw_preset in SAMPLING_PRESETS:
         sampling_preset = raw_preset
         explicit_sampling_override = bool(payload.get("override_sampling", not using_console_routines or raw_preset != "daily_422"))
     else:
         raise ValueError(f"未知的采样档位：{raw_preset!r}")
-    sampling_config_path = (kit / SAMPLING_PRESETS[sampling_preset]["rel_path"]).resolve()
+    preset_meta = SAMPLING_PRESETS.get(sampling_preset) or SAMPLING_PRESETS["daily_422"]
+    sampling_config_path = (kit / preset_meta["rel_path"]).resolve()
 
     raw_tag = payload.get("run_tag", "")
     if not isinstance(raw_tag, str):
@@ -1256,6 +1273,8 @@ def start_daily_run(
                 "deps_warning": "",
             }
 
+        if trigger_source == "profile_suite" and (sampling_preset != "daily_422" or is_sweep_run):
+            is_official_main = False
         batch_id = datetime.now(SHANGHAI_TZ).strftime("%Y-%m-%d_%H-%M-%S")
         logs_dir = bench / "logs"
         logs_dir.mkdir(parents=True, exist_ok=True)
@@ -1270,7 +1289,7 @@ def start_daily_run(
             else kit
         )
         runner_script = run_kit / "local-mini8" / "daily_runner.py"
-        sampling_config_path = (run_kit / SAMPLING_PRESETS[sampling_preset]["rel_path"]).resolve()
+        sampling_config_path = (run_kit / preset_meta["rel_path"]).resolve()
         if using_console_routines:
             suite_config = _materialize_routine_suite(
                 reports_root / batch_id,
@@ -1309,6 +1328,13 @@ def start_daily_run(
         for tid in selected_ids:
             runner_args.extend(["--target", tid])
 
+        use_isolated_cache = any(
+            isinstance(t.get("config"), dict) and t["config"].get("cache_scope") == "isolated"
+            for t in selected_targets
+        )
+        effective_cache_dir = (reports_root / batch_id / ".isolated-cache").resolve() if use_isolated_cache else (bench / "cache")
+        if use_isolated_cache:
+            effective_cache_dir.mkdir(parents=True, exist_ok=True)
         env = os.environ.copy()
         overrides = {
             "MINI8_KIT": str(run_kit),
@@ -1325,11 +1351,12 @@ def start_daily_run(
             "DAILY_BENCH_ROOT": str(bench),
             "MINI8_WORK": str(bench / "env"),
             "MINI8_DATA": str(bench / "datasets"),
-            "MINI8_CACHE_DIR": str(bench / "cache"),
+            "MINI8_CACHE_DIR": str(effective_cache_dir),
             "DAILY_DEADLINE_AT": deadline_at,
             "DAILY_AUTO_UPDATE": "false",
             "PYTHONUNBUFFERED": "1",
         }
+        post_env_overrides: dict[str, str] = {}
         if using_console_routines:
             first_agent = next(
                 (t.get("config") for t in selected_targets if isinstance(t.get("config"), dict) and t.get("subject_id") == "agent_memory"),
@@ -1338,20 +1365,24 @@ def start_daily_run(
             if isinstance(first_agent, dict):
                 if first_agent.get("backend_mode"):
                     overrides["MINI8_BACKEND_MODE"] = str(first_agent["backend_mode"])
+                    post_env_overrides["MINI8_BACKEND_MODE"] = str(first_agent["backend_mode"])
                 backend_img = (first_agent.get("environment") or {}).get("backend_image")
                 if backend_img and backend_img != "sqlite":
                     overrides["MINI8_BACKEND_IMAGE"] = str(backend_img)
+                    post_env_overrides["MINI8_BACKEND_IMAGE"] = str(backend_img)
         if credential and not env.get("MINI8_PROVIDER_KEYS_FILE") and not env.get("API_KEY"):
             env["API_KEY"] = credential
             env["MINI8_PROVIDER_KEY"] = credential
             env["JUDGE_API_KEY"] = credential
         for ak, av in console_ops.alert_env_overrides(task_root).items():
-            if av and not env.get(ak):
+            if av:
                 env[ak] = av
+                post_env_overrides[ak] = av
         if isinstance(extra_env, Mapping):
             for ek, ev in extra_env.items():
                 if ev is not None and str(ev):
                     env[str(ek)] = str(ev)
+                    post_env_overrides[str(ek)] = str(ev)
 
         local_env = _locate_local_env(run_kit, bench)
         if local_env is not None:
@@ -1362,9 +1393,12 @@ def start_daily_run(
             env["_CONSOLE_UPDATE_COMPETITORS"] = "true" if update_competitors else "false"
             for key, value in overrides.items():
                 env[f"_CONSOLE_{key}"] = value
+            for key, value in post_env_overrides.items():
+                env[f"_CONSOLE_OVERRIDE_{key}"] = value
             cmd = ["bash", "-c", _BASH_TRAMPOLINE, "daily-console-launch", *runner_args]
         else:
             env.update(overrides)
+            env.update(post_env_overrides)
             cmd = runner_args
 
         started_epoch = time.time()
@@ -1490,6 +1524,7 @@ def launch_profile_suite(
     triggered_by: str = "",
     credential: str = "",
     allow_local: bool = False,
+    is_sweep: bool = False,
 ) -> dict[str, Any]:
     """Launch 2..N SystemProfiles as a single comparison suite batch via daily_runner."""
     if not system_profiles:
@@ -1504,6 +1539,8 @@ def launch_profile_suite(
             sut_source_cfg=sut_source_cfg,
             runtime=runtime,
             bench=bench,
+            allow_local=allow_local,
+            task_root=task_root,
         )
         subject = str(sp["subject_id"])
         raw_group = re.sub(r"[^a-zA-Z0-9._-]+", "_", str(sp.get("routine_config_group") or sp["id"])).strip("_") or f"p{idx}"
@@ -1538,10 +1575,19 @@ def launch_profile_suite(
     extra_env = {
         "API_KEY": resolved_keys.get("api_key", ""),
         "MINI8_PROVIDER_KEY": resolved_keys.get("api_key", ""),
+        "QA_API_KEY": resolved_keys.get("qa_api_key", ""),
         "JUDGE_API_KEY": resolved_keys.get("judge_api_key", ""),
         "EMBED_API_KEY": resolved_keys.get("embedding_api_key", ""),
         "MINI8_RERANK_KEY": resolved_keys.get("reranker_api_key", ""),
     }
+    if sample == "mini":
+        sample_kind = "mini"
+    elif sample == "extended":
+        sample_kind = "extended"
+    elif isinstance(sample, Mapping) and sample.get("kind") == "targeted":
+        sample_kind = "targeted"
+    else:
+        sample_kind = "custom"
     return start_daily_run(
         reports_root,
         bench,
@@ -1550,6 +1596,8 @@ def launch_profile_suite(
         {
             "deadline_at": deadline_at,
             "sampling_preset": "from_config",
+            "sample_kind": sample_kind,
+            "is_sweep": bool(is_sweep),
             "override_sampling": False,
             "sut_source": sut_source_cfg,
             "update_kit": False,
@@ -2050,7 +2098,7 @@ def is_smoke_or_mini_run(run_name: str, selection_key: str = "", planned: Any = 
         return True
     skey = (selection_key or "").strip().lower()
     if skey:
-        if any(tok in skey for tok in ("smoke", "mini", "console-one", "one-")):
+        if any(tok in skey for tok in ("smoke", "mini", "console-one", "one-", "targeted", "custom")):
             return True
         if skey.startswith("daily"):
             return False

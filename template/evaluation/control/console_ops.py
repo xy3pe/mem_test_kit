@@ -116,6 +116,7 @@ def alert_env_overrides(root: Path | None) -> dict[str, str]:
         "DAILY_NOTIFY_WEBHOOK_URL": policy["webhook_url"],
         "DAILY_GATE_MAX_SCORE_DROP_PCT": str(policy["max_score_drop_pct"]),
         "DAILY_GATE_MAX_RETRIEVAL_P95_INCREASE_PCT": str(policy["max_retrieval_p95_increase_pct"]),
+        "DAILY_NOTIFY_ON_JUDGE_CHANGE": "true" if policy.get("notify_on_judge_change") else "false",
     }
 
 
@@ -136,10 +137,15 @@ def run_maintenance_prune(
     if local_dir not in sys.path:
         sys.path.insert(0, local_dir)
     import daily_prune
+    from . import daily_console as tasks_mod
 
-    return daily_prune.prune_reports_root(
-        Path(reports_root).resolve(),
-        keep_days=keep_days,
-        apply=apply,
-        skip_backend=skip_backend,
-    )
+    try:
+        return daily_prune.prune_reports_root(
+            Path(reports_root).resolve(),
+            keep_days=keep_days,
+            apply=apply,
+            skip_backend=skip_backend,
+        )
+    except SystemExit as exc:
+        msg = str(exc).strip() or "当前已有例行评测或磁盘清理正在执行，请稍后再试"
+        raise tasks_mod.Conflict(msg) from exc

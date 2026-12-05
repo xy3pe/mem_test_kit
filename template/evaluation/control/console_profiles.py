@@ -600,7 +600,12 @@ def _normalize_slug(raw: str, fallback: str) -> str:
     return cleaned or fallback
 
 
-def _validate_system_method(subject_id: str, raw_method: Any) -> dict[str, Any]:
+def _validate_system_method(
+    subject_id: str,
+    raw_method: Any,
+    *,
+    extra_specs: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
     if not isinstance(raw_method, Mapping):
         raise ValueError("method 配置必须是对象")
     forbidden_hit = sorted(k for k in raw_method.keys() if k in FORBIDDEN_SYSTEM_METHOD_KEYS)
@@ -613,7 +618,7 @@ def _validate_system_method(subject_id: str, raw_method: Any) -> dict[str, Any]:
         if "base_preset" in raw_method or "feature_packs" in raw_method:
             from . import canonical_method_profile as cmp_mod
 
-            return cmp_mod.validate_canonical_method(raw_method)
+            return cmp_mod.validate_canonical_method(raw_method, extra_specs=extra_specs)
         engine = validate_engine(raw_method.get("engine", DEFAULT_ENGINE))
         access_mode = str(raw_method.get("access_mode") or "sdk")
         if access_mode not in ("sdk", "mcp"):
@@ -702,7 +707,13 @@ def compute_system_config_fingerprint(subject_id: str, cutoff: int, cutoffs: lis
     })
 
 
-def validate_system_profile(payload: Mapping[str, Any], *, profile_id: str | None = None) -> dict[str, Any]:
+def validate_system_profile(
+    payload: Mapping[str, Any],
+    *,
+    profile_id: str | None = None,
+    existing: Mapping[str, Any] | None = None,
+    extra_specs: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
     if not isinstance(payload, Mapping):
         raise ValueError("记忆方案必须是对象")
     pid = _validate_slug_id(profile_id or payload.get("id") or f"sp-{uuid4().hex[:10]}", "记忆方案 ID")
@@ -713,6 +724,8 @@ def validate_system_profile(payload: Mapping[str, Any], *, profile_id: str | Non
         raise ValueError("未知的测试对象")
     cutoff = _validate_int_range(payload.get("cutoff", 50), "cutoff", 1, 200)
     raw_cutoffs = payload.get("cutoffs")
+    if raw_cutoffs is None and isinstance(existing, Mapping) and isinstance(existing.get("cutoffs"), list) and len(existing["cutoffs"]) > 1:
+        raw_cutoffs = list(existing["cutoffs"])
     if raw_cutoffs is None:
         cutoffs = [cutoff]
     else:
@@ -724,20 +737,31 @@ def validate_system_profile(payload: Mapping[str, Any], *, profile_id: str | Non
     raw_method = payload.get("method")
     if raw_method is None:
         raise ValueError("缺少 method 配置")
-    method = _validate_system_method(subject_id, raw_method)
+    method = _validate_system_method(subject_id, raw_method, extra_specs=extra_specs)
     daily_routine = payload.get("daily_routine", False)
     if type(daily_routine) is not bool:
         raise ValueError("daily_routine 必须是布尔值")
     routine_group = ""
     routine_tid = ""
     if daily_routine:
-        fallback_group = _normalize_slug(pid, f"routine_{pid[:8]}")
-        routine_group = _normalize_slug(str(payload.get("routine_config_group") or fallback_group), fallback_group)
-        routine_tid = _normalize_slug(
-            str(payload.get("routine_target_id") or f"{subject_id}__{routine_group}"),
-            f"{subject_id}__{routine_group}",
-        )
-    routine_order = payload.get("routine_order")
+        subj_prefix = f"{subject_id}__"
+        stripped_pid = pid[len(subj_prefix):] if pid.startswith(subj_prefix) and len(pid) > len(subj_prefix) else pid
+        fallback_group = _normalize_slug(stripped_pid, f"routine_{pid[:8]}")
+        existing_group = str(existing.get("routine_config_group") or "").strip() if isinstance(existing, Mapping) else ""
+        existing_tid = str(existing.get("routine_target_id") or "").strip() if isinstance(existing, Mapping) else ""
+        raw_group = str(payload.get("routine_config_group") or existing_group or fallback_group).strip()
+        if raw_group.startswith(subj_prefix) and len(raw_group) > len(subj_prefix):
+            raw_group = raw_group[len(subj_prefix):]
+        routine_group = _normalize_slug(raw_group, fallback_group)
+        default_tid = routine_group if routine_group.startswith(subj_prefix) else f"{subj_prefix}{routine_group}"
+        raw_tid = str(payload.get("routine_target_id") or existing_tid or default_tid).strip()
+        routine_tid = _normalize_slug(raw_tid, default_tid)
+    if "routine_order" in payload:
+        routine_order = payload.get("routine_order")
+    elif isinstance(existing, Mapping):
+        routine_order = existing.get("routine_order")
+    else:
+        routine_order = None
     if routine_order is not None and (type(routine_order) is not int or routine_order < 0):
         raise ValueError("routine_order 必须是非负整数")
     fp = compute_system_config_fingerprint(subject_id, cutoff, cutoffs, method)
@@ -929,17 +953,25 @@ def save_system_profile(
     profile_id: str | None = None,
     kit: Path | None = None,
     created_by: str = "",
+    extra_specs: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     root = Path(root)
-    validated = validate_system_profile(payload, profile_id=profile_id)
-    pid = validated["id"]
+    if not isinstance(payload, Mapping):
+        raise ValueError("记忆方案必须是对象")
+    target_pid = _validate_slug_id(profile_id or payload.get("id") or f"sp-{uuid4().hex[:10]}", "记忆方案 ID")
     with _file_lock(root / ".system-profiles.lock"):
         _seed_system_profiles_unlocked(root, kit)
         sdir = _system_profiles_dir(root)
-        fpath = sdir / f"{pid}.json"
+        fpath = sdir / f"{target_pid}.json"
+        existing = _read_json(fpath) if fpath.is_file() else None
+        validated = validate_system_profile(
+            payload,
+            profile_id=target_pid,
+            existing=existing,
+            extra_specs=extra_specs,
+        )
         now = _now_iso()
-        if fpath.is_file():
-            existing = _read_json(fpath)
+        if existing is not None:
             history = list(existing.get("history") or [])
             prev_fp = existing.get("config_fingerprint")
             prev_rev = int(existing.get("revision") or 1)
@@ -1079,6 +1111,8 @@ def compile_profile_to_console_config(
     runtime: Mapping[str, Any] | None = None,
     bench: Path | None = None,
     name_override: str = "",
+    allow_local: bool = False,
+    task_root: Path | None = None,
 ) -> dict[str, Any]:
     """Assemble a legacy-compatible console task config dict from the 4 orthogonal dimensions."""
     rt = dict(runtime or {})
@@ -1086,7 +1120,14 @@ def compile_profile_to_console_config(
     roles = model_profile["roles"]
     main_llm = roles["construction_llm"]
     method = deepcopy(dict(system_profile["method"]))
-    cache = rt.get("cache") or environments.profiles()["cache_defaults"]
+    if rt.get("cache"):
+        cache = rt["cache"]
+    elif task_root is not None:
+        from . import daily_console as dc_mod
+
+        cache = dc_mod.cache_defaults(task_root)
+    else:
+        cache = environments.profiles()["cache_defaults"]
     cache_scope = str(rt.get("cache_scope") or "shared_ro")
     env_cfg = rt.get("environment") or environments.default_environment(subject, bench)
     task_name = name_override.strip() or str(system_profile["name"])
@@ -1115,7 +1156,7 @@ def compile_profile_to_console_config(
             "engine": legacy_fields.get("engine", DEFAULT_ENGINE),
             "access_mode": legacy_fields.get("access_mode", "sdk"),
             "backend_mode": str(rt.get("backend_mode") or "ephemeral-docker"),
-            "sut_source": sut_source.normalize_sut_source(sut_source_cfg, allow_local=True),
+            "sut_source": sut_source.normalize_sut_source(sut_source_cfg, allow_local=allow_local),
             "workers": int(rt.get("workers") or 5),
             "infer": bool(legacy_fields.get("infer", False)),
             "classifier": str(legacy_fields.get("classifier") or "keyword"),

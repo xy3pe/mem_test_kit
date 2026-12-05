@@ -353,6 +353,7 @@
     let listCtrl = null;
     let unitCtrl = null;
     let diagCtrl = null;
+    let diagDetCtrl = null;
 
     function onDocumentClick(ev) {
       const menu = diagSlot.querySelector("#mi-diag-menu");
@@ -368,12 +369,18 @@
       logTimer = null;
     }
 
-    function cleanup() {
+    function resetTaskState() {
       stopLogs();
       sampleCtrl?.abort();
       listCtrl?.abort();
       unitCtrl?.abort();
       diagCtrl?.abort();
+      diagDetCtrl?.abort();
+    }
+
+    function cleanup() {
+      resetTaskState();
+      mcpHost.replaceChildren();
       document.removeEventListener("click", onDocumentClick);
     }
 
@@ -574,19 +581,17 @@
             const statusPill = q.passed
               ? `<span class="mi-pill-pass">✓ 通过</span>`
               : `<span class="mi-pill-fail">✗ ${escapeHTML(q.diagnosis_label || "未通过")}</span>`;
-            const sampleTag = q.has_snapshot
-              ? `<span class="mi-sample-stat">样本 ${q.sample}</span>`
-              : `<span class="mi-pill-fail">无快照</span>`;
-            return `<button type="button" class="mi-sample-item${active ? " is-active" : ""}" data-store-id="${escapeHTML(q.store_id || "")}" data-query-id="${escapeHTML(q.query_id)}" data-q-index="${q.index}">
+            const metaText = q.has_snapshot
+              ? `${escapeHTML(q.dataset_label || q.dataset)} · 样本 ${q.sample}`
+              : `${escapeHTML(q.dataset_label || q.dataset)} · 无快照`;
+            return `<button type="button" class="mi-sample-item${active ? " is-active" : ""}" data-store-id="${escapeHTML(q.store_id || "")}" data-query-id="${escapeHTML(q.query_id)}" data-q-index="${q.index}" title="${escapeHTML(q.query_id)}">
               <div class="mi-sample-row1">
                 <strong class="mi-qidx">#${q.index}</strong>
                 ${statusPill}
-                <span class="mi-sample-num">${escapeHTML(q.dataset_label || q.dataset)}</span>
               </div>
-              <div class="mi-sample-q-2" title="${escapeHTML(q.question)}">${escapeHTML(q.question || "（无题干）")}</div>
+              <div class="mi-sample-q-1" title="${escapeHTML(q.question)}">${escapeHTML(q.question || "（无题干）")}</div>
               <div class="mi-sample-row2">
-                <code class="mi-sample-id" title="${escapeHTML(q.query_id)}">${escapeHTML(q.query_id)}</code>
-                ${sampleTag}
+                <span class="mi-sample-stat">${metaText}</span>
               </div>
             </button>`;
           })
@@ -892,6 +897,7 @@
       recordQuery = keywords[0] || "";
       recordTier = ""; // Always reset tier filter to avoid false "not persisted"
       recordOffset = 0;
+      recordScopeMode = "all";
       switchTab("records", { resetOffset: true, autoSelectFirst: true });
     }
 
@@ -927,18 +933,20 @@
 
       const scroll = el("div", "", "mi-insp-scroll");
 
-      // 1) Diagnosis callout
+      // 1) Diagnosis callout (keep concise 1-line conclusion inline; collapse long rubric rationale)
       const diagReason = q.diagnosis?.reason || q.diagnosis?.label || "";
-      if (diagReason || q.judge_rationale || q.error) {
+      const rationaleRaw = String(q.judge_rationale || "").trim();
+      const longRationale = rationaleRaw.length > 160;
+      if (diagReason || (rationaleRaw && !longRationale) || q.error) {
         const box = el("div", "", "mi-diag-callout is-" + diagTone(q.diagnosis?.code, q.failed));
         if (diagReason) {
           const r = el("div", "", "mi-diag-line");
           r.append(el("span", "错因结论", "mi-diag-k"), el("span", diagReason, "mi-diag-v"));
           box.append(r);
         }
-        if (q.judge_rationale) {
+        if (rationaleRaw && !longRationale) {
           const r = el("div", "", "mi-diag-line");
-          r.append(el("span", "判分理由", "mi-diag-k"), el("span", q.judge_rationale, "mi-diag-v"));
+          r.append(el("span", "判分理由", "mi-diag-k"), el("span", rationaleRaw, "mi-diag-v"));
           box.append(r);
         }
         if (q.error) {
@@ -947,6 +955,19 @@
           box.append(r);
         }
         scroll.append(box);
+      }
+      if (longRationale) {
+        const parts = rationaleRaw.split(/\s*\|\s*/).map((s) => s.trim()).filter(Boolean);
+        const det = el("details", "", "mi-fold");
+        det.append(el("summary", parts.length > 1 ? `查看判分理由（${parts.length} 条评判要点 · ${rationaleRaw.length} 字）` : `查看判分理由（${rationaleRaw.length} 字）`));
+        if (parts.length > 1) {
+          const ul = el("ul", "", "mi-rationale-list");
+          for (const part of parts) ul.append(el("li", part));
+          det.append(ul);
+        } else {
+          det.append(el("div", rationaleRaw, "mi-rationale-body"));
+        }
+        scroll.append(det);
       }
 
       // 2) Reference vs Model Answer
@@ -1173,12 +1194,16 @@
         else loadRecords(0, { autoSelectFirst: true });
       };
 
-      const subRow = el("div", "", "mi-col-head-row");
-      const countEl = el("span", "正在读取快照…", "muted");
-      countEl.id = "mi-rec-count";
+      const focusedQ = (sampleQuestions?.items || []).find((q) => q.query_id === activeQueryId) || null;
+      const recalledList = focusedQ?.retrieved_contexts || [];
+      if (recordScopeMode === "recalled" && (!focusedQ || !recalledList.length)) {
+        recordScopeMode = "all";
+      }
+
       const tierSel = el("select", "", "mi-tier-select");
       tierSel.id = "mi-rec-tier";
       tierSel.setAttribute("aria-label", "按记忆层级过滤");
+      tierSel.hidden = recordScopeMode === "recalled";
       for (const [val, label] of TIER_LABELS) {
         const cnt = recordData?.tier_counts?.[val];
         const text = typeof cnt === "number" ? `${label} (${cnt})` : label;
@@ -1189,20 +1214,24 @@
       tierSel.onchange = () => {
         recordTier = tierSel.value;
         recordOffset = 0;
+        if (recordScopeMode !== "all") {
+          recordScopeMode = "all";
+          renderRecordsMiddleShell();
+        }
         loadRecords(0, { autoSelectFirst: true });
       };
-      subRow.append(countEl, tierSel);
-      head.append(form, subRow);
+      form.append(tierSel);
+      head.append(form);
 
-      const focusedQ = (sampleQuestions?.items || []).find((q) => q.query_id === activeQueryId) || null;
-      const recalledList = focusedQ?.retrieved_contexts || [];
+      const subRow = el("div", "", "mi-col-head-row");
+      const countEl = el("span", "正在读取快照…", "muted");
+      countEl.id = "mi-rec-count";
       if (focusedQ && recalledList.length > 0) {
-        const scopeRow = el("div", "", "mi-col-head-row");
         const modePills = el("div", "", "mi-seg-pills");
         const allCount = typeof recordData?.total_count === "number" ? recordData.total_count : (sampleQuestions?.snapshot_unit_count ?? "");
         for (const [k, label] of [
+          ["recalled", `本题召回 (${recalledList.length})`],
           ["all", `全部记忆${allCount !== "" ? ` (${allCount})` : ""}`],
-          ["recalled", `仅 #${focusedQ.index || "?"} 召回 (${recalledList.length})`],
         ]) {
           const b = el("button", label);
           b.type = "button";
@@ -1215,17 +1244,11 @@
           };
           modePills.append(b);
         }
-        const backDiag = el("button", `看 #${focusedQ.index || "?"} 诊断`, "mi-mini-link");
-        backDiag.type = "button";
-        backDiag.onclick = () => {
-          rightUnitContext = null;
-          selectedRecordId = "";
-          renderRecordListItems();
-          renderQuestionsRight();
-        };
-        scopeRow.append(modePills, backDiag);
-        head.append(scopeRow);
+        subRow.append(modePills, countEl);
+      } else {
+        subRow.append(countEl);
       }
+      head.append(subRow);
       listCol.append(head);
 
       const listBody = el("div", "", "mi-col-scroll");
@@ -1244,6 +1267,9 @@
       if (!listBody) return;
 
       const focusedQ = (sampleQuestions?.items || []).find((q) => q.query_id === activeQueryId) || null;
+      if (recordScopeMode === "recalled" && (!focusedQ || !(focusedQ.retrieved_contexts || []).length)) {
+        recordScopeMode = "all";
+      }
       if (recordScopeMode === "recalled" && focusedQ) {
         const ctxs = focusedQ.retrieved_contexts || [];
         const qNorm = recordQuery.trim().toLowerCase();
@@ -1399,6 +1425,7 @@
         }
         if (preferredUnitId) {
           selectedRecordId = preferredUnitId;
+          syncUrl();
           renderRecordListItems();
           await loadAndRenderUnitDetail(preferredUnitId);
         } else if (preserveRight) {
@@ -1687,10 +1714,13 @@
           const top_k = Number(diagPane.querySelector("#mi-es-k").value) || 10;
           if (!q) return;
           diagCtrl?.abort();
+          diagDetCtrl?.abort();
           diagCtrl = new AbortController();
+          const signal = diagCtrl.signal;
           hitsEl.replaceChildren(el("div", "正在试查…", "mi-empty-col"));
           try {
-            const data = await callExplorer("search", { context: { scope: activeScope }, query: q, top_k, with_trajectory: true }, diagCtrl.signal);
+            const data = await callExplorer("search", { context: { scope: activeScope }, query: q, top_k, with_trajectory: true }, signal);
+            if (signal.aborted || !isCurrent()) return;
             hitsEl.replaceChildren();
             if (!data.items?.length) {
               hitsEl.append(el("div", "无匹配结果。", "mi-empty-col"));
@@ -1704,18 +1734,22 @@
                 el("div", `${h.unit_id}${typeof h.score === "number" ? ` · 得分 ${h.score.toFixed(3)}` : ""}`, "muted"),
               );
               b.onclick = async () => {
+                diagDetCtrl?.abort();
+                diagDetCtrl = new AbortController();
+                const dSignal = diagDetCtrl.signal;
                 detEl.replaceChildren(el("div", "正在读取记忆…", "mi-empty-col"));
                 try {
-                  const rec = await callExplorer("get", { scope: activeScope, unit_id: h.unit_id });
+                  const rec = await callExplorer("get", { scope: activeScope, unit_id: h.unit_id }, dSignal);
+                  if (dSignal.aborted || !isCurrent()) return;
                   renderUnitRecordInto(detEl, rec);
                 } catch (e) {
-                  detEl.replaceChildren(el("div", e.message, "mi-empty-col is-error"));
+                  if (!dSignal.aborted && isCurrent()) detEl.replaceChildren(el("div", e.message, "mi-empty-col is-error"));
                 }
               };
               hitsEl.append(b);
             }
           } catch (err) {
-            if (!diagCtrl.signal.aborted) hitsEl.replaceChildren(el("div", err.message, "mi-empty-col is-error"));
+            if (!signal.aborted && isCurrent()) hitsEl.replaceChildren(el("div", err.message, "mi-empty-col is-error"));
           }
         };
         return;
@@ -1750,7 +1784,9 @@
 
       async function loadBk(page) {
         diagCtrl?.abort();
+        diagDetCtrl?.abort();
         diagCtrl = new AbortController();
+        const signal = diagCtrl.signal;
         rowsEl.replaceChildren(el("div", `正在读取 ${BACKEND_NAMES[mode]}…`, "mi-empty-col"));
         const payload = {
           offset: page * RECORD_PAGE_SIZE,
@@ -1759,7 +1795,8 @@
         };
         if (layerSel) payload.layer = Number(layerSel.value);
         try {
-          const data = await callExplorer(mode, payload, diagCtrl.signal);
+          const data = await callExplorer(mode, payload, signal);
+          if (signal.aborted || !isCurrent()) return;
           bkPage = page;
           rowsEl.replaceChildren();
           if (!data.items?.length) {
@@ -1770,11 +1807,15 @@
               b.type = "button";
               b.append(el("code", item.id), item.score != null ? el("span", `得分 ${item.score.toFixed(3)}`, "muted") : "");
               b.onclick = async () => {
+                diagDetCtrl?.abort();
+                diagDetCtrl = new AbortController();
+                const dSignal = diagDetCtrl.signal;
                 detEl.replaceChildren(el("div", `正在读取 ${item.id}…`, "mi-empty-col"));
                 try {
                   const p = { id: item.id, scope: scopeStr };
                   if (layerSel) p.layer = Number(layerSel.value);
-                  const rec = await callExplorer(mode, p);
+                  const rec = await callExplorer(mode, p, dSignal);
+                  if (dSignal.aborted || !isCurrent()) return;
                   let val = rec.text || "";
                   if (!rec.truncated) {
                     try { val = JSON.stringify(JSON.parse(val), null, 2); } catch { /* plain text */ }
@@ -1784,7 +1825,7 @@
                     el("pre", val, "mi-pre mi-pre-pad"),
                   );
                 } catch (e) {
-                  detEl.replaceChildren(el("div", e.message, "mi-empty-col is-error"));
+                  if (!dSignal.aborted && isCurrent()) detEl.replaceChildren(el("div", e.message, "mi-empty-col is-error"));
                 }
               };
               rowsEl.append(b);
@@ -1803,7 +1844,7 @@
           btns.append(prev, next);
           pagerEl.append(btns);
         } catch (err) {
-          if (!diagCtrl.signal.aborted) rowsEl.replaceChildren(el("div", err.message, "mi-empty-col is-error"));
+          if (!signal.aborted && isCurrent()) rowsEl.replaceChildren(el("div", err.message, "mi-empty-col is-error"));
         }
       }
       diagPane.querySelector("#mi-bk-form").onsubmit = (ev) => { ev.preventDefault(); loadBk(0); };
@@ -1826,7 +1867,7 @@
       recordTier = "";
       recordOffset = 0;
       recordScopeMode = "all";
-      selectedRecordId = "";
+      selectedRecordId = wantedUnit || "";
       verifyCtx = null;
       rightUnitContext = null;
       qFilter = "all";
@@ -1834,6 +1875,8 @@
       qPage = 0;
       activeQueryId = wantedQuery || "";
       logPageData = null;
+      followLogs = true;
+      logFollowBtn.setAttribute("aria-pressed", "true");
       renderRail();
       renderContextStrip();
       syncUrl();
@@ -1888,7 +1931,9 @@
         } else if (wantedTab === "records" || (!wantedQuery && (!qdata.items || qdata.items.length === 0))) {
           switchTab("records", { resetOffset: true, autoSelectFirst: true });
         } else if (railMode === "questions" || (qdata.items && qdata.items.length <= 1)) {
-          // Avoid duplicating the question list in middle column: show Memory Snapshot in middle + Question Diagnosis on right!
+          // Default to recalled memories for the focused question when available (cuts text noise & stays relevant)
+          const activeQObj = (qdata.items || []).find((q) => q.query_id === activeQueryId) || null;
+          recordScopeMode = (activeQObj?.retrieved_contexts?.length || 0) > 0 ? "recalled" : "all";
           switchTab("records", { resetOffset: true, keepQuestionOnRight: true });
         } else {
           switchTab("questions");
@@ -1902,7 +1947,9 @@
     }
 
     async function loadTask(wantedStore, wantedHistory, wantedQuery, wantedUnit, wantedTab) {
-      cleanup();
+      resetTaskState();
+      followLogs = true;
+      logFollowBtn.setAttribute("aria-pressed", "true");
       const source = taskSel.value;
       const isMcp = source === "mcp";
       mcpHost.hidden = !isMcp;
@@ -1916,6 +1963,7 @@
         syncUrl();
         return;
       }
+      mcpHost.replaceChildren();
 
       allStores = [];
       allQuestionsIndex = [];
@@ -2011,6 +2059,10 @@
       activeQueryId = qid;
       rightUnitContext = null;
       selectedRecordId = "";
+      const focusedObj = (sampleQuestions?.items || []).find((q) => q.query_id === qid) || null;
+      if (recordScopeMode === "recalled" && !(focusedObj?.retrieved_contexts?.length)) {
+        recordScopeMode = "all";
+      }
       const visible = filteredSampleQuestions();
       const qIdx = visible.findIndex((q) => q.query_id === qid);
       if (qIdx >= 0) {
@@ -2058,11 +2110,46 @@
       const sid = btnItem.dataset.storeId;
       const qid = btnItem.dataset.queryId || "";
       if (!sid && qid) {
-        const missingQ = allQuestionsIndex.find((q) => q.query_id === qid);
+        resetTaskState();
+        const missingQ = allQuestionsIndex.find((q) => q.query_id === qid) || { index: btnItem.dataset.qIndex || "?", query_id: qid, history_id: "" };
+        activeStoreId = "";
+        activeScope = null;
+        backendConfig = null;
+        sampleQuestions = null;
+        recordData = null;
+        selectedRecordId = "";
+        rightUnitContext = null;
         activeQueryId = qid;
+        badgeQ.hidden = true;
+        badgeR.hidden = true;
+        renderModeAndDiagnostics();
+        activeTab = "records";
+        updateTabButtons();
         renderRail();
-        renderContextStrip(missingQ || { index: btnItem.dataset.qIndex || "?", history_id: "" });
-        notify(`报告 #${missingQ?.index || "?"} 所属样本建库失败，无记忆快照`);
+        renderContextStrip(missingQ);
+        listCol.replaceChildren(el("div", "该题目所属对话样本建库失败，无持久化记忆快照。", "mi-empty-col"));
+        inspectorCol.replaceChildren();
+        const head = el("div", "", "mi-insp-head");
+        const tags = el("div", "", "mi-insp-tags");
+        if (missingQ.index) tags.append(el("span", `报告 #${missingQ.index}`, "mi-badge is-accent"));
+        tags.append(el("span", "无记忆快照", "mi-badge is-fail"));
+        if (missingQ.dataset_label) tags.append(el("span", missingQ.dataset_label, "mi-badge"));
+        if (missingQ.query_id) tags.append(el("code", missingQ.query_id));
+        head.append(tags, el("h2", missingQ.question || "（无题干）", "mi-insp-question"));
+        const body = el("div", "", "mi-insp-scroll");
+        const box = el("div", "", "mi-diag-callout is-fail");
+        const r1 = el("div", "", "mi-diag-line");
+        r1.append(el("span", "错因结论", "mi-diag-k"), el("span", missingQ.diagnosis_reason || missingQ.diagnosis_label || "所属样本建库失败，未产出记忆快照", "mi-diag-v"));
+        box.append(r1);
+        if (missingQ.history_id) {
+          const r2 = el("div", "", "mi-diag-line");
+          r2.append(el("span", "历史样本", "mi-diag-k"), el("code", missingQ.history_id, "mi-diag-v"));
+          box.append(r2);
+        }
+        body.append(box);
+        inspectorCol.append(head, body);
+        syncUrl();
+        notify(`报告 #${missingQ.index || "?"} 所属样本建库失败，无记忆快照`);
         return;
       }
       if (sid && sid !== activeStoreId) {
@@ -2094,7 +2181,8 @@
     };
 
     const initialTab = params.get("tab") || (location.hash.endsWith("#logs") ? "logs" : "");
-    await loadTask(params.get("store"), params.get("history"), params.get("query"), params.get("unit"), initialTab);
+    // Kick off async load after returning cleanup immediately so navigating away mid-load still cleans up!
+    void loadTask(params.get("store"), params.get("history"), params.get("query"), params.get("unit"), initialTab);
     return cleanup;
   }
 
