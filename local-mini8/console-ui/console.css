@@ -896,7 +896,7 @@ label small,
   background: var(--ink);
   color: white;
   border-radius: 7px;
-  z-index: 4;
+  z-index: 60;
 }
 @media (max-width: 900px) {
   main {
@@ -1200,6 +1200,8 @@ label small,
   padding-bottom: 10px;
   border-bottom: 1px solid var(--line);
 }
+.fold-help { margin: 0; }
+.fold-textarea { margin-top: 8px; }
 .sched-ref-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

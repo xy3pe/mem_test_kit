@@ -224,9 +224,11 @@ table.wide-table th{white-space:nowrap}
 table.wide-table th.col-sticky-idx,table.wide-table td.col-sticky-idx{position:sticky;left:0;z-index:2;width:44px;min-width:44px;white-space:nowrap}
 table.wide-table th.col-sticky-idx{background:var(--surface-2);z-index:3}
 table.wide-table tbody tr td.col-sticky-idx{background:var(--surface)}
-table.wide-table th.col-sticky,table.wide-table td.col-sticky{position:sticky;left:44px;z-index:2;white-space:nowrap;box-shadow:1px 0 0 var(--line)}
+table.wide-table th.col-sticky,table.wide-table td.col-sticky{position:sticky;left:0;z-index:2;white-space:nowrap;box-shadow:1px 0 0 var(--line)}
+table.wide-table th.col-sticky-idx+th.col-sticky,table.wide-table td.col-sticky-idx+td.col-sticky{left:44px}
 table.wide-table th.col-sticky{background:var(--surface-2);z-index:3}
 table.wide-table tbody tr td.col-sticky{background:var(--surface)}
+table.wide-table tbody tr:not(.q-row):not(.diff-row):nth-child(even) td.col-sticky{background:var(--surface-2)}
 table.wide-table tbody tr.q-row:nth-child(4n+3) td,table.wide-table tbody tr.q-row:nth-child(4n+3) td.col-sticky,table.wide-table tbody tr.q-row:nth-child(4n+3) td.col-sticky-idx{background:var(--surface-2)}
 table.wide-table tbody tr:hover td.col-sticky,table.wide-table tbody tr:hover td.col-sticky-idx{background:var(--surface-hover)}
 table.wide-table tbody tr.q-row.is-open td.col-sticky,table.wide-table tbody tr.q-row.is-open td.col-sticky-idx,table.wide-table tbody tr.diff-row.is-open td.col-sticky{background:var(--surface-open)}

@@ -139,18 +139,31 @@ async function discoverBackends() {
       byId("tab-" + name).hidden = !backendConfig[name];
     }
     const searchTab = byId("tab-search");
-    const searchDisabled = !isMcp && (Boolean(backendConfig.ephemeral_recycled) || !backendConfig.elasticsearch);
+    const searchDisabled = !isMcp && !backendConfig.elasticsearch;
     if (searchTab) {
       searchTab.disabled = searchDisabled;
-      searchTab.title = searchDisabled ? "临时容器已回收或 Elasticsearch 未在线，仅支持浏览持久化记忆快照与日志" : "";
+      searchTab.title = searchDisabled
+        ? (backendConfig.ephemeral_recycled
+            ? "临时容器已回收，当前仅浏览持久化记忆快照与运行日志"
+            : "当前任务 Elasticsearch 端口未在线，暂不支持检索轨迹")
+        : "";
+    }
+    const noticeEl = byId("explorer-notice");
+    if (noticeEl) {
+      if (backendConfig.ephemeral_recycled) {
+        noticeEl.textContent = "临时容器已回收，当前仅浏览持久化记忆快照与运行日志。";
+        noticeEl.hidden = false;
+      } else if (Array.isArray(backendConfig.backends_offline) && backendConfig.backends_offline.length) {
+        noticeEl.textContent = "部分外部后端端口未在线（" + backendConfig.backends_offline.join(" / ") + "），已自动隐藏对应实时视图。";
+        noticeEl.hidden = false;
+      } else {
+        noticeEl.hidden = true;
+      }
     }
     if (searchDisabled && view === "search") changeView("records");
     const initial = window.location.hash.slice(1);
     if (Object.hasOwn(backendNames, initial) && backendConfig[initial]) changeView(initial);
     else if (!isMcp && view === "records") await loadRecords(0);
-    if (backendConfig.ephemeral_recycled) {
-      status("临时容器已回收，当前仅浏览持久化记忆快照与运行日志。");
-    }
   } catch (error) {
     if (!isMcp) status(error.message, true);
   }
@@ -268,26 +281,49 @@ async function readLogs(direction) {
     if (data === null) throw new Error("日志接口返回了非 JSON 内容。");
     if (signal.aborted) return;
     const MAX_LOG_CHARS = 512000;
+    const utf8ByteLen = (str) => new TextEncoder().encode(str).length;
     const scrollTop = output.scrollTop;
     const scrollHeight = output.scrollHeight;
     const atBottom = scrollHeight - scrollTop - output.clientHeight < 24;
     const sameFile = logPage?.file_id === data.file_id;
+    const progressed = data.end > data.start;
     if (sameFile && direction === "before" && data.end === logPage.start) {
-      if (data.text) output.prepend(document.createTextNode(data.text));
-      logPage.start = data.start;
+      if (data.text) {
+        output.prepend(document.createTextNode(data.text));
+        logPage.start = data.start;
+        if (output.textContent.length > MAX_LOG_CHARS) {
+          const dropped = output.textContent.slice(MAX_LOG_CHARS);
+          output.textContent = output.textContent.slice(0, MAX_LOG_CHARS);
+          logPage.end = Math.max(logPage.start, logPage.end - utf8ByteLen(dropped));
+        }
+      } else {
+        logPage.start = data.start;
+      }
       output.scrollTop = scrollTop + output.scrollHeight - scrollHeight;
     } else if (sameFile && direction === "after" && data.start === logPage.end) {
       if (data.text) {
         output.append(document.createTextNode(data.text));
+        logPage.end = data.end;
         if (output.textContent.length > MAX_LOG_CHARS) {
-          output.textContent = output.textContent.slice(-MAX_LOG_CHARS);
+          const cutIdx = output.textContent.length - MAX_LOG_CHARS;
+          const dropped = output.textContent.slice(0, cutIdx);
+          output.textContent = output.textContent.slice(cutIdx);
+          logPage.start = Math.min(logPage.end, logPage.start + utf8ByteLen(dropped));
         }
+      } else {
+        logPage.end = data.end;
       }
-      logPage.end = data.end;
       if (atBottom) output.scrollTop = output.scrollHeight;
     } else {
-      output.textContent = data.text.length > MAX_LOG_CHARS ? data.text.slice(-MAX_LOG_CHARS) : data.text;
-      logPage = data;
+      let text = data.text;
+      let startByte = data.start;
+      if (text.length > MAX_LOG_CHARS) {
+        const cutIdx = text.length - MAX_LOG_CHARS;
+        startByte = Math.min(data.end, startByte + utf8ByteLen(text.slice(0, cutIdx)));
+        text = text.slice(cutIdx);
+      }
+      output.textContent = text;
+      logPage = { ...data, start: startByte };
       output.scrollTop = output.scrollHeight;
     }
     const finished = data.task_active === false && logPage.end >= data.size;
@@ -296,8 +332,12 @@ async function readLogs(direction) {
         (logPage.end - logPage.start).toLocaleString() + " / " +
         data.size.toLocaleString() + " 字节" + (finished ? "（任务已结束）" : "")
       : "日志为空。";
-    if (logPage.end < data.size) delay = 0;
-    if (finished) retry = false;
+    if (logPage.end < data.size && progressed) delay = 0;
+    if (finished) {
+      retry = false;
+      followLogs = false;
+      byId("log-follow")?.setAttribute("aria-pressed", "false");
+    }
     status();
   } catch (error) {
     if (!signal.aborted) status(error.message, true);

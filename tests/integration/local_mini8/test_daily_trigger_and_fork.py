@@ -847,6 +847,21 @@ class ConsoleDailyTriggerAndForkTests(unittest.TestCase):
         self.assertIn("!r.is_custom_branch && !r.is_smoke", html)
         # Smoke selection key must NOT appear in the formal selection_keys dropdown
         self.assertNotIn("mini8-smoke-8", html.split("var DATA = ")[1].split("selection_keys")[1][:120])
+        # Brand-new non-smoke official pool whose first run hit 8h timebox (archived only) MUST appear in selection_keys
+        trend_with_new_pool = dict(trend)
+        trend_with_new_pool["archived_rows"] = list(trend["archived_rows"]) + [
+            {
+                "run_date": "2026-12-05",
+                "selection_key": "daily-v2-500-timebox",
+                "is_complete": False,
+                "is_smoke": False,
+                "is_custom_branch": False,
+                "subject_id": "agent_memory",
+                "config_group": "baseline_top50",
+            }
+        ]
+        html_new_pool = render_daily_trend_html(trend_with_new_pool)
+        self.assertIn("daily-v2-500-timebox", html_new_pool.split("selection_keys")[1][:180])
 
         # Verify report math, 25-row default pagination, collapsible diff/summary sections & shared labels
         from daily_report import _accuracy_summary_for_outcomes, CutoffOutcome, render_daily_report_html

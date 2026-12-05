@@ -6,6 +6,7 @@ import re
 import socket
 from dataclasses import asdict
 from functools import lru_cache
+from pathlib import Path
 from time import perf_counter
 from urllib.parse import urlsplit
 
@@ -173,18 +174,32 @@ def task_read(folder, store, operation, payload):
     scope = asdict(allocation.scope)
     if operation == "backends":
         info = backend.describe()
+        is_ephemeral = False
+        try:
+            t_doc = tasks.read_json(folder / "task.json")
+            is_ephemeral = (
+                bool(t_doc.get("ephemeral_backend_destroyed"))
+                or (t_doc.get("config") or {}).get("backend_mode") == "ephemeral-docker"
+            )
+        except (OSError, ValueError):
+            is_ephemeral = False
         redis_uri = getattr(getattr(allocation, "redis", None), "url_identity", "")
         es_uri = getattr(getattr(allocation, "elasticsearch", None), "endpoint_identity", "")
         milvus_uri = getattr(getattr(allocation, "milvus", None), "uri_identity", "")
+        offline = []
         if info.get("redis") and redis_uri and not _tcp_listening(redis_uri):
             info["redis"] = False
-            info["ephemeral_recycled"] = True
+            offline.append("redis")
         if info.get("elasticsearch") and es_uri and not _tcp_listening(es_uri):
             info["elasticsearch"] = False
-            info["ephemeral_recycled"] = True
+            offline.append("elasticsearch")
         if info.get("milvus") and milvus_uri and not _tcp_listening(milvus_uri):
             info["milvus"] = False
-            info["ephemeral_recycled"] = True
+            offline.append("milvus")
+        if offline:
+            info["backends_offline"] = offline
+            if is_ephemeral:
+                info["ephemeral_recycled"] = True
         return info
     if operation in {"redis", "elasticsearch", "milvus"}:
         if fields.pop("scope", None) not in (None, scope["org"] + "/" + scope["user"]):

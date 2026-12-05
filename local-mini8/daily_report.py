@@ -444,7 +444,6 @@ def _accuracy_summary_for_outcomes(
     succeeded = [o for o in outcomes if o.status == "succeeded"]
     failed = [o for o in outcomes if o.status == "failed"]
     blocked = [o for o in outcomes if o.status == "blocked"]
-    other_incomplete = len(outcomes) - len(succeeded) - len(failed) - len(blocked)
 
     scored_values = [float(o.score) for o in succeeded if o.score is not None]
     binary = [o for o in succeeded if o.passed is not None]

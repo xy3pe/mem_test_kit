@@ -53,13 +53,11 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
         str(r.get("selection_key") or "default")
         for r in primary_rows
         if isinstance(r, Mapping)
+    } | {
+        str(r.get("selection_key") or "default")
+        for r in archived_rows
+        if isinstance(r, Mapping) and not r.get("is_smoke") and not r.get("is_custom_branch")
     }
-    if not raw_keys:
-        raw_keys = {
-            str(r.get("selection_key") or "default")
-            for r in archived_rows
-            if isinstance(r, Mapping) and not r.get("is_smoke") and not r.get("is_custom_branch")
-        }
     if not raw_keys:
         raw_keys = {
             str(r.get("selection_key") or "default")

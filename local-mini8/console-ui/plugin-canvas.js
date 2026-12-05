@@ -616,19 +616,27 @@ function mountPluginCanvas(panel, catalog, engines, initial, initialEngine, sour
     return write(f.key, value);
   }
   inspector.oninput = ({target}) => {
-    if (target.matches("input[data-field]:not([type=checkbox])")) edit(target);
+    if (target.matches("input[data-field]:not([type=checkbox])")) {
+      const note = edit(target);
+      if (note) feedback(note);
+    }
   };
   inspector.onchange = ({target}) => {
     if (target.matches("[data-engine]")) { engine = target.value; changed(); select("engine"); return; }
     if (!target.matches("select[data-field], input[type=checkbox][data-field]")) return;
     const focusField = target.dataset.field;
-    const openDetailsIdx = [...inspector.querySelectorAll("details")].map((d, idx) => (d.open ? idx : -1)).filter((i) => i >= 0);
+    const detailsState = new Map(
+      [...inspector.querySelectorAll("details")].map((d) => [
+        (d.querySelector("summary")?.textContent || "").trim(),
+        d.open,
+      ]),
+    );
     const note = edit(target);
     if (!active(nodes.get(selected))) selected = null;
     renderCards(); library(); feedback(note);
-    const rebuiltDetails = [...inspector.querySelectorAll("details")];
-    for (const idx of openDetailsIdx) {
-      if (rebuiltDetails[idx]) rebuiltDetails[idx].open = true;
+    for (const d of inspector.querySelectorAll("details")) {
+      const key = (d.querySelector("summary")?.textContent || "").trim();
+      if (detailsState.has(key)) d.open = detailsState.get(key);
     }
     if (focusField) {
       const nextTarget = inspector.querySelector(`[data-field="${CSS.escape(focusField)}"]`);

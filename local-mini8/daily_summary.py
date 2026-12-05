@@ -288,11 +288,21 @@ def _load_previous_complete_scores(
                     continue
                 if bool(s1.get("is_custom_branch")) or s1.get("is_official_main") is False:
                     continue
+                try:
+                    _tpl_dir = str(Path(__file__).resolve().parents[1] / "template")
+                    if _tpl_dir not in sys.path:
+                        sys.path.insert(0, _tpl_dir)
+                    from evaluation.control import sut_source as _sut_source
+                    if not _sut_source.is_report_official_main(s1):
+                        continue
+                except Exception:
+                    pass
                 sel_key = _normalize_selection_key(s1)
                 low_sel = sel_key.lower()
                 low_run = run_dir.name.lower()
                 if (
-                    low_run.endswith(("__smoke", "-smoke", "__mini8", "-mini8"))
+                    bool(s1.get("is_smoke"))
+                    or low_run.endswith(("__smoke", "-smoke", "__mini8", "-mini8"))
                     or any(tok in low_sel for tok in ("smoke", "mini", "console-one", "one-"))
                 ):
                     continue

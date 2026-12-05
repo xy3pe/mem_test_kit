@@ -2,7 +2,7 @@
 set -euo pipefail
 root="${DAILY_BENCH_ROOT:-/Volumes/data1/agent-memory-daily-bench}"
 mount="$root/data"
-image=agent-memory-daily-backends:2.4.13-1
+image=agent-memory-daily-backends:v2
 name=agent-memory-daily-backends
 docker_cmd=(docker --context colima-daily-bench)
 if ! "${docker_cmd[@]}" info >/dev/null 2>&1; then

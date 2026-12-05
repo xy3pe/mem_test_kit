@@ -40,6 +40,7 @@ class EphemeralBackendEndpoints:
             "MILVUS_LOW": f"http://127.0.0.1:{self.milvus_port}",
             "MILVUS_HIGH": f"http://127.0.0.1:{self.milvus_port}",
             "MINI8_BACKEND_MODE": "external",
+            "MINI8_EPHEMERAL_BACKEND": "1",
         }
 
 

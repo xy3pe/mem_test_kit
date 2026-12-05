@@ -1000,13 +1000,22 @@ def main(argv=None) -> int:
     if "sdk_profile_digest" in method_params:
         from evaluation.control import console_sdk_profile as sdk
         prof_file = str(method_params.pop("sdk_profile_file", None) or "sdk-profile.json")
-        if not prof_file or Path(prof_file).name != prof_file:
+        if not prof_file or prof_file in {".", ".."} or Path(prof_file).name != prof_file:
             raise ValueError(f"非法的 SDK 配置文件名: {prof_file!r}")
         public = json.loads((Path(args.suite_config).resolve().parent / prof_file).read_text(encoding="utf-8"))
         if sdk.digest(public) != method_params.pop("sdk_profile_digest"):
             raise ValueError("冻结的 SDK 配置校验失败")
         sdk_doc = sdk.validate(public["profile"])
         bindings = public["bindings"]
+        if os.getenv("MINI8_EPHEMERAL_BACKEND") == "1":
+            ephem_storage = dict(bindings.get("storage") or {})
+            if os.getenv("REDIS_PORT"):
+                ephem_storage["REDIS_URL"] = f"redis://127.0.0.1:{os.environ['REDIS_PORT']}"
+            if os.getenv("ES_HOSTS") or os.getenv("ES_URL"):
+                ephem_storage["ES_HOSTS"] = os.getenv("ES_HOSTS") or os.environ["ES_URL"]
+            if os.getenv("MILVUS_LOW"):
+                ephem_storage["MEM2_MILVUS_URI"] = os.environ["MILVUS_LOW"]
+            bindings = {**bindings, "storage": ephem_storage}
         resolved_memory_cfg = sdk.assemble(resolved_memory_cfg["memory_api"], sdk_doc, bindings, target, sut)
         storage = bindings["storage"]
         os.environ.update(MINI8_SDK_REDIS=storage["REDIS_URL"], ES_HOSTS=storage["ES_HOSTS"],

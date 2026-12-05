@@ -26,6 +26,7 @@ from daily_report import DATASET_LABELS, TASK_FAMILY_LABELS
 from daily_runner import build_daily_trend, render_daily_trend_markdown
 from daily_summary import build_task_comparison, render_daily_summary_html
 from daily_trend_html import render_daily_trend_html
+from report_theme import sanitize_json_value
 
 DATE_DIR_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:_\d{2}-\d{2}-\d{2})?$")
 RUN_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,160}$")
@@ -284,7 +285,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
-        csp = ("sandbox allow-scripts allow-downloads allow-popups; default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'"
+        csp = ("sandbox allow-scripts allow-downloads allow-popups allow-popups-to-escape-sandbox; default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'"
                if report else "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
         if explorer_page:
             csp = "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'"
@@ -524,7 +525,7 @@ class Handler(BaseHTTPRequestHandler):
                     back_href, back_label = f"/#/task/{task_id}", "任务详情"
                     export_href = f"/task-vs-daily-diff/{task_id}/{d_date}/{d_run}"
                 if ext == "json":
-                    return self.respond(200, json.dumps(diff_doc, ensure_ascii=False, indent=2).encode(), "application/json", report=True)
+                    return self.respond(200, json.dumps(sanitize_json_value(diff_doc), ensure_ascii=False, indent=2, allow_nan=False).encode(), "application/json", report=True)
                 if ext == "md":
                     return self.respond(200, render_daily_diff_markdown(diff_doc).encode(), "text/plain", report=True)
                 html = render_daily_diff_html(
@@ -548,7 +549,7 @@ class Handler(BaseHTTPRequestHandler):
                     pair.append((role, ident, task["config"]["name"], folder / "run"))
                 diff_doc = diff_runs(pair[0][3], pair[1][3])
                 if ext == "json":
-                    return self.respond(200, json.dumps(diff_doc, ensure_ascii=False, indent=2).encode(), "application/json", report=True)
+                    return self.respond(200, json.dumps(sanitize_json_value(diff_doc), ensure_ascii=False, indent=2, allow_nan=False).encode(), "application/json", report=True)
                 if ext == "md":
                     return self.respond(200, render_daily_diff_markdown(diff_doc).encode(), "text/plain", report=True)
                 html = render_daily_diff_html(
@@ -577,7 +578,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise FileNotFoundError("日评报告不存在")
                 diff_doc = diff_runs(dir_a, dir_b)
                 if ext == "json":
-                    return self.respond(200, json.dumps(diff_doc, ensure_ascii=False, indent=2).encode(), "application/json", report=True)
+                    return self.respond(200, json.dumps(sanitize_json_value(diff_doc), ensure_ascii=False, indent=2, allow_nan=False).encode(), "application/json", report=True)
                 if ext == "md":
                     return self.respond(200, render_daily_diff_markdown(diff_doc).encode(), "text/plain", report=True)
                 html = render_daily_diff_html(
@@ -639,7 +640,7 @@ class Handler(BaseHTTPRequestHandler):
                     if stale:
                         trend_doc = build_daily_trend(d_root)
                         if ext == "json":
-                            return self.respond(200, json.dumps(trend_doc, ensure_ascii=False, indent=2).encode(), "application/json", report=True)
+                            return self.respond(200, json.dumps(sanitize_json_value(trend_doc), ensure_ascii=False, indent=2, allow_nan=False).encode(), "application/json", report=True)
                         if ext == "md":
                             return self.respond(200, render_daily_trend_markdown(trend_doc).encode(), "text/plain", report=True)
                         return self.respond(200, render_daily_trend_html(trend_doc).encode(), "text/html", report=True)

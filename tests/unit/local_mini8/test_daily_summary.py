@@ -914,6 +914,114 @@ class DailySummaryTests(unittest.TestCase):
             # Duplicate leading ISO timestamp must be suppressed when content already starts with [2022-10-25 ...]
             self.assertNotIn("<code>2022-10-25T20:16:00+00:00</code>", html2)
 
+    def test_prev_complete_scores_excludes_legacy_fork_and_smoke(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            reports_root = Path(tmp) / "reports"
+            prev_day = reports_root / "2026-11-29"
+            # Official main baseline (50%) at 02:00
+            official = _make_subject_report(
+                subject_id="agent_memory",
+                subject_name="Agent Memory",
+                subject_type="agent_memory",
+                config_group="baseline",
+                run_date="2026-11-29",
+                selection_key="daily-v1",
+                q_outcomes=[
+                    ("locomo", "q1", "single_fact_recall", 1.0, True, "succeeded", "对"),
+                    ("locomo", "q2", "temporal_reasoning", 0.0, False, "succeeded", "错"),
+                ],
+                llm_tokens=100,
+                embed_tokens=10,
+                wall_seconds=10.0,
+                llm_hit_pct=0.0,
+                embed_hit_pct=0.0,
+            )
+            official["1_test_subject"]["started_at"] = "2026-11-29T02:00:00+08:00"
+            _write_json(
+                prev_day / "agent_memory__baseline__01" / "daily_eval_report.json",
+                official,
+            )
+
+            # Later legacy Fork report (100%) at 05:00 WITHOUT is_custom_branch boolean
+            fork_rep = _make_subject_report(
+                subject_id="agent_memory",
+                subject_name="Agent Memory",
+                subject_type="agent_memory",
+                config_group="baseline",
+                run_date="2026-11-29",
+                selection_key="daily-v1",
+                q_outcomes=[
+                    ("locomo", "q1", "single_fact_recall", 1.0, True, "succeeded", "对"),
+                    ("locomo", "q2", "temporal_reasoning", 1.0, True, "succeeded", "对"),
+                ],
+                llm_tokens=100,
+                embed_tokens=10,
+                wall_seconds=10.0,
+                llm_hit_pct=0.0,
+                embed_hit_pct=0.0,
+            )
+            fork_rep["1_test_subject"]["started_at"] = "2026-11-29T05:00:00+08:00"
+            fork_rep["1_test_subject"]["repository"] = (
+                "https://gitcode.com/alice/agent-memory.git"
+            )
+            fork_rep["1_test_subject"].pop("is_custom_branch", None)
+            fork_rep["1_test_subject"].pop("is_official_main", None)
+            _write_json(
+                prev_day / "agent_memory__baseline__02_fork" / "daily_eval_report.json",
+                fork_rep,
+            )
+
+            # Later smoke report (100%) at 06:00
+            smoke_rep = _make_subject_report(
+                subject_id="agent_memory",
+                subject_name="Agent Memory",
+                subject_type="agent_memory",
+                config_group="baseline",
+                run_date="2026-11-29",
+                selection_key="daily-v1",
+                q_outcomes=[
+                    ("locomo", "q1", "single_fact_recall", 1.0, True, "succeeded", "对"),
+                ],
+                llm_tokens=100,
+                embed_tokens=10,
+                wall_seconds=10.0,
+                llm_hit_pct=0.0,
+                embed_hit_pct=0.0,
+            )
+            smoke_rep["1_test_subject"]["started_at"] = "2026-11-29T06:00:00+08:00"
+            _write_json(
+                prev_day / "agent_memory__baseline__smoke" / "daily_eval_report.json",
+                smoke_rep,
+            )
+
+            # Today (2026-11-30): official main gets 50% -> delta_vs_prev MUST be 0.0 (comparing against 02:00 official, NOT fork or smoke)
+            today = reports_root / "2026-11-30"
+            today_rep = _make_subject_report(
+                subject_id="agent_memory",
+                subject_name="Agent Memory",
+                subject_type="agent_memory",
+                config_group="baseline",
+                run_date="2026-11-30",
+                selection_key="daily-v1",
+                q_outcomes=[
+                    ("locomo", "q1", "single_fact_recall", 1.0, True, "succeeded", "对"),
+                    ("locomo", "q2", "temporal_reasoning", 0.0, False, "succeeded", "错"),
+                ],
+                llm_tokens=100,
+                embed_tokens=10,
+                wall_seconds=10.0,
+                llm_hit_pct=0.0,
+                embed_hit_pct=0.0,
+            )
+            _write_json(
+                today / "agent_memory__baseline" / "daily_eval_report.json",
+                today_rep,
+            )
+
+            summary = build_daily_summary(today, run_date="2026-11-30")
+            row = summary["selection_groups"][0]["1_overview"][0]
+            self.assertAlmostEqual(row["delta_vs_prev_percent"], 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()

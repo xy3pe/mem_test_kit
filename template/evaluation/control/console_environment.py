@@ -77,7 +77,7 @@ def interpreter_info(bench, profile):
         # pyvenv.cfg is a sectionless key/value file (uv uses version_info, venv uses version).
         info = ConfigParser(interpolation=None)
         try:
-            info.read_string("[venv]\n" + cfg.read_text(encoding="utf8"))
+            info.read_string("[venv]\n" + cfg.read_text(encoding="utf8", errors="replace"))
             version = info["venv"].get("version_info") or info["venv"].get("version", "")
         except (ConfigParserError, OSError):
             version = ""
