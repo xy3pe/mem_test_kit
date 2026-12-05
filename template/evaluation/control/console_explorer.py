@@ -6,6 +6,7 @@ import re
 import socket
 from dataclasses import asdict
 from functools import lru_cache
+from pathlib import Path
 from time import perf_counter
 from urllib.parse import urlsplit
 
@@ -102,10 +103,48 @@ def store_catalog(folder):
     stores = []
     for path in _build_dir(folder).glob("*.json"):
         if HASH.fullmatch(path.stem):
-            history, sample, allocation = _metadata(path)
+            try:
+                history, sample, allocation = _metadata(path)
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
             if allocation:
                 stores.append({"id": path.stem, "name": history, "sample": sample})
     return sorted(stores, key=lambda s: (s["sample"], s["name"]))
+
+
+@lru_cache(maxsize=16)
+def _cached_persisted_units(path_str: str, mtime_ns: int, size: int) -> tuple[dict, ...]:
+    del mtime_ns, size
+    doc = tasks.read_json(Path(path_str))
+    raw = doc.get("persisted_units")
+    return tuple(raw) if isinstance(raw, list) else ()
+
+
+def _trim_incomplete_utf8_tail(data: bytes) -> bytes:
+    """Drop an incomplete trailing UTF-8 multibyte sequence (at most 3 bytes)."""
+    if not data:
+        return data
+    n = len(data)
+    # Walk back up to 3 continuation bytes (0b10xxxxxx) to find a leading byte.
+    i = n - 1
+    while i >= max(0, n - 4) and (data[i] & 0xC0) == 0x80:
+        i -= 1
+    if i < 0:
+        return data
+    lead = data[i]
+    if lead < 0x80:
+        return data
+    if (lead & 0xE0) == 0xC0:
+        expected = 2
+    elif (lead & 0xF0) == 0xE0:
+        expected = 3
+    elif (lead & 0xF8) == 0xF0:
+        expected = 4
+    else:
+        return data
+    if n - i < expected:
+        return data[:i]
+    return data
 
 
 def _record_list(units, payload):
@@ -135,18 +174,32 @@ def task_read(folder, store, operation, payload):
     scope = asdict(allocation.scope)
     if operation == "backends":
         info = backend.describe()
+        is_ephemeral = False
+        try:
+            t_doc = tasks.read_json(folder / "task.json")
+            is_ephemeral = (
+                bool(t_doc.get("ephemeral_backend_destroyed"))
+                or (t_doc.get("config") or {}).get("backend_mode") == "ephemeral-docker"
+            )
+        except (OSError, ValueError):
+            is_ephemeral = False
         redis_uri = getattr(getattr(allocation, "redis", None), "url_identity", "")
         es_uri = getattr(getattr(allocation, "elasticsearch", None), "endpoint_identity", "")
         milvus_uri = getattr(getattr(allocation, "milvus", None), "uri_identity", "")
+        offline = []
         if info.get("redis") and redis_uri and not _tcp_listening(redis_uri):
             info["redis"] = False
-            info["ephemeral_recycled"] = True
+            offline.append("redis")
         if info.get("elasticsearch") and es_uri and not _tcp_listening(es_uri):
             info["elasticsearch"] = False
-            info["ephemeral_recycled"] = True
+            offline.append("elasticsearch")
         if info.get("milvus") and milvus_uri and not _tcp_listening(milvus_uri):
             info["milvus"] = False
-            info["ephemeral_recycled"] = True
+            offline.append("milvus")
+        if offline:
+            info["backends_offline"] = offline
+            if is_ephemeral:
+                info["ephemeral_recycled"] = True
         return info
     if operation in {"redis", "elasticsearch", "milvus"}:
         if fields.pop("scope", None) not in (None, scope["org"] + "/" + scope["user"]):
@@ -167,11 +220,13 @@ def task_read(folder, store, operation, payload):
         }]}
     if fields.pop("scope", None) != scope:
         raise ValueError("所选范围与任务快照不一致")
-    units = [u for u in tasks.read_json(path)["persisted_units"] if u["scope"] == scope]
+    p_stat = path.stat()
+    all_units = _cached_persisted_units(str(path), p_stat.st_mtime_ns, p_stat.st_size)
+    units = [u for u in all_units if u.get("scope") == scope]
     if operation == "list":
         return _record_list(units, fields)
     for unit in units:
-        if unit["id"] == fields.get("unit_id"):
+        if unit.get("id") == fields.get("unit_id"):
             return unit
     raise FileNotFoundError("未找到记忆记录")
 
@@ -182,6 +237,12 @@ def log_page(folder, params):
     before, after = (int(params[k]) if k in params else None for k in ("before", "after"))
     if any(v is not None and v < 0 for v in (before, after)):
         raise ValueError("日志游标超出范围")
+    task_active = True
+    try:
+        t_doc = tasks.read_json(folder / "task.json")
+        task_active = t_doc.get("status") in {"running", "queued"}
+    except (OSError, ValueError):
+        task_active = False
     with (folder / "execution.log").open("rb") as stream:
         stat = os.fstat(stream.fileno())
         size, file_id = stat.st_size, f"{stat.st_dev}:{stat.st_ino}"
@@ -204,8 +265,10 @@ def log_page(folder, params):
         start, end = boundary(start), boundary(end)
         stream.seek(start)
         data = stream.read(end - start)
+        if end == size and task_active:
+            data = _trim_incomplete_utf8_tail(data)
     return {"start": start, "end": start + len(data), "text": data.decode("utf8", errors="replace"),
-            "size": size, "file_id": file_id}
+            "size": size, "file_id": file_id, "task_active": task_active}
 
 
 def mcp_read(base, operation, body, params, authorization):

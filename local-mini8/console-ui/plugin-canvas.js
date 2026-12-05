@@ -493,6 +493,20 @@ function mountPluginCanvas(panel, catalog, engines, initial, initialEngine, sour
       set("globals.schema_temporal_force_enabled", false);
     } else if (key === "globals.schema_temporal_enabled" && !value) {
       set("globals.schema_temporal_force_enabled", false);
+    } else if (key === "globals.embedder_dim" || key === "vector_store.default.params.dim" || key === "vector_store.schema_entities.params.dim") {
+      set("globals.embedder_dim", value);
+      set("vector_store.default.params.dim", value);
+      set("vector_store.schema_entities.params.dim", value);
+      note = "已同步更新 Embedding 与向量库维度。";
+    } else if (["fulltext_store.default.params.hosts", "fulltext_store.schema_entities.params.hosts", "entity_store.default.params.hosts"].includes(key)) {
+      set("fulltext_store.default.params.hosts", value);
+      set("fulltext_store.schema_entities.params.hosts", value);
+      set("entity_store.default.params.hosts", value);
+      note = "已同步同类 Elasticsearch 服务地址。";
+    } else if (["vector_store.default.params.uri", "vector_store.schema_entities.params.uri"].includes(key)) {
+      set("vector_store.default.params.uri", value);
+      set("vector_store.schema_entities.params.uri", value);
+      note = "已同步同类 Milvus 服务地址。";
     }
     changed();
     return note;
@@ -602,14 +616,32 @@ function mountPluginCanvas(panel, catalog, engines, initial, initialEngine, sour
     return write(f.key, value);
   }
   inspector.oninput = ({target}) => {
-    if (target.matches("input[data-field]:not([type=checkbox])")) edit(target);
+    if (target.matches("input[data-field]:not([type=checkbox])")) {
+      const note = edit(target);
+      if (note) feedback(note);
+    }
   };
   inspector.onchange = ({target}) => {
     if (target.matches("[data-engine]")) { engine = target.value; changed(); select("engine"); return; }
     if (!target.matches("select[data-field], input[type=checkbox][data-field]")) return;
+    const focusField = target.dataset.field;
+    const detailsState = new Map(
+      [...inspector.querySelectorAll("details")].map((d) => [
+        (d.querySelector("summary")?.textContent || "").trim(),
+        d.open,
+      ]),
+    );
     const note = edit(target);
     if (!active(nodes.get(selected))) selected = null;
     renderCards(); library(); feedback(note);
+    for (const d of inspector.querySelectorAll("details")) {
+      const key = (d.querySelector("summary")?.textContent || "").trim();
+      if (detailsState.has(key)) d.open = detailsState.get(key);
+    }
+    if (focusField) {
+      const nextTarget = inspector.querySelector(`[data-field="${CSS.escape(focusField)}"]`);
+      if (nextTarget) nextTarget.focus({ preventScroll: true });
+    }
   };
   port.addEventListener("wheel", e => {
     if (!e.ctrlKey && !e.metaKey) return;

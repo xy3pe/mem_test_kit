@@ -91,6 +91,7 @@ button.flow-item { width: 100%; display: grid; grid-template-columns: 7px minmax
 .flow-inspector header small, .flow-field small { font-size: .73rem; color: var(--muted); }
 .flow-field { display: grid; grid-template-columns: minmax(0,1fr); gap: 4px; margin: 0 0 9px; font-size: .81rem; }
 .flow-field input:not([type=checkbox]), .flow-field select { min-width: 0; width: 100%; font-size: .81rem; padding: 5px 7px; }
+.flow-field select { padding-right: 28px; }
 .flow-field [readonly] { background: var(--surface-2); }
 .flow-field:has(:disabled) { opacity: .64; }
 .flow-field small { overflow-wrap: anywhere; font-weight: 400; }
@@ -103,7 +104,7 @@ button.flow-item { width: 100%; display: grid; grid-template-columns: 7px minmax
 .flow-properties [data-action=remove] { margin: 10px 0; }
 .flow-feedback:not(:empty) { padding: 5px 12px; border-top: 1px solid var(--line); color: var(--accent); font-size: .79rem; }
 .flow-ghost { position: fixed; z-index: 40; pointer-events: none; padding: 6px 10px; border-radius: 5px; color: white; background: var(--ink); box-shadow: 0 4px 12px rgba(24, 24, 27, 0.22); font-size: .8rem; }
-#sdk-editor.flow-wide { position: fixed; inset: 0; z-index: 20; background: white; display: flex; flex-direction: column; }
+#sdk-editor.flow-wide { position: fixed; inset: 0; z-index: 50; background: white; display: flex; flex-direction: column; }
 .flow-wide .flow-shell { flex: 1; min-height: 0; grid-template-rows: minmax(0,1fr); }
 .flow-wide .flow-work { min-height: 0; }
 .flow-wide .flow-port { height: 0; flex: 1; }

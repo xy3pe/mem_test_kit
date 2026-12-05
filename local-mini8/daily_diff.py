@@ -32,37 +32,13 @@ from report_theme import (
     render_delta_bar_html,
     render_score_bar_html,
     render_stacked_bar_html,
+    DATASET_LABELS,
+    TASK_FAMILY_LABELS as FAMILY_LABELS,
     render_topbar_html,
 )
 
 SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 REPORT_JSON_NAME = "daily_eval_report.json"
-
-DATASET_LABELS = {
-    "longmemeval": "LongMemEval",
-    "locomo_refined": "LoCoMo Refined",
-    "personamem": "PersonaMem v2",
-    "beam": "BEAM",
-    "evermembench": "EverMemBench",
-    "halumem": "HaluMem",
-    "perltqa_zh": "PerLTQA (ZH)",
-    "timlmembench_zh": "TiMLMemBench (ZH)",
-    "lifebench_zh": "LifeBench (ZH)",
-    "groupmembench": "GroupMemBench",
-}
-
-FAMILY_LABELS = {
-    "single_fact_recall": "单事实召回",
-    "multi_hop_synthesis": "多事实综合",
-    "knowledge_update": "知识更新",
-    "temporal_reasoning": "时序推理",
-    "preference_personalization": "偏好与个性化",
-    "abstention": "拒答（信息不足）",
-    "summarization": "摘要总结",
-    "contradiction_resolution": "矛盾消解",
-    "event_ordering": "事件排序",
-    "instruction_following": "指令遵循",
-}
 
 
 def _atomic_write_text(path: Path, text: str) -> None:
@@ -287,7 +263,28 @@ def _evidence_hit_text(q: Mapping[str, Any]) -> str:
     return f"{hit_s} (#{rank})" if rank is not None and not isinstance(rank, bool) else hit_s
 
 
-def _question_side_summary(q: Mapping[str, Any] | None) -> dict[str, Any]:
+def _extract_retrieved_preview(q: Mapping[str, Any], limit: int = 3) -> list[str]:
+    snippets: list[str] = []
+    for key in ("retrieved_memories", "retrieved_snippets", "retrieved_contexts", "top_memories"):
+        raw = q.get(key)
+        if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)):
+            continue
+        for item in raw[:limit]:
+            if isinstance(item, Mapping):
+                txt = str(item.get("content") or item.get("text") or item.get("summary") or "").strip()
+            else:
+                txt = str(item or "").strip()
+            if txt:
+                snippets.append(txt[:220] + ("…" if len(txt) > 220 else ""))
+        if snippets:
+            break
+    return snippets
+
+
+def _question_side_summary(
+    q: Mapping[str, Any] | None,
+    dur_row: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
     if q is None:
         return {
             "status": "missing",
@@ -299,11 +296,21 @@ def _question_side_summary(q: Mapping[str, Any] | None) -> dict[str, Any]:
             "diag_reason": "本轮缺少该题记录",
             "model_answer": "",
             "evidence_hit": "—",
+            "retrieved_preview": [],
+            "retrieval_ms": None,
+            "user_e2e_seconds": None,
             "error": "missing",
         }
     diag = q.get("diagnosis") if isinstance(q.get("diagnosis"), Mapping) else {}
     code = str(diag.get("code") or ("passed" if q.get("passed") is True else ""))
     label = str(diag.get("label") or (failure_label(code) if code else "—"))
+    ret_ms, _loc_ms, _st = _extract_row_retrieval_ms(dur_row)
+    e2e_s = None
+    if isinstance(dur_row, Mapping):
+        for ek in ("user_e2e_net_seconds", "user_e2e_seconds"):
+            if _is_finite_number(dur_row.get(ek)):
+                e2e_s = round(float(dur_row[ek]), 2)
+                break
     return {
         "status": str(q.get("status") or "unknown"),
         "score": float(q["score"]) if _is_finite_number(q.get("score")) else None,
@@ -314,6 +321,9 @@ def _question_side_summary(q: Mapping[str, Any] | None) -> dict[str, Any]:
         "diag_reason": str(diag.get("reason") or ""),
         "model_answer": str(q.get("model_answer") or ""),
         "evidence_hit": _evidence_hit_text(q),
+        "retrieved_preview": _extract_retrieved_preview(q),
+        "retrieval_ms": round(ret_ms, 1) if ret_ms is not None else None,
+        "user_e2e_seconds": e2e_s,
         "error": str(q.get("error") or "") or None,
     }
 
@@ -421,6 +431,8 @@ def diff_runs(
             "pass --cutoff explicitly to compare at a common retrieval depth"
         )
     all_keys = sorted(set(base_qs.keys()) | set(head_qs.keys()))
+    base_dur_rows = _select_duration_rows_by_cutoff(base_doc, cutoff=base_k)
+    head_dur_rows = _select_duration_rows_by_cutoff(head_doc, cutoff=head_k)
 
     paired_rows: list[dict[str, Any]] = []
     unpaired_base_only: list[dict[str, Any]] = []
@@ -453,8 +465,8 @@ def diff_runs(
         q_text = str(ref_q.get("question") or "")
         refs = list(ref_q.get("reference_answers") or ())
 
-        b_side = _question_side_summary(bq)
-        h_side = _question_side_summary(hq)
+        b_side = _question_side_summary(bq, base_dur_rows.get(key))
+        h_side = _question_side_summary(hq, head_dur_rows.get(key))
         b_ok = b_side["status"] == "succeeded" and b_side["score"] is not None
         h_ok = h_side["status"] == "succeeded" and h_side["score"] is not None
 
@@ -727,8 +739,7 @@ def diff_runs(
         return None
 
     # Paired latency comparison (strictly on paired succeeded questions for retrieval/E2E)
-    base_dur_rows = _select_duration_rows_by_cutoff(base_doc, cutoff=base_k)
-    head_dur_rows = _select_duration_rows_by_cutoff(head_doc, cutoff=head_k)
+    # Reuse pre-extracted duration rows for paired latency comparison.
     paired_ret_base: list[float] = []
     paired_ret_head: list[float] = []
     paired_local_base: list[float] = []
@@ -1299,13 +1310,14 @@ def render_daily_diff_html(
     cutoff_info = diff_doc.get("cutoff") or {}
     cutoff_k = cutoff_info.get("base", base.get("primary_cutoff", 50))
 
+    dir_label_map = {"regressed": "退化", "improved": "修复", "shifted": "错因转移"}
     tr_rows_html = "".join(
         "<tr>"
         f'<td class="col-nowrap"><span class="badge {failure_tone(tr["from_code"])}">{escape(tr["from_label"])}</span></td>'
         '<td class="col-nowrap muted">→</td>'
         f'<td class="col-nowrap"><span class="badge {failure_tone(tr["to_code"])}">{escape(tr["to_label"])}</span></td>'
         f'<td class="num"><strong>{tr["count"]}</strong></td>'
-        f'<td class="col-nowrap"><span class="badge {"fail" if tr["direction"]=="regressed" else ("pass" if tr["direction"]=="improved" else "neutral")}">{escape(tr["direction"])}</span></td>'
+        f'<td class="col-nowrap"><span class="badge {"fail" if tr["direction"]=="regressed" else ("pass" if tr["direction"]=="improved" else "neutral")}">{escape(dir_label_map.get(tr["direction"], tr["direction"]))}</span></td>'
         "</tr>"
         for tr in diff_doc["root_cause_transitions"]
     ) or '<tr><td colspan="5" class="muted">配对题目中无根因迁移。</td></tr>'
@@ -1329,6 +1341,32 @@ def render_daily_diff_html(
             else ("side-regressed" if change == "regressed" else "side-base")
         )
         search_blob = f"{q['query_id']} {q['dataset_name']} {q['family_label']} {q['question']}".lower()
+        b_lat_parts = []
+        if _is_finite_number(q["base"].get("retrieval_ms")):
+            b_lat_parts.append(f"检索 {q['base']['retrieval_ms']:.1f}ms")
+        if _is_finite_number(q["base"].get("user_e2e_seconds")):
+            b_lat_parts.append(f"E2E {q['base']['user_e2e_seconds']:.2f}s")
+        h_lat_parts = []
+        if _is_finite_number(q["head"].get("retrieval_ms")):
+            h_lat_parts.append(f"检索 {q['head']['retrieval_ms']:.1f}ms")
+        if _is_finite_number(q["head"].get("user_e2e_seconds")):
+            h_lat_parts.append(f"E2E {q['head']['user_e2e_seconds']:.2f}s")
+        b_lat_txt = (" · " + " / ".join(b_lat_parts)) if b_lat_parts else ""
+        h_lat_txt = (" · " + " / ".join(h_lat_parts)) if h_lat_parts else ""
+        b_ret_html = (
+            '<div class="sub-meta" style="margin-top:8px"><strong>召回片段预览（Top 3）</strong></div><pre>'
+            + escape("\n---\n".join(q["base"].get("retrieved_preview") or ()))
+            + "</pre>"
+            if q["base"].get("retrieved_preview")
+            else ""
+        )
+        h_ret_html = (
+            '<div class="sub-meta" style="margin-top:8px"><strong>召回片段预览（Top 3）</strong></div><pre>'
+            + escape("\n---\n".join(q["head"].get("retrieved_preview") or ()))
+            + "</pre>"
+            if q["head"].get("retrieved_preview")
+            else ""
+        )
         q_rows_parts.append(
             f'<tr class="q-row" data-change="{escape(change)}" data-ds="{escape(q["source_id"])}" '
             f'data-search="{escape(search_blob)}" data-target="{row_id}">'
@@ -1348,11 +1386,11 @@ def render_daily_diff_html(
             f"</div>"
             f'<div class="cmp-cols">'
             f'<div class="cmp-card side-base"><h4>Base · {escape(base["label"])}</h4>'
-            f'<div class="sub-meta">证据命中：{escape(q["base"]["evidence_hit"])} · 根因：{escape(q["base"]["diag_reason"] or q["base"]["diag_label"])}</div>'
-            f'<pre>{escape(q["base"]["model_answer"] or "（无作答文本）")}</pre></div>'
+            f'<div class="sub-meta">证据命中：{escape(q["base"]["evidence_hit"])} · 根因：{escape(q["base"]["diag_reason"] or q["base"]["diag_label"])}{escape(b_lat_txt)}</div>'
+            f'<pre>{escape(q["base"]["model_answer"] or "（无作答文本）")}</pre>{b_ret_html}</div>'
             f'<div class="cmp-card {head_side_cls}"><h4>Head · {escape(head["label"])}</h4>'
-            f'<div class="sub-meta">证据命中：{escape(q["head"]["evidence_hit"])} · 根因：{escape(q["head"]["diag_reason"] or q["head"]["diag_label"])}</div>'
-            f'<pre>{escape(q["head"]["model_answer"] or "（无作答文本）")}</pre></div>'
+            f'<div class="sub-meta">证据命中：{escape(q["head"]["evidence_hit"])} · 根因：{escape(q["head"]["diag_reason"] or q["head"]["diag_label"])}{escape(h_lat_txt)}</div>'
+            f'<pre>{escape(q["head"]["model_answer"] or "（无作答文本）")}</pre>{h_ret_html}</div>'
             f"</div></div></td></tr>"
         )
 
@@ -1520,6 +1558,29 @@ def render_daily_diff_html(
         else ""
     )
 
+    wall_delta = diff_doc["cost_comparison"]["total_wall_seconds"]["delta"]
+    wall_delta_cls = (
+        "val-pass"
+        if _is_finite_number(wall_delta) and float(wall_delta) < -1e-6
+        else ("val-fail" if _is_finite_number(wall_delta) and float(wall_delta) > 1e-6 else "val-accent")
+    )
+    wall_delta_txt = (
+        f"{float(wall_delta):+.1f}"
+        if _is_finite_number(wall_delta)
+        else "—"
+    )
+    tok_delta = diff_doc["cost_comparison"]["llm_total_tokens"]["delta"]
+    tok_delta_cls = (
+        "val-pass"
+        if _is_finite_number(tok_delta) and float(tok_delta) < -1e-6
+        else ("val-fail" if _is_finite_number(tok_delta) and float(tok_delta) > 1e-6 else "val-accent")
+    )
+    tok_delta_txt = (
+        f"{int(round(float(tok_delta))):+,}"
+        if _is_finite_number(tok_delta)
+        else "—"
+    )
+    changed_count = ps["regressed_count"] + ps["improved_count"]
     return f"""<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -1539,31 +1600,56 @@ def render_daily_diff_html(
   <h1>{escape(base["label"])} → {escape(head["label"])}</h1>
   {task_links_html}
   <p class="meta">Base：{escape(base["run_date"])} (<code>{escape(base["commit"] or "—")}</code>) · Head：{escape(head["run_date"])} (<code>{escape(head["commit"] or "—")}</code>) · Top {escape(str(cutoff_k))} · 共同配对 {ps["paired_count"]} 题（Base 独有 {ps["unpaired_base_only_count"]} · Head 独有 {ps["unpaired_head_only_count"]}）</p>
+  <nav>
+    {'<a href="#sec-lat">时延门禁对比</a>' if lat_section_html else ''}
+    <a href="#sec-ds">1. 分数据集与题型</a>
+    <a href="#sec-rc">2. 根因迁移矩阵</a>
+    <a href="#sec-q">3. 逐题配对明细</a>
+  </nav>
 </header>
 <div class="{banner_cls}"><strong>{escape(banner_title)}</strong>{banner_body}</div>
 <div class="cards">
   <div class="card"><div class="label">配对综合均分变化</div><div class="val {delta_val_cls}">{escape(_fmt_pct(delta_val, signed=True))}</div><div class="sub">{escape(_fmt_pct(ps["base_mean_score_percent"]))} → {escape(_fmt_pct(ps["head_mean_score_percent"]))}（{ps["paired_count"]} 题）</div></div>
   <div class="card"><div class="label">修复 / 退化题数</div><div class="val"><span style="color:var(--pass-ink)">+{ps["improved_count"]}</span> / <span style="color:var(--fail-ink)">-{ps["regressed_count"]}</span></div><div class="sub">净胜 {ps["net_wins"]:+d} 题 · 持平 {ps["unchanged_count"]} 题</div></div>
-  <div class="card"><div class="label">总耗时变化（秒）</div><div class="val">{escape(_fmt_num(diff_doc["cost_comparison"]["total_wall_seconds"]["delta"], digits=1))}</div><div class="sub">{escape(_fmt_num(base["total_wall_seconds"], digits=1))} → {escape(_fmt_num(head["total_wall_seconds"], digits=1))}</div></div>
-  <div class="card"><div class="label">LLM Token 变化</div><div class="val">{escape(_fmt_num(diff_doc["cost_comparison"]["llm_total_tokens"]["delta"]))}</div><div class="sub">{escape(_fmt_num(base["llm_total_tokens"]))} → {escape(_fmt_num(head["llm_total_tokens"]))}</div></div>
+  <div class="card"><div class="label">总耗时变化（秒）</div><div class="val {wall_delta_cls}">{escape(wall_delta_txt)}</div><div class="sub">{escape(_fmt_num(base["total_wall_seconds"], digits=1))} → {escape(_fmt_num(head["total_wall_seconds"], digits=1))}</div></div>
+  <div class="card"><div class="label">LLM Token 变化</div><div class="val {tok_delta_cls}">{escape(tok_delta_txt)}</div><div class="sub">{escape(_fmt_num(base["llm_total_tokens"]))} → {escape(_fmt_num(head["llm_total_tokens"]))}</div></div>
 </div>
 {outcome_bar_html}
-{lat_section_html}
-<h2>1. 分数据集与分题型配对对比</h2>
+<div id="sec-lat">{lat_section_html}</div>
+<h2 id="sec-ds">1. 分数据集与分题型配对对比</h2>
 <div class="scroll"><table><thead><tr><th class="col-nowrap">数据集</th><th class="num">配对题数</th><th class="num">Base 均分</th><th class="num">Head 均分</th><th class="num">净变化</th><th class="num">修复 / 退化</th></tr></thead><tbody>{ds_rows_html}</tbody></table></div>
 <div class="scroll" style="margin-top:12px"><table><thead><tr><th class="col-nowrap">题型</th><th class="num">配对题数</th><th class="num">Base 均分</th><th class="num">Head 均分</th><th class="num">净变化</th><th class="num">修复 / 退化</th></tr></thead><tbody>{fam_rows_html}</tbody></table></div>
-<h2>2. 根因迁移矩阵</h2>
+<h2 id="sec-rc">2. 根因迁移矩阵</h2>
 <div class="scroll"><table><thead><tr><th class="col-nowrap">Base 根因</th><th class="col-nowrap">→</th><th class="col-nowrap">Head 根因</th><th class="num">题数</th><th class="col-nowrap">方向</th></tr></thead><tbody>{tr_rows_html}</tbody></table></div>
-<h2>3. 逐题配对明细（点击任意行展开对比）</h2>
-<div class="toolbar" id="diff-toolbar">
-  <button type="button" class="chip active" data-filter="changed">仅变化题 ({ps["regressed_count"] + ps["improved_count"]})</button>
-  <button type="button" class="chip" data-filter="regressed">仅退化 ({ps["regressed_count"]})</button>
-  <button type="button" class="chip" data-filter="improved">仅修复 ({ps["improved_count"]})</button>
-  <button type="button" class="chip" data-filter="all">全部配对题 ({ps["paired_count"]})</button>
-  <select id="diff-ds" class="filter-select" aria-label="按数据集筛选"><option value="">全部数据集</option>{"".join(f'<option value="{escape(str(r["source_id"]))}">{escape(str(r["dataset_name"]))} ({r["paired_count"]})</option>' for r in diff_doc["by_dataset"])}</select>
-  <input id="diff-search" class="filter-input" type="search" placeholder="搜索题目 ID 或题干…">
-</div>
-<div class="scroll"><table id="diff-table"><thead><tr><th class="col-nowrap">变化</th><th class="col-nowrap">题目 ID</th><th class="col-nowrap">数据集</th><th class="col-nowrap">题型</th><th class="col-nowrap">Base 结果与根因</th><th class="col-nowrap">Head 结果与根因</th><th class="num">分差</th></tr></thead><tbody>{"".join(q_rows_parts)}</tbody></table></div>
+<h2 id="sec-q">3. 逐题配对明细（点击任意行展开对比）</h2>
+<details id="sec-q-box" class="diff-collapse-box">
+  <summary>展开逐题配对明细（变化 {changed_count} 题 · 修复 +{ps["improved_count"]} / 退化 -{ps["regressed_count"]} · 共 {ps["paired_count"]} 题）</summary>
+  <div style="margin-top:10px">
+    <div class="toolbar" id="diff-toolbar">
+      <button type="button" class="chip active" data-filter="changed">仅变化题 ({changed_count})</button>
+      <button type="button" class="chip" data-filter="regressed">仅退化 ({ps["regressed_count"]})</button>
+      <button type="button" class="chip" data-filter="improved">仅修复 ({ps["improved_count"]})</button>
+      <button type="button" class="chip" data-filter="all">全部配对题 ({ps["paired_count"]})</button>
+      <select id="diff-ds" class="filter-select" aria-label="按数据集筛选"><option value="">全部数据集</option>{"".join(f'<option value="{escape(str(r["source_id"]))}">{escape(str(r["dataset_name"]))} ({r["paired_count"]})</option>' for r in diff_doc["by_dataset"])}</select>
+      <input id="diff-search" class="filter-input" type="search" placeholder="搜索题目 ID 或题干…">
+    </div>
+    <div class="scroll"><table id="diff-table"><thead><tr><th class="col-nowrap">变化</th><th class="col-nowrap">题目 ID</th><th class="col-nowrap">数据集</th><th class="col-nowrap">题型</th><th class="col-nowrap">Base 结果与根因</th><th class="col-nowrap">Head 结果与根因</th><th class="num">分差</th></tr></thead><tbody>{"".join(q_rows_parts)}</tbody></table></div>
+    <div class="q-pager" id="diff-pager">
+      <span id="diff-pager-info"></span>
+      <div class="q-pager-controls">
+        <label for="diff-page-size">每页</label>
+        <select id="diff-page-size" class="filter-select" aria-label="每页显示条数">
+          <option value="25" selected>25 条</option>
+          <option value="50">50 条</option>
+          <option value="100">100 条</option>
+          <option value="0">全部</option>
+        </select>
+        <button type="button" class="chip" id="diff-prev-page">上一页</button>
+        <button type="button" class="chip" id="diff-next-page">下一页</button>
+      </div>
+    </div>
+  </div>
+</details>
 {unpaired_section_html}
 <footer>
   <span>生成时间：{escape(diff_doc["generated_at"])}</span>
@@ -1575,17 +1661,67 @@ def render_daily_diff_html(
 <script>
 (function(){{
   var tbl = document.getElementById('diff-table');
-  var mode = 'changed', ds = '', q = '';
+  var tbody = tbl ? tbl.querySelector('tbody') : null;
+  var pager = document.getElementById('diff-pager');
+  var pInfo = document.getElementById('diff-pager-info');
+  var pSel = document.getElementById('diff-page-size');
+  var pPrev = document.getElementById('diff-prev-page');
+  var pNext = document.getElementById('diff-next-page');
+  var mode = 'changed', ds = '', q = '', page = 1, pageSize = 25;
+  var navQ = document.querySelector('nav a[href="#sec-q"]');
+  if (navQ) navQ.addEventListener('click', function(){{ var box = document.getElementById('sec-q-box'); if (box) box.open = true; }});
   function apply(){{
+    var matched = [];
     tbl.querySelectorAll('tr.q-row').forEach(function(r){{
       var ch = r.getAttribute('data-change');
       var ok = (mode === 'all') || (mode === 'changed' && ch !== 'unchanged') || (mode === ch);
       if (ok && ds && r.getAttribute('data-ds') !== ds) ok = false;
       if (ok && q && (r.getAttribute('data-search') || '').indexOf(q) === -1) ok = false;
-      r.hidden = !ok;
-      var d = document.getElementById(r.getAttribute('data-target'));
-      if (d && !ok) {{ d.hidden = true; r.classList.remove('is-open'); }}
+      if (ok) {{
+        matched.push(r);
+      }} else {{
+        r.hidden = true;
+        var d = document.getElementById(r.getAttribute('data-target'));
+        if (d) {{ d.hidden = true; r.classList.remove('is-open'); }}
+      }}
     }});
+    var total = matched.length;
+    var pages = pageSize > 0 ? Math.max(1, Math.ceil(total / pageSize)) : 1;
+    if (page > pages) page = pages;
+    if (page < 1) page = 1;
+    var start = pageSize > 0 ? (page - 1) * pageSize : 0;
+    var end = pageSize > 0 ? start + pageSize : total;
+    matched.forEach(function(r, idx){{
+      var inPage = idx >= start && idx < end;
+      r.hidden = !inPage;
+      if (!inPage) {{
+        var d = document.getElementById(r.getAttribute('data-target'));
+        if (d) {{ d.hidden = true; r.classList.remove('is-open'); }}
+      }}
+    }});
+    var emptyRow = tbody.querySelector('tr.empty-filter-row');
+    if (!emptyRow) {{
+      emptyRow = document.createElement('tr');
+      emptyRow.className = 'empty-filter-row';
+      emptyRow.innerHTML = '<td colspan="7"></td>';
+      tbody.appendChild(emptyRow);
+    }}
+    if (total === 0) {{
+      emptyRow.querySelector('td').textContent = (mode === 'changed' && !ds && !q)
+        ? '两轮配对题目分数无变化，可切换「全部配对题」查看全部明细。'
+        : '当前筛选条件下无匹配题目，请调整筛选条件。';
+      emptyRow.hidden = false;
+    }} else {{
+      emptyRow.hidden = true;
+    }}
+    if (pager) pager.style.display = (tbl.querySelectorAll('tr.q-row').length <= 25 && total <= 25) ? 'none' : 'flex';
+    if (pInfo) {{
+      var lo = total ? start + 1 : 0;
+      var hi = Math.min(total, end);
+      pInfo.textContent = '显示第 ' + lo + '–' + hi + ' 条 / 共 ' + total + ' 条匹配（第 ' + page + ' / ' + pages + ' 页）';
+    }}
+    if (pPrev) pPrev.disabled = page <= 1;
+    if (pNext) pNext.disabled = page >= pages;
   }}
   tbl.addEventListener('click', function(e){{
     var r = e.target.closest('tr.q-row');
@@ -1600,11 +1736,15 @@ def render_daily_diff_html(
     var c = e.target.closest('button.chip');
     if (!c) return;
     mode = c.getAttribute('data-filter');
+    page = 1;
     document.querySelectorAll('#diff-toolbar .chip').forEach(function(x){{ x.classList.toggle('active', x === c); }});
     apply();
   }});
-  document.getElementById('diff-ds').addEventListener('change', function(){{ ds = this.value; apply(); }});
-  document.getElementById('diff-search').addEventListener('input', function(){{ q = this.value.trim().toLowerCase(); apply(); }});
+  document.getElementById('diff-ds').addEventListener('change', function(){{ ds = this.value; page = 1; apply(); }});
+  document.getElementById('diff-search').addEventListener('input', function(){{ q = this.value.trim().toLowerCase(); page = 1; apply(); }});
+  if (pSel) pSel.addEventListener('change', function(){{ pageSize = parseInt(pSel.value, 10) || 0; page = 1; apply(); }});
+  if (pPrev) pPrev.addEventListener('click', function(){{ if (page > 1) {{ page -= 1; apply(); }} }});
+  if (pNext) pNext.addEventListener('click', function(){{ page += 1; apply(); }});
   apply();
 }})();
 </script>

@@ -75,9 +75,14 @@ function mountSampleEditor(panel, settings, initial) {
       const row = groups.get(input.dataset.group);
       const total = row.reduce((sum, c) => sum + c.count, 0);
       const n = row.reduce((sum, c) => sum + selected(c), 0);
+      const partial = n > 0 && n < total;
       input.checked = n > 0;
-      input.closest("label").querySelector("small").textContent =
-        `${n} / ${total} 题`;
+      input.indeterminate = partial;
+      const label = input.closest("label");
+      label.classList.toggle("is-partial", partial);
+      label.querySelector("small").textContent = partial
+        ? `${n} / ${total} 题（部分）`
+        : `${n} / ${total} 题`;
       input.setAttribute("aria-description", `已选 ${n} 题，共 ${total} 题`);
     }
     const total = cells.reduce((sum, cell) => sum + selected(cell), 0);
@@ -119,6 +124,7 @@ function mountSampleEditor(panel, settings, initial) {
         if (presets[key]) {
           quotas = structuredClone(presets[key].quotas);
           sync();
+          panel.dispatchEvent(new Event("change", { bubbles: true }));
         }
       }),
   );
@@ -127,6 +133,7 @@ function mountSampleEditor(panel, settings, initial) {
       (b.onclick = () => {
         quotas = b.dataset.all === "true" ? structuredClone(capacity) : {};
         sync();
+        panel.dispatchEvent(new Event("change", { bubbles: true }));
       }),
   );
   buildList();
@@ -136,8 +143,6 @@ function mountSampleEditor(panel, settings, initial) {
       throw Error("请至少选择一组评测样本");
     }
     const key = matchedPreset();
-    return key && view === "dataset"
-      ? key
-      : { view, quotas: structuredClone(quotas) };
+    return key || { view, quotas: structuredClone(quotas) };
   };
 }

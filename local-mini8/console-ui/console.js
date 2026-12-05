@@ -102,6 +102,7 @@ const configLibFilter = { q: "", status: "all" };
 const expandedSuites = new Set();
 const expandedArchived = new Set();
 const suiteLogState = new Map();
+const suiteArchivedOpen = new Set();
 let suiteExpandInitialized = false;
 let activeFormDirtyCheck = null;
 let lastHash = location.hash;
@@ -295,7 +296,7 @@ async function listPage(gen, query) {
             <strong>每日评测目标（来自配置管理）</strong>
             <div class="quick-chips">
               <a class="quick-chip" href="#/configs">管理例行配置 →</a>
-              <button type="button" class="quick-chip" data-sched-preset="enabled">全部启用</button>
+              <button type="button" class="quick-chip" data-sched-preset="enabled">恢复默认</button>
               <button type="button" class="quick-chip" data-sched-preset="agent">仅 Agent Memory</button>
               <button type="button" class="quick-chip" data-sched-preset="baseline">仅 baseline_top50</button>
             </div>
@@ -313,7 +314,7 @@ async function listPage(gen, query) {
         </div>
         <div>
           <div class="sut-source-head">
-            <strong>Agent Memory 代码来源（每次自动拉取最新）</strong>
+            <strong>Agent Memory 代码来源（定时批次统一覆盖所有 Agent Memory 例行目标）</strong>
             <div class="sut-mode-tabs" role="group" aria-label="定时代码来源模式">
               <button type="button" data-sched-sut-mode="branch" aria-pressed="${sched.sut_mode !== "mr"}">官方 / Fork 分支</button>
               <button type="button" data-sched-sut-mode="mr" aria-pressed="${sched.sut_mode === "mr"}">MR 号 / 链接</button>
@@ -609,18 +610,17 @@ async function listPage(gen, query) {
     const diffKey = `daily:${sub.run_dir}`;
     const actions = [];
     if (sub.has_html) {
-      actions.push(`<a href="${escapeHTML(sub.html_url)}" target="_blank" rel="noopener noreferrer">查看报告 ↗</a>`);
+      actions.push(`<a href="${escapeHTML(sub.html_url)}" target="_blank" rel="noopener noreferrer">报告 ↗</a>`);
     } else if (sub.status === "running") {
       actions.push(`<a href="#/suite/${encodeURIComponent(sub.batch_id)}">进度详情</a>`);
     }
-    if (sub.console_task_id) {
+    if (sub.routine_config_id) {
+      actions.push(`<a href="#/config/${escapeHTML(sub.routine_config_id)}?from=configs">编辑模板</a>`);
+    } else if (sub.console_task_id) {
       actions.push(`<a href="#/task/${escapeHTML(sub.console_task_id)}">查看配置</a>`);
     }
-    if (sub.routine_config_id) {
-      actions.push(`<a href="#/config/${escapeHTML(sub.routine_config_id)}">${sub.console_task_id ? "编辑配置" : "查看配置"}</a>`);
-    }
     if (sub.console_task_id && sub.subject_id === "agent_memory") {
-      actions.push(storageLink(sub.console_task_id));
+      actions.push(`<a href="#/storage?task=${escapeHTML(sub.console_task_id)}">存储</a>`);
     }
     const titleLabel = sub.config_group
       ? `${sub.subject_name} · ${sub.config_group}`
@@ -1004,7 +1004,7 @@ async function suiteDetailPage(batchId, gen) {
     .join("");
 
   const archivedSection = (b.archived_runs || []).length
-    ? `<section class="panel"><details><summary>同日历史重跑记录（${b.archived_runs.length} 条）</summary><div class="tablewrap" style="margin-top:12px"><table><thead><tr><th>目录名</th><th class="col-fit">状态</th><th class="col-fit col-center">均分</th><th class="col-fit col-actions">报告</th></tr></thead><tbody>${b.archived_runs
+    ? `<section class="panel"><details id="suite-archived-details"${suiteArchivedOpen.has(batchId) ? " open" : ""}><summary>同日历史重跑记录（${b.archived_runs.length} 条）</summary><div class="tablewrap" style="margin-top:12px"><table><thead><tr><th>目录名</th><th class="col-fit">状态</th><th class="col-fit col-center">均分</th><th class="col-fit col-actions">报告</th></tr></thead><tbody>${b.archived_runs
         .map(
           (r) =>
             `<tr><td><code>${escapeHTML(r.run_name)}</code></td><td class="col-fit">${badge(r)}</td><td class="col-fit col-center">${percent(r.score)}</td><td class="col-fit col-actions">${r.has_html ? `<a href="${escapeHTML(r.html_url)}" target="_blank" rel="noopener noreferrer">查看报告 ↗</a>` : '<span class="muted">—</span>'}</td></tr>`,
@@ -1050,6 +1050,13 @@ async function suiteDetailPage(batchId, gen) {
       }
     };
   }
+  const archivedDetails = main.querySelector("#suite-archived-details");
+  if (archivedDetails) {
+    archivedDetails.addEventListener("toggle", () => {
+      if (archivedDetails.open) suiteArchivedOpen.add(batchId);
+      else suiteArchivedOpen.delete(batchId);
+    });
+  }
   const logDetails = main.querySelector(".daily-live-log");
   const logPre = logDetails?.querySelector("pre");
   if (logPre) {
@@ -1082,10 +1089,13 @@ function subjectVersion(subject) {
   const revision = agent
     ? settings.revision
     : settings.subjects[subject].revision;
-  return `<div class="subject-version"><span>Commit ID <code>${escapeHTML(revision || "未检出")}</code></span>${agent ? `<span>Tag <code>${escapeHTML(settings.tags.join(" · ") || "无对应标签")}</code></span>` : ""}</div>`;
+  const tagHtml = agent && settings.tags?.length
+    ? `<span>Tag <code>${escapeHTML(settings.tags.join(" · "))}</code></span>`
+    : "";
+  return `<div class="subject-version"><span>Commit ID <code>${escapeHTML(revision || "未检出")}</code></span>${tagHtml}</div>`;
 }
 const pythonLabel = (p) =>
-  [p.name, p.version && "Python " + p.version, !p.installed && "未安装"]
+  [p.name, p.version && "Python " + p.version, !p.installed && (p.optional ? "未单独安装，可选" : "未安装")]
     .filter(Boolean)
     .join(" · ");
 const machineOptions = (selected) =>
@@ -1114,8 +1124,8 @@ const cacheHelp = {
 function cacheSwitch(key, enabled, label) {
   return `<span class="memory-switch"><input type="checkbox" role="switch" name="cache_${key}" aria-label="${label}" ${enabled ? "checked" : ""}><span aria-hidden="true"></span></span>`;
 }
-function cacheSize({ bytes, databases }) {
-  if (!databases) return "尚未生成";
+function cacheSize({ bytes, databases }, scope = "shared") {
+  if (!databases) return scope === "tasks" ? "0 B · 默认复用共享缓存" : "0 B";
   const units = ["B", "KiB", "MiB", "GiB", "TiB"];
   let size = bytes,
     unit = 0;
@@ -1125,30 +1135,44 @@ function cacheSize({ bytes, databases }) {
   }
   return `${size.toLocaleString("zh-CN", { maximumFractionDigits: 1 })} ${units[unit]} · ${databases} 个库`;
 }
-async function environmentPage() {
+async function environmentPage(gen) {
+  const fresh = await api("/api/defaults").catch(() => null);
+  if (gen !== generation) return;
+  if (fresh) settings = fresh;
   const catalog = settings.environments;
   const pythons = Object.values(catalog.python_envs)
-    .map(
-      (p) =>
-        `<tr><th scope="row" class="col-fit">${escapeHTML(p.name)}</th><td class="col-fit">${escapeHTML(p.version || "未读取")}</td><td><code>${escapeHTML(p.executable)}</code></td><td class="col-fit col-actions"><span class="badge ${p.installed ? "succeeded" : ""}">${p.installed ? "已安装" : "未安装"}</span></td></tr>`,
-    )
+    .map((p) => {
+      const verTxt = p.installed ? (p.version || "已就绪") : (p.optional ? "—" : "未读取");
+      const badgeCls = p.installed ? "succeeded" : "";
+      const badgeTxt = p.installed ? "已安装" : (p.optional ? "复用日评环境（可选独立）" : "未安装");
+      return `<tr><th scope="row" class="col-fit">${escapeHTML(p.name)}</th><td class="col-fit">${escapeHTML(verTxt)}</td><td><code>${escapeHTML(p.executable)}</code></td><td class="col-fit col-actions"><span class="badge ${badgeCls}">${badgeTxt}</span></td></tr>`;
+    })
     .join("");
-  const backends = Object.entries(catalog.backends)
-    .filter(([, b]) => b.components.length)
-    .map(
-      ([id, b]) => `
-    <div class="rowhead"><h2>检索后端镜像</h2><code>${escapeHTML(id)}</code></div><div class="tablewrap"><table><thead><tr><th class="col-fit">组件</th><th class="col-fit">镜像版本</th><th>基础镜像</th></tr></thead><tbody>
-    ${b.components.map((c) => `<tr><th scope="row" class="col-fit">${escapeHTML(c.name)}</th><td class="col-fit">${escapeHTML(c.version)}</td><td><code>${escapeHTML(c.image)}</code></td></tr>`).join("")}</tbody></table></div>`,
-    )
+  const dockerBackends = Object.entries(catalog.backends).filter(([, b]) => b.components.length);
+  const sharedComponents = dockerBackends[0]?.[1]?.components || [];
+  const backendTagsHtml = dockerBackends
+    .map(([id, b]) => {
+      const readyTxt = b.local_ready === true ? "已就绪" : (b.local_ready === false ? "未拉取" : "状态未知");
+      const readyCls = b.local_ready === true ? "succeeded" : (b.local_ready === false ? "failed" : "");
+      return `<span class="env-image-pill"><code>${escapeHTML(id)}</code>${dockerBackends.length > 1 && id.includes(":v2") ? '<span class="source-tag routine">推荐</span>' : ""}<span class="badge ${readyCls}">${readyTxt}</span></span>`;
+    })
     .join("");
+  const backendsHtml = dockerBackends.length
+    ? `<div class="rowhead"><h2>检索后端镜像</h2></div>
+       <div class="env-image-tags">${backendTagsHtml}</div>
+       <div class="tablewrap"><table><thead><tr><th class="col-fit">组件</th><th class="col-fit">镜像版本</th><th>基础镜像</th></tr></thead><tbody>
+       ${sharedComponents.map((c) => `<tr><th scope="row" class="col-fit">${escapeHTML(c.name)}</th><td class="col-fit">${escapeHTML(c.version)}</td><td><code>${escapeHTML(c.image)}</code></td></tr>`).join("")}</tbody></table></div>`
+    : "";
+  const nodeHost = catalog.hostname || catalog.machines[0] || "localhost";
+  const regHosts = (catalog.machines || []).join(" · ");
   main.innerHTML =
-    header("环境管理", "查看登记的执行机，以及本地评测依赖和镜像构建版本。") +
-    `<div class="env-host"><label>执行机<select>${machineOptions(catalog.machines[0])}</select></label><small>任务由当前控制台所在节点启动。</small></div>
+    header("环境管理", "查看当前执行节点、本地评测依赖与检索后端镜像状态。") +
+    `<div class="env-host-strip"><span>当前节点 <code>${escapeHTML(nodeHost)}</code></span>${regHosts ? `<span>登记地址 <code>${escapeHTML(regHosts)}</code></span>` : ""}<small>任务由当前控制台所在节点直接调度启动。</small></div>
     <div class="env-panels"><section class="panel"><div class="rowhead"><h2>Python 执行环境</h2></div><div class="tablewrap"><table><thead><tr><th class="col-fit">环境</th><th class="col-fit">Python 版本</th><th>解释器路径</th><th class="col-fit col-actions">本地状态</th></tr></thead><tbody>${pythons}</tbody></table></div>
-    <p class="help">路径相对于本机评测依赖目录。竞品检索可使用独立环境，准备与评分使用日评环境。</p></section>
-    <section class="panel">${backends}<p class="help">Agent Memory 使用此镜像组合。Resurface 和 mnemotree 使用任务独立的 SQLite。</p></section>
+    <p class="help">路径相对于本机评测依赖目录。竞品默认直接复用「日评环境」，仅在依赖隔离需要时才需单独安装竞品检索环境。</p></section>
+    <section class="panel">${backendsHtml}<p class="help">Agent Memory 使用此镜像组合。Resurface 和 mnemotree 使用任务独立的 SQLite。</p></section>
     <section class="panel cache-panel"><div class="rowhead"><h2>缓存管理</h2><button type="button" id="refresh-cache">刷新统计</button></div>
-    <div class="tablewrap"><table><thead><tr><th>缓存类型</th><th class="col-fit num">日评共享缓存</th><th class="col-fit num">控制台任务缓存</th><th class="col-fit col-actions">新任务默认</th></tr></thead><tbody>
+    <div class="tablewrap"><table><thead><tr><th>缓存类型</th><th class="col-fit num">日评共享缓存</th><th class="col-fit num">任务独立缓存</th><th class="col-fit col-actions">新任务默认</th></tr></thead><tbody>
     ${Object.entries(cacheLabels)
       .map(
         ([
@@ -1159,7 +1183,7 @@ async function environmentPage() {
       )
       .join("")}
     </tbody></table></div>
-    <p class="help">控制台任务缓存按各任务的独立库合计。默认开关仅对新建任务生效。</p><p class="cache-error" role="status"></p></section></div>`;
+    <p class="help">任务独立缓存仅统计显式使用独立缓存库的任务（默认复用日评共享缓存时为 0 B）。默认开关仅对新建任务生效。</p><p class="cache-error" role="status"></p></section></div>`;
   const panel = main.querySelector(".cache-panel");
   const refresh = panel.querySelector("#refresh-cache");
   const status = panel.querySelector(".cache-error");
@@ -1186,8 +1210,8 @@ async function environmentPage() {
       for (const scope of ["shared", "tasks"]) {
         panel.querySelector(`[data-usage="${scope}-${key}"]`).textContent =
           usage.status === "fulfilled"
-            ? cacheSize(usage.value[scope][key])
-            : "未读取";
+            ? cacheSize(usage.value[scope][key], scope)
+            : "读取失败";
       }
     }
     if (policy.status === "rejected") errors.push("默认开关读取失败");
@@ -1271,7 +1295,7 @@ function subjectTabs(initial, container, show, canSwitch = null) {
   }
   select(initial);
 }
-async function configLibrary(gen) {
+async function configLibrary(gen, initialSubject = "agent_memory") {
   const [items, dailyRunsResp, freshDefaults] = await Promise.all([
     api("/api/tasks"),
     api("/api/daily/runs").catch(() => ({ runs: [] })),
@@ -1281,7 +1305,7 @@ async function configLibrary(gen) {
   if (freshDefaults) settings = freshDefaults;
   main.innerHTML = header(
     "配置管理",
-    "管理每日例行固定配置（每天定时按此运行，不再重复堆积）、草稿与自定义实验配置。",
+    "管理每日例行固定配置（定时触发时统一使用「每日定时」面板设定的代码来源与后端）、草稿与自定义实验配置。",
   );
   const latestByRoutine = new Map();
   for (const batch of dailyRunsResp?.runs || []) {
@@ -1307,7 +1331,8 @@ async function configLibrary(gen) {
   };
   // Exclude historical auto-registered daily run executions; those belong in #/tasks.
   const configItems = items.filter((t) => !t.daily_batch_id);
-  subjectTabs("agent_memory", main, (subject, panel) => {
+  const startTab = Object.hasOwn(settings.subjects, initialSubject) ? initialSubject : "agent_memory";
+  subjectTabs(startTab, main, (subject, panel) => {
     const subjectItems = configItems.filter((t) => subjectOf(t.config) === subject);
     panel.innerHTML =
       subjectVersion(subject) +
@@ -1370,7 +1395,7 @@ async function configLibrary(gen) {
             ? `<div class="latest-run-cell">${badge(latest)} <strong>${percent(latest.score)}</strong><small><a href="#/suite/${encodeURIComponent(latest.batch_id)}">${escapeHTML(fmtBatchTime(latest.batch_id))}</a>${latest.has_html ? ` · <a href="${escapeHTML(latest.html_url)}" target="_blank" rel="noopener noreferrer">报告 ↗</a>` : ""}</small></div>`
             : '<span class="muted">尚未运行</span>';
           const srcCell = subject === "agent_memory"
-            ? `<td class="col-fit mono"><small>${escapeHTML(formatSutRef(t))}</small></td>`
+            ? `<td class="col-fit mono"><small title="每日定时执行时统一跟随「每日定时」面板的仓库与分支；点击「保存并单跑一次」时使用本配置的代码来源">定时跟随调度</small></td>`
             : "";
           return `<tr data-cfg-id="${t.id}">
             <td><a href="#/config/${t.id}?from=configs"><strong>${escapeHTML(cfg.name)}</strong></a><span class="source-tag scheduled">每日例行</span><small>${escapeHTML(summary)} · ${escapeHTML(cfg.cache_scope || "shared_ro")}</small></td>
@@ -1416,7 +1441,7 @@ async function configLibrary(gen) {
           try {
             await api(`/api/tasks/${cid}/routine`, { enabled: inp.checked });
             notify(inp.checked ? "已加入每日例行" : "已移出每日例行（保留为草稿）");
-            await configLibrary(gen);
+            await configLibrary(gen, subject);
           } catch (err) {
             inp.checked = !inp.checked;
             notify(err.message);
@@ -1432,7 +1457,7 @@ async function configLibrary(gen) {
           try {
             await api(`/api/tasks/${cid}/routine`, { enabled: true });
             notify("已加入每日例行");
-            await configLibrary(gen);
+            await configLibrary(gen, subject);
           } catch (err) {
             notify(err.message);
             b.disabled = false;
@@ -1448,7 +1473,7 @@ async function configLibrary(gen) {
           try {
             await api(`/api/tasks/${cid}/delete`, {});
             notify(`已删除配置「${cname}」`);
-            await configLibrary(gen);
+            await configLibrary(gen, subject);
           } catch (err) {
             notify(err.message);
             b.disabled = false;
@@ -1530,7 +1555,7 @@ async function configPage(id, copy, gen, requestedSubject, requestedRoutine = fa
     }
     panel.replaceChildren(forms.get(subject));
   }, canSwitchSubject);
-  function buildForm(cfg, overrideTaskId, overrideRoutine) {
+  function buildForm(cfg, overrideTaskId, overrideRoutine, forceMemoryMode = null) {
     let taskId =
       overrideTaskId !== undefined
         ? overrideTaskId
@@ -1644,11 +1669,11 @@ async function configPage(id, copy, gen, requestedSubject, requestedRoutine = fa
       agent
         ? `<div class="sdk-mode"><label>Agent Memory 配置方式 <select id="memory-mode"><option value="daily">日评参数 · 图形 / JSON（推荐）</option><option value="sdk">插件流程画布 · SDK YAML</option></select></label></div>
     <fieldset id="daily-fields"><section class="panel" id="memory-editor"></section>
-    <details class="panel text-config-fold"><summary>Agent Memory 纯文本配置（JSON，按需展开）</summary><div class="memory-text-panel" aria-labelledby="memory-text-title">
-      <div class="rowhead"><h2 id="memory-text-title"><label for="memory-text">Agent Memory 纯文本配置</label></h2>
-        <div class="actions"><button type="button" data-memory-action="export">↑ 图形转文本</button><button type="button" data-memory-action="apply">↓ 文本转图形</button></div>
-      </div><p class="help" id="memory-text-help">使用 JSON 编辑。修改 defaults 中的默认值会生成覆盖项，删除 overrides 中的参数可恢复默认值。</p>
-      <textarea id="memory-text" rows="7" spellcheck="false" autocapitalize="off" aria-describedby="memory-text-help memory-text-status"></textarea>
+    <details class="panel text-config-fold"><summary>Agent Memory 纯文本配置（JSON，按需展开）</summary><div class="memory-text-panel">
+      <div class="rowhead"><p class="help fold-help" id="memory-text-help">使用 JSON 编辑。修改 defaults 中的默认值会生成覆盖项，删除 overrides 中的参数可恢复默认值。</p>
+        <div class="actions"><button type="button" data-memory-action="export">↓ 图形转文本</button><button type="button" data-memory-action="apply">↑ 文本转图形</button></div>
+      </div>
+      <textarea id="memory-text" class="fold-textarea" aria-label="Agent Memory 纯文本配置（JSON）" rows="7" spellcheck="false" autocapitalize="off" aria-describedby="memory-text-help memory-text-status"></textarea>
       <p id="memory-text-status" role="status" aria-live="polite"></p>
     </div></details>
     <section class="panel kv-panel"><div class="rowhead"><h2>自定义参数</h2><button type="button" id="add-kv">+ 添加参数</button></div><p class="help">参数键相对于 memory_api，值支持数值、布尔值和枚举。</p><datalist id="known-parameters"></datalist><div id="kv"></div></section></fieldset>
@@ -1656,8 +1681,8 @@ async function configPage(id, copy, gen, requestedSubject, requestedRoutine = fa
     ${field("sdk-cutoff","检索深度 Top K",cfg.cutoff,"number",'min="1" max="200"')}
     <label>Embedding API Key<input type="password" name="embedding-key" autocomplete="off" placeholder="可选，仅用于本次启动"></label>
     <label>精排 API Key<input type="password" name="reranker-key" autocomplete="off" placeholder="可选，仅用于本次启动"></label>
-    </div></section><section class="panel"><div class="rowhead"><h2>评测接入方式</h2><label><select id="memory-access" aria-label="评测接入方式"><option value="sdk">SDK 进程内调用</option><option value="mcp">MCP 独立服务</option></select></label></div><p id="memory-access-path" class="muted" role="status"></p></section><section class="panel" id="sdk-editor"></section><details class="panel text-config-fold"><summary>SDK YAML 纯文本配置（按需展开）</summary><div class="memory-text-panel"><div class="rowhead"><h2><label for="sdk-text">Agent Memory 纯文本配置</label></h2><div class="actions"><button type="button" id="sdk-export">↓ 画布转 YAML</button><button type="button" id="sdk-apply">↑ YAML 转画布</button></div></div>
-    <textarea id="sdk-text" rows="8" spellcheck="false" aria-describedby="sdk-status"></textarea><p id="sdk-status" role="status"></p></div></details></fieldset>`
+    </div></section><section class="panel"><div class="rowhead"><h2>评测接入方式</h2><label><select id="memory-access" aria-label="评测接入方式"><option value="sdk">SDK 进程内调用</option><option value="mcp">MCP 独立服务</option></select></label></div><p id="memory-access-path" class="muted" role="status"></p></section><section class="panel" id="sdk-editor"></section><details class="panel text-config-fold"><summary>SDK YAML 纯文本配置（按需展开）</summary><div class="memory-text-panel"><div class="rowhead"><span class="help fold-help">画布与 YAML 可双向转换；手动修改后请先点击「YAML 转画布」。</span><div class="actions"><button type="button" id="sdk-export">↓ 画布转 YAML</button><button type="button" id="sdk-apply">↑ YAML 转画布</button></div></div>
+    <textarea id="sdk-text" class="fold-textarea" aria-label="SDK YAML 纯文本配置" rows="8" spellcheck="false" aria-describedby="sdk-status"></textarea><p id="sdk-status" role="status"></p></div></details></fieldset>`
         : `<section class="panel"><h2>${escapeHTML(meta.label)} 配置</h2><div class="native-fields">
     ${field("cutoff", "检索深度 Top K", cfg.cutoff, "number", 'min="1" max="200"')}
     ${Object.entries(meta.fields)
@@ -1674,7 +1699,23 @@ async function configPage(id, copy, gen, requestedSubject, requestedRoutine = fa
       )
       .join("")}</div></section>`
     }`;
-    const collectMemory = agent ? mountMemoryModes(form, settings, cfg, sdkYaml, task && cfg.subject_id === initial ? id : null, copy) : null;
+    const collectMemory = agent ? mountMemoryModes(form, settings, cfg, sdkYaml, task && cfg.subject_id === initial ? id : null, copy, forceMemoryMode) : null;
+    if (agent) {
+      form.querySelector("#sdk-editor")?.addEventListener("profilechange", () => {
+        formDirty = true;
+      });
+    }
+    form.addEventListener("invalid", (ev) => {
+      let cur = ev.target?.closest?.("details");
+      while (cur) {
+        cur.open = true;
+        cur = cur.parentElement?.closest?.("details");
+      }
+      const errBox = form.querySelector(".formerror");
+      if (errBox && ev.target?.validationMessage) {
+        errBox.textContent = `表单校验未通过：${ev.target.validationMessage}`;
+      }
+    }, true);
     const advSummary = form.querySelector("#adv-summary");
     function updateAdvSummary() {
       if (!advSummary) return;
@@ -1809,7 +1850,19 @@ async function configPage(id, copy, gen, requestedSubject, requestedRoutine = fa
             k.includes(":v2"),
           );
           const nextCfg = structuredClone(cfg);
-          nextCfg.name = form.elements.name.value.trim() || cfg.name;
+          const presetNames = {
+            daily_baseline: "Agent Memory · baseline_top50（422 题）",
+            daily_infer_false: "Agent Memory · infer_false（422 题）",
+            smoke_8: "Agent Memory · 8 题快速冒烟",
+          };
+          const defaultNames = new Set([
+            settings.subjects.agent_memory.config.name,
+            ...Object.values(presetNames),
+          ]);
+          const curName = form.elements.name.value.trim();
+          nextCfg.name = (!curName || defaultNames.has(curName))
+            ? (presetNames[presetKey] || curName || cfg.name)
+            : curName;
           nextCfg.endpoint = form.elements.endpoint.value.trim() || cfg.endpoint;
           nextCfg.model = form.elements.model.value.trim() || cfg.model;
           nextCfg.sut_source = {
@@ -1850,7 +1903,7 @@ async function configPage(id, copy, gen, requestedSubject, requestedRoutine = fa
             nextCfg.classifier = "llm";
           }
           const wantRoutineNow = Boolean(form.elements.daily_routine?.checked);
-          const rebuilt = buildForm(nextCfg, taskId, wantRoutineNow);
+          const rebuilt = buildForm(nextCfg, taskId, wantRoutineNow, "daily");
           forms.set("agent_memory", rebuilt);
           if (activeSubjectPanel) activeSubjectPanel.replaceChildren(rebuilt);
           formDirty = true;
@@ -1945,16 +1998,25 @@ async function configPage(id, copy, gen, requestedSubject, requestedRoutine = fa
         collectMemory?.saveView(taskId);
         if (action === "start") {
           let runTaskId = taskId;
+          let clonedOneOffId = null;
           if (wantRoutine) {
             // Keep the routine template permanently editable; clone a one-off task for manual run.
             const clone = await api("/api/tasks", { ...config, daily_routine: false });
             runTaskId = clone.id;
+            clonedOneOffId = clone.id;
           }
-          await api(`/api/tasks/${runTaskId}/start`, {
-            config,
-            key: String(raw.get("key") || ""),
-            service_keys: {embedding: raw.get("embedding-key") || "", reranker: raw.get("reranker-key") || ""},
-          });
+          try {
+            await api(`/api/tasks/${runTaskId}/start`, {
+              config,
+              key: String(raw.get("key") || ""),
+              service_keys: {embedding: raw.get("embedding-key") || "", reranker: raw.get("reranker-key") || ""},
+            });
+          } catch (startErr) {
+            if (clonedOneOffId) {
+              await api(`/api/tasks/${clonedOneOffId}/delete`, {}).catch(() => {});
+            }
+            throw startErr;
+          }
           form.elements.key.value = "";
           formDirty = false;
           notify(wantRoutine ? "例行配置已保存，已启动单次评测" : "评测已启动");
@@ -2111,7 +2173,7 @@ async function detail(id, gen) {
 async function storagePage(gen, query) {
   const catalog = await api("/api/explorer");
   if (gen !== generation) return;
-  const sources = catalog.tasks.map(t => [t.id, t.id + " · " + t.name]);
+  const sources = catalog.tasks.map(t => [t.id, `${t.name} · #${t.id.slice(0, 8)}`]);
   if (catalog.mcp) sources.push(["mcp", "本机 MCP 运行时"]);
   const params = new URLSearchParams(query);
   const initial = params.get("task") || sources[0]?.[0];
@@ -2145,7 +2207,14 @@ async function storagePage(gen, query) {
     try {
       const stores = source === "mcp" ? [] : await api(`/api/explorer/${source}/stores`);
       if (gen !== generation || task.value !== source) return;
-      store.replaceChildren(...stores.map(s => new Option(s.name, s.id)));
+      store.replaceChildren(
+        ...stores.map((s) =>
+          new Option(
+            s.sample != null ? `${s.name}（样本 #${s.sample}）` : s.name,
+            s.id,
+          ),
+        ),
+      );
       if (stores.some(s => s.id === wanted)) store.value = wanted;
       if (!stores.length) store.add(new Option("尚无记忆快照", ""));
       store.disabled = stores.length < 2;
@@ -2315,7 +2384,8 @@ async function dailyPage(gen, query) {
   const trendFrame = main.querySelector("#daily-trend-frame");
   if (trendFrame) {
     dailyResizeListener = (ev) => {
-      if (ev.origin !== location.origin || ev.source !== trendFrame.contentWindow) return;
+      if (ev.source !== trendFrame.contentWindow) return;
+      if (ev.origin !== "null" && ev.origin !== location.origin) return;
       if (!ev.data || ev.data.type !== "mem2-daily-trend-height") return;
       const h = Number(ev.data.height);
       if (Number.isFinite(h) && h > 0) {
@@ -2471,7 +2541,7 @@ async function route(opts = {}) {
     if (gen !== generation) return;
     if (page === "daily") await dailyPage(gen, query);
     else if (page === "storage") await storagePage(gen, query);
-    else if (page === "environments") await environmentPage();
+    else if (page === "environments") await environmentPage(gen);
     else if (page === "configs") await configLibrary(gen);
     else if (page === "config" || page === "copy") {
       const sp = new URLSearchParams(query);

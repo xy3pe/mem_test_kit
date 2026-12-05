@@ -46,28 +46,19 @@ from latency_stats import (
     is_finite_number,
 )
 from report_theme import (
+    DATASET_LABELS,
     REPORT_THEME_CSS,
+    TASK_FAMILY_LABELS,
     THEME_INIT_SCRIPT,
     THEME_TOGGLE_SCRIPT,
     render_stacked_bar_html,
     render_topbar_html,
+    sanitize_json_value,
 )
 
 DAILY_REPORT_SCHEMA_VERSION = 1
 DAILY_REPORT_KIND = "daily_subject_evaluation_report"
 SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
-
-DATASET_LABELS = {
-    "beam": "BEAM",
-    "locomo_refined": "LoCoMo Refined",
-    "longmemeval": "LongMemEval",
-    "personamem": "PersonaMem",
-    "halumem": "HaluMem",
-    "perltqa_zh": "PerLTQA 中文",
-    "timlmembench_zh": "TimlMemBench 中文",
-    "lifebench_zh": "LifeBench 中文",
-    "groupmembench": "GroupMemBench",
-}
 
 STAGE_TO_PHASE = {
     "extract": "history_build",
@@ -168,9 +159,12 @@ def _canonical_sha256(payload: Any) -> str:
 
 
 def _round_opt(value: float | None, digits: int = 4) -> float | None:
-    if value is None:
+    if value is None or isinstance(value, bool):
         return None
-    return round(float(value), digits)
+    val = float(value)
+    if not math.isfinite(val):
+        return None
+    return round(val, digits)
 
 
 def _percentile_summary(values: Sequence[float]) -> dict[str, float | int | None]:
@@ -450,7 +444,6 @@ def _accuracy_summary_for_outcomes(
     succeeded = [o for o in outcomes if o.status == "succeeded"]
     failed = [o for o in outcomes if o.status == "failed"]
     blocked = [o for o in outcomes if o.status == "blocked"]
-    other_incomplete = len(outcomes) - len(succeeded) - len(failed) - len(blocked)
 
     scored_values = [float(o.score) for o in succeeded if o.score is not None]
     binary = [o for o in succeeded if o.passed is not None]
@@ -502,8 +495,7 @@ def _accuracy_summary_for_outcomes(
         "succeeded_questions": len(succeeded),
         "failed_questions": len(failed),
         "blocked_questions": len(blocked),
-        "incomplete_questions": max(0, planned_count - len(succeeded))
-        + max(0, other_incomplete - max(0, planned_count - len(outcomes))),
+        "incomplete_questions": max(0, max(planned_count, len(outcomes)) - len(succeeded)),
         "overall_mean_score": _round_opt(overall_mean, 6),
         "overall_mean_score_percent": _round_opt(
             overall_mean * 100.0 if overall_mean is not None else None, 2
@@ -1627,22 +1619,6 @@ _SYSTEM_PARAM_VAL_LABELS = {
     "keyword": "关键词",
     "llm": "大模型",
     "dense": "向量",
-}
-
-TASK_FAMILY_LABELS = {
-    "single_fact_recall": "单事实召回",
-    "multi_fact_synthesis": "多事实综合",
-    "inferential_reasoning": "推理判断",
-    "temporal_reasoning": "时序推理",
-    "knowledge_update": "知识更新",
-    "preference_personalization": "偏好与个性化",
-    "ownership_attribution": "归属辨别",
-    "abstention": "拒答（信息不足）",
-    "contradiction_resolution": "矛盾消解",
-    "forget_compliance": "遗忘指令遵循",
-    "sensitive_protection": "敏感信息保护",
-    "instruction_compliance": "指令遵循",
-    "summarization": "摘要总结",
 }
 
 _METRIC_NAME_LABELS = {
@@ -2959,7 +2935,7 @@ def _render_question_detail_body_html(
             f"<span>答案生成 <strong>{_fmt_num(st.get('answer'), digits=2)} s</strong></span>",
             f"<span>用户 E2E <strong>{_fmt_num(_row_user_e2e_s(dur_row), digits=2)} s</strong></span>",
             f"<span>自动判分 <strong>{_fmt_num(st.get('judge'), digits=2)} s</strong></span>",
-            f"<span>单题评测总计 <strong>{_fmt_num(st.get('query_total'), digits=2)} s</strong></span>",
+            f"<span>单题评测总计 <strong>{_fmt_num(dur_row.get('query_total_seconds') if dur_row.get('query_total_seconds') is not None else st.get('query_total'), digits=2)} s</strong></span>",
             (
                 f"<span>记忆构建均摊 <strong>{_fmt_num(st.get('history_build_allocated'), digits=2)} s</strong>"
                 f"（原始 {_fmt_num(st.get('history_build_raw'), digits=2)} s / {escape(str(dur_row.get('history_shared_by', 1)))} 题共享）</span>"
@@ -3528,7 +3504,7 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
     # - anchor columns (no v-col): always visible in all 4 views
     # - v-col + v-ov / v-lat / v-tok: visible in matching preset view(s) and in "all"
     q_headers_spec: list[tuple[str, str]] = [
-        ("#", "num"),
+        ("#", "num col-sticky-idx"),
         ("题目 ID", "col-sticky"),
         ("数据集", "col-nowrap"),
         ("题型", "col-nowrap v-col v-ov"),
@@ -3711,7 +3687,7 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
         )
         q_tbody_parts.append(
             f"<tr{tr_attrs}>"
-            f'<td class="num">{escape(str(row["index"]))}</td>'
+            f'<td class="num col-sticky-idx">{escape(str(row["index"]))}</td>'
             f'<td class="col-sticky"><code>{escape(str(row["query_id"]))}</code></td>'
             f'<td class="col-nowrap">{escape(str(row["dataset_name"]))}</td>'
             f'<td class="col-nowrap v-col v-ov">{escape(_fmt_task_family(row["canonical_family"] or row["raw_family"]))}</td>'
@@ -3725,7 +3701,7 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
             f'<td class="num v-col v-lat">{escape(_fmt_num(dur_stages.get("answer"), digits=2))}</td>'
             f'<td class="num v-col v-ov v-lat">{escape(_fmt_num(e2e_s_val, digits=2))}</td>'
             f'<td class="num v-col v-lat">{escape(_fmt_num(dur_stages.get("judge"), digits=2))}</td>'
-            f'<td class="num v-col v-lat">{escape(_fmt_num(dur_stages.get("query_total"), digits=2))}</td>'
+            f'<td class="num v-col v-lat">{escape(_fmt_num((dur_row or {}).get("query_total_seconds") if (dur_row or {}).get("query_total_seconds") is not None else dur_stages.get("query_total"), digits=2))}</td>'
             f'<td class="num v-col v-lat">{escape(_fmt_num(dur_stages.get("history_build_allocated"), digits=2))}</td>'
             f'<td class="num v-col v-tok">{escape(_fmt_num((tok_row or {}).get("history_shared_by")))}</td>'
             f'<td class="num col-nowrap v-col v-tok" title="实际消耗 / 含缓存等效">{escape(h_alloc_cell)}</td>'
@@ -3750,8 +3726,8 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
         '<div class="q-pager-controls">'
         '<label for="q-page-size">每页</label>'
         '<select id="q-page-size" class="filter-select" aria-label="每页显示条数">'
-        '<option value="25">25 条</option>'
-        '<option value="50" selected>50 条</option>'
+        '<option value="25" selected>25 条</option>'
+        '<option value="50">50 条</option>'
         '<option value="100">100 条</option>'
         '<option value="0">全部</option>'
         "</select>"
@@ -4130,7 +4106,7 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
     if s1.get("completion_reason") == "time_boxed":
         top_badges.append(("8h 兜底截断", "warn"))
     parents = [("报告总目录", "../../"), ("跨天趋势看板", "../../daily-trend.html"), ("当日汇总", "../daily-summary.html")]
-    if s2["config_group"] == "console" and s2.get("description") == "本地任务控制台":
+    if s2["config_group"] == "console" or s2.get("description") == "本地任务控制台":
         parents = [("任务管理", "/#/tasks")]
     topbar_html = render_topbar_html(
         breadcrumbs=[*parents, (f"{s1['subject_name']} ({s2['config_group']})", None)],
@@ -4202,7 +4178,7 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
   var table = document.getElementById('q-detail-table');
   if (!table) return;
   var tbody = table.querySelector('tbody');
-  var state = {{view: 'overview', mode: 'all', diag: '', ds: '', q: '', sort: 'default', page: 1, pageSize: 50}};
+  var state = {{view: 'overview', mode: 'all', diag: '', ds: '', q: '', sort: 'default', page: 1, pageSize: 25}};
   var lastMatched = [];
   var pairs = [];
   tbody.querySelectorAll('tr.q-row').forEach(function(row) {{
@@ -4303,6 +4279,15 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
       p.row.hidden = !inPage;
       if (!inPage) toggleRow(p.row, false);
     }});
+    var emptyRow = tbody.querySelector('tr.empty-filter-row');
+    if (!emptyRow) {{
+      emptyRow = document.createElement('tr');
+      emptyRow.className = 'empty-filter-row';
+      var colCount = table.querySelectorAll('thead th').length || 10;
+      emptyRow.innerHTML = '<td colspan="' + colCount + '">没有匹配的题目，请调整筛选条件。</td>';
+      tbody.appendChild(emptyRow);
+    }}
+    emptyRow.hidden = total > 0;
     var pager = document.getElementById('q-pager');
     var info = document.getElementById('q-pager-info');
     var prevBtn = document.getElementById('q-prev-page');
@@ -4468,6 +4453,14 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
   }});
   setView('overview');
   applyFilters();
+  if (/^\\/reports\\/[a-f0-9]{{32}}$/.test(location.pathname || '')) {{
+    document.querySelectorAll('footer a[href]').forEach(function(a) {{
+      var h = a.getAttribute('href') || '';
+      if (/^daily_eval_report\\.(json|md|html)$/.test(h)) {{
+        a.setAttribute('href', location.pathname + '/' + h);
+      }}
+    }});
+  }}
 }})();
 </script>
 </body></html>
@@ -4482,7 +4475,8 @@ def write_daily_report(
     md_path = root / REPORT_FILENAMES[1]
     html_path = root / REPORT_FILENAMES[2]
     _atomic_write_text(
-        json_path, json.dumps(report, ensure_ascii=False, indent=2) + "\n"
+        json_path,
+        json.dumps(sanitize_json_value(report), ensure_ascii=False, indent=2, allow_nan=False) + "\n",
     )
     _atomic_write_text(md_path, render_daily_report_markdown(report))
     _atomic_write_text(html_path, render_daily_report_html(report))

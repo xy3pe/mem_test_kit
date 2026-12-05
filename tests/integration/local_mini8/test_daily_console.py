@@ -688,6 +688,7 @@ class ConsoleTests(unittest.TestCase):
         code, csp, body = get(f"/diffs/{t1['id']}/{t2['id']}")
         self.assertEqual(code, 200)
         self.assertIn("allow-downloads", csp)
+        self.assertIn("allow-popups-to-escape-sandbox", csp)
         html_diff = body.decode("utf-8")
         self.assertIn("同题配对归因 Diff 报告", html_diff)
         self.assertIn(f"/comparisons/{t1['id']}/{t2['id']}", html_diff)
@@ -859,3 +860,75 @@ class ConsoleTests(unittest.TestCase):
         self.assertIsNone(alloc)
         # Dead local port returns False from _tcp_listening
         self.assertFalse(console_explorer._tcp_listening("http://127.0.0.1:1"))
+
+        # 4) console_explorer log_page trims incomplete trailing UTF-8 sequence for running task & isolates corrupted builds
+        log_task = tasks.create(self.root, self.cfg)
+        log_dir = self.root / log_task["id"]
+        doc_run = tasks.read_task(log_dir)
+        doc_run["status"] = "running"
+        tasks.write_json(log_dir / "task.json", doc_run)
+        # Write valid Chinese + 2 leading bytes of a 3-byte UTF-8 char (incomplete)
+        (log_dir / "execution.log").write_bytes("日志开始".encode("utf-8") + b"\xe4\xb8")
+        page = console_explorer.log_page(log_dir, {})
+        self.assertTrue(page["task_active"])
+        self.assertEqual(page["text"], "日志开始")
+        self.assertEqual(page["end"], len("日志开始".encode("utf-8")))
+        # Corrupted history-build JSON in REAL _build_dir is ignored while valid store works for list/get/backends
+        hdir = console_explorer._build_dir(log_dir)
+        hdir.mkdir(parents=True)
+        (hdir / ("a" * 64 + ".json")).write_text("{corrupt", encoding="utf-8")
+        tasks.write_json(log_dir / "run" / "mini8-run.json", {"run_id": "run_real_01"})
+        valid_id = "b" * 64
+        valid_scope = {"org": "o1", "space": "s1", "user": "u1", "agent": "a1", "session": "sess1"}
+        tasks.write_json(hdir / f"{valid_id}.json", {
+            "history_id": "hist_real_01",
+            "sample_id": 7,
+            "allocation": {
+                "schema_version": 1,
+                "memory_store_id": "c" * 64,
+                "run_id": "run_real_01",
+                "sample_id": 7,
+                "sample_attempt": 1,
+                "purpose": "daily_eval_history",
+                "method_fingerprint": "d" * 64,
+                "created_at": "2026-12-05T00:00:00+00:00",
+                "scope": valid_scope,
+                "redis": {"url_identity": "redis://127.0.0.1:1/0", "database": 0, "scope_prefix": "o1:s1:u1:a1:sess1:"},
+                "elasticsearch": {"endpoint_identity": "http://127.0.0.1:1", "indexes": ["idx_0", "idx_1", "idx_2"]},
+                "milvus": {"uri_identity": "http://127.0.0.1:1", "collections": ["col_0", "col_1", "col_2"]},
+            },
+            "persisted_units": [{"id": "unit_01", "scope": valid_scope, "tier": "core", "lifecycle": "active"}],
+        })
+        catalog = console_explorer.store_catalog(log_dir)
+        self.assertEqual([s["id"] for s in catalog], [valid_id])
+        listed = console_explorer.task_read(log_dir, valid_id, "list", {"scope": valid_scope})
+        self.assertEqual(listed["count"], 1)
+        got = console_explorer.task_read(log_dir, valid_id, "get", {"scope": valid_scope, "unit_id": "unit_01"})
+        self.assertEqual(got["id"], "unit_01")
+        # External task with offline ports must NOT claim ephemeral_recycled=True
+        ext_backends = console_explorer.task_read(log_dir, valid_id, "backends", {})
+        self.assertFalse(ext_backends.get("ephemeral_recycled", False))
+        self.assertIn("elasticsearch", ext_backends.get("backends_offline", []))
+        # Ephemeral-docker task with offline ports MUST set ephemeral_recycled=True
+        doc_run["config"]["backend_mode"] = "ephemeral-docker"
+        tasks.write_json(log_dir / "task.json", doc_run)
+        ephem_backends = console_explorer.task_read(log_dir, valid_id, "backends", {})
+        self.assertTrue(ephem_backends.get("ephemeral_recycled"))
+
+        # 5) SDK routine target records sdk_profile_file matching the suffixed filename & ephemeral env marker
+        from backend_container import EphemeralBackendEndpoints
+        ep_env = EphemeralBackendEndpoints("c", 16483, 19200, 19539).env_overrides()
+        self.assertEqual(ep_env["MINI8_EPHEMERAL_BACKEND"], "1")
+        profile = deepcopy(sdk.EXAMPLE)
+        profile["globals"]["rerank_enabled"] = False
+        sdk_cfg = {**self.cfg, "sdk_profile": profile}
+        sdk_dir = self.root / "sdk-routine-out"
+        sdk_dir.mkdir()
+        target = tasks.build_target_entry(
+            sdk_dir, ROOT, sdk_cfg,
+            target_id="agent_memory__sdk_custom",
+            config_group="sdk_custom",
+            artifact_suffix="0_sdk_custom",
+        )
+        self.assertEqual(target["system_params"]["sdk_profile_file"], "sdk-profile-0_sdk_custom.json")
+        self.assertTrue((sdk_dir / "sdk-profile-0_sdk_custom.json").is_file())

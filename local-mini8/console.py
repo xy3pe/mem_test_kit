@@ -23,9 +23,10 @@ from evaluation.control import sut_source
 from evaluation.sut.explorer_backends import BackendError, local_url
 from daily_diff import diff_runs, render_daily_diff_html, render_daily_diff_markdown
 from daily_report import DATASET_LABELS, TASK_FAMILY_LABELS
-from daily_runner import build_daily_trend
+from daily_runner import build_daily_trend, render_daily_trend_markdown
 from daily_summary import build_task_comparison, render_daily_summary_html
 from daily_trend_html import render_daily_trend_html
+from report_theme import sanitize_json_value
 
 DATE_DIR_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:_\d{2}-\d{2}-\d{2})?$")
 RUN_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,160}$")
@@ -284,7 +285,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
-        csp = ("sandbox allow-scripts allow-downloads allow-popups; default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'"
+        csp = ("sandbox allow-scripts allow-downloads allow-popups allow-popups-to-escape-sandbox; default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'"
                if report else "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
         if explorer_page:
             csp = "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'"
@@ -524,7 +525,7 @@ class Handler(BaseHTTPRequestHandler):
                     back_href, back_label = f"/#/task/{task_id}", "任务详情"
                     export_href = f"/task-vs-daily-diff/{task_id}/{d_date}/{d_run}"
                 if ext == "json":
-                    return self.respond(200, json.dumps(diff_doc, ensure_ascii=False, indent=2).encode(), "application/json", report=True)
+                    return self.respond(200, json.dumps(sanitize_json_value(diff_doc), ensure_ascii=False, indent=2, allow_nan=False).encode(), "application/json", report=True)
                 if ext == "md":
                     return self.respond(200, render_daily_diff_markdown(diff_doc).encode(), "text/plain", report=True)
                 html = render_daily_diff_html(
@@ -548,7 +549,7 @@ class Handler(BaseHTTPRequestHandler):
                     pair.append((role, ident, task["config"]["name"], folder / "run"))
                 diff_doc = diff_runs(pair[0][3], pair[1][3])
                 if ext == "json":
-                    return self.respond(200, json.dumps(diff_doc, ensure_ascii=False, indent=2).encode(), "application/json", report=True)
+                    return self.respond(200, json.dumps(sanitize_json_value(diff_doc), ensure_ascii=False, indent=2, allow_nan=False).encode(), "application/json", report=True)
                 if ext == "md":
                     return self.respond(200, render_daily_diff_markdown(diff_doc).encode(), "text/plain", report=True)
                 html = render_daily_diff_html(
@@ -577,7 +578,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise FileNotFoundError("日评报告不存在")
                 diff_doc = diff_runs(dir_a, dir_b)
                 if ext == "json":
-                    return self.respond(200, json.dumps(diff_doc, ensure_ascii=False, indent=2).encode(), "application/json", report=True)
+                    return self.respond(200, json.dumps(sanitize_json_value(diff_doc), ensure_ascii=False, indent=2, allow_nan=False).encode(), "application/json", report=True)
                 if ext == "md":
                     return self.respond(200, render_daily_diff_markdown(diff_doc).encode(), "text/plain", report=True)
                 html = render_daily_diff_html(
@@ -591,28 +592,66 @@ class Handler(BaseHTTPRequestHandler):
                     export_base_href=f"/daily-diffs/{d_a}/{r_a}/{d_b}/{r_b}",
                 )
                 return self.respond(200, html.encode(), "text/html", report=True)
+            if not post and path in {"/daily-reports", "/daily-reports/"}:
+                self.send_response(302)
+                self.send_header("Location", "/#/daily")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            match = re.fullmatch(r"/daily-reports/(\d{4}-\d{2}-\d{2}(?:_\d{2}-\d{2}-\d{2})?)/?", path)
+            if not post and match:
+                self.send_response(302)
+                self.send_header("Location", f"/#/suite/{match[1]}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             match = re.fullmatch(r"/daily-reports/daily-trend\.(html|json|md)", path)
             if not post and match:
                 ext = match[1]
                 d_root = _daily_reports_root(self.server)
                 target = _safe_daily_child(d_root, f"daily-trend.{ext}")
-                if ext in {"html", "json"} and _daily_reports_catalog(d_root)["days"]:
+                if _daily_reports_catalog(d_root)["days"]:
                     stale = not target.is_file()
                     if not stale:
                         try:
                             t_mtime = target.stat().st_mtime
-                            tpl_mtime = (KIT / "local-mini8/daily_trend_html.py").stat().st_mtime
-                            stale = t_mtime < max(d_root.stat().st_mtime, tpl_mtime)
+                            src_mtimes = [d_root.stat().st_mtime]
+                            for tpl_rel in (
+                                "local-mini8/daily_trend_html.py",
+                                "local-mini8/daily_runner.py",
+                                "local-mini8/report_theme.py",
+                            ):
+                                tpl_p = KIT / tpl_rel
+                                if tpl_p.is_file():
+                                    src_mtimes.append(tpl_p.stat().st_mtime)
+                            for day_dir in d_root.iterdir():
+                                if not day_dir.is_dir() or not DATE_DIR_RE.fullmatch(day_dir.name):
+                                    continue
+                                src_mtimes.append(day_dir.stat().st_mtime)
+                                for sub in day_dir.iterdir():
+                                    if not sub.is_dir() or not RUN_NAME_RE.fullmatch(sub.name):
+                                        continue
+                                    rp = sub / "daily_eval_report.json"
+                                    if rp.is_file():
+                                        src_mtimes.append(rp.stat().st_mtime)
+                            stale = t_mtime < max(src_mtimes)
                         except OSError:
                             stale = True
                     if stale:
                         trend_doc = build_daily_trend(d_root)
                         if ext == "json":
-                            return self.respond(200, json.dumps(trend_doc, ensure_ascii=False, indent=2).encode(), "application/json", report=True)
+                            return self.respond(200, json.dumps(sanitize_json_value(trend_doc), ensure_ascii=False, indent=2, allow_nan=False).encode(), "application/json", report=True)
+                        if ext == "md":
+                            return self.respond(200, render_daily_trend_markdown(trend_doc).encode(), "text/plain", report=True)
                         return self.respond(200, render_daily_trend_html(trend_doc).encode(), "text/html", report=True)
                 if target.is_file():
                     return self.respond(200, target.read_bytes(), DAILY_REPORT_EXT_MIME[ext], report=True)
                 raise FileNotFoundError("跨天趋势看板尚未生成")
+            match = re.fullmatch(r"/daily-reports/(\d{4}-\d{2}-\d{2}(?:_\d{2}-\d{2}-\d{2})?)/daily-suite-index\.md", path)
+            if not post and match:
+                d_root = _daily_reports_root(self.server)
+                target = _safe_daily_child(d_root, match[1], "daily-suite-index.md")
+                return self.respond(200, target.read_bytes(), "text/plain", report=True)
             match = re.fullmatch(r"/daily-reports/(\d{4}-\d{2}-\d{2}(?:_\d{2}-\d{2}-\d{2})?)/daily-summary\.(html|json|md)", path)
             if not post and match:
                 d_root = _daily_reports_root(self.server)

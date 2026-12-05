@@ -845,6 +845,66 @@ class ConsoleDailyTriggerAndForkTests(unittest.TestCase):
         self.assertIn("embed-hide", html)
         self.assertIn("对比上期 Diff", html)
         self.assertIn("!r.is_custom_branch && !r.is_smoke", html)
+        # Smoke selection key must NOT appear in the formal selection_keys dropdown
+        self.assertNotIn("mini8-smoke-8", html.split("var DATA = ")[1].split("selection_keys")[1][:120])
+        # Brand-new non-smoke official pool whose first run hit 8h timebox (archived only) MUST appear in selection_keys
+        trend_with_new_pool = dict(trend)
+        trend_with_new_pool["archived_rows"] = list(trend["archived_rows"]) + [
+            {
+                "run_date": "2026-12-05",
+                "selection_key": "daily-v2-500-timebox",
+                "is_complete": False,
+                "is_smoke": False,
+                "is_custom_branch": False,
+                "subject_id": "agent_memory",
+                "config_group": "baseline_top50",
+            }
+        ]
+        html_new_pool = render_daily_trend_html(trend_with_new_pool)
+        self.assertIn("daily-v2-500-timebox", html_new_pool.split("selection_keys")[1][:180])
+
+        # Verify report math, 25-row default pagination, collapsible diff/summary sections & shared labels
+        from daily_report import _accuracy_summary_for_outcomes, CutoffOutcome, render_daily_report_html
+        from daily_summary import _load_previous_complete_scores, build_daily_summary, render_daily_summary_html
+        from daily_diff import diff_runs, render_daily_diff_html, FAMILY_LABELS
+
+        self.assertIn("instruction_compliance", FAMILY_LABELS)
+        self.assertIn("multi_fact_synthesis", FAMILY_LABELS)
+        # Missing outcomes must not be double-counted in incomplete_questions
+        missing_outcomes = [
+            CutoffOutcome(
+                source_id="longmemeval", query_id=f"q{i}", history_id=f"h{i}", top_k=50,
+                status="missing", score=None, passed=None, metric_name="acc",
+            )
+            for i in range(10)
+        ]
+        acc_summary = _accuracy_summary_for_outcomes(missing_outcomes, planned_count=10)
+        self.assertEqual(acc_summary["incomplete_questions"], 10)
+
+        # Single report HTML defaults to 25 rows/page and renders query_total_seconds
+        rep_doc = json.loads((rep_root / "2026-12-04_00-00-00" / "agent_memory__baseline_top50" / "daily_eval_report.json").read_text(encoding="utf-8"))
+        rep_html = render_daily_report_html(rep_doc)
+        self.assertIn('<option value="25" selected>25 条</option>', rep_html)
+        self.assertIn("pageSize: 25", rep_html)
+
+        # Summary previous complete score ignores smoke and custom-branch runs, and folds section 5
+        prev_scores = _load_previous_complete_scores(rep_root, before_date="2026-12-04")
+        self.assertIn(("agent_memory", "baseline_top50", "daily-v1-422-sha"), prev_scores)
+        self.assertFalse(any("smoke" in k[2] for k in prev_scores))
+        sum_doc = build_daily_summary(rep_root / "2026-12-04_00-00-00")
+        sum_html = render_daily_summary_html(sum_doc)
+        self.assertIn('id="g1-s5-box"', sum_html)
+        self.assertIn("pageSize: 25", sum_html)
+
+        # Diff report folds section 3 with 25-row pager and Chinese direction labels
+        diff_doc = diff_runs(
+            rep_root / "2026-12-03_00-00-00" / "agent_memory__baseline_top50",
+            rep_root / "2026-12-04_00-00-00" / "agent_memory__baseline_top50",
+        )
+        diff_html = render_daily_diff_html(diff_doc)
+        self.assertIn('id="sec-q-box"', diff_html)
+        self.assertIn('<option value="25" selected>25 条</option>', diff_html)
+        self.assertIn("pageSize = 25", diff_html)
 
 
 if __name__ == "__main__":
