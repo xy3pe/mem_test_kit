@@ -1580,6 +1580,8 @@ def _fmt_num(value: Any, *, digits: int = 2) -> str:
     if isinstance(value, int):
         return f"{value:,}"
     if isinstance(value, float):
+        if not math.isfinite(value):
+            return "—"
         if value.is_integer():
             return f"{int(value):,}"
         return f"{value:,.{digits}f}"
@@ -1587,9 +1589,9 @@ def _fmt_num(value: Any, *, digits: int = 2) -> str:
 
 
 def _fmt_pct(value: float | None) -> str:
-    if value is None:
+    if value is None or isinstance(value, bool) or not math.isfinite(float(value)):
         return "—"
-    return f"{value:.2f}%"
+    return f"{float(value):.2f}%"
 
 
 def _fmt_toggle(value: Any) -> str:
@@ -3416,7 +3418,7 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
 
     all_q_rows = s3["questions"]
     primary_cutoff_int = int(s3.get("primary_cutoff") or 0)
-    cutoffs_list = [int(c) for c in (s3.get("cutoffs") or ()) if str(c).isdigit()]
+    cutoffs_list = [int(c) for c in (s2.get("cutoffs") or s3.get("cutoffs") or ()) if str(c).isdigit()]
     multi_cutoff = len(cutoffs_list) > 1
     primary_q_rows = (
         [r for r in all_q_rows if int(r.get("top_k", 0)) == primary_cutoff_int]
@@ -3483,12 +3485,19 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
         )
     if slow_count_all and is_finite_number(slow_ret_threshold_ms):
         filter_chips.append(
-            f'<button type="button" class="chip" data-filter-mode="slow">仅看慢检索 &ge;{_fmt_num(slow_ret_threshold_ms, digits=0)}ms ({slow_count_all})</button>'
+            f'<button type="button" class="chip" data-filter-mode="slow">仅看慢检索 &ge;{escape(_fmt_num(slow_ret_threshold_ms, digits=0))}ms ({slow_count_all})</button>'
         )
     for code, cnt in diag_counts_all.most_common():
         filter_chips.append(
             f'<button type="button" class="chip" data-filter-diag="{escape(code)}">{escape(diag_labels_all[code])} ({cnt})</button>'
         )
+    topk_select_html = ""
+    if multi_cutoff:
+        topk_opts = "".join(
+            f'<option value="{c}"{" selected" if c == primary_cutoff_int else ""}>Top {c}{"（主评）" if c == primary_cutoff_int else ""}</option>'
+            for c in sorted(set(cutoffs_list))
+        ) + '<option value="">全部 Top K</option>'
+        topk_select_html = f'<select id="q-topk-filter" class="filter-select" aria-label="按 Top K 筛选">{topk_opts}</select>'
     ds_select_html = ""
     if len(ds_labels_all) > 1:
         opts = '<option value="">全部数据集</option>' + "".join(
@@ -3534,7 +3543,7 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
         f'<div class="q-toolbar" id="q-toolbar">'
         f"{view_tabs_html}"
         f'<div class="chip-group">{"".join(filter_chips)}</div>'
-        f"{ds_select_html}{sort_select_html}{search_html}{expand_btns}"
+        f"{topk_select_html}{ds_select_html}{sort_select_html}{search_html}{expand_btns}"
         f"</div>"
         f'<p class="note">提示：可切换「总览 / 详细耗时 / 详细 Token / 全部列」通览全部题目的分阶段耗时与含缓存等效 Token；点击任意行可就地展开题干、标准答案与召回证据；支持导出当前筛选结果为 CSV。</p>'
     )
@@ -4229,7 +4238,15 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
   var table = document.getElementById('q-detail-table');
   if (!table) return;
   var tbody = table.querySelector('tbody');
-  var state = {{view: 'overview', mode: 'all', diag: '', ds: '', q: '', sort: 'default', page: 1, pageSize: 25}};
+  var topkEl = document.getElementById('q-topk-filter');
+  var state = {{view: 'overview', mode: 'all', diag: '', ds: '', topk: topkEl ? topkEl.value : '', q: '', sort: 'default', page: 1, pageSize: 25}};
+  if (topkEl) {{
+    topkEl.addEventListener('change', function() {{
+      state.topk = topkEl.value || '';
+      state.page = 1;
+      applyFilters();
+    }});
+  }}
   var lastMatched = [];
   var pairs = [];
   tbody.querySelectorAll('tr.q-row').forEach(function(row) {{
@@ -4309,6 +4326,7 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
       if (state.mode === 'slow' && row.getAttribute('data-slow') !== '1') show = false;
       if (state.diag && row.getAttribute('data-diag') !== state.diag) show = false;
       if (state.ds && row.getAttribute('data-ds') !== state.ds) show = false;
+      if (state.topk && row.getAttribute('data-topk') !== state.topk) show = false;
       if (state.q && (row.getAttribute('data-search') || '').indexOf(state.q) === -1) show = false;
       if (show) {{
         matched.push(p);
@@ -4433,9 +4451,9 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
   var consoleRouteMeta = document.querySelector('meta[name="mem2-console-route"]');
   var consoleTaskId = consoleTaskMeta ? (consoleTaskMeta.getAttribute('content') || '').trim() : '';
   if (isConsole && consoleRouteMeta && consoleRouteMeta.getAttribute('content') === 'task') {{
-    var crumbEl = document.querySelector('.topbar .crumb');
+    var crumbEl = document.querySelector('.topbar .breadcrumbs');
     if (crumbEl) {{
-      var curNode = crumbEl.querySelector('.cur');
+      var curNode = crumbEl.querySelector('.crumb-cur');
       var curTxt = curNode ? curNode.textContent : '';
       crumbEl.innerHTML = '';
       var aTasks = document.createElement('a');
@@ -4457,7 +4475,7 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
         sep2.className = 'sep';
         sep2.textContent = '/';
         var curSpan = document.createElement('span');
-        curSpan.className = 'cur';
+        curSpan.className = 'crumb-cur';
         curSpan.textContent = curTxt;
         crumbEl.appendChild(sep2);
         crumbEl.appendChild(curSpan);

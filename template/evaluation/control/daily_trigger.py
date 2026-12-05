@@ -324,6 +324,7 @@ def routine_suite_targets(task_root: Path | None, kit: Path) -> list[dict[str, A
                     default_mp,
                     sample="extended",
                     runtime={"cache_scope": "shared", "backend_mode": "ephemeral-docker", "workers": 32},
+                    task_root=root,
                 )
                 if default_mp is not None
                 else None
@@ -1273,7 +1274,7 @@ def start_daily_run(
                 "deps_warning": "",
             }
 
-        if trigger_source == "profile_suite" and (sampling_preset != "daily_422" or is_sweep_run):
+        if trigger_source == "profile_suite":
             is_official_main = False
         batch_id = datetime.now(SHANGHAI_TZ).strftime("%Y-%m-%d_%H-%M-%S")
         logs_dir = bench / "logs"

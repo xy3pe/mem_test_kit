@@ -1832,10 +1832,12 @@ main.is-inspector-page {
 .mi-rec-search-form {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
 }
 .mi-rec-search-form input[type="search"] {
-  flex: 1 1 0;
+  flex: 1 1 160px;
+  min-width: 140px;
   min-height: 30px;
   padding: 4px 8px;
   font-size: 0.8rem;
@@ -2629,6 +2631,7 @@ main.is-inspector-page {
   user-select: none;
 }
 #profiles-body td:nth-child(2) {
+  white-space: normal;
   overflow-wrap: anywhere;
   word-break: break-word;
 }

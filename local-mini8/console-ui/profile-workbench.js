@@ -461,7 +461,12 @@ async function launchPage(gen, query) {
       },
     };
     if (pids.length === 1 && typeof window.collectSweepPayload === "function") {
+      const swEnabled = document.getElementById("sw-enable")?.checked;
       const sw = window.collectSweepPayload();
+      if (swEnabled && !sw) {
+        errEl.textContent = "已启用 1D 参数扫描，请填写至少 2 个逗号分隔的取值（或取消勾选 1D 参数扫描）。";
+        return;
+      }
       if (sw) payload.sweep = sw;
     }
     submitBtn.disabled = true;
@@ -626,7 +631,9 @@ async function profilesPage(gen, query) {
     });
     bodyEl.querySelectorAll(".sp-del").forEach((b) => {
       b.onclick = async () => {
-        if (!window.confirm(`确认删除记忆方案「${b.dataset.id}」？`)) return;
+        const found = sysProfiles.find((x) => x.id === b.dataset.id);
+        const label = found?.name || b.dataset.id;
+        if (!window.confirm(`确认删除记忆方案「${label}」？`)) return;
         b.disabled = true;
         try {
           await api(`/api/system-profiles/${encodeURIComponent(b.dataset.id)}/delete`, {});
@@ -645,7 +652,9 @@ async function profilesPage(gen, query) {
     });
   }
 
+  let editorOpenSeq = 0;
   function openSystemProfileEditor(existing, asCopy = false) {
+    const seq = ++editorOpenSeq;
     const isRealEdit = Boolean(existing?.id) && !asCopy;
     const seed = asCopy && existing
       ? { ...existing, id: "", name: `${existing.name}（副本）`, daily_routine: false, routine_config_group: "", routine_target_id: "", routine_order: null }
@@ -653,9 +662,9 @@ async function profilesPage(gen, query) {
     window.renderCanonicalProfileEditor(editorSlot, {
       existing: seed,
       isEdit: isRealEdit,
-      isCurrent: () => gen === generation && editorSlot.isConnected,
+      isCurrent: () => gen === generation && seq === editorOpenSeq && editorSlot.isConnected,
       onSaved: async () => {
-        if (gen !== generation) return;
+        if (gen !== generation || seq !== editorOpenSeq) return;
         activeFormDirtyCheck = null;
         editorSlot.innerHTML = "";
         sysProfiles = (await api("/api/system-profiles")).profiles || [];
@@ -710,7 +719,9 @@ async function profilesPage(gen, query) {
     });
     bodyEl.querySelectorAll(".mp-del").forEach((b) => {
       b.onclick = async () => {
-        if (!window.confirm(`确认删除模型预设「${b.dataset.id}」？`)) return;
+        const found = modProfiles.find((x) => x.id === b.dataset.id);
+        const label = found?.name || b.dataset.id;
+        if (!window.confirm(`确认删除模型预设「${label}」？`)) return;
         b.disabled = true;
         try {
           await api(`/api/model-profiles/${encodeURIComponent(b.dataset.id)}/delete`, {});
@@ -922,6 +933,7 @@ async function profilesPage(gen, query) {
     bodyEl.innerHTML = '<section class="panel"><p class="muted">正在加载历史草稿…</p></section>';
     try {
       const allTasks = await api("/api/tasks");
+      if (gen !== generation || activeTab !== "legacy" || !bodyEl.isConnected) return;
       const drafts = (allTasks || []).filter((t) => t.status === "draft" && !t.daily_routine);
       const rows = drafts
         .map((t) => `<tr>
@@ -949,13 +961,17 @@ async function profilesPage(gen, query) {
         </table></div>
       </section>`;
     } catch (e) {
-      bodyEl.innerHTML = `<section class="panel"><p class="error-inline">${escapeHTML(e.message)}</p></section>`;
+      if (gen === generation && activeTab === "legacy" && bodyEl.isConnected) {
+        bodyEl.innerHTML = `<section class="panel"><p class="error-inline">${escapeHTML(e.message)}</p></section>`;
+      }
     }
   }
 
   document.getElementById("cfg-main-tabs").addEventListener("click", (ev) => {
     const btn = ev.target.closest("button[data-ptab]");
     if (!btn) return;
+    activeFormDirtyCheck = null;
+    editorOpenSeq += 1;
     activeTab = btn.dataset.ptab;
     document.querySelectorAll("#cfg-main-tabs button").forEach((b) => b.setAttribute("aria-selected", String(b === btn)));
     diffSlot.innerHTML = "";
@@ -967,8 +983,6 @@ async function profilesPage(gen, query) {
 
   if (activeTab === "models") renderModelsTab();
   else if (activeTab === "legacy") await renderLegacyTab();
-  if (activeTab === "models") renderModelsTab();
-  else if (activeTab === "legacy") renderLegacyTab();
   else {
     renderSystemTab();
     const wantedProfileId = params.get("profile") || "";
@@ -1176,17 +1190,21 @@ window.renderCanonicalProfileEditor = async function renderCanonicalProfileEdito
     currentCutoff = Number(cutoffEl?.value || currentCutoff || 50);
     if (activeLevel === "canvas" && canvasDirty && canvasHandle) {
       const collected = canvasHandle.collect();
+      const nextEngine = collected.engine || state.engine;
       const res = await api("/api/canonical-profile/from-sdk", {
         sdk_profile: collected.profile,
         base_preset: state.base_preset,
-        engine: state.engine,
+        engine: nextEngine,
         access_mode: state.access_mode,
+        current_method: state,
         cutoff: currentCutoff,
         ...(existingCutoffs ? { cutoffs: existingCutoffs } : {}),
       });
       if (!isCurrent()) return false;
       state = res.canonical;
       resolvedCache = res;
+      const engSel = container.querySelector("#cp-engine");
+      if (engSel && state.engine) engSel.value = state.engine;
       canvasDirty = false;
       updateLiveFp(res);
     } else if (activeLevel === "yaml" && yamlMode === "full" && yamlDirty) {
@@ -1358,23 +1376,46 @@ window.renderCanonicalProfileEditor = async function renderCanonicalProfileEdito
   const cpForm = container.querySelector("#cp-form");
   cpForm.addEventListener("input", () => { editorDirty = true; });
   container.querySelector("#cp-cutoff").onchange = async () => {
-    try { await syncResolved(state); } catch (e) { errEl.textContent = e.message; }
+    errEl.textContent = "";
+    try {
+      await flushActiveLevelEdits();
+      await syncResolved(state);
+    } catch (e) {
+      errEl.textContent = e.message;
+    }
   };
   container.querySelector("#cp-preset").onchange = async (ev) => {
     const preset = (cat.base_presets || []).find((p) => p.id === ev.target.value);
     if (!preset) return;
-    await syncResolved({
-      ...state,
-      base_preset: preset.id,
-      feature_packs: [...(preset.feature_packs || [])],
-      overrides: { ...(preset.overrides || {}) },
-    });
+    errEl.textContent = "";
+    try {
+      await syncResolved({
+        ...state,
+        base_preset: preset.id,
+        feature_packs: [...(preset.feature_packs || [])],
+        overrides: { ...(preset.overrides || {}) },
+      });
+    } catch (e) {
+      errEl.textContent = e.message;
+    }
   };
   container.querySelector("#cp-engine").onchange = async (ev) => {
-    await syncResolved({ ...state, engine: ev.target.value });
+    errEl.textContent = "";
+    try {
+      await flushActiveLevelEdits();
+      await syncResolved({ ...state, engine: ev.target.value });
+    } catch (e) {
+      errEl.textContent = e.message;
+    }
   };
   container.querySelector("#cp-access").onchange = async (ev) => {
-    await syncResolved({ ...state, access_mode: ev.target.value });
+    errEl.textContent = "";
+    try {
+      await flushActiveLevelEdits();
+      await syncResolved({ ...state, access_mode: ev.target.value });
+    } catch (e) {
+      errEl.textContent = e.message;
+    }
   };
   container.querySelector("#cp-cancel").onclick = onCancel;
   container.querySelector("#cp-cancel-foot").onclick = onCancel;

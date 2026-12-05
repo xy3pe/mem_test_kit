@@ -591,12 +591,24 @@ class MemoryInspectorIntegrationTests(unittest.TestCase):
         self.assertEqual(edited["routine_order"], 0)
         self.assertEqual(edited["cutoffs"], [10, 50])
 
-        # 3) Critical #3: canonical_from_sdk_profile round-trips Level 2 canvas profile cleanly
+        # 3) Critical #2/#3: canonical_from_sdk_profile preserves write_infer & classifier without leaking SDK infra keys
         resolved_before = cmp_mod.resolve_canonical_method(seed["method"])
         sdk_proj = deepcopy(resolved_before["sdk_profile"])
         sdk_proj["globals"]["entity_enabled"] = True
-        roundtripped = cmp_mod.canonical_from_sdk_profile(sdk_proj)
+        roundtripped = cmp_mod.canonical_from_sdk_profile(sdk_proj, current_method=seed["method"])
+        self.assertIn("write_infer", roundtripped["canonical"]["feature_packs"])
         self.assertIn("entity_recall", roundtripped["canonical"]["feature_packs"])
+        self.assertEqual(roundtripped["resolved"]["classifier"]["default"]["target"], "llm")
+        leaked_keys = [
+            k for k in roundtripped["canonical"].get("overrides", {})
+            if k.startswith(("llm.", "embedder.", "kv_store.", "doc_store.", "vector_store.", "fulltext_store.", "entity_store."))
+        ]
+        self.assertEqual(leaked_keys, [])
+        self.assertEqual(console_explorer._format_index_range([2, 4, 6, 8, 10, 12]), "#2–#12（共 6 题）")
+        import daily_report as dr_mod
+        self.assertEqual(dr_mod._fmt_num(float("nan")), "—")
+        self.assertEqual(dr_mod._fmt_pct(float("inf")), "—")
+        self.assertEqual(daily_summary._fmt_pct(float("nan")), "—")
 
         # 4) Critical #8 + B2: compile_profile_to_console_config blocks local path probe & respects cache_defaults
         mod_prof = profiles.list_model_profiles(self.root)[0]

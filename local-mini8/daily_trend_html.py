@@ -7,6 +7,7 @@ import math
 from html import escape
 from typing import Any, Mapping
 
+from failure_diagnosis import FAILURE_TAXONOMY
 from report_theme import (
     REPORT_THEME_CSS,
     THEME_INIT_SCRIPT,
@@ -103,6 +104,15 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
         ],
     )
 
+    diag_labels_map = {
+        "context_noise": "上下文干扰",
+        "reasoning_error": "推理/作答错误",
+        "format_mismatch": "格式偏差",
+        "judge_mismatch": "判分偏差",
+        "passed": "通过",
+        **{code: str(meta.get("label") or code) for code, meta in FAILURE_TAXONOMY.items()},
+    }
+    diag_labels_json = _safe_json_for_script(diag_labels_map)
     return f"""<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -246,21 +256,7 @@ tbody tr:hover td.col-sticky-r{{background:var(--surface-hover)}}
 (function(){{
   var DATA = {embedded_json};
   var COLORS = ['#ea580c','#0d9488','#d97706','#6366f1','#db2777','#0284c7','#84cc16'];
-  var DIAG_LABELS = {{
-    extraction_loss: '抽取/入库丢失',
-    retrieval_miss: '检索未召回',
-    partial_retrieval: '部分召回',
-    metadata_loss: '元信息缺失',
-    answer_reasoning_error: '证据齐全但作答出错',
-    judge_error_suspect: '疑似判分误判',
-    runtime_error: '运行报错',
-    unattributed_error: '未归因错误',
-    context_noise: '上下文干扰',
-    reasoning_error: '推理/作答错误',
-    format_mismatch: '格式偏差',
-    judge_mismatch: '判分偏差',
-    passed: '通过'
-  }};
+  var DIAG_LABELS = {diag_labels_json};
   var allowServerDiff = document.documentElement.classList.contains('is-embed') || !!document.querySelector('meta[name="mem2-console"]');
   var selEl = document.getElementById('sel-filter');
   var incEl = document.getElementById('show-incomplete');

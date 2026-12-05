@@ -195,7 +195,8 @@
     const sources = catalog.tasks.map((t) => [t.id, formatTaskOption(t)]);
     if (catalog.mcp) sources.push(["mcp", "本机 MCP 运行时 · 实时"]);
 
-    const params = new URLSearchParams(query || "");
+    const cleanQuery = String(query || "").split("#")[0];
+    const params = new URLSearchParams(cleanQuery);
     const initialTask = params.get("task") || sources[0]?.[0];
     if (initialTask && !sources.some(([id]) => id === initialTask)) {
       main.innerHTML = `<div class="head"><div><h1>记忆检视</h1><small>指定任务没有可检视的记忆快照。</small></div><div class="actions">${btn("#/tasks", "返回任务管理")}</div></div>`;
@@ -429,10 +430,12 @@
         if (onlyFailed && !(s.failed_count > 0)) return false;
         if (ds && s.dataset !== ds) return false;
         if (kw) {
-          if (idxNum !== null && Array.isArray(s.report_indices) && s.report_indices.includes(idxNum)) {
-            return true;
+          if (idxNum !== null) {
+            const matchIdx = Array.isArray(s.report_indices) && s.report_indices.includes(idxNum);
+            const matchSample = s.sample === idxNum;
+            if (matchIdx || matchSample) return true;
+            if (rawKw.startsWith("#")) return false;
           }
-          if (idxNum !== null && s.sample === idxNum) return true;
           const extra = storeQuestionsBlob.get(s.id) || "";
           const hay = `${s.name} ${s.dataset || ""} ${s.dataset_label || ""} #${s.sample ?? ""} ${s.report_index_range || ""} ${s.sample_question || ""} ${s.sample_query_id || ""} ${s.sample_diagnosis || ""} ${extra}`.toLowerCase();
           if (!hay.includes(kw)) return false;
@@ -711,9 +714,18 @@
       listCtrl?.abort();
       unitCtrl?.abort();
       diagCtrl?.abort();
+      diagDetCtrl?.abort();
       activeTab = nextTab;
       updateTabButtons();
       syncUrl();
+
+      if ((activeTab === "questions" || activeTab === "records") && !activeStoreId) {
+        listCol.replaceChildren(el("div", "当前题目所属对话样本建库失败，无持久化记忆快照。", "mi-empty-col"));
+        if (!activeQueryId) {
+          inspectorCol.replaceChildren(el("div", "请选择其他有记忆快照的题目或对话样本。", "mi-empty-col"));
+        }
+        return;
+      }
 
       if (activeTab === "questions") {
         if (!optsTab.keepRightUnit) rightUnitContext = null;
@@ -1143,6 +1155,7 @@
             c.onclick = () => {
               recordQuery = kw;
               recordOffset = 0;
+              recordScopeMode = "all";
               renderRecordsMiddleShell();
               loadRecords(0, { autoSelectFirst: true });
             };
@@ -1154,6 +1167,7 @@
           allC.onclick = () => {
             recordQuery = "";
             recordOffset = 0;
+            recordScopeMode = "all";
             renderRecordsMiddleShell();
             loadRecords(0, { autoSelectFirst: true });
           };
@@ -1272,9 +1286,12 @@
       }
       if (recordScopeMode === "recalled" && focusedQ) {
         const ctxs = focusedQ.retrieved_contexts || [];
-        const qNorm = recordQuery.trim().toLowerCase();
-        const filteredCtxs = qNorm
-          ? ctxs.filter((c) => `${c.unit_id || ""} ${c.content || ""} ${c.speaker || ""} ${c.timestamp || ""}`.toLowerCase().includes(qNorm))
+        const tokens = recordQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
+        const filteredCtxs = tokens.length
+          ? ctxs.filter((c) => {
+              const hay = `${c.unit_id || ""} ${c.content || ""} ${c.speaker || ""} ${c.timestamp || ""}`.toLowerCase();
+              return tokens.every((tok) => hay.includes(tok));
+            })
           : ctxs;
         if (countEl) countEl.textContent = `本题召回 ${filteredCtxs.length} / ${ctxs.length} 条`;
         listBody.replaceChildren();
@@ -1300,6 +1317,7 @@
           if (canOpen) {
             card.onclick = () => {
               selectedRecordId = c.unit_id;
+              syncUrl();
               renderRecordListItems();
               loadAndRenderUnitDetail(c.unit_id, {
                 fromQuestion: { unitId: c.unit_id, fromQuestionId: focusedQ.query_id, fromQuestionIndex: focusedQ.index, ctx: c, ctxs },
@@ -1640,25 +1658,36 @@
           retry = false;
           throw new Error("当前任务尚无可读取的执行日志。");
         }
-        const data = await res.json();
+        const rawText = await res.text();
+        let data = null;
+        try { data = rawText ? JSON.parse(rawText) : null; } catch { data = null; }
         if (!res.ok) throw new Error(data?.error || `读取日志失败 (${res.status})`);
+        if (!data) throw new Error("日志接口返回了非 JSON 内容");
         if (signal.aborted || !isCurrent()) return;
 
+        const MAX_LOG_CHARS = 262144;
         const sameFile = logPageData?.file_id === data.file_id;
         const progressed = data.end > data.start;
         if (sameFile && direction === "before" && data.end === logPageData.start) {
           const prevH = logOutput.scrollHeight;
           const prevTop = logOutput.scrollTop;
           if (data.text) logOutput.prepend(document.createTextNode(data.text));
+          if (logOutput.textContent.length > MAX_LOG_CHARS) {
+            logOutput.textContent = logOutput.textContent.slice(0, MAX_LOG_CHARS);
+          }
           logPageData.start = data.start;
           logOutput.scrollTop = prevTop + logOutput.scrollHeight - prevH;
         } else if (sameFile && direction === "after" && data.start === logPageData.end) {
           const atBottom = logOutput.scrollHeight - logOutput.scrollTop - logOutput.clientHeight < 24;
           if (data.text) logOutput.append(document.createTextNode(data.text));
+          if (logOutput.textContent.length > MAX_LOG_CHARS) {
+            logOutput.textContent = logOutput.textContent.slice(-MAX_LOG_CHARS);
+          }
           logPageData.end = data.end;
           if (atBottom) logOutput.scrollTop = logOutput.scrollHeight;
         } else {
-          logOutput.textContent = data.text || "";
+          const txt = data.text || "";
+          logOutput.textContent = txt.length > MAX_LOG_CHARS ? txt.slice(-MAX_LOG_CHARS) : txt;
           logPageData = { ...data };
           logOutput.scrollTop = logOutput.scrollHeight;
         }
@@ -1854,7 +1883,12 @@
 
     // ---------- Sample Selection & Loading ----------
     async function selectStore(storeId, { wantedQuery = "", wantedUnit = "", wantedTab = "" } = {}) {
+      stopLogs();
       sampleCtrl?.abort();
+      listCtrl?.abort();
+      unitCtrl?.abort();
+      diagCtrl?.abort();
+      diagDetCtrl?.abort();
       sampleCtrl = new AbortController();
       const signal = sampleCtrl.signal;
 
@@ -2060,7 +2094,8 @@
       rightUnitContext = null;
       selectedRecordId = "";
       const focusedObj = (sampleQuestions?.items || []).find((q) => q.query_id === qid) || null;
-      if (recordScopeMode === "recalled" && !(focusedObj?.retrieved_contexts?.length)) {
+      const fellBackToAll = recordScopeMode === "recalled" && !(focusedObj?.retrieved_contexts?.length);
+      if (fellBackToAll) {
         recordScopeMode = "all";
       }
       const visible = filteredSampleQuestions();
@@ -2080,7 +2115,11 @@
         renderQuestionsRight();
       } else if (activeTab === "records") {
         renderRecordsMiddleShell();
-        renderRecordListItems();
+        if (fellBackToAll && !recordData) {
+          loadRecords(0, { preserveRight: true });
+        } else {
+          renderRecordListItems();
+        }
         renderQuestionsRight();
       } else {
         switchTab("records", { keepQuestionOnRight: true });
@@ -2117,6 +2156,7 @@
         backendConfig = null;
         sampleQuestions = null;
         recordData = null;
+        verifyCtx = null;
         selectedRecordId = "";
         rightUnitContext = null;
         activeQueryId = qid;

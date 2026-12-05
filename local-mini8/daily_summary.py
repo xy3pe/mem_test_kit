@@ -93,6 +93,8 @@ def _fmt_num(value: Any, *, digits: int = 2) -> str:
     if isinstance(value, int):
         return f"{value:,}"
     if isinstance(value, float):
+        if not math.isfinite(value):
+            return "—"
         if value.is_integer():
             return f"{int(value):,}"
         return f"{value:,.{digits}f}"
@@ -100,10 +102,11 @@ def _fmt_num(value: Any, *, digits: int = 2) -> str:
 
 
 def _fmt_pct(value: float | None, *, signed: bool = False) -> str:
-    if value is None:
+    if value is None or isinstance(value, bool) or not math.isfinite(float(value)):
         return "—"
-    prefix = "+" if signed and value > 0 else ""
-    return f"{prefix}{value:.2f}%"
+    val = float(value)
+    prefix = "+" if signed and val > 0 else ""
+    return f"{prefix}{val:.2f}%"
 
 
 def _md_escape(value: Any) -> str:
@@ -301,10 +304,12 @@ def _load_previous_complete_scores(
                 sel_key = _normalize_selection_key(s1)
                 low_sel = sel_key.lower()
                 low_run = run_dir.name.lower()
+                acc_planned = _as_dict(_as_dict(doc.get("3_question_results_and_accuracy")).get("overall_accuracy")).get("planned_questions")
                 if (
                     bool(s1.get("is_smoke"))
                     or low_run.endswith(("__smoke", "-smoke", "__mini8", "-mini8"))
-                    or any(tok in low_sel for tok in ("smoke", "mini", "console-one", "one-"))
+                    or any(tok in low_sel for tok in ("smoke", "mini", "console-one", "one-", "targeted", "custom"))
+                    or (low_sel not in ("", "unknown") and not low_sel.startswith("daily") and _is_strict_int(acc_planned) and 0 < acc_planned <= 16)
                 ):
                     continue
                 sort_ts = str(
@@ -1233,6 +1238,8 @@ def _assemble_summary(loaded, skipped, resolved_date, now_iso, date_dir, prev_sc
     }
     if compared:
         summary["compared_tasks"] = compared
+        if split_cutoff:
+            summary["compared_cutoff_mismatch"] = True
     summary["summary_content_sha256"] = _canonical_sha256(summary)
     return summary
 
@@ -1978,19 +1985,22 @@ def render_daily_summary_html(summary: Mapping[str, Any]) -> str:
             f'<p class="meta">{t["role"]}任务 · <a href="/reports/{escape(t["id"])}/{REPORT_HTML_NAME}">'
             f'{escape(t["name"])} · <code>{escape(t["id"])}</code></a></p>' for t in tasks
         )
-        if len(tasks) == 2:
+        cutoff_mismatch = bool(summary.get("compared_cutoff_mismatch"))
+        if len(tasks) == 2 and not cutoff_mismatch:
             task_links += (
                 f'<p class="meta"><a href="/diffs/{escape(tasks[0]["id"])}/{escape(tasks[1]["id"])}">'
                 "切换至同题配对 Diff（根因迁移矩阵 + 配对时延门禁）↗</a></p>"
             )
-        if len(groups) > 1:
+        if cutoff_mismatch:
+            task_links += '<p class="note">两个任务的主评测 Top K 不同，以下分组展示各自指标（不直接做跨 Top K 逐题相减）。</p>'
+        elif len(groups) > 1:
             task_links += '<p class="note">两个任务的样本集不同，以下分组展示各自的指标。</p>'
     footer_links = (
         (
             '<a href="/#/tasks">返回任务管理</a>'
             + (
                 f' · <a href="/diffs/{escape(tasks[0]["id"])}/{escape(tasks[1]["id"])}">同题配对 Diff</a>'
-                if len(tasks) == 2
+                if len(tasks) == 2 and not summary.get("compared_cutoff_mismatch")
                 else ""
             )
         )

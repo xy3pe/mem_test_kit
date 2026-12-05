@@ -191,8 +191,30 @@ def _daily_reports_catalog(reports_dir: Path, *, official_only: bool = False) ->
                 "has_summary": (day_dir / "daily-summary.html").is_file(),
                 "runs": runs,
             })
-    has_trend = (root / "daily-trend.html").is_file() or bool(days)
+    has_trend = bool(days)
     return {"available": True, "reports_dir": str(root), "has_trend": has_trend, "days": days}
+
+
+def _resolve_diff_cutoff(base_dir: Path, head_dir: Path, raw_cutoff: str | None) -> int | None:
+    """Resolve optional ?cutoff= or automatically pick the highest common cutoff when primary cutoffs differ."""
+    if raw_cutoff is not None and str(raw_cutoff).strip():
+        txt = str(raw_cutoff).strip()
+        if not txt.isdigit() or int(txt) <= 0:
+            raise ValueError(f"无效的 cutoff 参数: {raw_cutoff!r}")
+        return int(txt)
+    try:
+        bdoc = json.loads((base_dir / "daily_eval_report.json").read_text(encoding="utf-8"))
+        hdoc = json.loads((head_dir / "daily_eval_report.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    b_prim = (bdoc.get("3_question_results_and_accuracy") or {}).get("primary_cutoff")
+    h_prim = (hdoc.get("3_question_results_and_accuracy") or {}).get("primary_cutoff")
+    if b_prim == h_prim:
+        return None
+    b_cuts = {int(c) for c in ((bdoc.get("2_config_group") or {}).get("cutoffs") or ([b_prim] if b_prim else [])) if str(c).isdigit()}
+    h_cuts = {int(c) for c in ((hdoc.get("2_config_group") or {}).get("cutoffs") or ([h_prim] if h_prim else [])) if str(c).isdigit()}
+    common = sorted(b_cuts & h_cuts, reverse=True)
+    return common[0] if common else None
 
 
 def _match_daily_baseline(folder: Path, task: dict, daily_catalog: dict) -> dict | None:
@@ -404,6 +426,7 @@ class Handler(BaseHTTPRequestHandler):
                     base_preset=str(body.get("base_preset") or "baseline_top50"),
                     engine=str(body.get("engine") or "in_memory"),
                     access_mode=str(body.get("access_mode") or "sdk"),
+                    current_method=body.get("current_method") if isinstance(body.get("current_method"), dict) else None,
                     extra_specs=loaded_schema.get("parameters"),
                 )
                 try:
@@ -819,8 +842,10 @@ class Handler(BaseHTTPRequestHandler):
                     raise FileNotFoundError("日评报告不存在")
                 daily_task_id = explorer.resolve_report_task(root, date=d_date, run_name=d_run) or ""
                 cur_mem_task_id = task_id if (task.get("config") or {}).get("subject_id", "agent_memory") == "agent_memory" else ""
+                req_cutoff = query_params.get("cutoff")
                 if task_is_base:
-                    diff_doc = diff_runs(folder / "run", daily_dir)
+                    eff_cutoff = _resolve_diff_cutoff(folder / "run", daily_dir, req_cutoff)
+                    diff_doc = diff_runs(folder / "run", daily_dir, cutoff=eff_cutoff)
                     pair_tasks = [
                         {"role": "基线任务", "id": task_id, "task_id": cur_mem_task_id, "name": task["config"]["name"], "report_href": f"/reports/{task_id}/daily_eval_report.html"},
                         {"role": "对照日评", "id": f"{d_date}/{d_run}", "task_id": daily_task_id, "name": diff_doc["head"]["label"], "report_href": f"/daily-reports/{d_date}/{d_run}/daily_eval_report.html"},
@@ -828,7 +853,8 @@ class Handler(BaseHTTPRequestHandler):
                     back_href, back_label = "/#/tasks", "任务管理"
                     export_href = f"/task-vs-daily-diff/{task_id}/{d_date}/{d_run}/task-base"
                 else:
-                    diff_doc = diff_runs(daily_dir, folder / "run")
+                    eff_cutoff = _resolve_diff_cutoff(daily_dir, folder / "run", req_cutoff)
+                    diff_doc = diff_runs(daily_dir, folder / "run", cutoff=eff_cutoff)
                     pair_tasks = [
                         {"role": "正式日评基线", "id": f"{d_date}/{d_run}", "task_id": daily_task_id, "name": diff_doc["base"]["label"], "report_href": f"/daily-reports/{d_date}/{d_run}/daily_eval_report.html"},
                         {"role": "当前任务", "id": task_id, "task_id": cur_mem_task_id, "name": task["config"]["name"], "report_href": f"/reports/{task_id}/daily_eval_report.html"},
@@ -858,7 +884,9 @@ class Handler(BaseHTTPRequestHandler):
                     if not task["has_report"]:
                         raise FileNotFoundError("任务尚未生成报告")
                     pair.append((role, ident, task["config"]["name"], folder / "run", (task.get("config") or {}).get("subject_id", "agent_memory") == "agent_memory"))
-                diff_doc = diff_runs(pair[0][3], pair[1][3])
+                query_params = dict(parse_qsl(url.query))
+                eff_cutoff = _resolve_diff_cutoff(pair[0][3], pair[1][3], query_params.get("cutoff"))
+                diff_doc = diff_runs(pair[0][3], pair[1][3], cutoff=eff_cutoff)
                 if ext == "json":
                     return self.respond(200, json.dumps(sanitize_json_value(diff_doc), ensure_ascii=False, indent=2, allow_nan=False).encode(), "application/json", report=True)
                 if ext == "md":
@@ -887,7 +915,9 @@ class Handler(BaseHTTPRequestHandler):
                 dir_b = _safe_daily_child(d_root, d_b, r_b)
                 if not (dir_a / "daily_eval_report.json").is_file() or not (dir_b / "daily_eval_report.json").is_file():
                     raise FileNotFoundError("日评报告不存在")
-                diff_doc = diff_runs(dir_a, dir_b)
+                query_params = dict(parse_qsl(url.query))
+                eff_cutoff = _resolve_diff_cutoff(dir_a, dir_b, query_params.get("cutoff"))
+                diff_doc = diff_runs(dir_a, dir_b, cutoff=eff_cutoff)
                 if ext == "json":
                     return self.respond(200, json.dumps(sanitize_json_value(diff_doc), ensure_ascii=False, indent=2, allow_nan=False).encode(), "application/json", report=True)
                 if ext == "md":
@@ -928,7 +958,7 @@ class Handler(BaseHTTPRequestHandler):
                     if not stale:
                         try:
                             t_mtime = target.stat().st_mtime
-                            src_mtimes = [d_root.stat().st_mtime]
+                            src_mtimes = []
                             for tpl_rel in (
                                 "local-mini8/daily_trend_html.py",
                                 "local-mini8/daily_runner.py",
@@ -947,21 +977,24 @@ class Handler(BaseHTTPRequestHandler):
                                     rp = sub / "daily_eval_report.json"
                                     if rp.is_file():
                                         src_mtimes.append(rp.stat().st_mtime)
-                            stale = t_mtime < max(src_mtimes)
+                            stale = bool(src_mtimes) and t_mtime < max(src_mtimes)
                         except OSError:
                             stale = True
                     if stale:
-                        trend_doc = build_daily_trend(d_root)
+                        written = False
                         try:
                             write_daily_trend(d_root)
+                            written = target.is_file()
                         except OSError:
-                            pass
-                        if ext == "json":
-                            return self.respond(200, json.dumps(sanitize_json_value(trend_doc), ensure_ascii=False, indent=2, allow_nan=False).encode(), "application/json", report=True)
-                        if ext == "md":
-                            return self.respond(200, render_daily_trend_markdown(trend_doc).encode(), "text/plain", report=True)
-                        html_bytes = _inject_console_report_meta(render_daily_trend_html(trend_doc).encode(), route="trend")
-                        return self.respond(200, html_bytes, "text/html", report=True)
+                            written = False
+                        if not written:
+                            trend_doc = build_daily_trend(d_root)
+                            if ext == "json":
+                                return self.respond(200, json.dumps(sanitize_json_value(trend_doc), ensure_ascii=False, indent=2, allow_nan=False).encode(), "application/json", report=True)
+                            if ext == "md":
+                                return self.respond(200, render_daily_trend_markdown(trend_doc).encode(), "text/plain", report=True)
+                            html_bytes = _inject_console_report_meta(render_daily_trend_html(trend_doc).encode(), route="trend")
+                            return self.respond(200, html_bytes, "text/html", report=True)
                     if target.is_file():
                         data = target.read_bytes()
                         if ext == "html":

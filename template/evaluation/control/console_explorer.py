@@ -268,10 +268,14 @@ def _format_index_range(indices: list[int]) -> str:
             runs.append((start, prev))
             start = prev = cur
     runs.append((start, prev))
-    parts = [f"#{a}" if a == b else f"#{a}–#{b}" for a, b in runs[:4]]
     if len(runs) > 4:
-        parts.append("…")
-    return ", ".join(parts)
+        # Handle constant-stride multi-cutoff indices (e.g., #2, #4, #6, #8, #10) cleanly
+        if len(uniq) >= 3:
+            steps = {b - a for a, b in zip(uniq, uniq[1:])}
+            if len(steps) == 1:
+                return f"#{uniq[0]}–#{uniq[-1]}（共 {len(uniq)} 题）"
+        return f"#{uniq[0]}–#{uniq[-1]}（共 {len(uniq)} 题）"
+    return ", ".join(f"#{a}" if a == b else f"#{a}–#{b}" for a, b in runs)
 
 
 @lru_cache(maxsize=64)

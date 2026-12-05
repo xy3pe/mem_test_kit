@@ -408,6 +408,8 @@ def prune_reports_root(
             for child in sorted(date_dir.iterdir()):
                 if not child.is_dir():
                     continue
+                if child.name.startswith("."):
+                    continue
                 if child.name.startswith("_frozen_selection"):
                     pending_frozen_dirs.append(child)
                     continue

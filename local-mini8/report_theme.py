@@ -19,8 +19,10 @@ _SAFE_CSS_COLOR_RE = re.compile(r"^[#a-zA-Z0-9(),.%_\s-]+$")
 # Synchronous head script prevents dark-mode flash of unstyled content (FOUC).
 THEME_INIT_SCRIPT = (
     "<script>"
-    "(function(){try{"
-    "var t=localStorage.getItem('mem2-report-theme');"
+    "(function(){"
+    "var t=null;"
+    "try{t=localStorage.getItem('mem2-report-theme');}catch(e){}"
+    "try{"
     "if(t!=='dark'&&t!=='light'){t=window.matchMedia&&window.matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light';}"
     "document.documentElement.setAttribute('data-theme',t);"
     "}catch(e){}})();"
