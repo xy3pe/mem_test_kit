@@ -103,7 +103,6 @@ const expandedSuites = new Set();
 const expandedArchived = new Set();
 const suiteLogState = new Map();
 const suiteArchivedOpen = new Set();
-let suiteExpandInitialized = false;
 let activeFormDirtyCheck = null;
 let lastHash = location.hash;
 let skipGuardOnce = false;
@@ -231,19 +230,6 @@ async function listPage(gen, query) {
   }
   for (const key of selectedReports) {
     if (!availableDiffKeys.has(key)) selectedReports.delete(key);
-  }
-
-  // Default expand active suites + the latest completed suite on initial visit.
-  if (!suiteExpandInitialized && dailyRuns.length) {
-    suiteExpandInitialized = true;
-    let expandedOneDone = false;
-    for (const b of dailyRuns) {
-      if (b.active) expandedSuites.add(b.batch_id);
-      else if (!expandedOneDone) {
-        expandedSuites.add(b.batch_id);
-        expandedOneDone = true;
-      }
-    }
   }
 
   const availTargets = liveStatus?.available_targets || schedStatus?.available_targets || [];
