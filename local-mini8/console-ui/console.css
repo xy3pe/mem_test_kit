@@ -89,14 +89,14 @@ button:hover,
   font-size: 0.8rem;
 }
 .primary {
-  background: var(--ink);
-  border-color: var(--ink);
+  background: var(--accent);
+  border-color: var(--accent);
   color: #ffffff;
   font-weight: 580;
 }
-.primary:hover {
-  background: #27272a;
-  border-color: #27272a;
+.primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
   color: #ffffff;
 }
 button:disabled {
@@ -1950,8 +1950,9 @@ a.quick-chip {
   width: 22px;
   height: 22px;
   border-radius: 999px;
-  background: var(--ink);
-  color: #ffffff;
+  background: var(--soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-border);
   font-size: 0.74rem;
   font-weight: 680;
   flex-shrink: 0;
