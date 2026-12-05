@@ -500,7 +500,6 @@ async function profilesPage(gen, query) {
     header(
       "配置管理",
       "统一管理纯方法记忆方案（同步驱动每日定时与手动评测）与 5 角色模型预设，支持版本指纹追踪与方案 Config Diff。",
-      `<a class="btn primary" href="#/launch">+ 发起评测</a>`,
     ) +
     `<div class="subject-tabs" id="cfg-main-tabs" role="tablist" aria-label="配置管理分类">
       <button type="button" role="tab" data-ptab="system" aria-selected="${activeTab === "system"}">记忆方案（${sysProfiles.length}）</button>

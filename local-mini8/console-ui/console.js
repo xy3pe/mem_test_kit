@@ -705,7 +705,6 @@ async function listPage(gen, query) {
       suiteActions.push(`<a href="${escapeHTML(b.summary_url)}" target="_blank" rel="noopener noreferrer">汇总对比 ↗</a>`);
     }
     suiteActions.push(`<a href="#/suite/${encodeURIComponent(b.batch_id)}">详情</a>`);
-    suiteActions.push(`<a href="#/configs">管理配置</a>`);
     if (b.active && b.can_stop) {
       suiteActions.push(`<button type="button" class="btn-sm danger-btn" data-stop-suite="${escapeHTML(b.batch_id)}">优雅停止</button>`);
     }
@@ -957,7 +956,6 @@ async function suiteDetailPage(batchId, gen) {
 
   const actionsHtml =
     (b.has_summary ? `<a class="btn primary" href="${escapeHTML(b.summary_url)}" target="_blank" rel="noopener noreferrer">当日汇总对比 ↗</a>` : "") +
-    btn("#/configs", "管理例行配置") +
     btn("#/tasks?schedule=1", "每日定时设置") +
     (b.active && b.can_stop ? '<button type="button" id="suite-stop" class="danger-btn">优雅停止</button>' : "");
 
@@ -2365,7 +2363,7 @@ async function dailyPage(gen, query) {
          <small title="日评归档目录：${escapeHTML(catalog.reports_dir)}">${escapeHTML(subTitle)}</small>
        </div>
        <div class="actions">
-         <a class="btn" href="#/tasks">前往任务管理 / 定时设置 →</a>
+         <a class="btn" href="#/tasks?schedule=1">每日定时设置</a>
          <div class="daily-tabs" role="tablist" aria-label="日评视图">
            <button type="button" role="tab" data-daily-tab="trend" aria-selected="${initialTab === "trend"}">跨天趋势</button>
            <button type="button" role="tab" data-daily-tab="archive" aria-selected="${initialTab === "archive"}">正式日评基线 <span class="tab-count">${totalRuns}</span></button>
