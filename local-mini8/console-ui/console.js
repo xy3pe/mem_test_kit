@@ -2521,14 +2521,14 @@ async function route(opts = {}) {
   if (page === "reports") history.replaceState(null, "", "#/tasks");
   const active = ["configs", "config", "copy"].includes(page)
         ? "config"
-        : ["environments", "storage", "daily"].includes(page)
+        : ["launch", "profiles", "environments", "storage", "daily"].includes(page)
           ? page
           : "tasks";
   document.querySelectorAll("[data-nav]").forEach((a) => {
     if (a.dataset.nav === active) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   });
-  document.title = `${{ tasks: "任务管理", config: "配置管理", environments: "环境管理", storage: "存储浏览器", daily: "日评趋势" }[active]} · Agent Memory`;
+  document.title = `${{ tasks: "任务管理", launch: "发起评测", profiles: "方案库", config: "配置管理", environments: "环境管理", storage: "存储浏览器", daily: "日评趋势" }[active]} · Agent Memory`;
   main.setAttribute("aria-busy", "true");
   try {
     if (!settings) {
@@ -2539,7 +2539,9 @@ async function route(opts = {}) {
       }
     }
     if (gen !== generation) return;
-    if (page === "daily") await dailyPage(gen, query);
+    if (page === "launch" && typeof launchPage === "function") await launchPage(gen, query);
+    else if (page === "profiles" && typeof profilesPage === "function") await profilesPage(gen, query);
+    else if (page === "daily") await dailyPage(gen, query);
     else if (page === "storage") await storagePage(gen, query);
     else if (page === "environments") await environmentPage(gen);
     else if (page === "configs") await configLibrary(gen);

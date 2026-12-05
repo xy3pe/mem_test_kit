@@ -1477,9 +1477,24 @@ def build_daily_report(
             "primary_cutoff": primary_cutoff,
             "workers": data.config_group.get("workers"),
             "llm": dict(data.config_group.get("llm") or {}),
+            **(
+                {"qa_llm": dict(data.config_group["qa_llm"])}
+                if isinstance(data.config_group.get("qa_llm"), Mapping)
+                else {}
+            ),
+            **(
+                {"judge_llm": dict(data.config_group["judge_llm"])}
+                if isinstance(data.config_group.get("judge_llm"), Mapping)
+                else {}
+            ),
             "embedding": dict(data.config_group.get("embedding") or {}),
             "system_params": dict(data.config_group.get("system_params") or {}),
             "cache_policy": dict(data.config_group.get("cache_policy") or {}),
+            **(
+                {"profile_metadata": dict(data.config_group["profile_metadata"])}
+                if isinstance(data.config_group.get("profile_metadata"), Mapping)
+                else {}
+            ),
         },
         "3_question_results_and_accuracy": {
             "primary_cutoff": primary_cutoff,

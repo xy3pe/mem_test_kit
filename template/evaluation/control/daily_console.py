@@ -28,6 +28,7 @@ from .memory_overrides import (DEFAULT_ENGINE, ENGINES, FEATURES, PARAMETERS, RE
                                active_overrides, validate_engine, validate_overrides)
 from .console_sampling import catalog, sample_count, sampling_contract, validate_sample
 from . import console_environment as environments
+from . import console_profiles as profiles
 from . import console_sdk_profile as sdk
 from . import sut_source
 from ..storage.evaluation_jobs import EvaluationJobStore
@@ -920,6 +921,22 @@ def start(
             env["EMBED_API_KEY"] = (service_keys.get("embedding") if profile["globals"]["embedder_api_key"] else None) or "no-auth"
             rank_params = profile["reranker"]["default"]["params"]
             env["MINI8_RERANK_KEY"] = (service_keys.get("reranker") if rank_params["reranker_api_key"] else None) or "no-auth"
+        if isinstance(task.get("model_profile"), dict):
+            resolved_keys = profiles.resolve_model_profile_credentials(
+                task["model_profile"],
+                os.environ,
+                fallback_credential=credential,
+                ephemeral_keys=service_keys,
+            )
+            if resolved_keys.get("api_key"):
+                env["API_KEY"] = resolved_keys["api_key"]
+                env["MINI8_PROVIDER_KEY"] = resolved_keys["api_key"]
+            if resolved_keys.get("judge_api_key"):
+                env["JUDGE_API_KEY"] = resolved_keys["judge_api_key"]
+            if resolved_keys.get("embedding_api_key"):
+                env["EMBED_API_KEY"] = resolved_keys["embedding_api_key"]
+            if resolved_keys.get("reranker_api_key"):
+                env["MINI8_RERANK_KEY"] = resolved_keys["reranker_api_key"]
         try:
             with (folder / "execution.log").open("ab") as log:
                 proc = subprocess.Popen(
@@ -974,6 +991,8 @@ def build_target_entry(
     sampling_override: Path | None = None,
     base_suite: dict | None = None,
     artifact_suffix: str = "",
+    model_profile: dict | None = None,
+    profile_metadata: dict | None = None,
 ) -> dict:
     """Translate a validated console config into a TargetConfig entry for daily_runner/run.py."""
     local = Path(kit) / "local-mini8"
@@ -1045,10 +1064,59 @@ def build_target_entry(
             template_target["system_params"].update(sdk_params)
     else:
         template_target["system_params"].update(cfg["system_params"])
+    if isinstance(model_profile, dict) and isinstance(model_profile.get("roles"), dict):
+        roles = model_profile["roles"]
+        main_llm = roles.get("construction_llm") or {}
+        qa_llm = roles.get("qa_llm") or {}
+        judge_llm = roles.get("judge_llm") or {}
+        emb = roles.get("embedding") or {}
+        if main_llm.get("model") and main_llm.get("base_url"):
+            template_target["llm"] = {
+                "model": main_llm["model"],
+                "endpoint": main_llm["base_url"],
+                "max_tokens": int(main_llm.get("max_tokens", cfg["max_tokens"])),
+                "temperature": float(main_llm.get("temperature", 0.0)),
+                "thinking_enabled": bool(main_llm.get("thinking_enabled", False)),
+                "reasoning_effort": str(main_llm.get("reasoning_effort") or ""),
+                "rpm": float(main_llm.get("rpm", 45.0)),
+                "attempt_timeout_seconds": float(main_llm.get("timeout_seconds", 180.0)),
+                "deadline_seconds": max(float(main_llm.get("timeout_seconds", 180.0)), 245.0),
+                "qa_timeout_seconds": float(qa_llm.get("timeout_seconds", main_llm.get("timeout_seconds", 180.0))),
+            }
+        if qa_llm.get("model") and qa_llm.get("base_url"):
+            template_target["qa_llm"] = {
+                "model": qa_llm["model"],
+                "endpoint": qa_llm["base_url"],
+                "max_tokens": int(qa_llm.get("max_tokens", cfg["max_tokens"])),
+                "temperature": float(qa_llm.get("temperature", 0.0)),
+                "thinking_enabled": bool(qa_llm.get("thinking_enabled", False)),
+                "reasoning_effort": str(qa_llm.get("reasoning_effort") or ""),
+                "rpm": float(qa_llm.get("rpm", 45.0)),
+            }
+        if judge_llm.get("model") and judge_llm.get("base_url"):
+            template_target["judge_llm"] = {
+                "model": judge_llm["model"],
+                "endpoint": judge_llm["base_url"],
+                "max_tokens": int(judge_llm.get("max_tokens", cfg["max_tokens"])),
+                "temperature": float(judge_llm.get("temperature", 0.0)),
+                "thinking_enabled": bool(judge_llm.get("thinking_enabled", False)),
+                "reasoning_effort": str(judge_llm.get("reasoning_effort") or ""),
+                "rpm": float(judge_llm.get("rpm", 45.0)),
+            }
+        if emb.get("model") and emb.get("base_url"):
+            template_target["embedding"] = {
+                "model": emb["model"],
+                "endpoint": emb["base_url"],
+                "dimensions": int(emb.get("dimensions", 1024)),
+                "attempt_timeout_seconds": float(emb.get("timeout_seconds", 120.0)),
+                "deadline_seconds": max(float(emb.get("timeout_seconds", 120.0)), 245.0),
+            }
+    if isinstance(profile_metadata, dict) and profile_metadata:
+        template_target["profile_metadata"] = dict(profile_metadata)
     return template_target
 
 
-def write_suite(folder, kit, cfg, *, backend=None):
+def write_suite(folder, kit, cfg, *, backend=None, model_profile=None, profile_metadata=None):
     local = kit / "local-mini8"
     suite = yaml.safe_load((local / "daily_suite.yml").read_text())
     subject = cfg.get("subject_id", "agent_memory")
@@ -1061,6 +1129,8 @@ def write_suite(folder, kit, cfg, *, backend=None):
         description="本地任务控制台",
         backend=backend,
         base_suite=suite,
+        model_profile=model_profile,
+        profile_metadata=profile_metadata,
     )
     if subject == "agent_memory":
         suite["targets"] = [target]
@@ -1163,7 +1233,14 @@ def execute(folder, kit, bench, sut):
             with backend_ctx as ep:
                 ephemeral_entered = use_ephemeral
                 run_env = {**env, **ep.env_overrides()} if ep is not None else env
-                suite_path = write_suite(folder, kit, cfg, backend=ep)
+                suite_path = write_suite(
+                    folder,
+                    kit,
+                    cfg,
+                    backend=ep,
+                    model_profile=task.get("model_profile"),
+                    profile_metadata=task.get("profile_metadata"),
+                )
                 local = kit / "local-mini8"
                 python = str(environments.python_path(bench, "daily"))
                 runner = [python, "-B", str(local / "run.py")]
@@ -1236,3 +1313,78 @@ def execute(folder, kit, bench, sut):
         task["ended"] = now()
         write_json(folder / "task.json", task)
     return 0 if task["status"] == "succeeded" else 1
+
+
+def launch_from_profile(
+    root: Path,
+    script: Path,
+    credential: str,
+    bench: Path,
+    sut: Path,
+    revision: str,
+    *,
+    system_profile: dict,
+    model_profile: dict,
+    sample,
+    sut_source_cfg=None,
+    runtime=None,
+    service_keys=None,
+    created_by: str = "",
+    max_concurrent: int = 0,
+    allow_local_sut: bool = False,
+    reports_root=None,
+    name_override: str = "",
+) -> dict:
+    """Compile the 4 orthogonal launch dimensions into a frozen single task and start it."""
+    compiled = profiles.compile_profile_to_console_config(
+        system_profile,
+        model_profile,
+        sample=sample,
+        sut_source_cfg=sut_source_cfg,
+        runtime=runtime,
+        bench=bench,
+        name_override=name_override,
+    )
+    meta = profiles.profile_metadata_for_target(system_profile, model_profile)
+    created = create(
+        root,
+        compiled,
+        bench,
+        created_by=created_by,
+        allow_local_sut=allow_local_sut,
+    )
+    folder = task_dir(root, created["id"])
+    try:
+        with lock_task(folder):
+            task_doc = read_json(folder / "task.json")
+            task_doc["profile_metadata"] = meta
+            task_doc["model_profile"] = deepcopy(model_profile)
+            task_doc["system_profile_id"] = meta["system_profile_id"]
+            task_doc["system_profile_revision"] = meta["system_profile_revision"]
+            task_doc["config_fingerprint"] = meta["config_fingerprint"]
+            task_doc["model_profile_id"] = meta["model_profile_id"]
+            task_doc["judge_model_fingerprint"] = meta["judge_model_fingerprint"]
+            write_json(folder / "task.json", task_doc)
+        resolved_keys = profiles.resolve_model_profile_credentials(
+            model_profile,
+            os.environ,
+            fallback_credential=credential,
+            ephemeral_keys=service_keys,
+        )
+        effective_cred = resolved_keys.get("api_key") or credential
+        return start(
+            folder,
+            script,
+            effective_cred,
+            bench,
+            created["config"],
+            sut,
+            revision,
+            service_keys=service_keys,
+            max_concurrent=max_concurrent,
+            allow_local_sut=allow_local_sut,
+            reports_root=reports_root,
+        )
+    except Exception:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise

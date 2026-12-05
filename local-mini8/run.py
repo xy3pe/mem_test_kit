@@ -1076,15 +1076,22 @@ def main(argv=None) -> int:
     if sdk_doc is not None:
         deployment = canonical_sha256([deployment, bindings, target.system_params["sdk_profile_digest"]])
     run_date = args.run_date or datetime.now(SHANGHAI_TZ).strftime("%Y-%m-%d")
+    if target.judge_llm is not None:
+        os.environ["JUDGE_MODEL"] = target.judge_llm.model
+        os.environ["JUDGE_BASE_URL"] = target.judge_llm.endpoint
+    if target.qa_llm is not None:
+        os.environ["QA_MODEL_NAME"] = target.qa_llm.model
+        os.environ["QA_BASE_URL"] = target.qa_llm.endpoint
+
     if not identity_path.exists():
-        write_immutable(
-            identity_path,
-            {
-                "run_id": f"daily-{target.subject_id}-{target.config_group}-{uuid.uuid4().hex[:12]}",
-                "method_fingerprint": method,
-                "deployment_id": deployment,
-            },
-        )
+        identity_doc = {
+            "run_id": f"daily-{target.subject_id}-{target.config_group}-{uuid.uuid4().hex[:12]}",
+            "method_fingerprint": method,
+            "deployment_id": deployment,
+        }
+        if target.profile_metadata:
+            identity_doc["profile_metadata"] = dict(target.profile_metadata)
+        write_immutable(identity_path, identity_doc)
     identity = json.loads(identity_path.read_text(encoding="utf-8"))
     if (
         method != identity["method_fingerprint"]

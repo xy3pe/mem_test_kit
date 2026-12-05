@@ -26,9 +26,10 @@ from zoneinfo import ZoneInfo
 import yaml
 
 from . import console_environment as environments
+from . import console_profiles as profiles
 from . import daily_console
 from . import sut_source
-from .console_sampling import sample_count
+from .console_sampling import sample_count, sampling_contract
 from .daily_console import (
     COMPETITOR_FIELDS,
     DEFAULT as CONSOLE_DEFAULT,
@@ -832,8 +833,9 @@ def _materialize_routine_suite(
     selected_targets: list[dict[str, Any]],
     *,
     sampling_override: Path | None = None,
+    model_profile: dict[str, Any] | None = None,
 ) -> Path:
-    """Write a frozen suite.json derived from console routine configs for daily_runner."""
+    """Write a frozen suite.json derived from console routine/profile configs for daily_runner."""
     suite_dir = batch_dir / ".console-suite"
     batch_dir.mkdir(parents=True, exist_ok=True)
     suite_dir.mkdir(parents=True, exist_ok=True)
@@ -863,6 +865,8 @@ def _materialize_routine_suite(
             sampling_override=sampling_override,
             base_suite=base_suite,
             artifact_suffix=f"{idx}_{item['config_group']}",
+            model_profile=item.get("model_profile") or model_profile,
+            profile_metadata=item.get("profile_metadata"),
         )
         built_targets.append(entry)
     if not has_agent_target and built_targets:
@@ -1065,6 +1069,9 @@ def start_daily_run(
     trigger_source: str = "daily_manual",
     credential: str = "",
     allow_local: bool = False,
+    custom_targets: list[dict[str, Any]] | None = None,
+    model_profile: dict[str, Any] | None = None,
+    extra_env: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Validate parameters, resolve isolated SUT checkout, and spawn detached daily_runner."""
     if not isinstance(payload, Mapping):
@@ -1076,22 +1083,31 @@ def start_daily_run(
     sut = Path(sut).resolve()
     reports_root.mkdir(parents=True, exist_ok=True)
 
-    available = available_daily_targets(kit, task_root=task_root)
-    available_by_id = {item["id"]: item for item in available}
-    raw_targets = payload.get("targets")
-    if raw_targets is None:
-        selected_ids = [item["id"] for item in available if item["enabled"]]
-    elif isinstance(raw_targets, list) and all(isinstance(t, str) for t in raw_targets):
-        selected_ids = list(dict.fromkeys(t.strip() for t in raw_targets if t.strip()))
+    if custom_targets is not None:
+        if not custom_targets:
+            raise ValueError("请至少选择一个记忆方案")
+        available = list(custom_targets)
+        available_by_id = {item["id"]: item for item in available}
+        selected_ids = [item["id"] for item in available]
+        selected_targets = list(available)
+        using_console_routines = True
     else:
-        raise ValueError("targets 必须为目标 ID 列表")
-    if not selected_ids:
-        raise ValueError("请至少选择一个评测目标")
-    unknown = [tid for tid in selected_ids if tid not in available_by_id]
-    if unknown:
-        raise ValueError(f"未知的例行目标：{', '.join(unknown)}")
-    selected_targets = [available_by_id[tid] for tid in selected_ids]
-    using_console_routines = bool(selected_targets and all(t.get("from_console_config") for t in selected_targets))
+        available = available_daily_targets(kit, task_root=task_root)
+        available_by_id = {item["id"]: item for item in available}
+        raw_targets = payload.get("targets")
+        if raw_targets is None:
+            selected_ids = [item["id"] for item in available if item["enabled"]]
+        elif isinstance(raw_targets, list) and all(isinstance(t, str) for t in raw_targets):
+            selected_ids = list(dict.fromkeys(t.strip() for t in raw_targets if t.strip()))
+        else:
+            raise ValueError("targets 必须为目标 ID 列表")
+        if not selected_ids:
+            raise ValueError("请至少选择一个评测目标")
+        unknown = [tid for tid in selected_ids if tid not in available_by_id]
+        if unknown:
+            raise ValueError(f"未知的例行目标：{', '.join(unknown)}")
+        selected_targets = [available_by_id[tid] for tid in selected_ids]
+        using_console_routines = bool(selected_targets and all(t.get("from_console_config") for t in selected_targets))
 
     raw_deadline = payload.get("deadline_at")
     if raw_deadline is None:
@@ -1209,6 +1225,7 @@ def start_daily_run(
                 run_kit,
                 selected_targets,
                 sampling_override=sampling_config_path if explicit_sampling_override else None,
+                model_profile=model_profile,
             )
         else:
             suite_config = run_kit / "local-mini8" / "daily_suite.yml"
@@ -1276,6 +1293,10 @@ def start_daily_run(
             env["API_KEY"] = credential
             env["MINI8_PROVIDER_KEY"] = credential
             env["JUDGE_API_KEY"] = credential
+        if isinstance(extra_env, Mapping):
+            for ek, ev in extra_env.items():
+                if ev is not None and str(ev):
+                    env[str(ek)] = str(ev)
 
         local_env = _locate_local_env(run_kit, bench)
         if local_env is not None:
@@ -1395,6 +1416,100 @@ def start_daily_run(
         "trigger_source": trigger_source,
         "log_path": str(log_path),
     }
+
+
+def launch_profile_suite(
+    reports_root: Path,
+    bench: Path,
+    kit: Path,
+    sut: Path,
+    *,
+    system_profiles: list[dict[str, Any]],
+    model_profile: dict[str, Any],
+    sample: Any,
+    sut_source_cfg: Mapping[str, Any] | None = None,
+    runtime: Mapping[str, Any] | None = None,
+    service_keys: Mapping[str, str] | None = None,
+    deadline_at: str = "",
+    task_root: Path | None = None,
+    triggered_by: str = "",
+    credential: str = "",
+    allow_local: bool = False,
+) -> dict[str, Any]:
+    """Launch 2..N SystemProfiles as a single comparison suite batch via daily_runner."""
+    if not system_profiles:
+        raise ValueError("请至少选择一个记忆方案")
+    custom_targets: list[dict[str, Any]] = []
+    seen_groups: set[str] = set()
+    for idx, sp in enumerate(system_profiles):
+        cfg = profiles.compile_profile_to_console_config(
+            sp,
+            model_profile,
+            sample=sample,
+            sut_source_cfg=sut_source_cfg,
+            runtime=runtime,
+            bench=bench,
+        )
+        subject = str(sp["subject_id"])
+        raw_group = re.sub(r"[^a-zA-Z0-9._-]+", "_", str(sp.get("routine_config_group") or sp["id"])).strip("_") or f"p{idx}"
+        group = raw_group[:44]
+        if group in seen_groups:
+            group = f"{group[:38]}_{idx}"
+        seen_groups.add(group)
+        tid = f"{subject}__{group}"
+        meta = profiles.profile_metadata_for_target(sp, model_profile)
+        custom_targets.append({
+            "id": tid,
+            "enabled": True,
+            "subject_id": subject,
+            "subject_name": "Agent Memory" if subject == "agent_memory" else subject,
+            "subject_type": "agent_memory" if subject == "agent_memory" else "competitor",
+            "config_group": group,
+            "name": sp["name"],
+            "description": sp.get("description") or sp["name"],
+            "cutoffs": list(sp.get("cutoffs") or [sp["cutoff"]]),
+            "primary_cutoff": int(sp["cutoff"]),
+            "from_console_config": True,
+            "config": cfg,
+            "model_profile": model_profile,
+            "profile_metadata": meta,
+        })
+    resolved_keys = profiles.resolve_model_profile_credentials(
+        model_profile,
+        os.environ,
+        fallback_credential=credential,
+        ephemeral_keys=service_keys,
+    )
+    extra_env = {
+        "API_KEY": resolved_keys.get("api_key", ""),
+        "MINI8_PROVIDER_KEY": resolved_keys.get("api_key", ""),
+        "JUDGE_API_KEY": resolved_keys.get("judge_api_key", ""),
+        "EMBED_API_KEY": resolved_keys.get("embedding_api_key", ""),
+        "MINI8_RERANK_KEY": resolved_keys.get("reranker_api_key", ""),
+    }
+    return start_daily_run(
+        reports_root,
+        bench,
+        kit,
+        sut,
+        {
+            "deadline_at": deadline_at,
+            "sampling_preset": "from_config",
+            "override_sampling": False,
+            "sut_source": sut_source_cfg,
+            "update_kit": False,
+            "update_sut": False,
+            "update_competitors": False,
+        },
+        task_root=task_root,
+        triggered_by=triggered_by,
+        trigger_source="profile_suite",
+        credential=resolved_keys.get("api_key") or credential,
+        allow_local=allow_local,
+        custom_targets=custom_targets,
+        model_profile=model_profile,
+        extra_env=extra_env,
+    )
 
 
 def stop_daily_run(reports_root: Path, bench: Path, kit: Path) -> dict[str, Any]:

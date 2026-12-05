@@ -1690,3 +1690,32 @@ a.quick-chip {
   color: var(--muted);
   font-size: 0.74rem;
 }
+
+/* Phase 64+: Orthogonal Profile Workbench (#/launch & #/profiles) */
+.launch-grid { display: grid; gap: 14px; }
+.launch-profile-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 10px; }
+.launch-profile-card {
+  display: flex; gap: 10px; align-items: flex-start;
+  padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm);
+  background: var(--surface); cursor: pointer;
+}
+.launch-profile-card:has(input:checked) { border-color: var(--accent); background: var(--accent-soft, rgba(194,65,12,0.06)); }
+.launch-profile-title { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.sut-mode-row { display: flex; flex-wrap: wrap; gap: 18px; margin-bottom: 10px; }
+.form-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-bottom: 10px; }
+.runtime-fold { margin-top: 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 8px 12px; }
+.runtime-fold summary { cursor: pointer; font-weight: 600; font-size: .88rem; }
+.tabs-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.tab-btn {
+  padding: 6px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm);
+  background: var(--surface); color: var(--ink); cursor: pointer; text-decoration: none; font-size: .88rem;
+}
+.tab-btn[aria-selected="true"] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.profile-diff-panel { border-color: var(--accent); margin-bottom: 14px; }
+tr.diff-added td { background: rgba(16, 185, 129, 0.08); }
+tr.diff-removed td { background: rgba(239, 68, 68, 0.08); }
+tr.diff-changed td { background: rgba(245, 158, 11, 0.09); }
+.error-inline { color: var(--fail-ink, #b91c1c); font-size: .86rem; }
+.feature-pack-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; margin: 10px 0; }
+.feature-pack-card { display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); }
+.feature-pack-card:has(input:checked) { border-color: var(--accent); }
