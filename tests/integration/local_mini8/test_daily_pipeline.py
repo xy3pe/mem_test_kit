@@ -1572,11 +1572,15 @@ class DailyPipelineIntegrationTests(unittest.TestCase):
                 ],
                 5.5,
             )
-            self.assertEqual(trend["primary_report_count"], 3)
-            self.assertEqual(trend["archived_report_count"], 1)
+            self.assertEqual(trend["primary_report_count"], 2)
+            self.assertEqual(trend["archived_report_count"], 2)
+            archived_names = {Path(r["run_dir"]).name for r in trend["archived_rows"]}
             self.assertEqual(
-                Path(trend["archived_rows"][0]["run_dir"]).name,
-                "agent_memory__baseline_top50__b_partial",
+                archived_names,
+                {
+                    "agent_memory__baseline_top50__b_partial",
+                    "agent_memory__baseline_top50__z_smoke",
+                },
             )
             md_text = Path(paths["markdown_path"]).read_text(encoding="utf-8")
             self.assertIn("`daily-v1`", md_text)

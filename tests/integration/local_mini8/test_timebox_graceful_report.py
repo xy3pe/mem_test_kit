@@ -293,8 +293,8 @@ class TimeboxGracefulReportTests(unittest.TestCase):
                             },
                             "3_question_results_and_accuracy": {
                                 "overall_accuracy": {
-                                    "planned_questions": 1,
-                                    "succeeded_questions": 1,
+                                    "planned_questions": 422,
+                                    "succeeded_questions": 422,
                                     "overall_mean_score_percent": 80.0,
                                     "binary_accuracy_percent": 80.0,
                                 }
@@ -572,7 +572,7 @@ class TimeboxGracefulReportTests(unittest.TestCase):
         self.assertIn("已截断，原文共 6000 字符", html)
         self.assertIn(long_gold, html)
         self.assertNotIn(long_non_gold, html)
-        self.assertIn('class="col-err"', html)
+        self.assertIn('class="col-err v-col v-ov"', html)
         self.assertIn('class="err-clip"', html)
         self.assertNotIn("table.wide-table th{white-space:normal}", html)
 
