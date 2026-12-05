@@ -234,14 +234,20 @@ class ConsoleTests(unittest.TestCase):
 
     def test_each_cache_switch_reaches_each_subjects_runner_policy(self):
         for spec in tasks.defaults()["subjects"].values():
-            for llm in (True, False):
-                for embedding in (True, False):
-                    cfg = {**spec["config"], "cache": {"llm": llm, "embedding": embedding}}
-                    task = tasks.create(self.root, cfg)
-                    suite = tasks.write_suite(self.root / task["id"], ROOT, task["config"])
-                    policy = next(t.cache for t in load_suite_config(suite, env={}).targets if t.id == "console")
-                    self.assertEqual(policy.llm_cache_mode, "read-write" if llm else "bypass")
-                    self.assertEqual(policy.embedding_cache_mode, "read-write" if embedding else "bypass")
+            self.assertEqual(spec["config"]["cache_scope"], "shared_ro")
+            for scope, expected_on in (("shared_ro", "read-only"), ("isolated", "read-write")):
+                for llm in (True, False):
+                    for embedding in (True, False):
+                        cfg = {
+                            **spec["config"],
+                            "cache_scope": scope,
+                            "cache": {"llm": llm, "embedding": embedding},
+                        }
+                        task = tasks.create(self.root, cfg)
+                        suite = tasks.write_suite(self.root / task["id"], ROOT, task["config"])
+                        policy = next(t.cache for t in load_suite_config(suite, env={}).targets if t.id == "console")
+                        self.assertEqual(policy.llm_cache_mode, expected_on if llm else "bypass")
+                        self.assertEqual(policy.embedding_cache_mode, expected_on if embedding else "bypass")
 
     def test_cache_usage_measures_shared_and_registered_task_databases_separately(self):
         bench = self.root / "bench"
@@ -802,3 +808,54 @@ class ConsoleTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertIsNotNone(sleeper.wait(timeout=5))
         self.assertEqual(json.loads(body)["status"], "interrupted")
+
+    def test_external_port_conflict_daily_concurrency_and_explorer_fast_metadata(self):
+        import fcntl
+        from evaluation.control import console_explorer
+
+        # 1) External port conflict detection while allowing ephemeral-docker
+        t1 = tasks.create(self.root, {**self.cfg, "backend_mode": "external"})
+        t2 = tasks.create(self.root, {**self.cfg, "backend_mode": "external"})
+        t3 = tasks.create(self.root, {**self.cfg, "backend_mode": "ephemeral-docker"})
+        f1 = self.root / t1["id"]
+        doc1 = tasks.read_task(f1)
+        doc1["status"] = "running"
+        tasks.write_json(f1 / "task.json", doc1)
+        lock1 = tasks.lock_task(f1)
+        try:
+            with self.assertRaises(tasks.Conflict) as ctx:
+                tasks._check_external_port_conflicts(self.root, t2["config"], exclude_id=t2["id"])
+            self.assertIn("外部存储端口冲突", str(ctx.exception))
+            tasks._check_external_port_conflicts(self.root, t3["config"], exclude_id=t3["id"])
+            self.assertEqual(tasks.active_running_count(self.root, exclude_id=t2["id"]), 1)
+        finally:
+            lock1.close()
+
+        # 2) Active daily routine lock counts toward active_running_count
+        reports_root = self.root / "reports"
+        reports_root.mkdir()
+        daily_lock_file = (reports_root / ".console-daily-active.lock").open("a+")
+        fcntl.flock(daily_lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            self.assertEqual(
+                tasks.active_running_count(self.root, exclude_id=t2["id"], reports_root=reports_root),
+                1,
+            )
+        finally:
+            fcntl.flock(daily_lock_file, fcntl.LOCK_UN)
+            daily_lock_file.close()
+
+        # 3) console_explorer fast head/tail metadata extraction works on >128KB history-build JSON
+        big_json = self.root / "history-build-big.json"
+        big_payload = (
+            '{"history_id":"hist_fast_001","sample_id":42,'
+            '"persisted_units":["' + ("x" * 160_000) + '"],'
+            '"allocation":null}\n'
+        )
+        big_json.write_text(big_payload, encoding="utf-8")
+        hid, sid, alloc = console_explorer._fast_extract_store_metadata(big_json)
+        self.assertEqual(hid, "hist_fast_001")
+        self.assertEqual(sid, 42)
+        self.assertIsNone(alloc)
+        # Dead local port returns False from _tcp_listening
+        self.assertFalse(console_explorer._tcp_listening("http://127.0.0.1:1"))

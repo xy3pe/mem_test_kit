@@ -6,6 +6,7 @@ import fcntl
 import json
 import os
 import re
+import shutil
 import signal
 import socket
 import sqlite3
@@ -42,7 +43,7 @@ DEFAULT = {
     "access_mode": "sdk",
     "environment": environments.default_environment("agent_memory"),
     "cache": environments.profiles()["cache_defaults"],
-    "cache_scope": "isolated",
+    "cache_scope": "shared_ro",
     "backend_mode": "external",
     "sut_source": dict(sut_source.EMPTY_SUT_SOURCE),
     "name": "Agent Memory 单题验证", "sample": "one",
@@ -262,12 +263,114 @@ def read_task(folder):
         )
     task["config"].setdefault("cache", dict(HISTORICAL_CACHE))
     task["config"].setdefault("cache_scope", "isolated")
+    task.setdefault("daily_routine", False)
     if task["config"].get("subject_id", "agent_memory") == "agent_memory":
         task["config"].setdefault("engine", "in_memory")
         task["config"].setdefault("access_mode", "sdk")
         task["config"].setdefault("backend_mode", "external")
         task["config"].setdefault("sut_source", dict(sut_source.EMPTY_SUT_SOURCE))
     return task
+
+
+_ROUTINE_SLUG_RE = re.compile(r"[^a-z0-9_]+")
+ROUTINE_SEED_FILE = ".routine-seeded.json"
+ROUTINE_SEED_LOCK = ".routine-seed.lock"
+
+
+def _normalize_routine_slug(raw: str, fallback: str) -> str:
+    cleaned = _ROUTINE_SLUG_RE.sub("_", str(raw or "").strip().lower()).strip("_")
+    cleaned = cleaned[:48].strip("_")
+    return cleaned or fallback
+
+
+def _ensure_routine_identity(
+    task: dict,
+    *,
+    target_id: str | None = None,
+    config_group: str | None = None,
+) -> None:
+    if not task.get("daily_routine"):
+        return
+    subject = str(task.get("config", {}).get("subject_id") or "agent_memory")
+    fallback_group = f"routine_{task['id'][:8]}"
+    group = _normalize_routine_slug(
+        config_group if config_group is not None else task.get("routine_config_group") or "",
+        fallback_group,
+    )
+    tid = _normalize_routine_slug(
+        target_id if target_id is not None else task.get("routine_target_id") or f"{subject}__{group}",
+        f"{subject}__{group}",
+    )
+    task["routine_config_group"] = group
+    task["routine_target_id"] = tid
+
+
+def _pop_routine_fields(payload):
+    if not isinstance(payload, dict):
+        return payload, None, None, None
+    data = dict(payload)
+    routine = data.pop("daily_routine", None)
+    if routine is not None and type(routine) is not bool:
+        raise ValueError("daily_routine 必须是布尔值")
+    target_id = data.pop("routine_target_id", None)
+    config_group = data.pop("routine_config_group", None)
+    return data, routine, target_id, config_group
+
+
+def _parse_local_env_public(kit: Path, bench: Path | None) -> dict[str, str]:
+    """Read non-secret default variables from local.env if present."""
+    candidates = []
+    if bench is not None:
+        candidates.append(Path(bench) / "mem_test_kit/local-mini8/local.env")
+        candidates.append(Path(bench) / "local-mini8/local.env")
+    candidates.append(Path(kit) / "local-mini8/local.env")
+    allowed = {
+        "MODEL_NAME",
+        "API_BASE",
+        "MINI8_WORKERS",
+        "MINI8_BACKEND_MODE",
+        "MINI8_BACKEND_IMAGE",
+        "MINI8_SAMPLING_CONFIG",
+    }
+    env_map: dict[str, str] = {}
+    for path in candidates:
+        if not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        for line in text.splitlines():
+            m = re.match(r"^\s*(?:export\s+)?([A-Z0-9_]+)=(.+)$", line)
+            if not m or m.group(1) not in allowed:
+                continue
+            key = m.group(1)
+            raw_val = m.group(2).strip()
+            # Strip inline comments only outside quotes
+            if raw_val.startswith('"') and '"' in raw_val[1:]:
+                val = raw_val[1:raw_val.index('"', 1)]
+            elif raw_val.startswith("'") and "'" in raw_val[1:]:
+                val = raw_val[1:raw_val.index("'", 1)]
+            else:
+                val = raw_val.split("#", 1)[0].strip()
+            # Resolve ${VAR:-default}
+            sub = re.fullmatch(r"\$\{[A-Z0-9_]+:-([^}]*)\}", val)
+            if sub:
+                val = sub.group(1)
+            if val and "$" not in val:
+                env_map[key] = val
+        break
+    return env_map
+
+
+def _resolve_suite_value(raw, env_map: dict[str, str], fallback):
+    if not isinstance(raw, str):
+        return raw if raw is not None else fallback
+    m = re.fullmatch(r"\$\{([A-Z0-9_]+):-([^}]*)\}", raw.strip())
+    if m:
+        var, default = m.group(1), m.group(2)
+        return env_map.get(var) or os.getenv(var) or default or fallback
+    return raw.strip() or fallback
 
 
 def task_dir(root, ident):
@@ -277,17 +380,171 @@ def task_dir(root, ident):
 
 
 def create(root, payload, bench=None, *, created_by="", allow_local_sut=False):
+    clean_payload, daily_routine, routine_tid, routine_group = _pop_routine_fields(payload)
     cfg = config_from_json(
-        payload, bench, default_cache=cache_defaults(root), allow_local_sut=allow_local_sut
+        clean_payload, bench, default_cache=cache_defaults(root), allow_local_sut=allow_local_sut
     )
     ident = uuid4().hex
     folder = root / ident
     folder.mkdir(mode=0o700)
     task = dict(id=ident, config=cfg, status="draft", created=now(), created_by=str(created_by or ""),
                 started=None, ended=None, completed=None, planned=sample_count(cfg["sample"]), score=None,
-                has_report=False, detail="")
+                has_report=False, detail="", daily_routine=bool(daily_routine))
+    _ensure_routine_identity(task, target_id=routine_tid, config_group=routine_group)
     write_json(folder / "task.json", task)
     return task
+
+
+def list_routine_configs(root) -> list[dict]:
+    root = Path(root)
+    if not root.is_dir():
+        return []
+    items = []
+    for task_file in root.glob("*/task.json"):
+        if not ID.fullmatch(task_file.parent.name):
+            continue
+        try:
+            task = read_task(task_file.parent)
+        except (OSError, ValueError, KeyError):
+            continue
+        if task.get("status") == "draft" and task.get("daily_routine"):
+            _ensure_routine_identity(task)
+            items.append(task)
+    items.sort(key=lambda t: (int(t.get("routine_order", 1000)), str(t.get("created") or ""), t["id"]))
+    return items
+
+
+def ensure_default_routine_configs(root, bench=None, kit=None, *, allow_local_sut=False) -> list[dict]:
+    """Seed one editable console config per enabled target in daily_suite.yml (once per task_root)."""
+    root = Path(root).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    kit_path = Path(kit).resolve() if kit is not None else SUITE.parents[1]
+    lock_path = root / ROUTINE_SEED_LOCK
+    with lock_path.open("a", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        existing = list_routine_configs(root)
+        seed_marker = root / ROUTINE_SEED_FILE
+        if existing or seed_marker.is_file():
+            return existing
+        suite_path = kit_path / "local-mini8/daily_suite.yml"
+        if not suite_path.is_file():
+            suite_path = SUITE
+        suite = yaml.safe_load(suite_path.read_text(encoding="utf-8")) or {}
+        defaults_cfg = suite.get("defaults") or {}
+        llm_defaults = defaults_cfg.get("llm") or {}
+        env_map = _parse_local_env_public(kit_path, bench)
+
+        endpoint = str(_resolve_suite_value(llm_defaults.get("endpoint"), env_map, DEFAULT["endpoint"]))
+        model = str(_resolve_suite_value(llm_defaults.get("model"), env_map, DEFAULT["model"]))
+        try:
+            max_tokens = int(_resolve_suite_value(llm_defaults.get("max_tokens"), env_map, 65536))
+        except (TypeError, ValueError):
+            max_tokens = 65536
+        try:
+            workers = max(1, min(40, int(_resolve_suite_value(defaults_cfg.get("workers"), env_map, 32))))
+        except (TypeError, ValueError):
+            workers = 32
+        backend_mode = env_map.get("MINI8_BACKEND_MODE", "ephemeral-docker")
+        if backend_mode not in BACKEND_MODES:
+            backend_mode = "ephemeral-docker"
+        sampling_raw = env_map.get("MINI8_SAMPLING_CONFIG", "")
+        sample_preset = "mini" if sampling_raw.endswith("sampling.yml") else (
+            "daily" if "daily.yml" in sampling_raw else "extended"
+        )
+
+        seeded_ids = []
+        order = 0
+        for target in suite.get("targets") or []:
+            if not isinstance(target, dict) or not target.get("enabled"):
+                continue
+            subject_id = str(target.get("subject_id") or "")
+            if subject_id not in subject_catalog():
+                continue
+            tid = str(target.get("id") or "")
+            config_group = str(target.get("config_group") or tid)
+            subject_name = str(target.get("subject_name") or subject_id)
+            cutoff = int(target.get("primary_cutoff") or defaults_cfg.get("primary_cutoff") or 50)
+            sp = target.get("system_params") or {}
+            env_choice = environments.default_environment(subject_id, bench)
+            if subject_id == "agent_memory":
+                preferred_img = env_map.get("MINI8_BACKEND_IMAGE", "")
+                if preferred_img and preferred_img in environments.profiles().get("backends", {}):
+                    env_choice["backend_image"] = preferred_img
+                payload = {
+                    **DEFAULT,
+                    "subject_id": "agent_memory",
+                    "name": f"{subject_name} · {config_group}",
+                    "sample": sample_preset,
+                    "endpoint": endpoint,
+                    "model": model,
+                    "max_tokens": max_tokens,
+                    "workers": workers,
+                    "cutoff": cutoff,
+                    "engine": str(sp.get("engine") or DEFAULT_ENGINE),
+                    "infer": bool(sp.get("infer", True)),
+                    "classifier": str(sp.get("classifier") or "llm"),
+                    "rewrite": bool(sp.get("query_rewrite_enabled", False)),
+                    "overrides": {},
+                    "cache": {"llm": True, "embedding": True},
+                    "cache_scope": "shared",
+                    "backend_mode": backend_mode,
+                    "environment": env_choice,
+                    "sut_source": {
+                        "repo_url": str(target.get("repository") or sut_source.OFFICIAL_SUT_REPO),
+                        "ref": sut_source.OFFICIAL_SUT_BRANCH,
+                    },
+                    "daily_routine": True,
+                    "routine_target_id": tid,
+                    "routine_config_group": config_group,
+                }
+            else:
+                fields = COMPETITOR_FIELDS[subject_id]
+                payload = {
+                    "subject_id": subject_id,
+                    "name": f"{subject_name} · {config_group}",
+                    "sample": sample_preset,
+                    "endpoint": endpoint,
+                    "model": model,
+                    "max_tokens": max_tokens,
+                    "cutoff": cutoff,
+                    "cache": {"llm": True, "embedding": True},
+                    "cache_scope": "shared",
+                    "environment": env_choice,
+                    "system_params": {k: sp[k] for k in fields if k in sp},
+                    "daily_routine": True,
+                    "routine_target_id": tid,
+                    "routine_config_group": config_group,
+                }
+            created = create(root, payload, bench, created_by="system-seed", allow_local_sut=allow_local_sut)
+            created["routine_order"] = order
+            write_json(root / created["id"] / "task.json", created)
+            seeded_ids.append(created["id"])
+            order += 1
+        write_json(seed_marker, {"seeded_at": now(), "task_ids": seeded_ids})
+        return list_routine_configs(root)
+
+
+def set_daily_routine(folder, enabled: bool) -> dict:
+    if type(enabled) is not bool:
+        raise ValueError("enabled 必须是布尔值")
+    with lock_task(folder):
+        task = read_task(folder)
+        if task["status"] != "draft":
+            raise Conflict("仅草稿或例行配置可加入/移出每日例行，已运行任务请先复制为新配置")
+        task["daily_routine"] = enabled
+        _ensure_routine_identity(task)
+        write_json(folder / "task.json", task)
+    return task
+
+
+def delete_draft(folder) -> dict:
+    with lock_task(folder):
+        task = read_task(folder)
+        if task["status"] != "draft":
+            raise Conflict("仅未运行的草稿或例行配置允许删除")
+        task_id = task["id"]
+    shutil.rmtree(folder)
+    return {"deleted": True, "id": task_id}
 
 
 def lock_task(folder):
@@ -376,18 +633,24 @@ def _inspect_daily_bridged_task(folder: Path, task: dict, reports_root: Path | N
     run = run_link.resolve(strict=False)
     batch_id = str(task.get("daily_batch_id") or "")
     target_id = str(task.get("daily_target_id") or run.name)
+    run_dir_name = str(task.get("daily_run_dir") or "")
     if reports_root is not None:
         base_reports = Path(reports_root).resolve()
-        if batch_id and target_id and not run.is_dir():
-            candidate = base_reports / batch_id / target_id
-            if candidate.is_dir():
-                run = candidate
+        if batch_id and not run.is_dir():
+            for cand_name in (run_dir_name, target_id):
+                if cand_name:
+                    candidate = base_reports / batch_id / cand_name
+                    if candidate.is_dir():
+                        run = candidate
+                        break
         suite_lock_path = base_reports / ".daily-suite.lock"
+        console_active_lock_path = base_reports / ".console-daily-active.lock"
     else:
         suite_lock_path = run.parent.parent / ".daily-suite.lock"
+        console_active_lock_path = run.parent.parent / ".console-daily-active.lock"
 
     target_locked = _is_file_locked_ro(run / ".daily-run.lock")
-    suite_locked = _is_file_locked_ro(suite_lock_path)
+    suite_locked = _is_file_locked_ro(suite_lock_path) or _is_file_locked_ro(console_active_lock_path)
     run_status = {}
     if (run / "run-status.json").is_file():
         try:
@@ -492,19 +755,23 @@ def inspect_task(folder, *, reports_root=None):
 
 
 def save(folder, payload, bench=None, *, allow_local_sut=False):
+    clean_payload, daily_routine, routine_tid, routine_group = _pop_routine_fields(payload)
     with lock_task(folder):
         task = read_task(folder)
         if task["status"] != "draft":
             raise Conflict("任务已启动，配置已冻结")
-        cfg = config_from_json(payload, bench, default_cache=task["config"]["cache"],
+        cfg = config_from_json(clean_payload, bench, default_cache=task["config"]["cache"],
                                default_engine=task["config"].get("engine", DEFAULT_ENGINE),
                                allow_local_sut=allow_local_sut)
         task.update(config=cfg, planned=sample_count(cfg["sample"]))
+        if daily_routine is not None:
+            task["daily_routine"] = daily_routine
+        _ensure_routine_identity(task, target_id=routine_tid, config_group=routine_group)
         write_json(folder / "task.json", task)
     return task
 
 
-def active_running_count(root, *, exclude_id=None):
+def active_running_count(root, *, exclude_id=None, reports_root=None):
     count = 0
     for task_file in root.glob("*/task.json"):
         ident = task_file.parent.name
@@ -514,7 +781,7 @@ def active_running_count(root, *, exclude_id=None):
             task = read_json(task_file)
         except (OSError, ValueError):
             continue
-        if task.get("status") != "running":
+        if task.get("status") != "running" or task.get("daily_batch_id"):
             continue
         try:
             lock = lock_task(task_file.parent)
@@ -522,7 +789,54 @@ def active_running_count(root, *, exclude_id=None):
             count += 1
         else:
             lock.close()
+    if reports_root is not None:
+        base_rep = Path(reports_root)
+        if _is_file_locked_ro(base_rep / ".daily-suite.lock") or _is_file_locked_ro(
+            base_rep / ".console-daily-active.lock"
+        ):
+            count += 1
     return count
+
+
+def _check_external_port_conflicts(root, cfg, *, exclude_id=None):
+    if cfg.get("subject_id", "agent_memory") != "agent_memory":
+        return
+    if cfg.get("backend_mode", "external") != "external":
+        return
+    want_ports = {
+        "Redis": cfg.get("redis_port"),
+        "Elasticsearch": cfg.get("es_port"),
+        "Milvus": cfg.get("milvus_port"),
+    }
+    for task_file in root.glob("*/task.json"):
+        ident = task_file.parent.name
+        if not ID.fullmatch(ident) or ident == exclude_id:
+            continue
+        try:
+            other = read_json(task_file)
+        except (OSError, ValueError):
+            continue
+        if other.get("status") != "running" or other.get("daily_batch_id"):
+            continue
+        ocfg = other.get("config") or {}
+        if ocfg.get("subject_id", "agent_memory") != "agent_memory" or ocfg.get("backend_mode", "external") != "external":
+            continue
+        try:
+            lock = lock_task(task_file.parent)
+        except Conflict:
+            other_ports = {
+                "Redis": ocfg.get("redis_port"),
+                "Elasticsearch": ocfg.get("es_port"),
+                "Milvus": ocfg.get("milvus_port"),
+            }
+            clashes = [f"{name}:{port}" for name, port in want_ports.items() if port and other_ports.get(name) == port]
+            if clashes:
+                raise Conflict(
+                    f"外部存储端口冲突（{', '.join(clashes)} 已被运行中的任务 {ocfg.get('name') or ident[:8]} 占用），"
+                    "请更换端口或改用 ephemeral-docker 隔离容器。"
+                )
+        else:
+            lock.close()
 
 
 def start(
@@ -537,6 +851,7 @@ def start(
     service_keys=None,
     max_concurrent=0,
     allow_local_sut=False,
+    reports_root=None,
 ):
     with lock_task(folder) as lock:
         task = read_json(folder / "task.json")
@@ -546,9 +861,10 @@ def start(
         ) != cfg:
             raise Conflict("任务状态或配置已变更，请刷新后确认")
         if max_concurrent and max_concurrent > 0:
-            active = active_running_count(folder.parent, exclude_id=task["id"])
+            active = active_running_count(folder.parent, exclude_id=task["id"], reports_root=reports_root)
             if active >= max_concurrent:
-                raise Conflict(f"当前已有 {active} 个任务正在运行（并发上限 {max_concurrent}），请等待完成后再启动")
+                raise Conflict(f"当前已有 {active} 个任务/例行正在运行（并发上限 {max_concurrent}），请等待完成后再启动")
+        _check_external_port_conflicts(folder.parent, cfg, exclude_id=task["id"])
         profile = cfg.get("sdk_profile")
         if profile:
             sdk.bind(profile, cfg, os.environ)
@@ -646,33 +962,66 @@ def stop(folder):
     return inspect_task(folder)
 
 
-def write_suite(folder, kit, cfg, *, backend=None):
-    local = kit / "local-mini8"
-    suite = yaml.safe_load((local / "daily_suite.yml").read_text())
+def build_target_entry(
+    artifact_dir: Path,
+    kit: Path,
+    cfg: dict,
+    *,
+    target_id: str,
+    config_group: str,
+    description: str = "本地任务控制台",
+    backend=None,
+    sampling_override: Path | None = None,
+    base_suite: dict | None = None,
+    artifact_suffix: str = "",
+) -> dict:
+    """Translate a validated console config into a TargetConfig entry for daily_runner/run.py."""
+    local = Path(kit) / "local-mini8"
+    suite = deepcopy(base_suite) if base_suite is not None else yaml.safe_load((local / "daily_suite.yml").read_text())
     subject = cfg.get("subject_id", "agent_memory")
-    target = next(t for t in suite["targets"] if t["subject_id"] == subject and t["enabled"])
+    template_target = deepcopy(next(t for t in suite["targets"] if t["subject_id"] == subject and t["enabled"]))
     cache = cfg.get("cache", HISTORICAL_CACHE)
     cache_scope = cfg.get("cache_scope", "isolated")
     active_cache_mode = "read-only" if cache_scope == "shared_ro" else "read-write"
-    target.setdefault("cache", {}).update({f"{key}_cache_mode": active_cache_mode if enabled else "bypass"
-                                          for key, enabled in cache.items()})
-    sampling_path, document = sampling_contract(kit, cfg["sample"])
-    if document is not None:
-        sampling_path = folder / "sampling.json"
-        write_json(sampling_path, document)
-    target.update(
-        id="console", config_group="console", description="本地任务控制台",
+    template_target.setdefault("cache", {}).update(
+        {f"{key}_cache_mode": active_cache_mode if enabled else "bypass" for key, enabled in cache.items()}
+    )
+    if sampling_override is not None:
+        sampling_path = Path(sampling_override).resolve()
+    else:
+        sampling_path, document = sampling_contract(kit, cfg["sample"])
+        if document is not None:
+            fname = f"sampling-{artifact_suffix}.json" if artifact_suffix else "sampling.json"
+            sampling_path = Path(artifact_dir) / fname
+            write_json(sampling_path, document)
+    template_target.update(
+        id=target_id,
+        enabled=True,
+        config_group=config_group,
+        description=description or cfg.get("name") or config_group,
         sampling_config=str(sampling_path),
-        cutoffs=[cfg["cutoff"]], primary_cutoff=cfg["cutoff"],
+        cutoffs=[cfg["cutoff"]],
+        primary_cutoff=cfg["cutoff"],
         llm={"model": cfg["model"], "endpoint": cfg["endpoint"], "max_tokens": cfg["max_tokens"]},
     )
     if subject == "agent_memory":
-        target.update(workers=cfg["workers"], system_params={
-            "access_mode": cfg.get("access_mode", "sdk"),
-            "engine": validate_engine(cfg.get("engine", "in_memory")),
-            "infer": cfg["infer"], "classifier": cfg["classifier"],
-            "query_rewrite_enabled": cfg["rewrite"], "feature_arm": "console",
-            "memory_overrides": active_overrides(cfg)})
+        feature_arm = (
+            "baseline"
+            if config_group == "baseline_top50"
+            else ("infer_false" if config_group == "infer_false_keyword_top50" else "console")
+        )
+        template_target.update(
+            workers=cfg["workers"],
+            system_params={
+                "access_mode": cfg.get("access_mode", "sdk"),
+                "engine": validate_engine(cfg.get("engine", "in_memory")),
+                "infer": cfg["infer"],
+                "classifier": cfg["classifier"],
+                "query_rewrite_enabled": cfg["rewrite"],
+                "feature_arm": feature_arm,
+                "memory_overrides": active_overrides(cfg),
+            },
+        )
         if cfg.get("sdk_profile"):
             doc = cfg["sdk_profile"]
             llm, embedding, bindings = sdk.bind(doc, cfg, os.environ)
@@ -682,17 +1031,39 @@ def write_suite(folder, kit, cfg, *, backend=None):
                     "ES_HOSTS": f"http://127.0.0.1:{backend.es_port}",
                     "MEM2_MILVUS_URI": f"http://127.0.0.1:{backend.milvus_port}",
                 }
-            target.update(llm=llm, embedding=embedding)
-            target["system_params"].pop("memory_overrides")
+            template_target.update(llm=llm, embedding=embedding)
+            template_target["system_params"].pop("memory_overrides", None)
             public_profile = {"profile": doc, "bindings": bindings}
-            write_json(folder / "sdk-profile.json", public_profile)
-            target["system_params"].update(sdk_profile_digest=sdk.digest(public_profile),
-                                           schema_temporal_enabled=doc["globals"]["schema_temporal_enabled"])
+            prof_name = f"sdk-profile-{artifact_suffix}.json" if artifact_suffix else "sdk-profile.json"
+            write_json(Path(artifact_dir) / prof_name, public_profile)
+            template_target["system_params"].update(
+                sdk_profile_digest=sdk.digest(public_profile),
+                schema_temporal_enabled=doc["globals"]["schema_temporal_enabled"],
+            )
+    else:
+        template_target["system_params"].update(cfg["system_params"])
+    return template_target
+
+
+def write_suite(folder, kit, cfg, *, backend=None):
+    local = kit / "local-mini8"
+    suite = yaml.safe_load((local / "daily_suite.yml").read_text())
+    subject = cfg.get("subject_id", "agent_memory")
+    target = build_target_entry(
+        folder,
+        kit,
+        cfg,
+        target_id="console",
+        config_group="console",
+        description="本地任务控制台",
+        backend=backend,
+        base_suite=suite,
+    )
+    if subject == "agent_memory":
         suite["targets"] = [target]
     else:
-        target["system_params"].update(cfg["system_params"])
         prep = next(t for t in suite["targets"] if t["subject_type"] == "agent_memory")
-        prep.update(id="fixtures", sampling_config=str(sampling_path), workers=1, enabled=False)
+        prep.update(id="fixtures", sampling_config=target["sampling_config"], workers=1, enabled=False)
         suite["targets"] = [prep, target]
     path = folder / "suite.json"
     write_json(path, suite)  # JSON is a YAML document accepted by load_suite_config.

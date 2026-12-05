@@ -344,6 +344,7 @@ function mountMemoryConfig(form, settings, cfg) {
   }
   return () => {
     if (text.value !== lastText) {
+      text.closest("details")?.setAttribute("open", "");
       feedback(pendingMessage);
       text.focus();
       throw Error(pendingMessage);
@@ -387,7 +388,7 @@ function mountMemoryModes(form, settings, cfg, sdkYaml, sourceId, copy) {
     showText(cfg.sdk_profile ? sdkYaml : catalog.yaml);
   }
   const requested = new URLSearchParams(location.hash.split("?")[1]).get("profile");
-  mode.value = sourceId ? (cfg.sdk_profile ? "sdk" : "daily") : (requested === "daily" ? "daily" : "sdk");
+  mode.value = sourceId ? (cfg.sdk_profile ? "sdk" : "daily") : (requested === "sdk" ? "sdk" : "daily");
   mode.onchange = render;
   render();
   box.oninput = () => {
@@ -417,6 +418,7 @@ function mountMemoryModes(form, settings, cfg, sdkYaml, sourceId, copy) {
   const collect = () => {
     if (mode.value !== "sdk") return {...daily(), access_mode: "sdk", sdk_profile: null};
     if (box.value !== lastText) {
+      box.closest("details")?.setAttribute("open", "");
       box.focus();
       throw Error("请先将修改后的 YAML 应用到流程画布。");
     }

@@ -26,6 +26,7 @@ from zoneinfo import ZoneInfo
 import yaml
 
 from . import console_environment as environments
+from . import daily_console
 from . import sut_source
 from .console_sampling import sample_count
 from .daily_console import (
@@ -67,6 +68,7 @@ SAMPLING_PRESETS: dict[str, dict[str, str]] = {
 }
 
 _BASH_TRAMPOLINE = """set -euo pipefail
+umask 022
 source "$_CONSOLE_LOCAL_ENV"
 export MINI8_KIT="$_CONSOLE_MINI8_KIT"
 export MINI8_REPORTS_ROOT="$_CONSOLE_MINI8_REPORTS_ROOT"
@@ -263,15 +265,100 @@ def daily_suite_targets(kit: Path) -> list[dict[str, Any]]:
     return out
 
 
+def _describe_console_routine_target(cfg: Mapping[str, Any], planned: int) -> str:
+    subject_id = str(cfg.get("subject_id") or "agent_memory")
+    cutoff = cfg.get("cutoff", 50)
+    model = str(cfg.get("model") or "")
+    parts = [f"{planned} 题", f"Top {cutoff}"]
+    if subject_id == "agent_memory":
+        parts.append(f"infer={'true' if cfg.get('infer') else 'false'}")
+        parts.append(str(cfg.get("classifier") or "llm"))
+        if cfg.get("sdk_profile"):
+            parts.append("SDK画布")
+    elif subject_id == "resurface":
+        sp = cfg.get("system_params") or {}
+        parts.append(f"batch={sp.get('batch_size', 32)}")
+    elif subject_id == "mnemotree":
+        sp = cfg.get("system_params") or {}
+        parts.append(f"chunk={sp.get('chunk_size', 1200)}/{sp.get('chunk_overlap', 200)}")
+    if model:
+        parts.append(model)
+    return " · ".join(parts)
+
+
+def routine_suite_targets(task_root: Path | None, kit: Path) -> list[dict[str, Any]]:
+    """Return enabled daily targets built from editable console routine configs."""
+    if task_root is None:
+        return []
+    routines = daily_console.list_routine_configs(task_root)
+    if not routines:
+        return []
+    subjects = daily_console.subject_catalog()
+    out: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for task in routines:
+        cfg = task.get("config") if isinstance(task.get("config"), dict) else {}
+        subject_id = str(cfg.get("subject_id") or "agent_memory")
+        subject_label = str((subjects.get(subject_id) or {}).get("label") or subject_id)
+        config_group = str(task.get("routine_config_group") or f"routine_{task['id'][:8]}")
+        tid = str(task.get("routine_target_id") or f"{subject_id}__{config_group}")
+        if tid in seen_ids:
+            config_group = f"{config_group}_{task['id'][:6]}"
+            tid = f"{subject_id}__{config_group}"
+        seen_ids.add(tid)
+        cutoff = int(cfg.get("cutoff") or 50)
+        planned = int(task.get("planned") or 0)
+        out.append(
+            {
+                "id": tid,
+                "task_id": str(task["id"]),
+                "enabled": True,
+                "subject_id": subject_id,
+                "subject_name": subject_label,
+                "subject_type": "agent_memory" if subject_id == "agent_memory" else "competitor",
+                "config_group": config_group,
+                "output_dir": f"{subject_id}__{config_group}",
+                "name": str(cfg.get("name") or f"{subject_label} · {config_group}"),
+                "description": _describe_console_routine_target(cfg, planned),
+                "cutoffs": [cutoff],
+                "primary_cutoff": cutoff,
+                "sample": cfg.get("sample"),
+                "planned": planned,
+                "config": cfg,
+                "from_console_config": True,
+            }
+        )
+    return out
+
+
+def available_daily_targets(kit: Path, task_root: Path | None = None) -> list[dict[str, Any]]:
+    """Prefer console-managed routine configs when present; otherwise fall back to daily_suite.yml."""
+    routine_targets = routine_suite_targets(task_root, kit)
+    if routine_targets:
+        return routine_targets
+    return daily_suite_targets(kit)
+
+
+def _public_target_item(item: Mapping[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in item.items() if k != "config"}
+
+
 def get_trigger_defaults(
-    reports_root: Path, bench: Path, kit: Path, *, sut_revision_sha: str = ""
+    reports_root: Path,
+    bench: Path,
+    kit: Path,
+    *,
+    task_root: Path | None = None,
+    sut_revision_sha: str = "",
 ) -> dict[str, Any]:
     """Return options for the `#/daily` trigger panel (targets, defaults, presets, recent forks)."""
     reports_root = Path(reports_root).resolve()
     bench = Path(bench).resolve()
     kit = Path(kit).resolve()
+    raw_targets = available_daily_targets(kit, task_root=task_root)
     return {
-        "available_targets": daily_suite_targets(kit),
+        "available_targets": [_public_target_item(item) for item in raw_targets],
+        "routine_managed": bool(raw_targets and raw_targets[0].get("from_console_config")),
         "default_repo_url": sut_source.OFFICIAL_SUT_REPO,
         "default_ref": sut_source.OFFICIAL_SUT_BRANCH,
         "default_sut_revision": str(sut_revision_sha or "")[:12],
@@ -591,19 +678,26 @@ def _parse_iso_epoch(raw: str) -> float | None:
 
 
 def get_daily_run_status(
-    reports_root: Path, bench: Path, kit: Path, *, sut_revision_sha: str = ""
+    reports_root: Path,
+    bench: Path,
+    kit: Path,
+    *,
+    task_root: Path | None = None,
+    sut_revision_sha: str = "",
 ) -> dict[str, Any]:
     """Return active daily routine state, live job/cache metrics, countdown, and trigger defaults."""
     reports_root = Path(reports_root).resolve()
     bench = Path(bench).resolve()
     kit = Path(kit).resolve()
 
-    active = _is_file_locked(reports_root / _SUITE_LOCK_FILENAME)
+    suite_locked = _is_file_locked(reports_root / _SUITE_LOCK_FILENAME)
     raw_state = _read_json_safe(reports_root / _STATE_FILENAME)
     state = raw_state if isinstance(raw_state, dict) else {}
     console_pid = state.get("pgid") or state.get("pid")
     console_lock_held = _is_file_locked(reports_root / _CONSOLE_ACTIVE_LOCK_FILENAME)
-    console_owned = active and console_lock_held and _pid_alive(console_pid)
+    console_launching = console_lock_held and _pid_alive(console_pid)
+    active = suite_locked or console_launching
+    console_owned = active and console_launching
     batch_dir = _discover_active_batch(reports_root, state if console_owned else None) if active else None
 
     target_rows: list[dict[str, Any]] = []
@@ -687,7 +781,7 @@ def get_daily_run_status(
         log_path = Path(str(state["log_path"]))
 
     defaults = get_trigger_defaults(
-        reports_root, bench, kit, sut_revision_sha=sut_revision_sha
+        reports_root, bench, kit, task_root=task_root, sut_revision_sha=sut_revision_sha
     )
     return {
         "active": active,
@@ -732,6 +826,71 @@ def _resolve_env_placeholder(raw: Any, default: Any) -> Any:
     return env_val or match.group(2)
 
 
+def _materialize_routine_suite(
+    batch_dir: Path,
+    run_kit: Path,
+    selected_targets: list[dict[str, Any]],
+    *,
+    sampling_override: Path | None = None,
+) -> Path:
+    """Write a frozen suite.json derived from console routine configs for daily_runner."""
+    suite_dir = batch_dir / ".console-suite"
+    batch_dir.mkdir(parents=True, exist_ok=True)
+    suite_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(batch_dir, 0o755)
+        os.chmod(suite_dir, 0o755)
+    except OSError:
+        pass
+    base_suite = _load_suite_raw(run_kit)
+    if not base_suite:
+        base_suite = yaml.safe_load((daily_console.SUITE).read_text(encoding="utf-8")) or {}
+    built_targets: list[dict[str, Any]] = []
+    has_agent_target = False
+    for idx, item in enumerate(selected_targets):
+        cfg = item.get("config")
+        if not isinstance(cfg, dict):
+            continue
+        if str(cfg.get("subject_id") or "agent_memory") == "agent_memory":
+            has_agent_target = True
+        entry = daily_console.build_target_entry(
+            suite_dir,
+            run_kit,
+            cfg,
+            target_id=str(item["id"]),
+            config_group=str(item["config_group"]),
+            description=str(item.get("name") or item.get("description") or item["config_group"]),
+            sampling_override=sampling_override,
+            base_suite=base_suite,
+            artifact_suffix=f"{idx}_{item['config_group']}",
+        )
+        built_targets.append(entry)
+    if not has_agent_target and built_targets:
+        prep = next(
+            (dict(t) for t in (base_suite.get("targets") or ()) if t.get("subject_type") == "agent_memory"),
+            None,
+        )
+        if prep is not None:
+            prep.update(
+                id="fixtures",
+                sampling_config=built_targets[0]["sampling_config"],
+                workers=1,
+                enabled=False,
+            )
+            built_targets.insert(0, prep)
+    frozen_suite = {
+        **base_suite,
+        "targets": built_targets,
+    }
+    suite_path = suite_dir / "suite.json"
+    _write_json_atomic(suite_path, frozen_suite)
+    try:
+        os.chmod(suite_path, 0o644)
+    except OSError:
+        pass
+    return suite_path
+
+
 def _register_daily_console_tasks(
     task_root: Path,
     reports_root: Path,
@@ -747,8 +906,9 @@ def _register_daily_console_tasks(
     trigger_source: str,
     log_path: Path,
     started_at: str,
+    selected_target_specs: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> list[str]:
-    """Register one standard console task per selected daily target so it appears in `#/tasks` and `#/configs`."""
+    """Register one standard console task per selected daily target so storage & task detail links work."""
     task_root = Path(task_root).resolve()
     task_root.mkdir(mode=0o700, parents=True, exist_ok=True)
     suite = _load_suite_raw(kit)
@@ -759,11 +919,12 @@ def _register_daily_console_tasks(
         for item in (suite.get("targets") or ())
         if isinstance(item, dict) and item.get("id")
     }
-    console_sample = SAMPLING_PRESETS[sampling_preset].get("console_sample", "extended")
+    preset_info = SAMPLING_PRESETS.get(sampling_preset) or SAMPLING_PRESETS["daily_422"]
+    console_sample = preset_info.get("console_sample", "extended")
     try:
-        planned_count = sample_count(console_sample)
+        default_planned = sample_count(console_sample)
     except Exception:
-        planned_count = 422 if sampling_preset == "daily_422" else 8
+        default_planned = 422 if sampling_preset == "daily_422" else 8
 
     endpoint = str(_resolve_env_placeholder(llm_defaults.get("endpoint"), CONSOLE_DEFAULT["endpoint"]))
     model = str(_resolve_env_placeholder(llm_defaults.get("model"), CONSOLE_DEFAULT["model"]))
@@ -779,10 +940,12 @@ def _register_daily_console_tasks(
     created_iso = utc_now_iso()
     task_ids: list[str] = []
     for idx, tid in enumerate(selected_ids):
-        spec = targets_by_id.get(tid) or {}
+        override_spec = (selected_target_specs or {}).get(tid)
+        spec = override_spec or targets_by_id.get(tid) or {}
         subject_id = str(spec.get("subject_id") or "agent_memory")
         subject_name = str(spec.get("subject_name") or tid)
         config_group = str(spec.get("config_group") or tid)
+        out_dir_name = str(spec.get("output_dir") or f"{subject_id}__{config_group}")
         cutoff = int(spec.get("primary_cutoff") or suite_defaults.get("primary_cutoff") or 50)
         sp = spec.get("system_params") if isinstance(spec.get("system_params"), dict) else {}
 
@@ -798,10 +961,20 @@ def _register_daily_console_tasks(
                     source_suffix = f"（{sut_info.get('repo_label') or '自定义'}{'@' + ref_part if ref_part else ''}）"
             else:
                 source_suffix = "（本机源码）"
-        display_name = f"{subject_name} · {config_group}{source_suffix}"
+        display_name = str(spec.get("name") or f"{subject_name} · {config_group}{source_suffix}")
 
-        if subject_id == "agent_memory":
-            cfg: dict[str, Any] = {
+        planned_count = default_planned
+        if isinstance(spec.get("config"), dict):
+            cfg = dict(spec["config"])
+            cfg["name"] = display_name
+            if sampling_preset in SAMPLING_PRESETS and spec.get("_sampling_overridden"):
+                cfg["sample"] = console_sample
+            try:
+                planned_count = sample_count(cfg["sample"])
+            except Exception:
+                planned_count = int(spec.get("planned") or default_planned)
+        elif subject_id == "agent_memory":
+            cfg = {
                 **CONSOLE_DEFAULT,
                 "subject_id": "agent_memory",
                 "environment": environments.default_environment("agent_memory", bench),
@@ -844,7 +1017,7 @@ def _register_daily_console_tasks(
         task_id = uuid4().hex
         folder = task_root / task_id
         folder.mkdir(mode=0o700, exist_ok=True)
-        run_target = (reports_root / batch_id / tid).resolve()
+        run_target = (reports_root / batch_id / out_dir_name).resolve()
         for link_name, dest in (
             ("run", run_target),
             (".lock", run_target / ".daily-run.lock"),
@@ -870,6 +1043,8 @@ def _register_daily_console_tasks(
             "detail": f"每日例行批次 {batch_id} · {tid}",
             "daily_batch_id": batch_id,
             "daily_target_id": tid,
+            "daily_run_dir": out_dir_name,
+            "routine_config_id": str(spec.get("task_id") or ""),
             "sut_revision": str(sut_info.get("commit") or ""),
             "sut_source_resolved": dict(sut_info) if subject_id == "agent_memory" else None,
         }
@@ -901,7 +1076,7 @@ def start_daily_run(
     sut = Path(sut).resolve()
     reports_root.mkdir(parents=True, exist_ok=True)
 
-    available = daily_suite_targets(kit)
+    available = available_daily_targets(kit, task_root=task_root)
     available_by_id = {item["id"]: item for item in available}
     raw_targets = payload.get("targets")
     if raw_targets is None:
@@ -915,6 +1090,8 @@ def start_daily_run(
     unknown = [tid for tid in selected_ids if tid not in available_by_id]
     if unknown:
         raise ValueError(f"未知的例行目标：{', '.join(unknown)}")
+    selected_targets = [available_by_id[tid] for tid in selected_ids]
+    using_console_routines = bool(selected_targets and all(t.get("from_console_config") for t in selected_targets))
 
     raw_deadline = payload.get("deadline_at")
     if raw_deadline is None:
@@ -926,10 +1103,15 @@ def start_daily_run(
     else:
         raise ValueError("截止时间必须为字符串（HH:MM）")
 
-    raw_preset = payload.get("sampling_preset", "daily_422")
-    if not isinstance(raw_preset, str) or raw_preset not in SAMPLING_PRESETS:
+    raw_preset = payload.get("sampling_preset")
+    explicit_sampling_override = False
+    if raw_preset is None or raw_preset == "from_config":
+        sampling_preset = "daily_422"
+    elif isinstance(raw_preset, str) and raw_preset in SAMPLING_PRESETS:
+        sampling_preset = raw_preset
+        explicit_sampling_override = bool(payload.get("override_sampling", not using_console_routines or raw_preset != "daily_422"))
+    else:
         raise ValueError(f"未知的采样档位：{raw_preset!r}")
-    sampling_preset = raw_preset
     sampling_config_path = (kit / SAMPLING_PRESETS[sampling_preset]["rel_path"]).resolve()
 
     raw_tag = payload.get("run_tag", "")
@@ -1020,8 +1202,16 @@ def start_daily_run(
             else kit
         )
         runner_script = run_kit / "local-mini8" / "daily_runner.py"
-        suite_config = run_kit / "local-mini8" / "daily_suite.yml"
         sampling_config_path = (run_kit / SAMPLING_PRESETS[sampling_preset]["rel_path"]).resolve()
+        if using_console_routines:
+            suite_config = _materialize_routine_suite(
+                reports_root / batch_id,
+                run_kit,
+                selected_targets,
+                sampling_override=sampling_config_path if explicit_sampling_override else None,
+            )
+        else:
+            suite_config = run_kit / "local-mini8" / "daily_suite.yml"
         update_kit = bool(payload.get("update_kit", True))
         is_custom_src = sut_source.is_custom_sut_source(src_cfg)
         update_sut = bool(payload.get("update_sut", False)) and not is_custom_src
@@ -1071,6 +1261,17 @@ def start_daily_run(
             "DAILY_AUTO_UPDATE": "false",
             "PYTHONUNBUFFERED": "1",
         }
+        if using_console_routines:
+            first_agent = next(
+                (t.get("config") for t in selected_targets if isinstance(t.get("config"), dict) and t.get("subject_id") == "agent_memory"),
+                None,
+            )
+            if isinstance(first_agent, dict):
+                if first_agent.get("backend_mode"):
+                    overrides["MINI8_BACKEND_MODE"] = str(first_agent["backend_mode"])
+                backend_img = (first_agent.get("environment") or {}).get("backend_image")
+                if backend_img and backend_img != "sqlite":
+                    overrides["MINI8_BACKEND_IMAGE"] = str(backend_img)
         if credential and not env.get("MINI8_PROVIDER_KEYS_FILE") and not env.get("API_KEY"):
             env["API_KEY"] = credential
             env["MINI8_PROVIDER_KEY"] = credential
@@ -1126,6 +1327,11 @@ def start_daily_run(
 
         registered_task_ids: list[str] = []
         if task_root is not None:
+            specs_for_reg = {
+                tid: {**available_by_id[tid], "_sampling_overridden": explicit_sampling_override}
+                for tid in selected_ids
+                if tid in available_by_id
+            }
             registered_task_ids = _register_daily_console_tasks(
                 task_root,
                 reports_root,
@@ -1140,6 +1346,7 @@ def start_daily_run(
                 trigger_source=trigger_source,
                 log_path=log_path,
                 started_at=started_at,
+                selected_target_specs=specs_for_reg,
             )
 
         state = {
@@ -1193,14 +1400,15 @@ def start_daily_run(
 def stop_daily_run(reports_root: Path, bench: Path, kit: Path) -> dict[str, Any]:
     """Send SIGTERM to the active console-triggered daily routine process group."""
     reports_root = Path(reports_root).resolve()
-    if not _is_file_locked(reports_root / _SUITE_LOCK_FILENAME):
-        raise Conflict("当前没有正在运行的每日例行评测")
-    if not _is_file_locked(reports_root / _CONSOLE_ACTIVE_LOCK_FILENAME):
-        raise Conflict("当前运行中的例行并非由控制台启动，无法从控制台直接停止")
+    suite_locked = _is_file_locked(reports_root / _SUITE_LOCK_FILENAME)
+    console_locked = _is_file_locked(reports_root / _CONSOLE_ACTIVE_LOCK_FILENAME)
     raw_state = _read_json_safe(reports_root / _STATE_FILENAME)
     state = raw_state if isinstance(raw_state, dict) else {}
     pid = state.get("pgid") or state.get("pid")
-    if type(pid) is not int or pid <= 1 or not _pid_alive(pid):
+    console_alive = console_locked and type(pid) is int and pid > 1 and _pid_alive(pid)
+    if not (suite_locked or console_alive):
+        raise Conflict("当前没有正在运行的每日例行评测")
+    if not console_alive:
         raise Conflict("当前运行中的例行并非由控制台启动，无法从控制台直接停止")
     try:
         os.killpg(pid, signal.SIGTERM)
@@ -1211,7 +1419,7 @@ def stop_daily_run(reports_root: Path, bench: Path, kit: Path) -> dict[str, Any]
 
     deadline = time.monotonic() + 1.5
     while time.monotonic() < deadline:
-        if not _is_file_locked(reports_root / _SUITE_LOCK_FILENAME):
+        if not _is_file_locked(reports_root / _SUITE_LOCK_FILENAME) and not _is_file_locked(reports_root / _CONSOLE_ACTIVE_LOCK_FILENAME):
             break
         time.sleep(0.1)
     status = get_daily_run_status(reports_root, bench, kit)
@@ -1223,8 +1431,8 @@ def stop_daily_run(reports_root: Path, bench: Path, kit: Path) -> dict[str, Any]
 # Built-in web-managed daily scheduler (replaces host cron cleanly)
 # ---------------------------------------------------------------------------
 
-def default_daily_schedule(kit: Path, bench: Path) -> dict[str, Any]:
-    targets = daily_suite_targets(kit)
+def default_daily_schedule(kit: Path, bench: Path, *, task_root: Path | None = None) -> dict[str, Any]:
+    targets = available_daily_targets(kit, task_root=task_root)
     enabled_ids = [item["id"] for item in targets if item["enabled"]]
     return {
         "enabled": False,
@@ -1249,8 +1457,17 @@ def default_daily_schedule(kit: Path, bench: Path) -> dict[str, Any]:
     }
 
 
+_HOST_CRON_CACHE: tuple[float, bool] | None = None
+_HOST_CRON_TTL_SECONDS = 60.0
+
+
 def detect_host_daily_cron() -> bool:
     """Return True if the current user's crontab still defines MEM2_DAILY_SUITE / daily.sh run."""
+    global _HOST_CRON_CACHE
+    now = time.monotonic()
+    if _HOST_CRON_CACHE is not None and (now - _HOST_CRON_CACHE[0]) < _HOST_CRON_TTL_SECONDS:
+        return _HOST_CRON_CACHE[1]
+    detected = False
     try:
         res = subprocess.run(
             ["crontab", "-l"],
@@ -1259,17 +1476,18 @@ def detect_host_daily_cron() -> bool:
             timeout=1.5,
             check=False,
         )
+        if res.returncode == 0:
+            for line in res.stdout.splitlines():
+                stripped = line.strip()
+                if not stripped or stripped.startswith("#"):
+                    continue
+                if "daily.sh run" in stripped or "daily_runner.py" in stripped:
+                    detected = True
+                    break
     except (OSError, subprocess.SubprocessError):
-        return False
-    if res.returncode != 0:
-        return False
-    for line in res.stdout.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        if "daily.sh run" in stripped or "daily_runner.py" in stripped:
-            return True
-    return False
+        detected = False
+    _HOST_CRON_CACHE = (now, detected)
+    return detected
 
 
 def compute_next_trigger(cfg: Mapping[str, Any], *, now_dt: datetime | None = None) -> str | None:
@@ -1293,14 +1511,52 @@ def compute_next_trigger(cfg: Mapping[str, Any], *, now_dt: datetime | None = No
     return candidate.isoformat(timespec="seconds")
 
 
-def _load_schedule_merged(reports_root: Path, bench: Path, kit: Path) -> dict[str, Any]:
-    base = default_daily_schedule(kit, bench)
+def _load_schedule_merged(
+    reports_root: Path, bench: Path, kit: Path, *, task_root: Path | None = None
+) -> dict[str, Any]:
+    base = default_daily_schedule(kit, bench, task_root=task_root)
     saved = _read_json_safe(reports_root / _SCHEDULE_FILENAME)
     if isinstance(saved, dict):
         for key in base:
             if key in saved:
                 base[key] = saved[key]
+    if task_root is not None:
+        routines = routine_suite_targets(task_root, kit)
+        if routines:
+            routine_ids = [item["id"] for item in routines]
+            valid_set = set(routine_ids)
+            filtered = [tid for tid in (base.get("targets") or []) if tid in valid_set]
+            base["targets"] = filtered or routine_ids
     return base
+
+
+def sync_schedule_routine_targets(
+    reports_root: Path,
+    bench: Path,
+    kit: Path,
+    task_root: Path,
+    *,
+    added_target_id: str | None = None,
+    removed_target_id: str | None = None,
+) -> None:
+    """Keep `.daily-schedule.json` targets synchronized when routine configs are added/toggled/deleted."""
+    sched_file = Path(reports_root).resolve() / _SCHEDULE_FILENAME
+    if not sched_file.is_file():
+        return
+    lock_path = Path(reports_root).resolve() / _SCHEDULE_LOCK_FILENAME
+    with lock_path.open("a", encoding="utf-8") as lock_handle:
+        fcntl.flock(lock_handle, fcntl.LOCK_EX)
+        cfg = _load_schedule_merged(reports_root, bench, kit, task_root=task_root)
+        routines = routine_suite_targets(task_root, kit)
+        valid_ids = [item["id"] for item in routines]
+        valid_set = set(valid_ids)
+        current = [tid for tid in (cfg.get("targets") or []) if tid in valid_set]
+        if removed_target_id:
+            current = [tid for tid in current if tid != removed_target_id]
+        if added_target_id and added_target_id in valid_set and added_target_id not in current:
+            current.append(added_target_id)
+        cfg["targets"] = current or valid_ids
+        _write_json_atomic(sched_file, cfg)
 
 
 def get_daily_schedule(
@@ -1308,6 +1564,7 @@ def get_daily_schedule(
     bench: Path,
     kit: Path,
     *,
+    task_root: Path | None = None,
     sut_revision_sha: str = "",
     include_cron_check: bool = True,
     now_dt: datetime | None = None,
@@ -1315,8 +1572,10 @@ def get_daily_schedule(
     reports_root = Path(reports_root).resolve()
     bench = Path(bench).resolve()
     kit = Path(kit).resolve()
-    cfg = _load_schedule_merged(reports_root, bench, kit)
-    defaults = get_trigger_defaults(reports_root, bench, kit, sut_revision_sha=sut_revision_sha)
+    cfg = _load_schedule_merged(reports_root, bench, kit, task_root=task_root)
+    defaults = get_trigger_defaults(
+        reports_root, bench, kit, task_root=task_root, sut_revision_sha=sut_revision_sha
+    )
     return {
         **cfg,
         "next_trigger_at": compute_next_trigger(cfg, now_dt=now_dt),
@@ -1331,6 +1590,7 @@ def save_daily_schedule(
     kit: Path,
     payload: Mapping[str, Any],
     *,
+    task_root: Path | None = None,
     allow_local: bool = False,
     sut_revision_sha: str = "",
     include_cron_check: bool = True,
@@ -1342,7 +1602,7 @@ def save_daily_schedule(
     kit = Path(kit).resolve()
     reports_root.mkdir(parents=True, exist_ok=True)
 
-    available = daily_suite_targets(kit)
+    available = available_daily_targets(kit, task_root=task_root)
     available_ids = {item["id"] for item in available}
 
     enabled = payload.get("enabled")
@@ -1414,7 +1674,7 @@ def save_daily_schedule(
     lock_path = reports_root / _SCHEDULE_LOCK_FILENAME
     with lock_path.open("a", encoding="utf-8") as lock_handle:
         fcntl.flock(lock_handle, fcntl.LOCK_EX)
-        existing = _load_schedule_merged(reports_root, bench, kit)
+        existing = _load_schedule_merged(reports_root, bench, kit, task_root=task_root)
         updated = {
             **existing,
             "enabled": enabled,
@@ -1437,6 +1697,7 @@ def save_daily_schedule(
         reports_root,
         bench,
         kit,
+        task_root=task_root,
         sut_revision_sha=sut_revision_sha,
         include_cron_check=include_cron_check,
     )
@@ -1467,7 +1728,7 @@ def check_and_run_scheduled_daily(
     lock_path = reports_root / _SCHEDULE_LOCK_FILENAME
     with lock_path.open("a", encoding="utf-8") as lock_handle:
         fcntl.flock(lock_handle, fcntl.LOCK_EX)
-        cfg = _load_schedule_merged(reports_root, bench, kit)
+        cfg = _load_schedule_merged(reports_root, bench, kit, task_root=task_root)
         if not cfg.get("enabled"):
             return {"triggered": False, "reason": "disabled"}
         if str(cfg.get("last_triggered_date") or "") == today_str:
@@ -1626,7 +1887,7 @@ def is_smoke_or_mini_run(run_name: str, selection_key: str = "", planned: Any = 
 
 
 def _linked_console_tasks_map(task_root: Path | None) -> dict[tuple[str, str], dict[str, str]]:
-    """Map `(daily_batch_id, daily_target_id)` -> `{task_id, trigger_source, created_by}`."""
+    """Map `(daily_batch_id, daily_target_id_or_run_dir)` -> `{task_id, trigger_source, created_by}`."""
     mapping: dict[tuple[str, str], dict[str, str]] = {}
     if task_root is None:
         return mapping
@@ -1639,13 +1900,25 @@ def _linked_console_tasks_map(task_root: Path | None) -> dict[tuple[str, str], d
             continue
         batch_id = str(doc.get("daily_batch_id") or "").strip()
         target_id = str(doc.get("daily_target_id") or "").strip()
+        run_dir = str(doc.get("daily_run_dir") or "").strip()
         task_id = str(doc.get("id") or tfile.parent.name).strip()
-        if batch_id and target_id and task_id:
-            mapping[(batch_id, target_id)] = {
-                "task_id": task_id,
-                "trigger_source": str(doc.get("trigger_source") or ""),
-                "created_by": str(doc.get("created_by") or ""),
-            }
+        if not (batch_id and task_id):
+            continue
+        info = {
+            "task_id": task_id,
+            "trigger_source": str(doc.get("trigger_source") or ""),
+            "created_by": str(doc.get("created_by") or ""),
+            "routine_config_id": str(doc.get("routine_config_id") or ""),
+        }
+        if target_id:
+            mapping[(batch_id, target_id)] = info
+        if run_dir:
+            mapping[(batch_id, run_dir)] = info
+        run_link = tfile.parent / "run"
+        if run_link.is_symlink():
+            link_name = run_link.resolve(strict=False).name
+            if link_name:
+                mapping.setdefault((batch_id, link_name), info)
     return mapping
 
 
@@ -1655,6 +1928,7 @@ def _build_batch_target_entry(
     *,
     suite_active: bool,
     linked_map: dict[tuple[str, str], dict[str, str]],
+    routine_by_key: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     run_name = target_dir.name
     report_path = target_dir / "daily_eval_report.json"
@@ -1767,12 +2041,20 @@ def _build_batch_target_entry(
     is_formal_daily = bool(is_official_main and not is_smoke)
     linked = linked_map.get((batch_id, run_name)) or {}
     group_key = f"{subject_id}__{config_group}" if (subject_id and config_group) else run_name
+    target_id_val = str(spec_doc.get("target_id") or group_key)
+    routine_cfg_id = (
+        linked.get("routine_config_id")
+        or (routine_by_key or {}).get(group_key)
+        or (routine_by_key or {}).get(target_id_val)
+        or (routine_by_key or {}).get(run_name)
+        or ""
+    )
 
     return {
         "batch_id": batch_id,
         "run_name": run_name,
         "run_dir": f"{batch_id}/{run_name}",
-        "target_id": str(spec_doc.get("target_id") or group_key),
+        "target_id": target_id_val,
         "group_key": group_key,
         "subject_id": subject_id or "agent_memory",
         "subject_name": subject_name,
@@ -1810,6 +2092,7 @@ def _build_batch_target_entry(
         "json_url": f"/daily-reports/{batch_id}/{run_name}/daily_eval_report.json" if has_report else "",
         "md_url": f"/daily-reports/{batch_id}/{run_name}/daily_eval_report.md" if has_md else "",
         "console_task_id": linked.get("task_id", ""),
+        "routine_config_id": routine_cfg_id,
         "linked_trigger_source": linked.get("trigger_source", ""),
         "linked_created_by": linked.get("created_by", ""),
     }
@@ -1857,6 +2140,14 @@ def _batch_sort_and_aggregate(
     suite_targets_by_id: dict[str, dict[str, Any]],
     linked_map: dict[tuple[str, str], dict[str, str]],
 ) -> dict[str, Any]:
+    routine_by_key: dict[str, str] = {}
+    for tid_k, spec_v in suite_targets_by_id.items():
+        rtid = str(spec_v.get("task_id") or "")
+        if rtid:
+            routine_by_key[tid_k] = rtid
+            if spec_v.get("output_dir"):
+                routine_by_key[str(spec_v["output_dir"])] = rtid
+
     raw_entries: list[dict[str, Any]] = []
     if batch_dir is not None and batch_dir.is_dir():
         for sub in sorted(batch_dir.iterdir(), key=lambda p: p.name):
@@ -1877,6 +2168,7 @@ def _batch_sort_and_aggregate(
                     sub,
                     suite_active=is_active,
                     linked_map=linked_map,
+                    routine_by_key=routine_by_key,
                 )
             )
 
@@ -2084,10 +2376,10 @@ def list_daily_runs(
     bench = Path(bench).resolve()
     kit = Path(kit).resolve()
     active_status = get_daily_run_status(
-        reports_root, bench, kit, sut_revision_sha=sut_revision_sha
+        reports_root, bench, kit, task_root=task_root, sut_revision_sha=sut_revision_sha
     )
     active_batch_id = str(active_status.get("batch_id") or "") if active_status.get("active") else ""
-    suite_targets_by_id = {item["id"]: item for item in daily_suite_targets(kit)}
+    suite_targets_by_id = {item["id"]: item for item in available_daily_targets(kit, task_root=task_root)}
     linked_map = _linked_console_tasks_map(task_root)
 
     seen_batches: set[str] = set()

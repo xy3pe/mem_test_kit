@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from functools import lru_cache
 import getpass
 import json
 import os
@@ -89,6 +90,68 @@ def _safe_daily_child(base: Path, *parts: str) -> Path:
     return resolved
 
 
+@lru_cache(maxsize=2048)
+def _parse_daily_report_entry(
+    jpath_str: str,
+    day_name: str,
+    sub_name: str,
+    mtime_ns: int,
+    size: int,
+) -> dict | None:
+    del mtime_ns, size
+    try:
+        doc = json.loads(Path(jpath_str).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    s1 = doc.get("1_test_subject") if isinstance(doc.get("1_test_subject"), dict) else {}
+    s2 = doc.get("2_config_group") if isinstance(doc.get("2_config_group"), dict) else {}
+    s3 = doc.get("3_question_results_and_accuracy") if isinstance(doc.get("3_question_results_and_accuracy"), dict) else {}
+    s4 = doc.get("4_question_token_usage_by_stage") if isinstance(doc.get("4_question_token_usage_by_stage"), dict) else {}
+    s5 = doc.get("5_question_duration_by_stage") if isinstance(doc.get("5_question_duration_by_stage"), dict) else {}
+    acc = s3.get("overall_accuracy") if isinstance(s3.get("overall_accuracy"), dict) else {}
+    sel = s1.get("selection") if isinstance(s1.get("selection"), dict) else {}
+    lp = s5.get("latency_profile") if isinstance(s5.get("latency_profile"), dict) else {}
+    lr = lp.get("retrieval") if isinstance(lp.get("retrieval"), dict) else {}
+    lw = lp.get("write") if isinstance(lp.get("write"), dict) else {}
+    le = lp.get("user_e2e") if isinstance(lp.get("user_e2e"), dict) else {}
+    tot = s4.get("totals_by_stage") if isinstance(s4.get("totals_by_stage"), dict) else {}
+    repo_url = str(s1.get("sut_repo") or s1.get("repository") or "").strip()
+    sut_ref = str(s1.get("ref") or s1.get("sut_branch") or "").strip()
+    sut_mr = str(s1.get("sut_mr") or "").strip()
+    is_official_main = sut_source.is_report_official_main(s1)
+    selection_key = str(sel.get("selection_key") or "")
+    planned = acc.get("planned_questions")
+    is_smoke = daily_trigger.is_smoke_or_mini_run(sub_name, selection_key, planned)
+    is_formal_daily = bool(is_official_main and not is_smoke)
+    return {
+        "date": day_name,
+        "run_name": sub_name,
+        "run_dir": f"{day_name}/{sub_name}",
+        "subject_id": str(s1.get("subject_id") or ""),
+        "subject_name": str(s1.get("subject_name") or sub_name),
+        "config_group": str(s2.get("config_group") or ""),
+        "repository": repo_url,
+        "repo_label": sut_source.short_repo_label(repo_url) if repo_url else "",
+        "sut_ref": sut_ref,
+        "sut_mr": sut_mr,
+        "is_official_main": is_official_main,
+        "is_smoke": is_smoke,
+        "is_formal_daily": is_formal_daily,
+        "commit": str(s1.get("commit") or "")[:12],
+        "selection_key": selection_key,
+        "cutoff": s2.get("primary_cutoff") or s3.get("primary_cutoff"),
+        "score": acc.get("overall_mean_score_percent"),
+        "succeeded": acc.get("succeeded_questions"),
+        "planned": planned,
+        "ret_p50_ms": (lr.get("net_ms") or {}).get("p50"),
+        "ret_p95_ms": (lr.get("net_ms") or {}).get("p95"),
+        "write_p50_ms": (lw.get("add_ack_ms") or {}).get("p50"),
+        "e2e_p50_s": (le.get("net_seconds") or {}).get("p50"),
+        "llm_total_tokens": (tot.get("all_llm") or {}).get("total_tokens"),
+        "llm_logical_tokens": (tot.get("all_llm") or {}).get("logical_total_tokens"),
+    }
+
+
 def _daily_reports_catalog(reports_dir: Path, *, official_only: bool = False) -> dict:
     root = reports_dir.resolve()
     if not root.is_dir():
@@ -102,62 +165,20 @@ def _daily_reports_catalog(reports_dir: Path, *, official_only: bool = False) ->
             if not sub.is_dir() or not RUN_NAME_RE.fullmatch(sub.name):
                 continue
             jpath = sub / "daily_eval_report.json"
-            if not jpath.is_file():
-                continue
             try:
-                doc = json.loads(jpath.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
+                st = jpath.stat()
+            except OSError:
                 continue
-            s1 = doc.get("1_test_subject") if isinstance(doc.get("1_test_subject"), dict) else {}
-            s2 = doc.get("2_config_group") if isinstance(doc.get("2_config_group"), dict) else {}
-            s3 = doc.get("3_question_results_and_accuracy") if isinstance(doc.get("3_question_results_and_accuracy"), dict) else {}
-            s4 = doc.get("4_question_token_usage_by_stage") if isinstance(doc.get("4_question_token_usage_by_stage"), dict) else {}
-            s5 = doc.get("5_question_duration_by_stage") if isinstance(doc.get("5_question_duration_by_stage"), dict) else {}
-            acc = s3.get("overall_accuracy") if isinstance(s3.get("overall_accuracy"), dict) else {}
-            sel = s1.get("selection") if isinstance(s1.get("selection"), dict) else {}
-            lp = s5.get("latency_profile") if isinstance(s5.get("latency_profile"), dict) else {}
-            lr = lp.get("retrieval") if isinstance(lp.get("retrieval"), dict) else {}
-            lw = lp.get("write") if isinstance(lp.get("write"), dict) else {}
-            le = lp.get("user_e2e") if isinstance(lp.get("user_e2e"), dict) else {}
-            tot = s4.get("totals_by_stage") if isinstance(s4.get("totals_by_stage"), dict) else {}
-            repo_url = str(s1.get("sut_repo") or s1.get("repository") or "").strip()
-            sut_ref = str(s1.get("ref") or s1.get("sut_branch") or "").strip()
-            sut_mr = str(s1.get("sut_mr") or "").strip()
-            is_official_main = sut_source.is_report_official_main(s1)
-            selection_key = str(sel.get("selection_key") or "")
-            planned = acc.get("planned_questions")
-            is_smoke = daily_trigger.is_smoke_or_mini_run(sub.name, selection_key, planned)
-            is_formal_daily = bool(is_official_main and not is_smoke)
-            if official_only and not is_formal_daily:
+            cached = _parse_daily_report_entry(
+                str(jpath), day_dir.name, sub.name, st.st_mtime_ns, st.st_size
+            )
+            if cached is None:
                 continue
-            runs.append({
-                "date": day_dir.name,
-                "run_name": sub.name,
-                "run_dir": f"{day_dir.name}/{sub.name}",
-                "subject_id": str(s1.get("subject_id") or ""),
-                "subject_name": str(s1.get("subject_name") or sub.name),
-                "config_group": str(s2.get("config_group") or ""),
-                "repository": repo_url,
-                "repo_label": sut_source.short_repo_label(repo_url) if repo_url else "",
-                "sut_ref": sut_ref,
-                "sut_mr": sut_mr,
-                "is_official_main": is_official_main,
-                "is_smoke": is_smoke,
-                "is_formal_daily": is_formal_daily,
-                "commit": str(s1.get("commit") or "")[:12],
-                "selection_key": selection_key,
-                "cutoff": s2.get("primary_cutoff") or s3.get("primary_cutoff"),
-                "score": acc.get("overall_mean_score_percent"),
-                "succeeded": acc.get("succeeded_questions"),
-                "planned": planned,
-                "ret_p50_ms": (lr.get("net_ms") or {}).get("p50"),
-                "ret_p95_ms": (lr.get("net_ms") or {}).get("p95"),
-                "write_p50_ms": (lw.get("add_ack_ms") or {}).get("p50"),
-                "e2e_p50_s": (le.get("net_seconds") or {}).get("p50"),
-                "llm_total_tokens": (tot.get("all_llm") or {}).get("total_tokens"),
-                "llm_logical_tokens": (tot.get("all_llm") or {}).get("logical_total_tokens"),
-                "has_html": (sub / "daily_eval_report.html").is_file(),
-            })
+            if official_only and not cached["is_formal_daily"]:
+                continue
+            entry = dict(cached)
+            entry["has_html"] = (sub / "daily_eval_report.html").is_file()
+            runs.append(entry)
         if runs:
             days.append({
                 "date": day_dir.name,
@@ -320,16 +341,22 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/tasks":
                 allow_local_sut = bool(getattr(self.server, "allow_local_sut", False))
                 if post:
-                    return self.respond(
-                        201,
-                        tasks.create(
-                            root,
-                            body,
-                            self.server.bench,
-                            created_by=remote_user,
-                            allow_local_sut=allow_local_sut,
-                        ),
+                    created = tasks.create(
+                        root,
+                        body,
+                        self.server.bench,
+                        created_by=remote_user,
+                        allow_local_sut=allow_local_sut,
                     )
+                    if created.get("daily_routine"):
+                        daily_trigger.sync_schedule_routine_targets(
+                            _daily_reports_root(self.server),
+                            self.server.bench,
+                            KIT,
+                            root,
+                            added_target_id=created.get("routine_target_id"),
+                        )
+                    return self.respond(201, created)
                 daily_root = _daily_reports_root(self.server)
                 daily_cat = _daily_reports_catalog(daily_root)
                 rows = []
@@ -386,6 +413,7 @@ class Handler(BaseHTTPRequestHandler):
                         _daily_reports_root(self.server),
                         self.server.bench,
                         KIT,
+                        task_root=root,
                         sut_revision_sha=live_rev,
                     ),
                 )
@@ -408,6 +436,7 @@ class Handler(BaseHTTPRequestHandler):
                         _daily_reports_root(self.server),
                         self.server.bench,
                         KIT,
+                        task_root=root,
                         sut_revision_sha=live_rev,
                     ),
                 )
@@ -423,6 +452,7 @@ class Handler(BaseHTTPRequestHandler):
                             self.server.bench,
                             KIT,
                             body,
+                            task_root=root,
                             allow_local=bool(getattr(self.server, "allow_local_sut", False)),
                             sut_revision_sha=live_rev,
                         ),
@@ -433,6 +463,7 @@ class Handler(BaseHTTPRequestHandler):
                         _daily_reports_root(self.server),
                         self.server.bench,
                         KIT,
+                        task_root=root,
                         sut_revision_sha=live_rev,
                     ),
                 )
@@ -565,13 +596,22 @@ class Handler(BaseHTTPRequestHandler):
                 ext = match[1]
                 d_root = _daily_reports_root(self.server)
                 target = _safe_daily_child(d_root, f"daily-trend.{ext}")
+                if ext in {"html", "json"} and _daily_reports_catalog(d_root)["days"]:
+                    stale = not target.is_file()
+                    if not stale:
+                        try:
+                            t_mtime = target.stat().st_mtime
+                            tpl_mtime = (KIT / "local-mini8/daily_trend_html.py").stat().st_mtime
+                            stale = t_mtime < max(d_root.stat().st_mtime, tpl_mtime)
+                        except OSError:
+                            stale = True
+                    if stale:
+                        trend_doc = build_daily_trend(d_root)
+                        if ext == "json":
+                            return self.respond(200, json.dumps(trend_doc, ensure_ascii=False, indent=2).encode(), "application/json", report=True)
+                        return self.respond(200, render_daily_trend_html(trend_doc).encode(), "text/html", report=True)
                 if target.is_file():
                     return self.respond(200, target.read_bytes(), DAILY_REPORT_EXT_MIME[ext], report=True)
-                if ext in {"html", "json"} and _daily_reports_catalog(d_root)["days"]:
-                    trend_doc = build_daily_trend(d_root)
-                    if ext == "json":
-                        return self.respond(200, json.dumps(trend_doc, ensure_ascii=False, indent=2).encode(), "application/json", report=True)
-                    return self.respond(200, render_daily_trend_html(trend_doc).encode(), "text/html", report=True)
                 raise FileNotFoundError("跨天趋势看板尚未生成")
             match = re.fullmatch(r"/daily-reports/(\d{4}-\d{2}-\d{2}(?:_\d{2}-\d{2}-\d{2})?)/daily-summary\.(html|json|md)", path)
             if not post and match:
@@ -600,7 +640,7 @@ class Handler(BaseHTTPRequestHandler):
                 ext = match[2] or "html"
                 mime = {"html": "text/html", "md": "text/plain", "json": "application/json"}[ext]
                 return self.respond(200, (folder / "run" / f"daily_eval_report.{ext}").read_bytes(), mime, report=True)
-            match = re.fullmatch(r"/api/tasks/([a-f0-9]{32})(?:/(save|start|stop))?", path)
+            match = re.fullmatch(r"/api/tasks/([a-f0-9]{32})(?:/(save|start|stop|routine|delete))?", path)
             if match:
                 folder = tasks.task_dir(root, match[1])
                 allow_local_sut = bool(getattr(self.server, "allow_local_sut", False))
@@ -614,10 +654,49 @@ class Handler(BaseHTTPRequestHandler):
                         item["matched_daily_baseline"] = matched
                     return self.respond(200, item)
                 if post and match[2] == "save":
-                    return self.respond(
-                        200,
-                        tasks.save(folder, body, self.server.bench, allow_local_sut=allow_local_sut),
+                    prev_task = tasks.read_task(folder)
+                    prev_routine = bool(prev_task.get("daily_routine"))
+                    prev_tid = prev_task.get("routine_target_id")
+                    saved = tasks.save(folder, body, self.server.bench, allow_local_sut=allow_local_sut)
+                    now_routine = bool(saved.get("daily_routine"))
+                    if prev_routine != now_routine or now_routine:
+                        daily_trigger.sync_schedule_routine_targets(
+                            _daily_reports_root(self.server),
+                            self.server.bench,
+                            KIT,
+                            root,
+                            added_target_id=saved.get("routine_target_id") if now_routine else None,
+                            removed_target_id=prev_tid if (prev_routine and not now_routine) else None,
+                        )
+                    return self.respond(200, saved)
+                if post and match[2] == "routine":
+                    if not isinstance(body, dict) or type(body.get("enabled")) is not bool:
+                        raise ValueError("enabled 必须为布尔值")
+                    prev_task = tasks.read_task(folder)
+                    prev_tid = prev_task.get("routine_target_id")
+                    updated = tasks.set_daily_routine(folder, body["enabled"])
+                    daily_trigger.sync_schedule_routine_targets(
+                        _daily_reports_root(self.server),
+                        self.server.bench,
+                        KIT,
+                        root,
+                        added_target_id=updated.get("routine_target_id") if body["enabled"] else None,
+                        removed_target_id=prev_tid if not body["enabled"] else None,
                     )
+                    return self.respond(200, updated)
+                if post and match[2] == "delete":
+                    prev_task = tasks.read_task(folder)
+                    prev_tid = prev_task.get("routine_target_id") if prev_task.get("daily_routine") else None
+                    removed = tasks.delete_draft(folder)
+                    if prev_tid:
+                        daily_trigger.sync_schedule_routine_targets(
+                            _daily_reports_root(self.server),
+                            self.server.bench,
+                            KIT,
+                            root,
+                            removed_target_id=prev_tid,
+                        )
+                    return self.respond(200, removed)
                 if post and match[2] == "stop":
                     task_doc = tasks.read_task(folder)
                     if task_doc.get("daily_batch_id"):
@@ -653,6 +732,7 @@ class Handler(BaseHTTPRequestHandler):
                             service_keys=keys,
                             max_concurrent=getattr(self.server, "max_concurrent", 0),
                             allow_local_sut=allow_local_sut,
+                            reports_root=_daily_reports_root(self.server),
                         ),
                     )
             self.respond(404, {"error": "页面不存在"})
@@ -734,6 +814,9 @@ def main():
         http.allow_local_sut = bool(args.allow_local_sut_repos)
         http.tags = tasks.sut_tags(sut, revision)
         http.explorer_mcp = local_url(args.explorer_mcp_url, "http") if args.explorer_mcp_url else ""
+        tasks.ensure_default_routine_configs(
+            root, bench, KIT, allow_local_sut=http.allow_local_sut
+        )
         scheduler = daily_trigger.DailyScheduler(
             http.daily_reports,
             bench,
