@@ -51,6 +51,10 @@
 - 纯文本配置转换复用草稿的 Agent Memory 参数校验，接口只返回引擎、对话参数和覆盖项。
 - `memory_overrides.py` 定义有来源的配置树、父子激活关系与参数边界，在方法身份计算前组装有效 Jiuwen 配置。
 - `console_sdk_profile.py` 提供 SDK 插件、实例字段与有向依赖目录，校验完整开源 SDK 文档并将其绑定到任务的模型、Schema 与隔离存储。
+- `console_profiles.py` 管理四维正交的 `SystemProfile`（纯方法配置、版本号、纯方法 `config_fingerprint`、结构化 diff、1D 安全变体展开）与 5 角色 `ModelProfile`（语义/传输/Judge 指纹分离、仅保存环境变量别名，禁止明文密钥落盘）。
+- `canonical_method_profile.py` 定义 Agent Memory 单一开放式纯方法真源（`base_preset + feature_packs + sparse overrides`），支持 8 个能力包联动/互斥、完整 YAML 与相对基线 Diff 双向同步、画布投影及 `run.py` 统一编译。
+- `sut_schema.py` 以零代码执行方式只读解析被测仓静态 `config_schema.json`（过滤部署与密钥字段），缺失或损坏时回退内置 Schema。
+- `console_ops.py` 封装 `daily_prune` 磁盘清理（默认 dry-run）与回归门禁 Webhook 策略持久化及环境变量透传。
 - 控制台选择的引擎属于任务方法配置。装配时校验工厂名、绑定同一套评测组件，存储后端由任务环境另行提供。
 - `console_sampling.py` 从日评 YAML 读取样本目录，校验所选来源和维度的配额，并构造独立的子集抽样契约。
 - `console_environment.py` 读取控制台部署目录、解释器元信息和竞品 checkout，校验任务的执行机、Python 环境与后端组合。

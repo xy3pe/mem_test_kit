@@ -1246,6 +1246,9 @@ async function environmentPage(gen) {
   };
   refresh.onclick = loadCache;
   await loadCache();
+  if (typeof window.mountEnvironmentOpsPanels === "function") {
+    await window.mountEnvironmentOpsPanels(main.querySelector(".env-panels"));
+  }
 }
 function subjectTabs(initial, container, show, canSwitch = null) {
   const tabs = document.createElement("div");

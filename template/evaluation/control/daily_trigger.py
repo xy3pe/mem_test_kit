@@ -26,6 +26,7 @@ from zoneinfo import ZoneInfo
 import yaml
 
 from . import console_environment as environments
+from . import console_ops
 from . import console_profiles as profiles
 from . import daily_console
 from . import sut_source
@@ -1293,6 +1294,9 @@ def start_daily_run(
             env["API_KEY"] = credential
             env["MINI8_PROVIDER_KEY"] = credential
             env["JUDGE_API_KEY"] = credential
+        for ak, av in console_ops.alert_env_overrides(task_root).items():
+            if av and not env.get(ak):
+                env[ak] = av
         if isinstance(extra_env, Mapping):
             for ek, ev in extra_env.items():
                 if ev is not None and str(ev):

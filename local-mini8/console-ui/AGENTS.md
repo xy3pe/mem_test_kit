@@ -1,7 +1,8 @@
 # 日评控制台前端
 
-任务管理（`#/tasks`、`#/suite/:batchId`、`#/task/:id`）、配置管理（`#/configs`、`#/config`、`#/config/:id`、`#/copy/:id`）、日评趋势（`#/daily`）、存储浏览器（`#/storage`）与环境管理（`#/environments`）共用 `index.html`、`console.css` 和 `console.js`。环境页与三个对象表单共用服务端目录，历史运行的环境取自任务快照。
+任务管理（`#/tasks`、`#/suite/:batchId`、`#/task/:id`）、发起评测（`#/launch`）、方案库（`#/profiles`）、配置管理（`#/configs`、`#/config`、`#/config/:id`、`#/copy/:id`）、日评趋势（`#/daily`）、存储浏览器（`#/storage`）与环境管理（`#/environments`）共用 `index.html`、`console.css`、`console.js` 和 `profile-workbench.js`。环境页与三个对象表单共用服务端目录，历史运行的环境取自任务快照。
 
+- **发起评测与方案库（`#/launch` & `#/profiles`）**：四维正交启动页一屏组合「代码来源 × 1..N 个记忆方案（单选跑单任务，多选自动以 `#/suite` 套件对比）× 评测题集（含定向 `query_ids` 题单与对话历史数预估）× 模型预设与折叠运行参数」，并支持基于单个方案的 1D 安全变体扫参预览。方案库独立托管纯方法 `SystemProfile`（三层同源视图：Level 1 能力开关与高频参数 / Level 2 插件画布 / Level 3 相对基线 Diff & 完整 YAML，支持勾选 2 份方案查看 Config Diff）与 5 角色 `ModelProfile`（严禁落盘明文密钥）。
 - **任务管理（`#/tasks`）**：统一展示每日例行批次树（支持展开子目标与同日重跑记录、查看详情 `#/suite/:batchId`，子行提供「报告 ↗ / 编辑模板 / 存储」精简操作，点标题直达任务详情）以及独立单任务；右上角「每日定时」面板管理定时开关、触发/截止时间、目标勾选（含恢复默认）与分支/MR 校验，并明确右侧代码来源覆盖定时批次内所有 Agent Memory 目标。勾选任意 2 份报告（含单任务与例行子报告）可发起同题配对 Diff（`daily_diff.py`），2 个单任务亦支持汇总对比（`daily_summary.py`）。运行中任务轮询保持滚动位置及 `#/suite` 归档/日志折叠态，且在表单打开或输入聚焦时跳过重绘。
 - **配置管理与编辑（`#/configs` & `#/config`）**：统一管理每日例行固定配置（`daily_routine=true`，列表中标明「定时跟随调度」）与草稿/手动实验配置（展示各自代码来源），支持按状态筛选与关键词搜索，操作后保持当前测试对象 Tab。新建/编辑页顶部操作栏吸顶（移动端自动回退静态避免遮挡）并内嵌校验提示，提供快捷模板（同日评 `baseline_top50`、`infer_false`、8 题快速冒烟，套用时强制进入日评模式并同步默认任务名）与最近分支快捷芯片；执行环境、缓存策略（默认 `shared_ro` 复用日评共享缓存只读）与存储后端（`external` / `ephemeral-docker`）折叠于高级运行配置中并显示实时摘要；折叠区校验失败自动展开。离开未保存表单或编辑已有草稿时切换对象会提示确认；「保存并单跑一次」启动失败时自动清理临时克隆草稿。
 - **日评趋势（`#/daily`）**：只读对接官方主干 `mem2.0` 正式日评归档（自动剔除冒烟集与自定义分支/MR）。「跨天趋势」Tab 内嵌 `daily-trend.html?embed=1`（允许 sandbox 匿名 origin 的安全 `postMessage` 自适应高度，展示工具栏、KPI 卡片含一键对比上期 Diff 入口、自适应 Y 轴折线图，隐藏重复明细表）；「正式日评基线」Tab 列出正式批次并支持跨日配对 Diff。

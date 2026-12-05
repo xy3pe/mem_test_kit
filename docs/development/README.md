@@ -60,6 +60,8 @@ Mnemotree 全局操作锁的并发改造见
 
 Agent Memory 工作台配置与接入见 [配置文本编辑](phase-59-memory-config-text.md)、[SDK 配置与 YAML](phase-60-console-sdk-profile.md)、[插件流程画布](phase-61-plugin-flow-canvas.md)、[任务托管 MCP 服务](phase-62-task-mcp.md)、[回放评测消息可见时间](phase-63-message-time-visibility.md)。
 
+控制台配置架构收口与实验闭环演进见 [四维正交实体与启动器](phase-64-orthogonal-profiles-and-launcher.md)、[单一 Agent Memory 配置真源](phase-65-canonical-agent-memory-profile.md)、[定向题单与实验闭环](phase-66-experiment-closure-targeted-diff-sweep.md) 与 [静态 SUT Schema 自省及运维收尾](phase-67-static-sut-schema-prune-and-webhook.md)（`implemented`）。
+
 ## 流程
 
 1. 开始架构 Phase 前，复制 [phase-template.md](phase-template.md) 为 `phase-N-<slug>.md`。

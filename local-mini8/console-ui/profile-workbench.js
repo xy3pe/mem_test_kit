@@ -1116,3 +1116,126 @@ window.mountSweepControls = function mountSweepControls(slot, { selectedProfileI
 window.collectSweepPayload = function collectSweepPayload() {
   return _activeSweepState;
 };
+
+/* Phase 67: Static SUT Schema, daily_prune Maintenance, and Regression Gate Webhook in #/environments */
+window.mountEnvironmentOpsPanels = async function mountEnvironmentOpsPanels(envGrid) {
+  if (!envGrid) return;
+  const host = document.createElement("div");
+  host.className = "env-ops-wrap";
+  host.style.gridColumn = "1 / -1";
+  host.style.display = "grid";
+  host.style.gap = "14px";
+  envGrid.appendChild(host);
+
+  const [schemaRes, alertRes] = await Promise.allSettled([
+    api("/api/sut-schema"),
+    api("/api/alerts/policy"),
+  ]);
+  if (!host.isConnected) return;
+
+  const sc = schemaRes.status === "fulfilled" ? schemaRes.value : null;
+  const ap = alertRes.status === "fulfilled" ? alertRes.value : {
+    enabled: false, webhook_url: "", max_score_drop_pct: 3.0, max_retrieval_p95_increase_pct: 25.0, notify_on_judge_change: true,
+  };
+
+  const schemaBadge = sc?.source === "sut_file"
+    ? '<span class="badge succeeded">SUT 静态 Schema</span>'
+    : '<span class="badge">内置 Schema 回退</span>';
+
+  host.innerHTML = `
+    <section class="panel">
+      <div class="rowhead">
+        <h2>SUT 静态配置 Schema 自省（零代码执行）</h2>
+        ${schemaBadge}
+      </div>
+      <p class="help">
+        ${sc
+          ? `来源：<code>${escapeHTML(sc.schema_file || "bundled")}</code> · 已纳管参数 <strong>${sc.parameter_count}</strong> 项（SUT 扩展新增 ${sc.extra_parameter_count} 项）${sc.fallback_reason ? ` · ${escapeHTML(sc.fallback_reason)}` : ""}`
+          : "无法读取 SUT Schema 元信息"}
+      </p>
+    </section>
+
+    <section class="panel">
+      <div class="rowhead">
+        <h2>历史产物与存储清理（daily_prune）</h2>
+        <span class="help">永久保留全部 daily_eval_report / daily-summary / daily-trend</span>
+      </div>
+      <div class="form-row">
+        <label>保留最近天数（keep_days）<input type="number" id="ops-keep-days" value="7" min="1" max="365" /></label>
+        <label style="align-self:end"><input type="checkbox" id="ops-skip-backend" checked /> 仅清理磁盘重型中间产物（跳过在线后端连接）</label>
+      </div>
+      <div class="actions">
+        <button type="button" id="ops-prune-dry">预览可清理空间（Dry-Run）</button>
+        <button type="button" id="ops-prune-apply">执行清理（Apply）</button>
+        <span id="ops-prune-status" class="help" role="status"></span>
+      </div>
+      <pre id="ops-prune-out" hidden style="margin-top:8px;max-height:220px;overflow:auto"></pre>
+    </section>
+
+    <section class="panel">
+      <div class="rowhead">
+        <h2>回归门禁与 Webhook 告警</h2>
+        <span class="badge ${ap.enabled ? "succeeded" : ""}" id="ops-alert-badge">${ap.enabled ? "已启用" : "未启用"}</span>
+      </div>
+      <form id="ops-alert-form">
+        <div class="form-row">
+          <label style="align-self:end"><input type="checkbox" id="ops-alert-enabled" ${ap.enabled ? "checked" : ""} /> 启用每日例行回归 Webhook 推送</label>
+          <label>Webhook URL（HTTP/HTTPS）<input type="url" id="ops-alert-url" value="${escapeHTML(ap.webhook_url || "")}" placeholder="https://hooks.example.com/..." /></label>
+        </div>
+        <div class="form-row">
+          <label>均分退化阈值（pp）<input type="number" id="ops-alert-drop" step="0.1" min="0.1" max="50" value="${ap.max_score_drop_pct ?? 3.0}" /></label>
+          <label>检索 P95 退化阈值（%）<input type="number" id="ops-alert-p95" step="1" min="5" max="200" value="${ap.max_retrieval_p95_increase_pct ?? 25.0}" /></label>
+          <label style="align-self:end"><input type="checkbox" id="ops-alert-judge" ${ap.notify_on_judge_change !== false ? "checked" : ""} /> Judge 模型变更时触发提醒</label>
+        </div>
+        <div class="actions">
+          <button type="submit" class="primary">保存告警策略</button>
+          <span id="ops-alert-status" class="help" role="status"></span>
+        </div>
+      </form>
+    </section>`;
+
+  const pruneStatus = host.querySelector("#ops-prune-status");
+  const pruneOut = host.querySelector("#ops-prune-out");
+  async function runPrune(applyFlag) {
+    if (applyFlag && !window.confirm("确认执行清理？将回收超期重型中间产物（全部正式报告永久保留）。")) return;
+    pruneStatus.textContent = applyFlag ? "正在执行清理..." : "正在扫描可回收空间...";
+    try {
+      const res = await api("/api/maintenance/prune", {
+        keep_days: parseInt(host.querySelector("#ops-keep-days").value, 10) || 7,
+        apply: applyFlag,
+        skip_backend: host.querySelector("#ops-skip-backend").checked,
+      });
+      const t = res.totals || {};
+      const mb = ((t.bytes_reclaimable || t.bytes_freed || 0) / (1024 * 1024)).toFixed(2);
+      pruneStatus.textContent = `${applyFlag ? "清理完成" : "预览完成"}：扫描 ${t.runs_inspected || 0} 个目录，过期日期 ${(res.expired_dates || []).length} 天，涉及约 ${mb} MiB。`;
+      pruneOut.hidden = false;
+      pruneOut.textContent = JSON.stringify({ mode: res.mode, cutoff_date: res.cutoff_date, expired_dates: res.expired_dates, totals: t }, null, 2);
+    } catch (e) {
+      pruneStatus.textContent = `失败：${e.message}`;
+    }
+  }
+  host.querySelector("#ops-prune-dry").onclick = () => runPrune(false);
+  host.querySelector("#ops-prune-apply").onclick = () => runPrune(true);
+
+  host.querySelector("#ops-alert-form").onsubmit = async (ev) => {
+    ev.preventDefault();
+    const st = host.querySelector("#ops-alert-status");
+    st.textContent = "";
+    try {
+      const saved = await api("/api/alerts/policy", {
+        enabled: host.querySelector("#ops-alert-enabled").checked,
+        webhook_url: host.querySelector("#ops-alert-url").value.trim(),
+        max_score_drop_pct: Number(host.querySelector("#ops-alert-drop").value),
+        max_retrieval_p95_increase_pct: Number(host.querySelector("#ops-alert-p95").value),
+        notify_on_judge_change: host.querySelector("#ops-alert-judge").checked,
+      });
+      const badge = host.querySelector("#ops-alert-badge");
+      badge.textContent = saved.enabled ? "已启用" : "未启用";
+      badge.className = `badge ${saved.enabled ? "succeeded" : ""}`;
+      st.textContent = "告警策略已保存，下次例行评测自动生效。";
+      notify("告警策略已保存");
+    } catch (e) {
+      st.textContent = `保存失败：${e.message}`;
+    }
+  };
+};

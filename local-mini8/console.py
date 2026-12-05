@@ -19,9 +19,11 @@ sys.path.insert(0, str(KIT / "template"))
 from evaluation.control import daily_console as tasks
 from evaluation.control import canonical_method_profile as canonical_profile
 from evaluation.control import console_explorer as explorer
+from evaluation.control import console_ops
 from evaluation.control import console_profiles as profiles
 from evaluation.control import console_sampling as sampling
 from evaluation.control import daily_trigger
+from evaluation.control import sut_schema
 from evaluation.control import sut_source
 from evaluation.sut.explorer_backends import BackendError, local_url
 from daily_diff import diff_runs, render_daily_diff_html, render_daily_diff_markdown
@@ -328,11 +330,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200, tasks.sdk.convert(body))
             if post and path == "/api/memory-config/validate":
                 return self.respond(200, tasks.validate_memory_config(body))
+            if not post and not delete and path == "/api/sut-schema":
+                return self.respond(200, sut_schema.load_sut_schema(self.server.sut))
             if not post and not delete and path == "/api/canonical-profile/catalog":
-                return self.respond(200, canonical_profile.catalog())
+                loaded_schema = sut_schema.load_sut_schema(self.server.sut)
+                return self.respond(200, canonical_profile.catalog(extra_schema=loaded_schema))
             if post and path == "/api/canonical-profile/resolve":
-                return self.respond(200, canonical_profile.resolve_canonical_method(body))
+                loaded_schema = sut_schema.load_sut_schema(self.server.sut)
+                return self.respond(
+                    200,
+                    canonical_profile.resolve_canonical_method(body, extra_specs=loaded_schema.get("parameters")),
+                )
             if post and path == "/api/canonical-profile/from-yaml":
+                loaded_schema = sut_schema.load_sut_schema(self.server.sut)
                 return self.respond(
                     200,
                     canonical_profile.canonical_from_full_yaml(
@@ -340,8 +350,25 @@ class Handler(BaseHTTPRequestHandler):
                         base_preset=str(body.get("base_preset") or "baseline_top50"),
                         engine=str(body.get("engine") or "in_memory"),
                         access_mode=str(body.get("access_mode") or "sdk"),
+                        extra_specs=loaded_schema.get("parameters"),
                     ),
                 )
+            if post and path == "/api/maintenance/prune":
+                keep_days = body.get("keep_days", 7)
+                apply_flag = body.get("apply", False)
+                skip_backend = body.get("skip_backend", False)
+                res = console_ops.run_maintenance_prune(
+                    KIT,
+                    _daily_reports_root(self.server),
+                    keep_days=keep_days,
+                    apply=apply_flag,
+                    skip_backend=skip_backend,
+                )
+                return self.respond(200, res)
+            if path == "/api/alerts/policy":
+                if post:
+                    return self.respond(200, console_ops.save_alert_policy(root, body))
+                return self.respond(200, console_ops.get_alert_policy(root))
             remote_user = _request_user(self.headers, self.server)
             if path == "/api/model-profiles":
                 if post:
