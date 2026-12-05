@@ -411,6 +411,21 @@ class TrendIsolationTests(unittest.TestCase):
             self.assertFalse(trend["archived_rows"][0]["is_official_main"])
             self.assertEqual(trend["archived_rows"][0]["sut_mr"], "559")
 
+    def test_latest_official_main_revision_tracks_official_head_only(self):
+        with TemporaryDirectory() as tmp:
+            bench = Path(tmp)
+            # Without recorded head -> falls back cleanly
+            rev, tags = sut_source.latest_official_main_revision(bench, "a" * 40, ["v1.0"])
+            self.assertEqual(rev, "a" * 40)
+            self.assertEqual(tags, ["v1.0"])
+
+            # Recording official mem2.0 head updates returned revision
+            new_sha = "1234567890abcdef1234567890abcdef12345678"
+            sut_source._record_official_main_head(bench, new_sha)
+            rev2, tags2 = sut_source.latest_official_main_revision(bench, "a" * 40, ["v1.0"])
+            self.assertEqual(rev2, new_sha)
+            self.assertEqual(tags2, [])
+
 
 if __name__ == "__main__":
     unittest.main()

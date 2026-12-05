@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import fcntl
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -645,6 +646,56 @@ def _effective_repo_and_ref(
     return effective_repo, display_ref, fetch_ref, mr_num
 
 
+_OFFICIAL_HEAD_FILENAME = ".official-main-head.json"
+
+
+def _record_official_main_head(bench_root: Path, commit: str, *, mirror_dir: Path | None = None) -> None:
+    if not _HEX_SHA_RE.fullmatch(commit or ""):
+        return
+    mirrors_root = bench_root / "env" / "sut-mirrors"
+    mirrors_root.mkdir(parents=True, exist_ok=True)
+    tags: list[str] = []
+    if mirror_dir is not None and mirror_dir.is_dir():
+        proc = _run_git(["--git-dir", str(mirror_dir), "tag", "--points-at", commit], timeout=10.0)
+        if proc.returncode == 0:
+            tags = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+    payload = {
+        "commit": commit,
+        "repo_url": OFFICIAL_SUT_REPO,
+        "ref": OFFICIAL_SUT_BRANCH,
+        "tags": tags,
+    }
+    target = mirrors_root / _OFFICIAL_HEAD_FILENAME
+    tmp = mirrors_root / f".official-head-{uuid4().hex[:8]}.tmp"
+    try:
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, target)
+    except OSError:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def latest_official_main_revision(
+    bench: Path,
+    fallback_revision: str = "",
+    fallback_tags: list[str] | tuple[str, ...] = (),
+) -> tuple[str, list[str]]:
+    """Return latest fetched official `mem2.0` `(commit, tags)`, falling back to startup `env/sut`."""
+    path = Path(bench).resolve() / "env" / "sut-mirrors" / _OFFICIAL_HEAD_FILENAME
+    if path.is_file():
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            doc = None
+        if isinstance(doc, dict) and _HEX_SHA_RE.fullmatch(str(doc.get("commit") or "")):
+            raw_tags = doc.get("tags")
+            tags = [str(t) for t in raw_tags if isinstance(t, str)] if isinstance(raw_tags, list) else []
+            return str(doc["commit"]), tags
+    return str(fallback_revision or ""), list(fallback_tags or ())
+
+
 def resolve_sut_source(
     bench: Path,
     repo_url: str = "",
@@ -678,6 +729,8 @@ def resolve_sut_source(
             allow_file_protocol=allow_file_proto,
             timeout=min(timeout_seconds, 25.0),
         )
+        if is_official:
+            _record_official_main_head(bench_root, commit)
     else:
         mirror_dir, lock_path = _mirror_paths(bench_root, effective_repo)
         with lock_path.open("a", encoding="utf-8") as lock:
@@ -691,6 +744,8 @@ def resolve_sut_source(
                 timeout=timeout_seconds,
             )
             subject, committed_at = _commit_metadata(mirror_dir, commit)
+            if is_official:
+                _record_official_main_head(bench_root, commit, mirror_dir=mirror_dir)
 
         if materialize:
             co_path = _materialize_checkout(bench_root, mirror_dir, commit)
