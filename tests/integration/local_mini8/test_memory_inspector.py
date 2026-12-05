@@ -310,20 +310,28 @@ class MemoryInspectorIntegrationTests(unittest.TestCase):
         self.assertTrue(ctxs[0]["exists_in_snapshot"])
         self.assertFalse(ctxs[1]["exists_in_snapshot"])
 
-        # 4b) Task-wide question index joins stores + datasets and sorts failed-first
+        # 4b) Task-wide question index preserves report #1..#N order and joins stores + datasets
         code, qcat = req("GET", f"/api/explorer/{task_id}/questions")
         self.assertEqual(code, 200)
         self.assertTrue(qcat["has_report"])
         self.assertEqual(qcat["count"], 3)
         self.assertEqual(qcat["failed_count"], 1)
         self.assertEqual(qcat["store_count"], 2)
+        self.assertEqual([item["index"] for item in qcat["items"]], [1, 2, 3])
         self.assertEqual(qcat["items"][0]["query_id"], "q_alpha_fail")
         self.assertEqual(qcat["items"][0]["store_id"], store_a)
+        self.assertTrue(qcat["items"][0]["has_snapshot"])
         self.assertEqual(qcat["items"][0]["unit_count"], 2)
         self.assertTrue(qcat["items"][0]["failed"])
         self.assertEqual(len(qcat["datasets"]), 2)
         self.assertTrue(qcat["stores"][0]["sample_question"])
         self.assertEqual(qcat["stores"][0]["sample_query_id"], "q_alpha_fail")
+        self.assertEqual(qcat["stores"][0]["report_indices"], [1, 2])
+        self.assertEqual(qcat["stores"][0]["report_index_range"], "#1–#2")
+        self.assertEqual(qcat["stores"][0]["failed_indices"], [1])
+        self.assertEqual(qcat["stores"][1]["report_index_range"], "#3")
+        self.assertEqual(qres["items"][0]["index"], 1)
+        self.assertEqual(console_explorer._format_index_range([2, 3, 7, 10, 11]), "#2–#3, #7, #10–#11")
 
         # 5) Backends reports mode="snapshot" and ephemeral_recycled=True
         code, binfo = req("POST", f"/api/explorer/{task_id}/{store_a}/backends", {})
@@ -473,6 +481,52 @@ class MemoryInspectorIntegrationTests(unittest.TestCase):
         only_think_ans, only_think = console_explorer._split_model_thinking("<mem_thinking>raw</mem_thinking>")
         self.assertEqual(only_think_ans, "<mem_thinking>raw</mem_thinking>")
         self.assertEqual(only_think, "")
+
+    def test_questions_catalog_retains_failed_build_questions_in_report_order(self):
+        task_id, folder, store_a, store_b, _scope_a = self._seed_task_with_snapshot_and_report()
+        report_path = folder / "run" / "daily_eval_report.json"
+        doc = json.loads(report_path.read_text(encoding="utf-8"))
+        qs = doc["3_question_results_and_accuracy"]["questions"]
+        # Assign explicit report indices (matching daily_report.py) and insert a question whose history failed to build
+        qs[0]["index"] = 1
+        qs[1]["index"] = 2
+        qs[2]["index"] = 4
+        qs.insert(
+            2,
+            {
+                "index": 3,
+                "source_id": "beam",
+                "dataset_name": "BEAM",
+                "query_id": "q_orphan_missing_store",
+                "history_id": "hist_failed_build",
+                "canonical_family": "single_hop",
+                "top_k": 50,
+                "is_primary_cutoff": True,
+                "status": "failed",
+                "score": 0.0,
+                "passed": False,
+                "result_label": "错误",
+                "question": "建库失败的历史样本题目是否仍保留在全部题目中？",
+                "reference_answers": ["是"],
+                "model_answer": "",
+                "diagnosis": {"code": "error", "label": "运行报错", "reason": "建库阶段失败"},
+                "evidence_check": {"gold_total": 0, "gold_items": []},
+                "retrieved_contexts": [],
+            },
+        )
+        tasks.write_json(report_path, doc)
+
+        qcat = console_explorer.task_questions_catalog(folder)
+        self.assertEqual(qcat["count"], 4)
+        self.assertEqual([q["index"] for q in qcat["items"]], [1, 2, 3, 4])
+        orphan = qcat["items"][2]
+        self.assertEqual(orphan["query_id"], "q_orphan_missing_store")
+        self.assertEqual(orphan["store_id"], "")
+        self.assertFalse(orphan["has_snapshot"])
+        self.assertTrue(orphan["failed"])
+        self.assertEqual(qcat["items"][0]["store_id"], store_a)
+        self.assertEqual(qcat["items"][3]["store_id"], store_b)
+        self.assertTrue(qcat["items"][3]["has_snapshot"])
 
 
 if __name__ == "__main__":

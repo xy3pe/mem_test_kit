@@ -244,46 +244,83 @@ def _is_question_failed(row: dict) -> bool:
     return False
 
 
+def _format_index_range(indices: list[int]) -> str:
+    """Format sorted 1-based report indices concisely (e.g. '#1–#28', '#151', '#12–#14, #45')."""
+    if not indices:
+        return ""
+    uniq = sorted({int(i) for i in indices if isinstance(i, int) and i > 0})
+    if not uniq:
+        return ""
+    runs: list[tuple[int, int]] = []
+    start = prev = uniq[0]
+    for cur in uniq[1:]:
+        if cur == prev + 1:
+            prev = cur
+        else:
+            runs.append((start, prev))
+            start = prev = cur
+    runs.append((start, prev))
+    parts = [f"#{a}" if a == b else f"#{a}–#{b}" for a, b in runs[:4]]
+    if len(runs) > 4:
+        parts.append("…")
+    return ", ".join(parts)
+
+
 @lru_cache(maxsize=64)
 def _cached_report_questions_by_history(
     report_path_str: str, mtime_ns: int, size: int
-) -> dict[str, tuple[dict, ...]]:
+) -> tuple[tuple[dict, ...], dict[str, tuple[dict, ...]]]:
     del mtime_ns, size
     doc = tasks.read_json(Path(report_path_str))
     sec3 = doc.get("3_question_results_and_accuracy")
     if not isinstance(sec3, dict):
-        return {}
+        return (), {}
     raw_questions = sec3.get("questions")
     if not isinstance(raw_questions, list):
-        return {}
+        return (), {}
     has_primary_flag = any(
         isinstance(q, dict) and q.get("is_primary_cutoff") is True
         for q in raw_questions
     )
+    all_primary: list[dict] = []
     grouped: dict[str, list[dict]] = {}
+    pos = 0
     for q in raw_questions:
         if not isinstance(q, dict):
             continue
         if has_primary_flag and not q.get("is_primary_cutoff"):
             continue
+        pos += 1
+        raw_idx = q.get("index")
+        q_idx = int(raw_idx) if isinstance(raw_idx, int) and not isinstance(raw_idx, bool) and raw_idx > 0 else pos
+        enriched = dict(q)
+        enriched["_report_index"] = q_idx
+        all_primary.append(enriched)
         hid = str(q.get("history_id") or "")
-        if not hid:
-            continue
-        grouped.setdefault(hid, []).append(q)
-    return {hid: tuple(items) for hid, items in grouped.items()}
+        if hid:
+            grouped.setdefault(hid, []).append(enriched)
+    all_primary.sort(key=lambda item: (item["_report_index"], str(item.get("query_id") or "")))
+    return tuple(all_primary), {
+        hid: tuple(sorted(items, key=lambda item: (item["_report_index"], str(item.get("query_id") or ""))))
+        for hid, items in grouped.items()
+    }
 
 
-def _report_questions_index(folder: Path) -> dict[str, tuple[dict, ...]]:
+def _report_questions_data(folder: Path) -> tuple[tuple[dict, ...], dict[str, tuple[dict, ...]]]:
     report_path = folder / "run/daily_eval_report.json"
     if not report_path.is_file():
-        return {}
+        return (), {}
     try:
         stat = report_path.stat()
         return _cached_report_questions_by_history(
             str(report_path), stat.st_mtime_ns, stat.st_size
         )
     except (OSError, ValueError, TypeError):
-        return {}
+        return (), {}
+
+
+def _report_questions_index(folder: Path) -> dict[str, tuple[dict, ...]]:
+    return _report_questions_data(folder)[1]
 
 
 def store_catalog(folder, *, history: str | None = None):
@@ -314,6 +351,8 @@ def store_catalog(folder, *, history: str | None = None):
             )
             q_count = len(q_rows)
             f_count = sum(1 for q in q_rows if _is_question_failed(q))
+            rep_indices = [int(q["_report_index"]) for q in q_rows if q.get("_report_index")]
+            failed_indices = [int(q["_report_index"]) for q in q_rows if q.get("_report_index") and _is_question_failed(q)]
             rep_q = next((q for q in q_rows if _is_question_failed(q)), q_rows[0] if q_rows else None)
             rep_diag = rep_q.get("diagnosis") if isinstance(rep_q, dict) and isinstance(rep_q.get("diagnosis"), dict) else {}
             stores.append({
@@ -326,6 +365,9 @@ def store_catalog(folder, *, history: str | None = None):
                 "question_count": q_count,
                 "passed_count": q_count - f_count,
                 "failed_count": f_count,
+                "report_indices": rep_indices,
+                "report_index_range": _format_index_range(rep_indices),
+                "failed_indices": failed_indices,
                 "sample_question": _preview_text(rep_q.get("question") or "", 140) if rep_q else "",
                 "sample_query_id": str(rep_q.get("query_id") or "") if rep_q else "",
                 "sample_diagnosis": str(rep_diag.get("label") or "") if (rep_q and _is_question_failed(rep_q)) else "",
@@ -334,11 +376,12 @@ def store_catalog(folder, *, history: str | None = None):
 
 
 def task_questions_catalog(folder: Path) -> dict:
-    """Return task-wide question index joined with persisted stores and dataset summaries."""
+    """Return task-wide question index in exact report index order (#1..#N), joined with stores."""
     stores = store_catalog(folder)
     store_by_hist = {s["name"]: s for s in stores}
-    q_index = _report_questions_index(folder)
+    all_primary, _ = _report_questions_data(folder)
     has_report = (folder / "run/daily_eval_report.json").is_file()
+    has_report_html = (folder / "run/daily_eval_report.html").is_file()
 
     items: list[dict] = []
     ds_agg: dict[str, dict] = {}
@@ -358,51 +401,58 @@ def task_questions_catalog(folder: Path) -> dict:
             entry["failed_store_count"] += 1
 
     failed_total = 0
-    for hist_id, q_rows in q_index.items():
+    for q in all_primary:
+        hist_id = str(q.get("history_id") or "")
         st = store_by_hist.get(hist_id)
-        if not st:
-            continue
-        for q in q_rows:
-            failed = _is_question_failed(q)
-            if failed:
-                failed_total += 1
-            diag = q.get("diagnosis") if isinstance(q.get("diagnosis"), dict) else {}
-            ds_key = str(q.get("source_id") or st["dataset"] or "unknown")
-            ds_label = str(q.get("dataset_name") or st["dataset_label"] or _DATASET_LABELS.get(ds_key, ds_key))
-            entry = ds_agg.setdefault(ds_key, {
-                "dataset": ds_key,
-                "dataset_label": ds_label,
-                "store_count": 0,
-                "failed_store_count": 0,
-                "question_count": 0,
-                "failed_count": 0,
-            })
-            entry["question_count"] += 1
-            if failed:
-                entry["failed_count"] += 1
-            items.append({
-                "query_id": str(q.get("query_id") or ""),
-                "history_id": hist_id,
-                "store_id": st["id"],
-                "sample": st["sample"],
-                "dataset": ds_key,
-                "dataset_label": ds_label,
-                "question": _preview_text(q.get("question") or "", 200),
-                "passed": not failed,
-                "failed": failed,
-                "score": q.get("score"),
-                "diagnosis_code": str(diag.get("code") or ("passed" if not failed else "unknown")),
-                "diagnosis_label": str(diag.get("label") or ("通过" if not failed else "未通过")),
-                "unit_count": st["unit_count"],
-            })
+        failed = _is_question_failed(q)
+        if failed:
+            failed_total += 1
+        diag = q.get("diagnosis") if isinstance(q.get("diagnosis"), dict) else {}
+        ds_key = str(q.get("source_id") or (st["dataset"] if st else "") or "unknown")
+        ds_label = str(
+            q.get("dataset_name")
+            or (st["dataset_label"] if st else "")
+            or _DATASET_LABELS.get(ds_key, ds_key)
+        )
+        entry = ds_agg.setdefault(ds_key, {
+            "dataset": ds_key,
+            "dataset_label": ds_label,
+            "store_count": 0,
+            "failed_store_count": 0,
+            "question_count": 0,
+            "failed_count": 0,
+        })
+        entry["question_count"] += 1
+        if failed:
+            entry["failed_count"] += 1
+        items.append({
+            "index": int(q["_report_index"]),
+            "query_id": str(q.get("query_id") or ""),
+            "history_id": hist_id,
+            "store_id": st["id"] if st else "",
+            "has_snapshot": bool(st),
+            "sample": st["sample"] if st else None,
+            "dataset": ds_key,
+            "dataset_label": ds_label,
+            "question": _preview_text(q.get("question") or "", 200),
+            "passed": not failed,
+            "failed": failed,
+            "score": q.get("score"),
+            "diagnosis_code": str(diag.get("code") or ("passed" if not failed else "unknown")),
+            "diagnosis_label": str(diag.get("label") or ("通过" if not failed else "未通过")),
+            "diagnosis_reason": str(diag.get("reason") or ""),
+            "unit_count": st["unit_count"] if st else 0,
+            "report_index_range": st["report_index_range"] if st else f"#{int(q['_report_index'])}",
+        })
 
-    items.sort(key=lambda r: (0 if r["failed"] else 1, r["dataset_label"], r["sample"], r["query_id"]))
+    items.sort(key=lambda r: (r["index"], r["query_id"]))
     datasets = sorted(
         ds_agg.values(),
         key=lambda d: (-d["failed_count"], -d["question_count"], -d["store_count"], d["dataset_label"]),
     )
     return {
         "has_report": has_report,
+        "has_report_html": has_report_html,
         "count": len(items),
         "failed_count": failed_total,
         "passed_count": len(items) - failed_total,
@@ -560,6 +610,7 @@ def _questions_response(folder: Path, history_id: str, units: list[dict]) -> dic
             })
         clean_answer, thinking = _split_model_thinking(q.get("model_answer") or "")
         items.append({
+            "index": int(q.get("_report_index") or 0),
             "query_id": str(q.get("query_id") or ""),
             "source_id": str(q.get("source_id") or ""),
             "dataset_name": str(q.get("dataset_name") or ""),

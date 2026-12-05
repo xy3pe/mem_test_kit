@@ -218,22 +218,23 @@
           </div>
           <div class="mi-topbar-right">
             <span id="mi-mode-pill" class="mi-mode-pill is-snapshot" title="正在检测存储后端状态">○ 加载中…</span>
+            <a id="mi-report-link" class="btn btn-sm" target="_blank" rel="noopener noreferrer" hidden>打开完整报告 ↗</a>
           </div>
         </header>
 
         <div id="mi-mcp-host" class="mi-mcp-host" hidden></div>
 
         <div id="mi-body" class="mi-body">
-          <aside class="mi-rail" aria-label="对话样本与全部题目导航">
+          <aside class="mi-rail" aria-label="全部题目与对话样本导航">
             <div class="mi-rail-head">
               <div class="mi-rail-title-row">
                 <div class="mi-seg-pills mi-rail-mode" id="mi-rail-mode" role="tablist" aria-label="导航维度">
-                  <button type="button" role="tab" data-rail-mode="stores" aria-selected="true">对话样本 <span id="mi-rail-total">0</span></button>
-                  <button type="button" role="tab" data-rail-mode="questions" aria-selected="false">全部题目 <span id="mi-rail-q-total">0</span></button>
+                  <button type="button" role="tab" data-rail-mode="questions" aria-selected="true">全部题目 <span id="mi-rail-q-total">0</span></button>
+                  <button type="button" role="tab" data-rail-mode="stores" aria-selected="false">对话样本 <span id="mi-rail-total">0</span></button>
                 </div>
               </div>
               <div class="mi-rail-filters">
-                <input type="search" id="mi-rail-search" placeholder="跨全任务搜题干 / query_id / 样本…" aria-label="筛选对话样本或题目" />
+                <input type="search" id="mi-rail-search" placeholder="搜 #题号 / query_id / 题干 / 样本…" aria-label="筛选题目或对话样本" />
                 <div class="mi-rail-subrow">
                   <select id="mi-rail-dataset" aria-label="按数据集筛选"><option value="">全部数据集</option></select>
                   <label class="switch-inline mi-rail-switch" title="仅显示错题或含错题的样本">
@@ -249,6 +250,7 @@
           </aside>
 
           <section class="mi-workspace" aria-label="检视主工作区">
+            <div id="mi-context-strip" class="mi-context-strip" hidden></div>
             <div class="mi-tabs-bar">
               <div class="mi-tabs-primary" role="tablist" aria-label="检视视图">
                 <button type="button" role="tab" id="mi-tab-questions" data-mi-tab="questions" aria-selected="true">关联题目 <span id="mi-badge-questions" class="mi-tab-badge" hidden></span></button>
@@ -284,6 +286,8 @@
 
     const taskSel = main.querySelector("#mi-task");
     const modePill = main.querySelector("#mi-mode-pill");
+    const reportLink = main.querySelector("#mi-report-link");
+    const contextStrip = main.querySelector("#mi-context-strip");
     const mcpHost = main.querySelector("#mi-mcp-host");
     const bodyEl = main.querySelector("#mi-body");
     const railModeEl = main.querySelector("#mi-rail-mode");
@@ -313,7 +317,7 @@
     let allQuestionsIndex = [];
     let storeQuestionsBlob = new Map();
     let allDatasets = [];
-    let railMode = "stores"; // stores | questions
+    let railMode = "questions"; // questions (default: exact report #1..#N order) | stores
     let railPage = 0;
 
     let activeStoreId = "";
@@ -333,6 +337,7 @@
     let recordQuery = "";
     let recordTier = "";
     let recordOffset = 0;
+    let recordScopeMode = "all"; // all | recalled
     let recordData = null;
     let selectedRecordId = "";
     let verifyCtx = null; // { queryId, refText, keywords }
@@ -349,6 +354,14 @@
     let unitCtrl = null;
     let diagCtrl = null;
 
+    function onDocumentClick(ev) {
+      const menu = diagSlot.querySelector("#mi-diag-menu");
+      if (menu && menu.open && !menu.contains(ev.target)) {
+        menu.open = false;
+      }
+    }
+    document.addEventListener("click", onDocumentClick);
+
     function stopLogs() {
       logCtrl?.abort();
       clearTimeout(logTimer);
@@ -361,6 +374,7 @@
       listCtrl?.abort();
       unitCtrl?.abort();
       diagCtrl?.abort();
+      document.removeEventListener("click", onDocumentClick);
     }
 
     function syncUrl() {
@@ -393,16 +407,27 @@
       return data;
     }
 
+    function parseReportIndexQuery(raw) {
+      const m = /^#?(\d{1,5})$/.exec(String(raw || "").trim());
+      return m ? Number(m[1]) : null;
+    }
+
     function filteredStores() {
-      const kw = (railSearch.value || "").trim().toLowerCase();
+      const rawKw = (railSearch.value || "").trim();
+      const kw = rawKw.toLowerCase();
+      const idxNum = parseReportIndexQuery(rawKw);
       const ds = railDataset.value || "";
       const onlyFailed = railFailedOnly.checked;
       return allStores.filter((s) => {
         if (onlyFailed && !(s.failed_count > 0)) return false;
         if (ds && s.dataset !== ds) return false;
         if (kw) {
+          if (idxNum !== null && Array.isArray(s.report_indices) && s.report_indices.includes(idxNum)) {
+            return true;
+          }
+          if (idxNum !== null && s.sample === idxNum) return true;
           const extra = storeQuestionsBlob.get(s.id) || "";
-          const hay = `${s.name} ${s.dataset || ""} ${s.dataset_label || ""} #${s.sample ?? ""} ${s.sample_question || ""} ${s.sample_query_id || ""} ${s.sample_diagnosis || ""} ${extra}`.toLowerCase();
+          const hay = `${s.name} ${s.dataset || ""} ${s.dataset_label || ""} #${s.sample ?? ""} ${s.report_index_range || ""} ${s.sample_question || ""} ${s.sample_query_id || ""} ${s.sample_diagnosis || ""} ${extra}`.toLowerCase();
           if (!hay.includes(kw)) return false;
         }
         return true;
@@ -410,18 +435,108 @@
     }
 
     function filteredAllQuestions() {
-      const kw = (railSearch.value || "").trim().toLowerCase();
+      const rawKw = (railSearch.value || "").trim();
+      const kw = rawKw.toLowerCase();
+      const idxNum = parseReportIndexQuery(rawKw);
       const ds = railDataset.value || "";
       const onlyFailed = railFailedOnly.checked;
       return allQuestionsIndex.filter((q) => {
         if (onlyFailed && !q.failed) return false;
         if (ds && q.dataset !== ds) return false;
         if (kw) {
-          const hay = `${q.query_id} ${q.question} ${q.history_id} ${q.dataset} ${q.dataset_label} ${q.diagnosis_label}`.toLowerCase();
+          if (idxNum !== null) {
+            if (q.index === idxNum) return true;
+            if (rawKw.startsWith("#")) return false;
+          }
+          const hay = `#${q.index} ${q.query_id} ${q.question} ${q.history_id} ${q.dataset} ${q.dataset_label} ${q.diagnosis_label} 样本#${q.sample ?? ""}`.toLowerCase();
           if (!hay.includes(kw)) return false;
         }
         return true;
       });
+    }
+
+    function renderContextStrip(missingQuestion = null) {
+      if (!contextStrip) return;
+      if (missingQuestion) {
+        contextStrip.hidden = false;
+        contextStrip.replaceChildren();
+        contextStrip.append(
+          el("span", `报告 #${missingQuestion.index}`, "mi-badge is-fail"),
+          el("strong", `对话样本 ${missingQuestion.history_id || "未知"} 无落盘记忆快照`),
+          el("span", "（该对话样本在建库阶段失败或未生成持久化快照，无法浏览记忆库）", "muted"),
+        );
+        return;
+      }
+      const st = allStores.find((s) => s.id === activeStoreId);
+      if (!st) {
+        contextStrip.hidden = true;
+        return;
+      }
+      contextStrip.hidden = false;
+      contextStrip.replaceChildren();
+      const ds = st.dataset_label || st.dataset || "未分类";
+      contextStrip.append(
+        el("span", "当前记忆库", "mi-ctx-label"),
+        el("span", ds, "mi-badge"),
+        el("strong", `样本 ${st.sample}`),
+        el("code", st.name, "mi-ctx-hid"),
+        el("span", `· ${st.unit_count} 条记忆`, "muted"),
+      );
+      if (st.question_count > 1) {
+        contextStrip.append(
+          el("span", `· 供报告 ${st.report_index_range || `${st.question_count} 题`} 共 ${st.question_count} 题共用`, "mi-ctx-map"),
+        );
+        const fIdxs = st.failed_indices || [];
+        if (fIdxs.length) {
+          contextStrip.append(el("span", "错题：", "muted"));
+          const maxShow = 8;
+          for (const fIdx of fIdxs.slice(0, maxShow)) {
+            const fq = (sampleQuestions?.items || []).find((q) => q.index === fIdx)
+              || allQuestionsIndex.find((q) => q.index === fIdx && q.store_id === st.id);
+            const chip = el("button", `#${fIdx}`, "mi-ctx-qchip" + (fq && fq.query_id === activeQueryId ? " is-active" : ""));
+            chip.type = "button";
+            chip.title = fq ? `聚焦报告 #${fIdx} · ${fq.query_id}` : `报告 #${fIdx}`;
+            chip.onclick = () => {
+              if (!fq) return;
+              focusQuestionInCurrentStore(fq.query_id);
+            };
+            contextStrip.append(chip);
+          }
+          if (fIdxs.length > maxShow) {
+            contextStrip.append(el("span", `等 ${fIdxs.length} 错`, "muted"));
+          }
+        } else {
+          contextStrip.append(el("span", "全部通过", "mi-badge is-pass"));
+        }
+      } else if (st.question_count === 1) {
+        const onlyIdx = st.report_index_range || "#—";
+        const diagTxt = st.sample_diagnosis ? `（${st.sample_diagnosis}）` : "（已通过）";
+        contextStrip.append(
+          el("span", `· 对应报告 ${onlyIdx} · 1 对 1 独立库${diagTxt}`, "mi-ctx-map"),
+        );
+      } else {
+        contextStrip.append(el("span", "· 暂无评测报告关联题目", "muted"));
+      }
+    }
+
+    function renderRailDatasetOptions() {
+      const prev = railDataset.value || "";
+      const isQ = railMode === "questions" && allQuestionsIndex.length > 0;
+      const totalLabel = isQ
+        ? `全部数据集 (${allQuestionsIndex.length} 题)`
+        : `全部数据集 (${allStores.length} 样本)`;
+      railDataset.innerHTML = `<option value="">${escapeHTML(totalLabel)}</option>` +
+        allDatasets
+          .map((d) => {
+            const detail = isQ
+              ? `${d.question_count} 题${d.failed_count ? ` · ${d.failed_count} 错` : ""}`
+              : `${d.store_count} 样本${d.failed_store_count ? ` · ${d.failed_store_count} 含错` : ""}`;
+            return `<option value="${escapeHTML(d.dataset)}">${escapeHTML(d.dataset_label)} (${escapeHTML(detail)})</option>`;
+          })
+          .join("");
+      if (prev && [...railDataset.options].some((o) => o.value === prev)) {
+        railDataset.value = prev;
+      }
     }
 
     function renderRail() {
@@ -455,21 +570,23 @@
       if (isQ) {
         railList.innerHTML = slice
           .map((q) => {
-            const active = q.store_id === activeStoreId && q.query_id === activeQueryId;
-            const scoreTxt = q.score != null ? `${Math.round(Number(q.score) * 100)}%` : "";
+            const active = q.query_id === activeQueryId && (q.store_id === activeStoreId || !q.has_snapshot);
             const statusPill = q.passed
-              ? `<span class="mi-pill-pass">通过${scoreTxt ? ` ${scoreTxt}` : ""}</span>`
-              : `<span class="mi-pill-fail">错${scoreTxt ? ` ${scoreTxt}` : ""}</span>`;
-            return `<button type="button" class="mi-sample-item${active ? " is-active" : ""}" data-store-id="${escapeHTML(q.store_id)}" data-query-id="${escapeHTML(q.query_id)}">
+              ? `<span class="mi-pill-pass">✓ 通过</span>`
+              : `<span class="mi-pill-fail">✗ ${escapeHTML(q.diagnosis_label || "未通过")}</span>`;
+            const sampleTag = q.has_snapshot
+              ? `<span class="mi-sample-stat">样本 ${q.sample}</span>`
+              : `<span class="mi-pill-fail">无快照</span>`;
+            return `<button type="button" class="mi-sample-item${active ? " is-active" : ""}" data-store-id="${escapeHTML(q.store_id || "")}" data-query-id="${escapeHTML(q.query_id)}" data-q-index="${q.index}">
               <div class="mi-sample-row1">
-                <span class="mi-sample-ds">${escapeHTML(q.dataset_label || q.dataset)}</span>
-                <span class="mi-sample-num">#${q.sample}</span>
+                <strong class="mi-qidx">#${q.index}</strong>
                 ${statusPill}
+                <span class="mi-sample-num">${escapeHTML(q.dataset_label || q.dataset)}</span>
               </div>
               <div class="mi-sample-q-2" title="${escapeHTML(q.question)}">${escapeHTML(q.question || "（无题干）")}</div>
               <div class="mi-sample-row2">
                 <code class="mi-sample-id" title="${escapeHTML(q.query_id)}">${escapeHTML(q.query_id)}</code>
-                <span class="mi-sample-stat">${escapeHTML(q.history_id)}</span>
+                ${sampleTag}
               </div>
             </button>`;
           })
@@ -482,23 +599,26 @@
             const statusPill =
               s.question_count > 0
                 ? s.failed_count > 0
-                  ? `<span class="mi-pill-fail">${s.failed_count} 错</span>`
-                  : `<span class="mi-pill-pass">全过</span>`
+                  ? `<span class="mi-pill-fail">${s.failed_count} 错 / ${s.question_count} 题</span>`
+                  : `<span class="mi-pill-pass">全过 (${s.question_count})</span>`
                 : `<span class="mi-pill-muted">无题</span>`;
-            const preview = s.sample_question
-              ? `<div class="mi-sample-q" title="${escapeHTML(s.sample_question)}">${escapeHTML(s.sample_question)}</div>`
+            const rangeTxt = s.report_index_range
+              ? `报告 ${s.report_index_range}`
+              : "无报告题号";
+            const failedIdxTxt = s.failed_indices?.length
+              ? ` · 错题 ${s.failed_indices.slice(0, 4).map((i) => "#" + i).join(" ")}${s.failed_indices.length > 4 ? "…" : ""}`
               : "";
             return `<button type="button" class="mi-sample-item${active ? " is-active" : ""}" data-store-id="${escapeHTML(s.id)}">
               <div class="mi-sample-row1">
                 <span class="mi-sample-ds">${escapeHTML(dsLabel)}</span>
-                <span class="mi-sample-num">#${s.sample}</span>
+                <span class="mi-sample-num">样本 ${s.sample}</span>
                 ${statusPill}
               </div>
               <div class="mi-sample-row2">
-                <code class="mi-sample-id" title="${escapeHTML(s.name)}">${escapeHTML(s.name)}</code>
-                <span class="mi-sample-stat">${s.unit_count} 记忆${s.question_count ? ` · ${s.question_count} 题` : ""}</span>
+                <span class="mi-range-chip">${escapeHTML(rangeTxt)}</span>
+                <span class="mi-sample-stat">${s.unit_count} 记忆</span>
               </div>
-              ${preview}
+              <div class="mi-sample-q" title="${escapeHTML(s.name + failedIdxTxt)}">${escapeHTML(s.name + failedIdxTxt)}</div>
             </button>`;
           })
           .join("");
@@ -597,7 +717,13 @@
         renderQuestionsRight();
       } else if (activeTab === "records") {
         renderRecordsMiddleShell();
-        loadRecords(optsTab.resetOffset ? 0 : recordOffset, { autoSelectFirst: Boolean(optsTab.autoSelectFirst) });
+        if (optsTab.keepQuestionOnRight && sampleQuestions?.items?.length) {
+          rightUnitContext = null;
+          renderQuestionsRight();
+          loadRecords(optsTab.resetOffset ? 0 : recordOffset, { autoSelectFirst: false, preserveRight: true });
+        } else {
+          loadRecords(optsTab.resetOffset ? 0 : recordOffset, { autoSelectFirst: Boolean(optsTab.autoSelectFirst) });
+        }
       } else if (activeTab === "logs") {
         readLogs(logPageData ? "after" : undefined);
       } else if (["search", "redis", "elasticsearch", "milvus"].includes(activeTab)) {
@@ -706,6 +832,7 @@
         const row = el("button", "", "mi-q-row" + (isSel ? " is-active" : ""));
         row.type = "button";
         const top = el("div", "", "mi-q-row-top");
+        if (q.index) top.append(el("strong", `#${q.index}`, "mi-qidx"));
         const scoreTxt = q.score != null ? `${Math.round(Number(q.score) * 100)}%` : (q.result_label || "—");
         top.append(el("span", (q.passed ? "通过 " : "未通过 ") + scoreTxt, "mi-badge is-" + (q.passed ? "pass" : "fail")));
         if (q.failed && q.diagnosis?.label) {
@@ -726,6 +853,7 @@
           syncUrl();
           renderQuestionsListItems();
           renderQuestionsRight();
+          renderContextStrip();
           if (railMode === "questions") renderRail();
         };
         listBody.append(row);
@@ -784,6 +912,7 @@
 
       const head = el("div", "", "mi-insp-head");
       const meta = el("div", "", "mi-insp-tags");
+      if (q.index) meta.append(el("span", `报告 #${q.index}`, "mi-badge is-accent"));
       const scoreTxt = q.score != null ? `${Math.round(Number(q.score) * 100)}%` : (q.result_label || "—");
       meta.append(
         el("span", (q.passed ? "通过 " : "未通过 ") + scoreTxt, "mi-badge is-" + (q.passed ? "pass" : "fail")),
@@ -925,7 +1054,7 @@
             if (canOpen) {
               const openUnit = (ev) => {
                 ev?.stopPropagation();
-                rightUnitContext = { unitId: ctx.unit_id, fromQuestionId: q.query_id, ctx, ctxs };
+                rightUnitContext = { unitId: ctx.unit_id, fromQuestionId: q.query_id, fromQuestionIndex: q.index, ctx, ctxs };
                 renderQuestionsRight();
               };
               openBtn.onclick = openUnit;
@@ -1030,7 +1159,8 @@
           recordQuery = "";
           recordOffset = 0;
           renderRecordsMiddleShell();
-          loadRecords(0, { autoSelectFirst: true });
+          if (recordScopeMode === "recalled") renderRecordListItems();
+          else loadRecords(0, { autoSelectFirst: true });
         };
         form.append(clr);
       }
@@ -1039,7 +1169,8 @@
         recordQuery = qInp.value.trim();
         recordOffset = 0;
         renderRecordsMiddleShell();
-        loadRecords(0, { autoSelectFirst: true });
+        if (recordScopeMode === "recalled") renderRecordListItems();
+        else loadRecords(0, { autoSelectFirst: true });
       };
 
       const subRow = el("div", "", "mi-col-head-row");
@@ -1062,6 +1193,39 @@
       };
       subRow.append(countEl, tierSel);
       head.append(form, subRow);
+
+      const focusedQ = (sampleQuestions?.items || []).find((q) => q.query_id === activeQueryId) || null;
+      const recalledList = focusedQ?.retrieved_contexts || [];
+      if (focusedQ && recalledList.length > 0) {
+        const scopeRow = el("div", "", "mi-col-head-row");
+        const modePills = el("div", "", "mi-seg-pills");
+        const allCount = typeof recordData?.total_count === "number" ? recordData.total_count : (sampleQuestions?.snapshot_unit_count ?? "");
+        for (const [k, label] of [
+          ["all", `全部记忆${allCount !== "" ? ` (${allCount})` : ""}`],
+          ["recalled", `仅 #${focusedQ.index || "?"} 召回 (${recalledList.length})`],
+        ]) {
+          const b = el("button", label);
+          b.type = "button";
+          b.setAttribute("aria-pressed", String(recordScopeMode === k));
+          b.onclick = () => {
+            recordScopeMode = k;
+            renderRecordsMiddleShell();
+            if (k === "all") loadRecords(0, { preserveRight: true });
+            else renderRecordListItems();
+          };
+          modePills.append(b);
+        }
+        const backDiag = el("button", `看 #${focusedQ.index || "?"} 诊断`, "mi-mini-link");
+        backDiag.type = "button";
+        backDiag.onclick = () => {
+          rightUnitContext = null;
+          selectedRecordId = "";
+          renderRecordListItems();
+          renderQuestionsRight();
+        };
+        scopeRow.append(modePills, backDiag);
+        head.append(scopeRow);
+      }
       listCol.append(head);
 
       const listBody = el("div", "", "mi-col-scroll");
@@ -1077,7 +1241,51 @@
       const countEl = listCol.querySelector("#mi-rec-count");
       const pager = listCol.querySelector("#mi-rec-pager");
       const tierSel = listCol.querySelector("#mi-rec-tier");
-      if (!listBody || !recordData) return;
+      if (!listBody) return;
+
+      const focusedQ = (sampleQuestions?.items || []).find((q) => q.query_id === activeQueryId) || null;
+      if (recordScopeMode === "recalled" && focusedQ) {
+        const ctxs = focusedQ.retrieved_contexts || [];
+        const qNorm = recordQuery.trim().toLowerCase();
+        const filteredCtxs = qNorm
+          ? ctxs.filter((c) => `${c.unit_id || ""} ${c.content || ""} ${c.speaker || ""} ${c.timestamp || ""}`.toLowerCase().includes(qNorm))
+          : ctxs;
+        if (countEl) countEl.textContent = `本题召回 ${filteredCtxs.length} / ${ctxs.length} 条`;
+        listBody.replaceChildren();
+        pager.hidden = true;
+        if (!filteredCtxs.length) {
+          listBody.append(el("div", "当前关键词未命中本题召回列表。", "mi-empty-col"));
+          return;
+        }
+        for (const c of filteredCtxs) {
+          const canOpen = Boolean(c.unit_id && c.exists_in_snapshot);
+          const active = c.unit_id && c.unit_id === selectedRecordId;
+          const card = el("button", "", "mi-rec-card is-recalled" + (active ? " is-active" : ""));
+          card.type = "button";
+          card.disabled = !canOpen;
+          const prevEl = el("div", "", "mi-rec-preview");
+          appendHighlighted(prevEl, c.content || "（无内容预览）", recordQuery);
+          const meta = el("div", "", "mi-rec-meta");
+          meta.append(el("span", `#${focusedQ.index || "?"} 召回 #${c.rank ?? "—"}${c.is_gold ? " ★" : ""}`, "mi-badge " + (c.is_gold ? "is-pass" : "is-accent")));
+          if (typeof c.score === "number") meta.append(el("span", c.score.toFixed(3), "muted"));
+          if (c.timestamp) meta.append(el("span", shortTime(c.timestamp), "muted"));
+          if (c.unit_id) meta.append(el("code", shortId(c.unit_id), "mi-rec-id"));
+          card.append(prevEl, meta);
+          if (canOpen) {
+            card.onclick = () => {
+              selectedRecordId = c.unit_id;
+              renderRecordListItems();
+              loadAndRenderUnitDetail(c.unit_id, {
+                fromQuestion: { unitId: c.unit_id, fromQuestionId: focusedQ.query_id, fromQuestionIndex: focusedQ.index, ctx: c, ctxs },
+              });
+            };
+          }
+          listBody.append(card);
+        }
+        return;
+      }
+
+      if (!recordData) return;
 
       if (tierSel && recordData.tier_counts) {
         for (const o of tierSel.options) {
@@ -1101,9 +1309,23 @@
         return;
       }
 
+      const recalledByUnit = new Map();
+      if (focusedQ) {
+        for (const c of focusedQ.retrieved_contexts || []) {
+          if (c.unit_id && !recalledByUnit.has(c.unit_id)) {
+            recalledByUnit.set(c.unit_id, {
+              qIndex: focusedQ.index,
+              rank: c.rank,
+              isGold: Boolean(c.is_gold),
+            });
+          }
+        }
+      }
+
       for (const rec of items) {
         const active = rec.id === selectedRecordId;
-        const card = el("button", "", "mi-rec-card" + (active ? " is-active" : ""));
+        const hitInfo = recalledByUnit.get(rec.id) || null;
+        const card = el("button", "", "mi-rec-card" + (active ? " is-active" : "") + (hitInfo ? " is-recalled" : ""));
         card.type = "button";
         const preview = rec.layers?.l0 || rec.layers?.l1 || rec.segments?.map((p) => p.content).join(" ") || "（空内容）";
         const prevEl = el("div", "", "mi-rec-preview");
@@ -1111,6 +1333,10 @@
 
         const meta = el("div", "", "mi-rec-meta");
         meta.append(el("span", TIER_SHORT[rec.tier] || rec.tier || "—", "mi-badge"));
+        if (hitInfo) {
+          const tagTxt = `${hitInfo.qIndex ? `#${hitInfo.qIndex} ` : ""}召回 #${hitInfo.rank ?? "—"}${hitInfo.isGold ? " ★" : ""}`;
+          meta.append(el("span", tagTxt, "mi-badge " + (hitInfo.isGold ? "is-pass" : "is-accent")));
+        }
         const temp = rec.temporal && typeof rec.temporal === "object" ? rec.temporal : {};
         const tVal = temp.t_event || temp.event_time || temp.occurred_at || temp.t_ingest || temp.created_at;
         if (tVal) meta.append(el("span", shortTime(tVal), "muted"));
@@ -1121,7 +1347,10 @@
           selectedRecordId = rec.id;
           syncUrl();
           renderRecordListItems();
-          loadAndRenderUnitDetail(rec.id);
+          const backQ = focusedQ
+            ? { unitId: rec.id, fromQuestionId: focusedQ.query_id, fromQuestionIndex: focusedQ.index, ctx: hitInfo ? { rank: hitInfo.rank, is_gold: hitInfo.isGold } : null, ctxs: [] }
+            : null;
+          loadAndRenderUnitDetail(rec.id, { fromQuestion: backQ });
         };
         listBody.append(card);
       }
@@ -1145,7 +1374,7 @@
       pager.append(btns);
     }
 
-    async function loadRecords(targetOffset, { autoSelectFirst = false, preferredUnitId = "" } = {}) {
+    async function loadRecords(targetOffset, { autoSelectFirst = false, preferredUnitId = "", preserveRight = false } = {}) {
       if (!activeScope) return;
       listCtrl?.abort();
       listCtrl = new AbortController();
@@ -1159,7 +1388,7 @@
         const data = await callExplorer("list", payload, signal);
         if (signal.aborted || !isCurrent()) return;
         if (targetOffset > 0 && data.items.length === 0 && data.count > 0) {
-          await loadRecords(Math.max(0, Math.floor((data.count - 1) / RECORD_PAGE_SIZE) * RECORD_PAGE_SIZE), { autoSelectFirst });
+          await loadRecords(Math.max(0, Math.floor((data.count - 1) / RECORD_PAGE_SIZE) * RECORD_PAGE_SIZE), { autoSelectFirst, preserveRight });
           return;
         }
         recordOffset = targetOffset;
@@ -1172,6 +1401,9 @@
           selectedRecordId = preferredUnitId;
           renderRecordListItems();
           await loadAndRenderUnitDetail(preferredUnitId);
+        } else if (preserveRight) {
+          selectedRecordId = "";
+          renderRecordListItems();
         } else if (autoSelectFirst || !selectedRecordId || !data.items.some((i) => i.id === selectedRecordId)) {
           if (data.items.length) {
             selectedRecordId = data.items[0].id;
@@ -1192,7 +1424,159 @@
       }
     }
 
-    // ---------- Content-First Memory Detail (Right Column Mode B) ----------
+    // ---------- Content-First Memory Detail (Shared Renderer) ----------
+    function renderUnitRecordInto(container, record, { fromQuestion = null } = {}) {
+      container.replaceChildren();
+
+      if (fromQuestion) {
+        const crumb = el("div", "", "mi-unit-crumb");
+        const topRow = el("div", "", "mi-unit-crumb-top");
+        const qLabel = fromQuestion.fromQuestionIndex ? `报告 #${fromQuestion.fromQuestionIndex}` : fromQuestion.fromQuestionId;
+        const backBtn = el("button", `← 返回 ${qLabel} 诊断`, "btn-sm mi-back-btn");
+        backBtn.type = "button";
+        backBtn.onclick = () => {
+          rightUnitContext = null;
+          selectedRecordId = "";
+          if (activeTab === "records") renderRecordListItems();
+          renderQuestionsRight();
+        };
+        const desc = el("div", "", "mi-unit-crumb-desc");
+        desc.append(el("span", "来自 "), el("code", fromQuestion.fromQuestionId));
+        if (fromQuestion.ctx?.rank != null) {
+          desc.append(el("span", ` 召回 #${fromQuestion.ctx.rank}`));
+        }
+        if (fromQuestion.ctx?.is_gold) desc.append(el("span", "金标命中", "mi-badge is-pass"));
+        if (typeof fromQuestion.ctx?.score === "number") {
+          desc.append(el("span", `相关度 ${fromQuestion.ctx.score.toFixed(3)}`, "muted"));
+        }
+        topRow.append(backBtn, desc);
+        crumb.append(topRow);
+
+        const ctxs = fromQuestion.ctxs || [];
+        if (ctxs.length > 1) {
+          const strip = el("div", "", "mi-rank-strip");
+          strip.append(el("span", "快切召回：", "muted"));
+          for (const c of ctxs.slice(0, 12)) {
+            const canOpen = Boolean(c.unit_id && c.exists_in_snapshot);
+            const b = el("button", `#${c.rank ?? "—"}${c.is_gold ? " ★" : ""}`, "mi-rank-pill" + (c.is_gold ? " is-gold" : ""));
+            b.type = "button";
+            b.disabled = !canOpen;
+            b.setAttribute("aria-pressed", String(c === fromQuestion.ctx));
+            if (canOpen) {
+              b.onclick = () => {
+                rightUnitContext = { ...fromQuestion, unitId: c.unit_id, ctx: c };
+                loadAndRenderUnitDetail(c.unit_id, { fromQuestion: rightUnitContext });
+              };
+            }
+            strip.append(b);
+          }
+          crumb.append(strip);
+        }
+        container.append(crumb);
+      }
+
+      const attrBar = el("div", "", "mi-unit-head");
+      const attrLeft = el("div", "", "mi-inline-tags");
+      attrLeft.append(el("span", tierFull(record.tier), "mi-badge is-accent"));
+      const lcTxt = LIFECYCLE_SHORT[record.lifecycle] || record.lifecycle;
+      if (lcTxt) attrLeft.append(el("span", lcTxt, "mi-badge" + (record.lifecycle === "active" ? " is-pass" : "")));
+      const temp = record.temporal && typeof record.temporal === "object" ? record.temporal : {};
+      const primaryTime = temp.t_event || temp.event_time || temp.occurred_at || temp.t_ingest || temp.created_at;
+      if (primaryTime) attrLeft.append(el("span", shortTime(primaryTime), "mi-badge"));
+      const copyIdBtn = el("button", `复制 ID · ${shortId(record.id)}`, "mi-mini-link");
+      copyIdBtn.type = "button";
+      copyIdBtn.title = record.id;
+      copyIdBtn.onclick = () => copyText(record.id, "记忆 ID", notify);
+      attrBar.append(attrLeft, copyIdBtn);
+      container.append(attrBar);
+
+      const scroll = el("div", "", "mi-insp-scroll");
+      const l0 = String(record.layers?.l0 || "").trim();
+      const l1 = String(record.layers?.l1 || "").trim();
+      const fullText = (record.segments || []).map((p) => p.content).filter(Boolean).join("\n").trim();
+
+      if (l0) {
+        const card = el("section", "", "mi-content-card is-l0");
+        card.append(el("div", "L0 记忆摘要", "mi-card-k"), el("div", l0, "mi-card-v"));
+        scroll.append(card);
+      }
+      if (l1 && l1 !== l0) {
+        const card = el("section", "", "mi-content-card");
+        card.append(el("div", "L1 概览", "mi-card-k"), el("div", l1, "mi-card-v"));
+        scroll.append(card);
+      }
+      if (fullText) {
+        const card = el("section", "", "mi-content-card");
+        card.append(el("div", "完整记忆正文（L2 / 片段）", "mi-card-k"), el("div", fullText, "mi-card-v is-body"));
+        scroll.append(card);
+      }
+      if (!l0 && !l1 && !fullText) {
+        scroll.append(el("p", "该条记忆记录没有可读正文内容。", "muted"));
+      }
+
+      if (Array.isArray(record.tags) && record.tags.length) {
+        const tagRow = el("div", "", "mi-tag-row");
+        tagRow.append(el("span", "标签", "mi-card-k"));
+        for (const tg of record.tags) {
+          if (tg) tagRow.append(el("span", `#${tg}`, "mi-badge"));
+        }
+        scroll.append(tagRow);
+      }
+
+      const timeMeta = [];
+      for (const [k, v] of Object.entries(temp)) {
+        if (v) timeMeta.push([TIME_FIELD_LABELS[k] || k, shortTime(v)]);
+      }
+      if (record.provenance && typeof record.provenance === "object") {
+        const provTxt = Object.entries(record.provenance)
+          .filter(([, v]) => v !== null && v !== undefined && v !== "")
+          .map(([k, v]) => `${k}=${typeof v === "object" ? JSON.stringify(v) : v}`).join(" · ");
+        if (provTxt) timeMeta.push(["溯源信息", provTxt]);
+      } else if (record.provenance) {
+        timeMeta.push(["溯源信息", String(record.provenance)]);
+      }
+      if (record.source_ref && (typeof record.source_ref !== "object" || Object.keys(record.source_ref).length)) {
+        timeMeta.push(["来源引用", printable(record.source_ref)]);
+      }
+      if (record.supersedes && (!Array.isArray(record.supersedes) || record.supersedes.length)) {
+        timeMeta.push(["替代记录", printable(record.supersedes)]);
+      }
+      if (timeMeta.length) {
+        const det = el("details", "", "mi-fold");
+        det.append(el("summary", "时间与溯源"));
+        const dl = el("dl", "", "mi-kv");
+        for (const [k, v] of timeMeta) dl.append(el("dt", k), el("dd", v));
+        det.append(dl);
+        scroll.append(det);
+      }
+
+      const scopeDet = el("details", "", "mi-fold");
+      scopeDet.append(el("summary", "作用域与元数据"));
+      const sdl = el("dl", "", "mi-kv");
+      sdl.append(el("dt", "Scope 路径"), el("dd", formatScopePath(record.scope)));
+      if (record.user_metadata && Object.keys(record.user_metadata).length) {
+        sdl.append(el("dt", "用户元数据"), el("dd", printable(record.user_metadata)));
+      }
+      if (record.system_metadata && Object.keys(record.system_metadata).length) {
+        sdl.append(el("dt", "系统元数据"), el("dd", printable(record.system_metadata)));
+      }
+      scopeDet.append(sdl);
+      scroll.append(scopeDet);
+
+      const rawDet = el("details", "", "mi-fold");
+      const rawSum = el("summary", "原始 JSON");
+      const rawText = JSON.stringify(record, null, 2);
+      const rawCopy = el("button", "复制 JSON", "btn-sm mi-raw-copy");
+      rawCopy.type = "button";
+      rawCopy.onclick = (ev) => { ev.preventDefault(); copyText(rawText, "原始 JSON", notify); };
+      const rawHead = el("div", "", "mi-raw-head");
+      rawHead.append(rawCopy);
+      rawDet.append(rawSum, rawHead, el("pre", rawText, "mi-pre"));
+      scroll.append(rawDet);
+
+      container.append(scroll);
+    }
+
     async function loadAndRenderUnitDetail(unitId, { fromQuestion = null } = {}) {
       if (!activeScope || !unitId) return;
       unitCtrl?.abort();
@@ -1202,159 +1586,7 @@
       try {
         const record = await callExplorer("get", { scope: activeScope, unit_id: unitId }, signal);
         if (signal.aborted || !isCurrent()) return;
-
-        inspectorCol.replaceChildren();
-
-        // Top breadcrumb if viewing a recalled memory from a question
-        if (fromQuestion) {
-          const crumb = el("div", "", "mi-unit-crumb");
-          const topRow = el("div", "", "mi-unit-crumb-top");
-          const backBtn = el("button", `← 返回题目`, "btn-sm mi-back-btn");
-          backBtn.type = "button";
-          backBtn.onclick = () => {
-            rightUnitContext = null;
-            renderQuestionsRight();
-          };
-          const desc = el("div", "", "mi-unit-crumb-desc");
-          desc.append(
-            el("span", "来自 "),
-            el("code", fromQuestion.fromQuestionId),
-            el("span", ` 召回 #${fromQuestion.ctx?.rank ?? "—"}`),
-          );
-          if (fromQuestion.ctx?.is_gold) desc.append(el("span", "金标命中", "mi-badge is-pass"));
-          if (typeof fromQuestion.ctx?.score === "number") {
-            desc.append(el("span", `相关度 ${fromQuestion.ctx.score.toFixed(3)}`, "muted"));
-          }
-          topRow.append(backBtn, desc);
-          crumb.append(topRow);
-
-          const ctxs = fromQuestion.ctxs || [];
-          if (ctxs.length > 1) {
-            const strip = el("div", "", "mi-rank-strip");
-            strip.append(el("span", "快切召回：", "muted"));
-            for (const c of ctxs.slice(0, 12)) {
-              const canOpen = Boolean(c.unit_id && c.exists_in_snapshot);
-              const b = el("button", `#${c.rank ?? "—"}${c.is_gold ? " ★" : ""}`, "mi-rank-pill" + (c.is_gold ? " is-gold" : ""));
-              b.type = "button";
-              b.disabled = !canOpen;
-              b.setAttribute("aria-pressed", String(c === fromQuestion.ctx));
-              if (canOpen) {
-                b.onclick = () => {
-                  rightUnitContext = { ...fromQuestion, unitId: c.unit_id, ctx: c };
-                  renderQuestionsRight();
-                };
-              }
-              strip.append(b);
-            }
-            crumb.append(strip);
-          }
-          inspectorCol.append(crumb);
-        }
-
-        // Attribute bar (Tier, Lifecycle, Time, Copyable ID)
-        const attrBar = el("div", "", "mi-unit-head");
-        const attrLeft = el("div", "", "mi-inline-tags");
-        attrLeft.append(el("span", tierFull(record.tier), "mi-badge is-accent"));
-        const lcTxt = LIFECYCLE_SHORT[record.lifecycle] || record.lifecycle;
-        if (lcTxt) attrLeft.append(el("span", lcTxt, "mi-badge" + (record.lifecycle === "active" ? " is-pass" : "")));
-        const temp = record.temporal && typeof record.temporal === "object" ? record.temporal : {};
-        const primaryTime = temp.t_event || temp.event_time || temp.occurred_at || temp.t_ingest || temp.created_at;
-        if (primaryTime) attrLeft.append(el("span", shortTime(primaryTime), "mi-badge"));
-        const copyIdBtn = el("button", `复制 ID · ${shortId(record.id)}`, "mi-mini-link");
-        copyIdBtn.type = "button";
-        copyIdBtn.title = record.id;
-        copyIdBtn.onclick = () => copyText(record.id, "记忆 ID", notify);
-        attrBar.append(attrLeft, copyIdBtn);
-        inspectorCol.append(attrBar);
-
-        const scroll = el("div", "", "mi-insp-scroll");
-
-        // Content-First reading cards
-        const l0 = String(record.layers?.l0 || "").trim();
-        const l1 = String(record.layers?.l1 || "").trim();
-        const fullText = (record.segments || []).map((p) => p.content).filter(Boolean).join("\n").trim();
-
-        if (l0) {
-          const card = el("section", "", "mi-content-card is-l0");
-          card.append(el("div", "L0 记忆摘要", "mi-card-k"), el("div", l0, "mi-card-v"));
-          scroll.append(card);
-        }
-        if (l1 && l1 !== l0) {
-          const card = el("section", "", "mi-content-card");
-          card.append(el("div", "L1 概览", "mi-card-k"), el("div", l1, "mi-card-v"));
-          scroll.append(card);
-        }
-        if (fullText) {
-          const card = el("section", "", "mi-content-card");
-          card.append(el("div", "完整记忆正文（L2 / 片段）", "mi-card-k"), el("div", fullText, "mi-card-v is-body"));
-          scroll.append(card);
-        }
-        if (!l0 && !l1 && !fullText) {
-          scroll.append(el("p", "该条记忆记录没有可读正文内容。", "muted"));
-        }
-
-        if (Array.isArray(record.tags) && record.tags.length) {
-          const tagRow = el("div", "", "mi-tag-row");
-          tagRow.append(el("span", "标签", "mi-card-k"));
-          for (const tg of record.tags) {
-            if (tg) tagRow.append(el("span", `#${tg}`, "mi-badge"));
-          }
-          scroll.append(tagRow);
-        }
-
-        // Collapsible secondary sections (closed by default)
-        const timeMeta = [];
-        for (const [k, v] of Object.entries(temp)) {
-          if (v) timeMeta.push([TIME_FIELD_LABELS[k] || k, shortTime(v)]);
-        }
-        if (record.provenance && typeof record.provenance === "object") {
-          const provTxt = Object.entries(record.provenance)
-            .filter(([, v]) => v !== null && v !== undefined && v !== "")
-            .map(([k, v]) => `${k}=${typeof v === "object" ? JSON.stringify(v) : v}`).join(" · ");
-          if (provTxt) timeMeta.push(["溯源信息", provTxt]);
-        } else if (record.provenance) {
-          timeMeta.push(["溯源信息", String(record.provenance)]);
-        }
-        if (record.source_ref && (typeof record.source_ref !== "object" || Object.keys(record.source_ref).length)) {
-          timeMeta.push(["来源引用", printable(record.source_ref)]);
-        }
-        if (record.supersedes && (!Array.isArray(record.supersedes) || record.supersedes.length)) {
-          timeMeta.push(["替代记录", printable(record.supersedes)]);
-        }
-        if (timeMeta.length) {
-          const det = el("details", "", "mi-fold");
-          det.append(el("summary", "时间与溯源"));
-          const dl = el("dl", "", "mi-kv");
-          for (const [k, v] of timeMeta) dl.append(el("dt", k), el("dd", v));
-          det.append(dl);
-          scroll.append(det);
-        }
-
-        const scopeDet = el("details", "", "mi-fold");
-        scopeDet.append(el("summary", "作用域与元数据"));
-        const sdl = el("dl", "", "mi-kv");
-        sdl.append(el("dt", "Scope 路径"), el("dd", formatScopePath(record.scope)));
-        if (record.user_metadata && Object.keys(record.user_metadata).length) {
-          sdl.append(el("dt", "用户元数据"), el("dd", printable(record.user_metadata)));
-        }
-        if (record.system_metadata && Object.keys(record.system_metadata).length) {
-          sdl.append(el("dt", "系统元数据"), el("dd", printable(record.system_metadata)));
-        }
-        scopeDet.append(sdl);
-        scroll.append(scopeDet);
-
-        const rawDet = el("details", "", "mi-fold");
-        const rawSum = el("summary", "原始 JSON");
-        const rawText = JSON.stringify(record, null, 2);
-        const rawCopy = el("button", "复制 JSON", "btn-sm mi-raw-copy");
-        rawCopy.type = "button";
-        rawCopy.onclick = (ev) => { ev.preventDefault(); copyText(rawText, "原始 JSON", notify); };
-        const rawHead = el("div", "", "mi-raw-head");
-        rawHead.append(rawCopy);
-        rawDet.append(rawSum, rawHead, el("pre", rawText, "mi-pre"));
-        scroll.append(rawDet);
-
-        inspectorCol.append(scroll);
+        renderUnitRecordInto(inspectorCol, record, { fromQuestion });
       } catch (err) {
         if (!signal.aborted && isCurrent()) {
           inspectorCol.replaceChildren(el("div", `读取记忆详情失败：${err.message}`, "mi-empty-col is-error"));
@@ -1475,7 +1707,7 @@
                 detEl.replaceChildren(el("div", "正在读取记忆…", "mi-empty-col"));
                 try {
                   const rec = await callExplorer("get", { scope: activeScope, unit_id: h.unit_id });
-                  detEl.replaceChildren(el("pre", JSON.stringify(rec, null, 2), "mi-pre mi-pre-pad"));
+                  renderUnitRecordInto(detEl, rec);
                 } catch (e) {
                   detEl.replaceChildren(el("div", e.message, "mi-empty-col is-error"));
                 }
@@ -1593,6 +1825,7 @@
       recordQuery = "";
       recordTier = "";
       recordOffset = 0;
+      recordScopeMode = "all";
       selectedRecordId = "";
       verifyCtx = null;
       rightUnitContext = null;
@@ -1602,6 +1835,7 @@
       activeQueryId = wantedQuery || "";
       logPageData = null;
       renderRail();
+      renderContextStrip();
       syncUrl();
 
       if (!activeStoreId) {
@@ -1641,6 +1875,8 @@
           const firstFailed = qdata.items.find((q) => q.failed);
           activeQueryId = (firstFailed || qdata.items[0]).query_id;
         }
+        renderContextStrip();
+        if (railMode === "questions") renderRail();
 
         if (wantedTab === "logs") {
           switchTab("logs");
@@ -1651,6 +1887,9 @@
           await loadRecords(0, { preferredUnitId: wantedUnit });
         } else if (wantedTab === "records" || (!wantedQuery && (!qdata.items || qdata.items.length === 0))) {
           switchTab("records", { resetOffset: true, autoSelectFirst: true });
+        } else if (railMode === "questions" || (qdata.items && qdata.items.length <= 1)) {
+          // Avoid duplicating the question list in middle column: show Memory Snapshot in middle + Question Diagnosis on right!
+          switchTab("records", { resetOffset: true, keepQuestionOnRight: true });
         } else {
           switchTab("questions");
         }
@@ -1672,6 +1911,7 @@
         modePill.className = "mi-mode-pill is-live";
         modePill.textContent = "● MCP 实时模式";
         modePill.title = "已连接本机 MCP 运行时";
+        reportLink.hidden = true;
         mcpHost.innerHTML = `<iframe class="mi-mcp-frame" title="本机 MCP 记忆检视器" src="/explorer?task=mcp"></iframe>`;
         syncUrl();
         return;
@@ -1683,61 +1923,76 @@
       railPage = 0;
       railSearch.value = "";
       railFailedOnly.checked = false;
+      reportLink.hidden = true;
+      contextStrip.hidden = true;
       railDataset.innerHTML = `<option value="">全部数据集</option>`;
-      railList.innerHTML = `<div class="mi-empty-rail">正在加载对话样本…</div>`;
+      railList.innerHTML = `<div class="mi-empty-rail">正在加载全部题目与对话样本…</div>`;
       railPager.hidden = true;
       listCol.replaceChildren(el("div", "正在加载任务样本索引…", "mi-empty-col"));
-      inspectorCol.replaceChildren(el("div", "请选择对话样本或题目查看详情。", "mi-empty-col"));
+      inspectorCol.replaceChildren(el("div", "请选择题目或对话样本查看详情。", "mi-empty-col"));
 
       try {
         const data = await api(`/api/explorer/${encodeURIComponent(source)}/questions`);
         if (!isCurrent() || taskSel.value !== source) return;
+        if (data.has_report_html || data.has_report) {
+          reportLink.href = `/reports/${encodeURIComponent(source)}/daily_eval_report.html`;
+          reportLink.hidden = false;
+        }
         allStores = (data.stores || []).slice().sort((a, b) => {
-          const af = a.failed_count > 0 ? 0 : 1;
-          const bf = b.failed_count > 0 ? 0 : 1;
-          if (af !== bf) return af - bf;
-          if (b.failed_count !== a.failed_count) return b.failed_count - a.failed_count;
+          const ai = a.report_indices?.[0] ?? 999999;
+          const bi = b.report_indices?.[0] ?? 999999;
+          if (ai !== bi) return ai - bi;
           return (a.sample ?? 0) - (b.sample ?? 0);
         });
         allQuestionsIndex = data.items || [];
         storeQuestionsBlob = new Map();
         for (const q of allQuestionsIndex) {
+          if (!q.store_id) continue;
           const prev = storeQuestionsBlob.get(q.store_id) || "";
-          storeQuestionsBlob.set(q.store_id, `${prev} ${q.query_id} ${q.question} ${q.diagnosis_label}`);
+          storeQuestionsBlob.set(q.store_id, `${prev} #${q.index} ${q.query_id} ${q.question} ${q.diagnosis_label}`);
         }
         allDatasets = data.datasets || [];
-
-        railDataset.innerHTML = `<option value="">全部数据集 (${allStores.length})</option>` +
-          allDatasets
-            .map((d) => `<option value="${escapeHTML(d.dataset)}">${escapeHTML(d.dataset_label)} (${d.store_count}${d.failed_count ? ` · ${d.failed_count}错` : ""})</option>`)
-            .join("");
+        railMode = allQuestionsIndex.length > 0 ? "questions" : "stores";
+        renderRailDatasetOptions();
 
         let targetStore = "";
         let targetQuery = wantedQuery || "";
         let targetUnit = wantedUnit || "";
         let deepMissed = false;
 
-        if (wantedStore && allStores.some((s) => s.id === wantedStore)) {
+        if (targetQuery) {
+          const mq = allQuestionsIndex.find((q) => q.query_id === targetQuery);
+          if (mq?.store_id) targetStore = mq.store_id;
+        }
+        if (!targetStore && wantedStore && allStores.some((s) => s.id === wantedStore)) {
           targetStore = wantedStore;
-        } else if (wantedHistory) {
+        } else if (!targetStore && wantedHistory) {
           const byHist = allStores.find((s) => s.name === wantedHistory);
           if (byHist) targetStore = byHist.id;
-        }
-        if (!targetStore && targetQuery) {
-          const mq = allQuestionsIndex.find((q) => q.query_id === targetQuery);
-          if (mq) targetStore = mq.store_id;
         }
         if (!targetStore && (wantedStore || wantedHistory || wantedQuery)) {
           deepMissed = true;
           targetQuery = "";
           targetUnit = "";
         }
-        if (!targetStore && allStores.length) {
-          targetStore = allStores[0].id;
+        if (!targetStore) {
+          const firstWithSnap = allQuestionsIndex.find((q) => q.has_snapshot && q.failed)
+            || allQuestionsIndex.find((q) => q.has_snapshot);
+          if (firstWithSnap) {
+            targetStore = firstWithSnap.store_id;
+            targetQuery = firstWithSnap.query_id;
+          } else if (allStores.length) {
+            targetStore = allStores[0].id;
+          }
         }
 
-        const idx = allStores.findIndex((s) => s.id === targetStore);
-        railPage = idx >= 0 ? Math.floor(idx / SAMPLE_PAGE_SIZE) : 0;
+        if (railMode === "questions") {
+          const qIdx = allQuestionsIndex.findIndex((q) => q.query_id === targetQuery && (!targetStore || q.store_id === targetStore));
+          railPage = qIdx >= 0 ? Math.floor(qIdx / SAMPLE_PAGE_SIZE) : 0;
+        } else {
+          const idx = allStores.findIndex((s) => s.id === targetStore);
+          railPage = idx >= 0 ? Math.floor(idx / SAMPLE_PAGE_SIZE) : 0;
+        }
         renderRail();
 
         if (deepMissed) {
@@ -1752,6 +2007,37 @@
       }
     }
 
+    function focusQuestionInCurrentStore(qid) {
+      activeQueryId = qid;
+      rightUnitContext = null;
+      selectedRecordId = "";
+      const visible = filteredSampleQuestions();
+      const qIdx = visible.findIndex((q) => q.query_id === qid);
+      if (qIdx >= 0) {
+        qPage = Math.floor(qIdx / QUESTION_PAGE_SIZE);
+      } else if (qFilter !== "all" || qSearch) {
+        qFilter = "all";
+        qSearch = "";
+        const allItems = sampleQuestions?.items || [];
+        const rawIdx = allItems.findIndex((q) => q.query_id === qid);
+        qPage = rawIdx >= 0 ? Math.floor(rawIdx / QUESTION_PAGE_SIZE) : 0;
+        if (activeTab === "questions") renderQuestionsMiddleShell();
+      }
+      if (activeTab === "questions") {
+        renderQuestionsListItems();
+        renderQuestionsRight();
+      } else if (activeTab === "records") {
+        renderRecordsMiddleShell();
+        renderRecordListItems();
+        renderQuestionsRight();
+      } else {
+        switchTab("records", { keepQuestionOnRight: true });
+      }
+      renderContextStrip();
+      renderRail();
+      syncUrl();
+    }
+
     // Event bindings
     taskSel.onchange = () => loadTask(null, null, "", "", "");
     railSearch.oninput = () => { railPage = 0; renderRail(); };
@@ -1763,6 +2049,7 @@
       railMode = b.dataset.railMode;
       railPage = 0;
       railList.scrollTop = 0;
+      renderRailDatasetOptions();
       renderRail();
     };
     railList.onclick = (ev) => {
@@ -1770,19 +2057,18 @@
       if (!btnItem) return;
       const sid = btnItem.dataset.storeId;
       const qid = btnItem.dataset.queryId || "";
+      if (!sid && qid) {
+        const missingQ = allQuestionsIndex.find((q) => q.query_id === qid);
+        activeQueryId = qid;
+        renderRail();
+        renderContextStrip(missingQ || { index: btnItem.dataset.qIndex || "?", history_id: "" });
+        notify(`报告 #${missingQ?.index || "?"} 所属样本建库失败，无记忆快照`);
+        return;
+      }
       if (sid && sid !== activeStoreId) {
         selectStore(sid, { wantedQuery: qid });
       } else if (qid) {
-        activeQueryId = qid;
-        rightUnitContext = null;
-        if (activeTab !== "questions") {
-          switchTab("questions");
-        } else {
-          renderQuestionsListItems();
-          renderQuestionsRight();
-        }
-        renderRail();
-        syncUrl();
+        focusQuestionInCurrentStore(qid);
       }
     };
     railPager.onclick = (ev) => {

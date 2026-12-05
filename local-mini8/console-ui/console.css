@@ -1565,6 +1565,63 @@ main.is-inspector-page {
   min-height: 0;
   background: var(--paper);
 }
+.mi-context-strip {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 8px;
+  padding: 7px 14px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+  font-size: 0.79rem;
+  color: var(--ink-2);
+}
+.mi-ctx-label {
+  font-size: 0.74rem;
+  font-weight: 650;
+  color: var(--muted);
+}
+.mi-ctx-hid {
+  font-size: 0.75rem;
+}
+.mi-ctx-map {
+  color: var(--ink);
+  font-weight: 520;
+}
+.mi-ctx-qchip {
+  min-height: 22px;
+  padding: 0 7px;
+  font-size: 0.73rem;
+  font-weight: 620;
+  border-radius: 999px;
+  background: var(--fail-bg);
+  color: var(--fail-ink);
+  border: 1px solid var(--fail-border);
+}
+.mi-ctx-qchip:hover {
+  background: #fee2e2;
+  border-color: var(--fail-ink);
+}
+.mi-ctx-qchip.is-active {
+  background: var(--accent);
+  color: #ffffff;
+  border-color: var(--accent);
+}
+.mi-qidx {
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--accent);
+}
+.mi-range-chip {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+.mi-rec-card.is-recalled {
+  background: #fffcf7;
+}
 .mi-tabs-bar {
   flex: 0 0 auto;
   display: flex;

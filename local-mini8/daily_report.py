@@ -4394,7 +4394,13 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
   if ((location.protocol === 'http:' || location.protocol === 'https:') && table.getAttribute('data-subject-type') === 'agent_memory') {{
     var attachMemoryLinks = function(taskId) {{
       if (!taskId) return;
-      table.querySelectorAll('.q-mem-links[data-hid]').forEach(function(slot) {{
+      var slots = table.querySelectorAll('.q-mem-links[data-hid]');
+      var histCounts = {{}};
+      slots.forEach(function(s) {{
+        var h = s.getAttribute('data-hid') || '';
+        if (h) histCounts[h] = (histCounts[h] || 0) + 1;
+      }});
+      slots.forEach(function(slot) {{
         var hid = slot.getAttribute('data-hid') || '';
         var qid = slot.getAttribute('data-qid') || '';
         if (!hid) return;
@@ -4405,9 +4411,16 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
         a.href = '/#/storage?task=' + encodeURIComponent(taskId) + '&history=' + encodeURIComponent(hid) + (qid ? '&query=' + encodeURIComponent(qid) : '');
         a.textContent = '查看该样本记忆 ↗';
         a.style.textDecoration = 'none';
+        var note = document.createElement('span');
+        note.style.marginLeft = '8px';
+        note.style.fontSize = '0.78rem';
+        note.style.color = 'var(--muted, #71717a)';
+        var cnt = histCounts[hid] || 1;
+        note.textContent = cnt > 1 ? ('对话样本 ' + hid + '（共 ' + cnt + ' 题共用同一记忆库）') : ('对话样本 ' + hid + '（独立记忆库 · 1 对 1）');
         slot.innerHTML = '';
         slot.style.margin = '6px 0';
         slot.appendChild(a);
+        slot.appendChild(note);
         slot.hidden = false;
       }});
     }};
