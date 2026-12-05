@@ -53,13 +53,13 @@ async function renderProfileDiffModal(container, diffDoc, escapeHTML) {
       <h2>方案配置差异（Config Diff）</h2>
       <div class="actions"><button type="button" class="btn-sm" id="close-profile-diff">关闭</button></div>
     </div>
-    <p class="help" style="margin-top:0">
+    <p class="help wb-help-top">
       基线：<strong>${escapeHTML(diffDoc.base_label)}</strong> <code>${escapeHTML(shortFp(diffDoc.base_fingerprint))}</code>
       &rarr; 对照：<strong>${escapeHTML(diffDoc.head_label)}</strong> <code>${escapeHTML(shortFp(diffDoc.head_fingerprint))}</code>
       （共 ${diffDoc.change_count} 项差异）
     </p>
     ${diffDoc.same
-      ? '<p class="muted" style="margin:0">两份记忆方案的纯方法配置完全一致（仅名称、说明或例行标记不同）。</p>'
+      ? '<p class="muted wb-help-flush">两份记忆方案的纯方法配置完全一致（仅名称、说明或例行标记不同）。</p>'
       : `<div class="tablewrap"><table><thead><tr><th>配置路径</th><th class="col-fit">变更</th><th>基线值</th><th>对照值</th></tr></thead><tbody>${rows}</tbody></table></div>`}
   </section>`;
   const closeBtn = container.querySelector("#close-profile-diff");
@@ -104,7 +104,7 @@ async function launchPage(gen, query) {
       "发起评测",
       "四维正交组合：选 1 个记忆方案启动单任务；多选 2+ 方案或启用 1D 扫参自动以对比套件运行并生成横向汇总与 Diff。",
       `<a class="btn" href="#/configs">管理方案与模型预设</a>`,
-      '<div class="crumb"><a href="#/tasks">&larr; 返回任务管理</a></div>',
+      "发起评测",
     ) +
     `<form id="launch-form">
       <div class="launch-layout">
@@ -141,9 +141,9 @@ async function launchPage(gen, query) {
               <label>题目 ID 列表（支持逗号、空格或换行分隔；自动隔离于官方趋势）
                 <textarea id="launch-query-ids" class="wb-textarea" rows="4" placeholder="粘贴题目 query_id，或从单次报告 / 配对 Diff 页一键带入">${escapeHTML(initialQueryIds.join("\n"))}</textarea>
               </label>
-              <div class="actions-left" style="margin-top:10px">
+              <div class="wb-action-bar">
                 <button type="button" class="btn-sm" id="launch-preview-targeted">预估题量与对话历史数</button>
-                <span id="launch-targeted-summary" class="help" style="margin:0" role="status"></span>
+                <span id="launch-targeted-summary" class="wb-status-inline" role="status"></span>
               </div>
             </div>
           </section>
@@ -153,11 +153,11 @@ async function launchPage(gen, query) {
           <section class="panel">
             <div class="rowhead">
               <h2 class="wb-step-title"><span class="wb-step-num">3</span>代码来源（SUT）</h2>
-              <span class="muted" style="font-size:.8rem">仅作用于 Agent Memory</span>
+              <span class="wb-muted-sm">仅作用于 Agent Memory</span>
             </div>
             <div class="sut-mode-row">
-              <label class="radio-inline"><input type="radio" name="launch_sut_mode" value="official" checked /> 官方 mem2.0（<code>${escapeHTML((settings?.revision || "").slice(0, 12) || "默认")}</code>）</label>
-              <label class="radio-inline"><input type="radio" name="launch_sut_mode" value="custom" /> Fork 分支 / MR 链接</label>
+              <label class="radio-inline"><input type="radio" name="launch_sut_mode" value="official" checked /> <span>官方 mem2.0（<code>${escapeHTML((settings?.revision || "").slice(0, 12) || "默认")}</code>）</span></label>
+              <label class="radio-inline"><input type="radio" name="launch_sut_mode" value="custom" /> <span>Fork 分支 / MR 链接</span></label>
             </div>
             <div id="launch-sut-custom" hidden>
               <div class="form-row">
@@ -168,9 +168,9 @@ async function launchPage(gen, query) {
                   <input type="text" id="launch-sut-ref" placeholder="如 feat/xxx 或 !559" />
                 </label>
               </div>
-              <div class="actions-left">
+              <div class="wb-action-bar">
                 <button type="button" class="btn-sm" id="launch-verify-ref">校验分支 / MR</button>
-                <span id="launch-ref-status" class="help" style="margin:0" role="status"></span>
+                <span id="launch-ref-status" class="wb-status-inline" role="status"></span>
               </div>
             </div>
           </section>
@@ -190,7 +190,7 @@ async function launchPage(gen, query) {
             <div id="launch-model-summary" class="model-summary-box"></div>
 
             <details class="runtime-fold">
-              <summary>运行与存储参数（默认：shared_ro 共享只读缓存 · ephemeral-docker 隔离容器 · 5 Workers）</summary>
+              <summary>运行与存储参数（shared_ro 只读缓存 · ephemeral-docker · 5 Workers）</summary>
               <div class="form-row">
                 <label>缓存目录策略
                   <select id="launch-cache-scope">
@@ -264,7 +264,7 @@ async function launchPage(gen, query) {
   function renderProfileCards() {
     const visible = sysProfiles.filter((p) => subjFilter === "all" || p.subject_id === subjFilter);
     if (!visible.length) {
-      listHost.innerHTML = '<p class="muted" style="margin:6px 0">当前筛选下暂无记忆方案，请前往 <a href="#/configs">配置管理</a> 创建。</p>';
+      listHost.innerHTML = '<p class="wb-empty-note">当前筛选下暂无记忆方案，请前往 <a href="#/configs">配置管理</a> 创建。</p>';
       return;
     }
     listHost.innerHTML = visible
@@ -279,7 +279,7 @@ async function launchPage(gen, query) {
               <span class="badge">${escapeHTML(SUBJECT_LABELS[p.subject_id] || p.subject_id)}</span>
               ${routineTag}
               <code title="纯方法指纹">${escapeHTML(shortFp(p.config_fingerprint))}</code>
-              <span class="muted" style="font-size:.76rem">v${p.revision || 1}</span>
+              <span class="wb-muted-xs">v${p.revision || 1}</span>
             </div>
             <div class="launch-profile-meta">${escapeHTML(summarizeMethod(p))}</div>
           </div>
@@ -549,7 +549,7 @@ async function profilesPage(gen, query) {
               <a class="btn btn-sm" href="#/launch?profiles=${encodeURIComponent(p.id)}">发起</a>
               <button type="button" class="btn-sm sp-edit" data-id="${escapeHTML(p.id)}">编辑</button>
               <button type="button" class="btn-sm sp-copy" data-id="${escapeHTML(p.id)}">复制</button>
-              <button type="button" class="btn-sm sp-del" data-id="${escapeHTML(p.id)}">删除</button>
+              <button type="button" class="btn-sm btn-danger-ghost sp-del" data-id="${escapeHTML(p.id)}">删除</button>
             </div>
           </td>
         </tr>`;
@@ -565,7 +565,7 @@ async function profilesPage(gen, query) {
       </div>
       <div class="tablewrap"><table>
         <thead><tr><th class="col-chk">对比</th><th>方案名称</th><th class="col-fit">对象</th><th>核心方法摘要</th><th class="col-fit">版本 / 指纹</th><th class="col-fit">调度</th><th class="col-fit col-actions">操作</th></tr></thead>
-        <tbody>${rows || '<tr><td colspan="7" class="muted" style="text-align:center;padding:24px">当前筛选下暂无记忆方案</td></tr>'}</tbody>
+        <tbody>${rows || '<tr><td colspan="7" class="wb-empty-cell">当前筛选下暂无记忆方案</td></tr>'}</tbody>
       </table></div>
     </section>`;
 
@@ -658,7 +658,7 @@ async function profilesPage(gen, query) {
           <td class="col-fit col-actions">
             <div class="row-actions">
               <button type="button" class="btn-sm mp-edit" data-id="${escapeHTML(m.id)}">编辑</button>
-              <button type="button" class="btn-sm mp-del" data-id="${escapeHTML(m.id)}">删除</button>
+              <button type="button" class="btn-sm btn-danger-ghost mp-del" data-id="${escapeHTML(m.id)}">删除</button>
             </div>
           </td>
         </tr>`;
@@ -716,36 +716,38 @@ async function profilesPage(gen, query) {
         </div>
       </div>
       <form id="mp-ed-form">
-        <div class="form-row">
+        <div class="form-row-desc">
           <label>预设名称<input type="text" id="mp-name" required value="${escapeHTML(existing?.name || "")}" placeholder="如 DeepSeek + Qwen Judge" /></label>
-          <label>说明<input type="text" id="mp-desc" value="${escapeHTML(existing?.description || "")}" /></label>
-          <label class="check-inline" style="height:34px"><input type="checkbox" id="mp-def" ${existing?.is_default ? "checked" : ""} /> 设为默认模型预设</label>
+          <label>说明<input type="text" id="mp-desc" value="${escapeHTML(existing?.description || "")}" placeholder="可选，说明模型用途或评测对比维度" /></label>
+          <label class="check-inline wb-check-slot"><input type="checkbox" id="mp-def" ${existing?.is_default ? "checked" : ""} /> 设为默认模型预设</label>
         </div>
-        <fieldset class="wb-fieldset"><legend>写入 / 抽取 LLM（construction_llm）</legend>
-          <div class="form-row">
+        <fieldset class="wb-fieldset wb-mt-12"><legend>写入 / 抽取 LLM（construction_llm）</legend>
+          <div class="mp-role-grid-3">
             <label>Model<input type="text" id="mp-c-model" required value="${escapeHTML(r.construction_llm?.model || "")}" /></label>
             <label>Base URL<input type="text" id="mp-c-url" required value="${escapeHTML(r.construction_llm?.base_url || "")}" /></label>
             <label>Key 环境变量名<input type="text" id="mp-c-env" value="${escapeHTML(r.construction_llm?.api_key_env || "")}" placeholder="CONSOLE_DEFAULT_API_KEY" /></label>
+          </div>
+          <div class="mp-role-grid-2">
             <label>max_tokens<input type="number" id="mp-c-max" value="${r.construction_llm?.max_tokens || 65536}" /></label>
-            <label>RPM<input type="number" id="mp-c-rpm" value="${r.construction_llm?.rpm || 45}" /></label>
+            <label>RPM（限流）<input type="number" id="mp-c-rpm" value="${r.construction_llm?.rpm || 45}" /></label>
           </div>
         </fieldset>
         <fieldset class="wb-fieldset"><legend>问答 LLM（qa_llm）</legend>
-          <div class="form-row">
+          <div class="mp-role-grid-3">
             <label>Model<input type="text" id="mp-q-model" required value="${escapeHTML(r.qa_llm?.model || "")}" /></label>
             <label>Base URL<input type="text" id="mp-q-url" required value="${escapeHTML(r.qa_llm?.base_url || "")}" /></label>
             <label>Key 环境变量名<input type="text" id="mp-q-env" value="${escapeHTML(r.qa_llm?.api_key_env || "")}" /></label>
           </div>
         </fieldset>
         <fieldset class="wb-fieldset"><legend>判分 Judge LLM（judge_llm · 独立指纹追踪）</legend>
-          <div class="form-row">
+          <div class="mp-role-grid-3">
             <label>Model<input type="text" id="mp-j-model" required value="${escapeHTML(r.judge_llm?.model || "")}" /></label>
             <label>Base URL<input type="text" id="mp-j-url" required value="${escapeHTML(r.judge_llm?.base_url || "")}" /></label>
             <label>Key 环境变量名<input type="text" id="mp-j-env" value="${escapeHTML(r.judge_llm?.api_key_env || "")}" /></label>
           </div>
         </fieldset>
         <fieldset class="wb-fieldset"><legend>Embedding 向量模型</legend>
-          <div class="form-row">
+          <div class="mp-role-grid-4">
             <label>Model<input type="text" id="mp-e-model" required value="${escapeHTML(r.embedding?.model || "")}" /></label>
             <label>Base URL<input type="text" id="mp-e-url" required value="${escapeHTML(r.embedding?.base_url || "")}" /></label>
             <label>向量维度<input type="number" id="mp-e-dim" value="${r.embedding?.dimensions || 1024}" /></label>
@@ -753,21 +755,24 @@ async function profilesPage(gen, query) {
           </div>
         </fieldset>
         <fieldset class="wb-fieldset"><legend>外部 Reranker（可选）</legend>
-          <div class="form-row">
-            <label class="check-inline" style="height:34px"><input type="checkbox" id="mp-r-en" ${r.reranker?.enabled ? "checked" : ""} /> 启用外部精排</label>
+          <div class="mp-rerank-grid">
+            <label class="check-inline wb-check-slot"><input type="checkbox" id="mp-r-en" ${r.reranker?.enabled ? "checked" : ""} /> 启用外部精排</label>
             <label>Model<input type="text" id="mp-r-model" value="${escapeHTML(r.reranker?.model || "")}" /></label>
             <label>Base URL<input type="text" id="mp-r-url" value="${escapeHTML(r.reranker?.base_url || "")}" /></label>
             <label>协议<select id="mp-r-dialect"><option value="cohere" ${r.reranker?.dialect !== "dashscope" ? "selected" : ""}>cohere</option><option value="dashscope" ${r.reranker?.dialect === "dashscope" ? "selected" : ""}>dashscope</option></select></label>
             <label>Key 环境变量名<input type="text" id="mp-r-env" value="${escapeHTML(r.reranker?.api_key_env || "")}" /></label>
           </div>
         </fieldset>
-        <div class="actions-left">
+        <div class="wb-form-footer">
           <button type="submit" class="primary">保存模型预设</button>
+          <button type="button" id="mp-ed-cancel-foot">取消</button>
           <span id="mp-ed-err" class="error-inline" role="alert"></span>
         </div>
       </form>
     </section>`;
-    document.getElementById("mp-ed-cancel").onclick = () => { editorSlot.innerHTML = ""; };
+    const closeMpEditor = () => { editorSlot.innerHTML = ""; };
+    document.getElementById("mp-ed-cancel").onclick = closeMpEditor;
+    document.getElementById("mp-ed-cancel-foot").onclick = closeMpEditor;
     document.getElementById("mp-sync-main").onclick = () => {
       const m = document.getElementById("mp-c-model").value;
       const u = document.getElementById("mp-c-url").value;
@@ -871,10 +876,10 @@ async function profilesPage(gen, query) {
           <h2>历史单任务草稿（旧表单兼容）</h2>
           <a class="btn btn-sm" href="#/config?from=configs">+ 打开传统单任务表单</a>
         </div>
-        <p class="help" style="margin-top:0">推荐优先使用「记忆方案 + 模型预设」并在「发起评测」一屏组合运行；此处仅保留历史草稿与旧版单任务表单入口。</p>
+        <p class="help wb-help-top">推荐优先使用「记忆方案 + 模型预设」并在「发起评测」一屏组合运行；此处仅保留历史草稿与旧版单任务表单入口。</p>
         <div class="tablewrap"><table>
           <thead><tr><th>草稿名称</th><th class="col-fit">对象</th><th class="col-fit">模型</th><th class="col-fit">题量</th><th class="col-fit col-actions">操作</th></tr></thead>
-          <tbody>${rows || '<tr><td colspan="5" class="muted" style="text-align:center;padding:24px">暂无历史草稿</td></tr>'}</tbody>
+          <tbody>${rows || '<tr><td colspan="5" class="wb-empty-cell">暂无历史草稿</td></tr>'}</tbody>
         </table></div>
       </section>`;
     } catch (e) {
@@ -922,10 +927,10 @@ window.renderCanonicalProfileEditor = async function renderCanonicalProfileEdito
         <button type="button" class="btn-sm" id="cp-cancel">取消</button>
       </div>
       <form id="cp-comp-form">
-        <div class="form-row">
+        <div class="form-row-comp">
           <label>方案名称<input type="text" id="cp-name" required value="${escapeHTML(existing?.name || "")}" /></label>
           <label>检索深度 Top K<input type="number" id="cp-cutoff" min="1" max="200" value="${existing?.cutoff || 50}" /></label>
-          <label class="check-inline" style="height:34px"><input type="checkbox" id="cp-routine" ${existing?.daily_routine ? "checked" : ""} /> 加入每日例行</label>
+          <label class="check-inline wb-check-slot"><input type="checkbox" id="cp-routine" ${existing?.daily_routine ? "checked" : ""} /> 加入每日例行</label>
         </div>
         <div class="form-row">
           <label>说明<input type="text" id="cp-desc" value="${escapeHTML(existing?.description || "")}" /></label>
@@ -933,13 +938,15 @@ window.renderCanonicalProfileEditor = async function renderCanonicalProfileEdito
         <label>原生参数 JSON
           <textarea id="cp-sp-json" class="wb-textarea" rows="6" spellcheck="false">${escapeHTML(JSON.stringify(sp, null, 2))}</textarea>
         </label>
-        <div class="actions-left" style="margin-top:12px">
+        <div class="wb-form-footer">
           <button type="submit" class="primary">保存方案</button>
+          <button type="button" id="cp-cancel-foot">取消</button>
           <span id="cp-err" class="error-inline" role="alert"></span>
         </div>
       </form>
     </section>`;
     container.querySelector("#cp-cancel").onclick = onCancel;
+    container.querySelector("#cp-cancel-foot").onclick = onCancel;
     container.querySelector("#cp-comp-form").onsubmit = async (ev) => {
       ev.preventDefault();
       const errEl = container.querySelector("#cp-err");
@@ -1002,27 +1009,31 @@ window.renderCanonicalProfileEditor = async function renderCanonicalProfileEdito
       </div>
     </div>
     <form id="cp-form">
-      <div class="form-row">
+      <div class="form-row-meta">
         <label>方案名称<input type="text" id="cp-name" required value="${escapeHTML(existing?.name || "")}" placeholder="如 baseline + 时序检索" /></label>
         <label>检索深度 Top K<input type="number" id="cp-cutoff" min="1" max="200" value="${existing?.cutoff || 50}" /></label>
         <label>记忆引擎<select id="cp-engine">${engineOpts}</select></label>
         <label>接入方式<select id="cp-access"><option value="sdk" ${state.access_mode !== "mcp" ? "selected" : ""}>SDK 进程内</option><option value="mcp" ${state.access_mode === "mcp" ? "selected" : ""}>MCP 独立服务</option></select></label>
       </div>
-      <div class="form-row">
+      <div class="form-row-desc">
         <label>基线模板（Base Preset）<select id="cp-preset">${presetOpts}</select></label>
         <label>说明<input type="text" id="cp-desc" value="${escapeHTML(existing?.description || "")}" placeholder="说明本次方案关注点" /></label>
-        <label class="check-inline" style="height:34px"><input type="checkbox" id="cp-routine" ${existing?.daily_routine ? "checked" : ""} /> 加入每日例行</label>
+        <label class="check-inline wb-check-slot"><input type="checkbox" id="cp-routine" ${existing?.daily_routine ? "checked" : ""} /> 加入每日例行</label>
       </div>
-      <div class="kind-pills" id="cp-level-pills" role="tablist" style="margin:12px 0 4px">
-        <button type="button" data-clevel="packs" aria-pressed="true">Level 1 · 能力开关与高频参数</button>
-        <button type="button" data-clevel="canvas" aria-pressed="false">Level 2 · 插件流程画布</button>
-        <button type="button" data-clevel="yaml" aria-pressed="false">Level 3 · YAML / 相对基线 Diff</button>
+      <div class="wb-level-bar">
+        <div class="kind-pills" id="cp-level-pills" role="tablist">
+          <button type="button" data-clevel="packs" aria-pressed="true">Level 1 · 能力开关与高频参数</button>
+          <button type="button" data-clevel="canvas" aria-pressed="false">Level 2 · 插件流程画布</button>
+          <button type="button" data-clevel="yaml" aria-pressed="false">Level 3 · YAML / 相对基线 Diff</button>
+        </div>
+        <span class="wb-level-hint">三个视图实时同步同一份纯方法配置</span>
       </div>
       <div id="cp-view-packs"></div>
       <div id="cp-view-canvas" hidden></div>
       <div id="cp-view-yaml" hidden></div>
-      <div class="actions-left" style="margin-top:16px">
+      <div class="wb-form-footer">
         <button type="submit" class="primary">保存记忆方案</button>
+        <button type="button" id="cp-cancel-foot">取消</button>
         <span id="cp-err" class="error-inline" role="alert"></span>
       </div>
     </form>
@@ -1063,7 +1074,7 @@ window.renderCanonicalProfileEditor = async function renderCanonicalProfileEdito
       .map((p) => {
         const curVal = getFlatVal(resolvedCache.resolved, p.key);
         if (p.type === "boolean") {
-          return `<label class="check-inline" style="height:34px"><input type="checkbox" class="cp-hf" data-key="${escapeHTML(p.key)}" data-type="boolean" ${curVal ? "checked" : ""} /> ${escapeHTML(p.label)}</label>`;
+          return `<label class="check-inline wb-check-slot"><input type="checkbox" class="cp-hf" data-key="${escapeHTML(p.key)}" data-type="boolean" ${curVal ? "checked" : ""} /> ${escapeHTML(p.label)}</label>`;
         }
         if (p.type === "enum") {
           const opts = Object.entries(p.choices || {})
@@ -1077,8 +1088,12 @@ window.renderCanonicalProfileEditor = async function renderCanonicalProfileEdito
       .join("");
     const diffCount = Object.keys(resolvedCache.diff_vs_base || {}).length;
     packsView.innerHTML = `<div class="feature-pack-grid">${packCards}</div>
-      <div class="editor-subhead">高频微调参数（仅显示已开启能力对应项 · 相对基线变更 ${diffCount} 项）</div>
-      <div class="form-row">${hfControls}</div>`;
+      <div class="editor-subhead">
+        <span>高频微调参数</span>
+        <span class="wb-muted-sm">仅显示已开启能力对应项</span>
+        <span class="badge ${diffCount ? "running" : ""}">相对基线变更 ${diffCount} 项</span>
+      </div>
+      <div class="hf-params-grid">${hfControls}</div>`;
 
     packsView.querySelectorAll(".cp-pack-chk").forEach((chk) => {
       chk.onchange = async () => {
@@ -1106,30 +1121,23 @@ window.renderCanonicalProfileEditor = async function renderCanonicalProfileEdito
   }
 
   function renderCanvasView() {
-    canvasView.innerHTML = `<p class="help">画布实时映射当前纯方法配置；在画布中修改组件实现或参数将同步至同一真源。</p><div id="cp-canvas-host"></div>`;
+    canvasView.innerHTML = `<p class="help wb-help-flush">画布实时映射当前纯方法配置；用于查看插件拓扑、替换实现或检查组件依赖。</p><div id="cp-canvas-host"></div>`;
     const host = canvasView.querySelector("#cp-canvas-host");
     if (typeof mountPluginCanvas === "function" && cat.sdk_canvas) {
-      mountPluginCanvas(host, cat.sdk_canvas, cat.engines || {}, resolvedCache.sdk_profile, state.engine, () => {
-        const doc = host.getProfile ? host.getProfile() : null;
-        if (doc) {
-          api("/api/canonical-profile/resolve", { ...state, engine: host.getEngine ? host.getEngine() : state.engine })
-            .then((r) => { resolvedCache = r; fpEl.textContent = shortFp(r.config_fingerprint); })
-            .catch(() => {});
-        }
-      });
+      mountPluginCanvas(host, cat.sdk_canvas, cat.engines || {}, resolvedCache.sdk_profile, state.engine, existing?.id || "canonical", false);
     } else {
-      host.innerHTML = '<p class="muted">画布组件未加载，请使用 Level 1 或 Level 3 YAML 视图。</p>';
+      host.innerHTML = '<p class="wb-empty-note">画布组件未加载，请使用 Level 1 或 Level 3 YAML 视图。</p>';
     }
   }
 
   function renderYamlView() {
     const text = yamlMode === "diff" ? resolvedCache.diff_yaml : resolvedCache.full_yaml;
-    yamlView.innerHTML = `<div class="rowhead" style="margin-top:10px">
+    yamlView.innerHTML = `<div class="rowhead">
       <div class="kind-pills" role="group">
         <button type="button" id="cp-yaml-diff" aria-pressed="${yamlMode === "diff"}">仅看相对基线 Diff</button>
         <button type="button" id="cp-yaml-full" aria-pressed="${yamlMode === "full"}">完整纯方法 YAML</button>
       </div>
-      ${yamlMode === "full" ? '<button type="button" class="btn-sm" id="cp-yaml-apply">&uarr; 应用完整 YAML 到能力开关</button>' : '<span class="muted" style="font-size:.82rem">切换至「完整纯方法 YAML」可反向编辑</span>'}
+      ${yamlMode === "full" ? '<button type="button" class="btn-sm" id="cp-yaml-apply">&uarr; 应用完整 YAML 到能力开关</button>' : '<span class="wb-muted-sm">切换至「完整纯方法 YAML」可反向编辑</span>'}
     </div>
     <textarea id="cp-yaml-text" class="wb-textarea" rows="14" spellcheck="false" ${yamlMode === "diff" ? "readonly" : ""}>${escapeHTML(text || "")}</textarea>`;
     yamlView.querySelector("#cp-yaml-diff").onclick = () => { yamlMode = "diff"; renderYamlView(); };
@@ -1189,6 +1197,7 @@ window.renderCanonicalProfileEditor = async function renderCanonicalProfileEdito
     await syncResolved({ ...state, access_mode: ev.target.value });
   };
   container.querySelector("#cp-cancel").onclick = onCancel;
+  container.querySelector("#cp-cancel-foot").onclick = onCancel;
   container.querySelector("#cp-form").onsubmit = async (ev) => {
     ev.preventDefault();
     errEl.textContent = "";
@@ -1223,7 +1232,7 @@ window.mountSweepControls = function mountSweepControls(slot, { selectedProfileI
   slot.innerHTML = `<details class="runtime-fold" id="launch-sweep-fold">
     <summary>1D 参数扫描变体（可选 · 基于单个方案自动展开对比套件）</summary>
     <div class="form-row">
-      <label class="check-inline" style="height:34px"><input type="checkbox" id="sw-enable" /> 启用 1D 参数扫描</label>
+      <label class="check-inline wb-check-slot"><input type="checkbox" id="sw-enable" /> 启用 1D 参数扫描</label>
       <label>参数键名
         <select id="sw-key">
           <option value="cutoff">cutoff（检索深度 Top K）</option>
@@ -1236,9 +1245,9 @@ window.mountSweepControls = function mountSweepControls(slot, { selectedProfileI
         <input type="text" id="sw-values" placeholder="如 10, 20, 50" />
       </label>
     </div>
-    <div class="actions-left">
+    <div class="wb-action-bar">
       <button type="button" class="btn-sm" id="sw-preview-btn">校验并预览变体</button>
-      <span id="sw-status" class="help" style="margin:0" role="status"></span>
+      <span id="sw-status" class="wb-status-inline" role="status"></span>
     </div>
     <div id="sw-preview-list"></div>
   </details>`;
@@ -1298,7 +1307,7 @@ window.mountSweepControls = function mountSweepControls(slot, { selectedProfileI
       _activeSweepState = { param_key: key, values: vals };
       if (typeof onChange === "function") onChange();
       stEl.textContent = `校验通过：将展开为 ${res.variants.length} 个变体方案。`;
-      listEl.innerHTML = `<div class="tablewrap" style="margin-top:10px"><table>
+      listEl.innerHTML = `<div class="tablewrap wb-mt-12"><table>
         <thead><tr><th class="col-fit">#</th><th>变体名称</th><th class="col-fit">参数值</th><th class="col-fit">指纹</th></tr></thead>
         <tbody>${res.variants.map((v) => `<tr><td class="col-fit">${v.index + 1}</td><td class="cell-wrap">${escapeHTML(v.label)}</td><td class="col-fit"><code>${escapeHTML(JSON.stringify(v.value))}</code></td><td class="col-fit"><code>${escapeHTML(shortFp(v.config_fingerprint))}</code>${v.duplicate ? ' <span class="badge">等效</span>' : ""}</td></tr>`).join("")}</tbody>
       </table></div>`;
@@ -1342,7 +1351,7 @@ window.mountEnvironmentOpsPanels = async function mountEnvironmentOpsPanels(envG
         <h2>SUT 静态配置 Schema 自省（零代码执行）</h2>
         ${schemaBadge}
       </div>
-      <p class="help" style="margin:0">
+      <p class="help wb-help-flush">
         ${sc
           ? `来源：<code>${escapeHTML(sc.schema_file || "bundled")}</code> · 已纳管参数 <strong>${sc.parameter_count}</strong> 项（SUT 扩展新增 ${sc.extra_parameter_count} 项）${sc.fallback_reason ? ` · ${escapeHTML(sc.fallback_reason)}` : ""}`
           : "无法读取 SUT Schema 元信息"}
@@ -1353,15 +1362,15 @@ window.mountEnvironmentOpsPanels = async function mountEnvironmentOpsPanels(envG
       <div class="rowhead">
         <h2>历史产物与存储清理（daily_prune）</h2>
       </div>
-      <p class="help" style="margin-top:0">安全回收超期重型中间产物，永久保留全部 daily_eval_report / daily-summary / daily-trend。</p>
+      <p class="help wb-help-top">安全回收超期重型中间产物，永久保留全部 daily_eval_report / daily-summary / daily-trend。</p>
       <div class="form-row">
         <label>保留最近天数（keep_days）<input type="number" id="ops-keep-days" value="7" min="1" max="365" /></label>
       </div>
-      <label class="check-inline" style="margin-bottom:12px"><input type="checkbox" id="ops-skip-backend" checked /> 仅清理磁盘重型中间产物（跳过在线后端连接）</label>
-      <div class="actions-left">
+      <label class="check-inline wb-check-block"><input type="checkbox" id="ops-skip-backend" checked /> 仅清理磁盘重型中间产物（跳过在线后端连接）</label>
+      <div class="wb-action-bar">
         <button type="button" class="btn-sm" id="ops-prune-dry">预览可清理空间（Dry-Run）</button>
-        <button type="button" class="btn-sm" id="ops-prune-apply">执行清理（Apply）</button>
-        <span id="ops-prune-status" class="help" style="margin:0" role="status"></span>
+        <button type="button" class="btn-sm danger-btn" id="ops-prune-apply">执行清理（Apply）</button>
+        <span id="ops-prune-status" class="wb-status-inline" role="status"></span>
       </div>
       <pre id="ops-prune-out" class="wb-pre" hidden></pre>
     </section>
@@ -1372,7 +1381,7 @@ window.mountEnvironmentOpsPanels = async function mountEnvironmentOpsPanels(envG
         <span class="badge ${ap.enabled ? "succeeded" : ""}" id="ops-alert-badge">${ap.enabled ? "已启用" : "未启用"}</span>
       </div>
       <form id="ops-alert-form">
-        <label class="check-inline" style="margin-bottom:10px"><input type="checkbox" id="ops-alert-enabled" ${ap.enabled ? "checked" : ""} /> 启用每日例行回归 Webhook 推送</label>
+        <label class="check-inline wb-check-block"><input type="checkbox" id="ops-alert-enabled" ${ap.enabled ? "checked" : ""} /> 启用每日例行回归 Webhook 推送</label>
         <div class="form-row">
           <label>Webhook URL（HTTP/HTTPS）<input type="url" id="ops-alert-url" value="${escapeHTML(ap.webhook_url || "")}" placeholder="https://hooks.example.com/..." /></label>
         </div>
@@ -1380,10 +1389,10 @@ window.mountEnvironmentOpsPanels = async function mountEnvironmentOpsPanels(envG
           <label>均分退化阈值（pp）<input type="number" id="ops-alert-drop" step="0.1" min="0.1" max="50" value="${ap.max_score_drop_pct ?? 3.0}" /></label>
           <label>检索 P95 退化阈值（%）<input type="number" id="ops-alert-p95" step="1" min="5" max="200" value="${ap.max_retrieval_p95_increase_pct ?? 25.0}" /></label>
         </div>
-        <label class="check-inline" style="margin-bottom:12px"><input type="checkbox" id="ops-alert-judge" ${ap.notify_on_judge_change !== false ? "checked" : ""} /> Judge 模型变更时触发提醒</label>
-        <div class="actions-left">
+        <label class="check-inline wb-check-block"><input type="checkbox" id="ops-alert-judge" ${ap.notify_on_judge_change !== false ? "checked" : ""} /> Judge 模型变更时触发提醒</label>
+        <div class="wb-action-bar">
           <button type="submit" class="btn-sm primary">保存告警策略</button>
-          <span id="ops-alert-status" class="help" style="margin:0" role="status"></span>
+          <span id="ops-alert-status" class="wb-status-inline" role="status"></span>
         </div>
       </form>
     </section>`;

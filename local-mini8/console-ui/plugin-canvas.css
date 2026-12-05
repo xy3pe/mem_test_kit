@@ -1,4 +1,5 @@
 #config-form #sdk-editor { padding: 0; overflow: hidden; container-type: inline-size; --flow-height: clamp(560px,82vh,1280px); }
+#cp-canvas-host { padding: 0; overflow: hidden; container-type: inline-size; --flow-height: clamp(460px,64vh,860px); border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); margin-top: 10px; }
 .flow-top, .flow-bar, .flow-tools, .flow-zoom, .flow-foot, .flow-inspector header {
   display: flex; align-items: center;
 }
@@ -104,7 +105,8 @@ button.flow-item { width: 100%; display: grid; grid-template-columns: 7px minmax
 .flow-properties [data-action=remove] { margin: 10px 0; }
 .flow-feedback:not(:empty) { padding: 5px 12px; border-top: 1px solid var(--line); color: var(--accent); font-size: .79rem; }
 .flow-ghost { position: fixed; z-index: 40; pointer-events: none; padding: 6px 10px; border-radius: 5px; color: white; background: var(--ink); box-shadow: 0 4px 12px rgba(24, 24, 27, 0.22); font-size: .8rem; }
-#sdk-editor.flow-wide { position: fixed; inset: 0; z-index: 50; background: white; display: flex; flex-direction: column; }
+#sdk-editor.flow-wide,
+#cp-canvas-host.flow-wide { position: fixed; inset: 0; z-index: 50; background: white; display: flex; flex-direction: column; margin: 0; border: 0; border-radius: 0; }
 .flow-wide .flow-shell { flex: 1; min-height: 0; grid-template-rows: minmax(0,1fr); }
 .flow-wide .flow-work { min-height: 0; }
 .flow-wide .flow-port { height: 0; flex: 1; }

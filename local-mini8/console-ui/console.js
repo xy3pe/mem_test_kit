@@ -176,6 +176,15 @@ function notify(msg) {
     if (n.textContent === msg) n.textContent = "";
   }, 4500);
 }
+function applyProgressWidths(root = main) {
+  if (!root) return;
+  for (const el of root.querySelectorAll("[data-progress-pct]")) {
+    const pct = Number(el.dataset.progressPct);
+    if (Number.isFinite(pct)) {
+      el.style.width = `${Math.max(0, Math.min(100, pct)).toFixed(2)}%`;
+    }
+  }
+}
 function header(title, sub, action = "", back = "") {
   return `${back ? `<div class="crumb"><a href="#/tasks">任务管理</a> / ${escapeHTML(back)}</div>` : ""}<div class="head"><div><h1>${escapeHTML(title)}</h1><small>${escapeHTML(sub)}</small></div><div class="actions">${action}</div></div>`;
 }
@@ -603,7 +612,7 @@ async function listPage(gen, query) {
     }
     const rate = (100 * done) / planned;
     const pctWidth = Math.max(0, Math.min(100, rate));
-    return `<div class="progress-cell"><div class="progress-head"><strong>${percent(rate)}</strong><small>${done} / ${planned} 题</small></div><div class="progress-bar" aria-hidden="true"><span class="progress-fill ${escapeHTML(status)}" style="width:${pctWidth.toFixed(2)}%"></span></div></div>`;
+    return `<div class="progress-cell"><div class="progress-head"><strong>${percent(rate)}</strong><small>${done} / ${planned} 题</small></div><div class="progress-bar" aria-hidden="true"><span class="progress-fill ${escapeHTML(status)}" data-progress-pct="${pctWidth.toFixed(2)}"></span></div></div>`;
   }
 
   function renderChildRow(sub, isArchived = false) {
@@ -853,7 +862,8 @@ async function listPage(gen, query) {
       ? `<div class="tablewrap"><table class="task-table"><thead><tr><th>任务 / 批次</th><th class="col-fit">状态</th><th class="col-fit">开始时间（上海）</th><th class="col-fit num">执行耗时</th><th class="col-fit">执行进度</th><th class="col-fit col-center">评测均分</th><th class="col-fit col-actions">操作</th></tr></thead><tbody>${bodyHtml}</tbody></table></div>`
       : totalExecCount
         ? empty("没有匹配的任务或批次", "调整类型、状态或搜索条件后即可查看。")
-        : empty("还没有评测记录", btn("#/config", "新建第一个单任务"));
+        : empty("还没有评测记录", btn("#/launch", "+ 发起评测", true));
+    applyProgressWidths(rows);
     syncSelection();
     startLiveClockTicker();
   }
@@ -973,7 +983,7 @@ async function suiteDetailPage(batchId, gen) {
       const progCell =
         rate == null
           ? `<span class="muted">—</span>`
-          : `<div class="progress-cell"><div class="progress-head"><strong>${percent(rate)}</strong><small>${t.succeeded} / ${t.planned} 题</small></div><div class="progress-bar" aria-hidden="true"><span class="progress-fill ${escapeHTML(t.status)}" style="width:${pctW.toFixed(2)}%"></span></div></div>`;
+          : `<div class="progress-cell"><div class="progress-head"><strong>${percent(rate)}</strong><small>${t.succeeded} / ${t.planned} 题</small></div><div class="progress-bar" aria-hidden="true"><span class="progress-fill ${escapeHTML(t.status)}" data-progress-pct="${pctW.toFixed(2)}"></span></div></div>`;
       const cacheParts = [];
       if (t.cache?.llm) cacheParts.push(`LLM ${t.cache.llm.hit_rate_percent}%`);
       if (t.cache?.embedding) cacheParts.push(`Emb ${t.cache.embedding.hit_rate_percent}%`);
@@ -1004,7 +1014,7 @@ async function suiteDetailPage(batchId, gen) {
     .join("");
 
   const archivedSection = (b.archived_runs || []).length
-    ? `<section class="panel"><details id="suite-archived-details"${suiteArchivedOpen.has(batchId) ? " open" : ""}><summary>同日历史重跑记录（${b.archived_runs.length} 条）</summary><div class="tablewrap" style="margin-top:12px"><table><thead><tr><th>目录名</th><th class="col-fit">状态</th><th class="col-fit col-center">均分</th><th class="col-fit col-actions">报告</th></tr></thead><tbody>${b.archived_runs
+    ? `<section class="panel"><details id="suite-archived-details"${suiteArchivedOpen.has(batchId) ? " open" : ""}><summary>同日历史重跑记录（${b.archived_runs.length} 条）</summary><div class="tablewrap wb-mt-12"><table><thead><tr><th>目录名</th><th class="col-fit">状态</th><th class="col-fit col-center">均分</th><th class="col-fit col-actions">报告</th></tr></thead><tbody>${b.archived_runs
         .map(
           (r) =>
             `<tr><td><code>${escapeHTML(r.run_name)}</code></td><td class="col-fit">${badge(r)}</td><td class="col-fit col-center">${percent(r.score)}</td><td class="col-fit col-actions">${r.has_html ? `<a href="${escapeHTML(r.html_url)}" target="_blank" rel="noopener noreferrer">查看报告 ↗</a>` : '<span class="muted">—</span>'}</td></tr>`,
@@ -1034,6 +1044,7 @@ async function suiteDetailPage(batchId, gen) {
      </section>
      ${archivedSection}
      ${logSection}`;
+  applyProgressWidths(main);
 
   const stopBtn = main.querySelector("#suite-stop");
   if (stopBtn) {
@@ -1144,8 +1155,9 @@ async function environmentPage(gen) {
     .map((p) => {
       const verTxt = p.installed ? (p.version || "已就绪") : (p.optional ? "—" : "未读取");
       const badgeCls = p.installed ? "succeeded" : "";
-      const badgeTxt = p.installed ? "已安装" : (p.optional ? "复用日评环境（可选独立）" : "未安装");
-      return `<tr><th scope="row" class="col-fit">${escapeHTML(p.name)}</th><td class="col-fit">${escapeHTML(verTxt)}</td><td><code>${escapeHTML(p.executable)}</code></td><td class="col-fit col-actions"><span class="badge ${badgeCls}">${badgeTxt}</span></td></tr>`;
+      const badgeTxt = p.installed ? "已安装" : (p.optional ? "复用日评" : "未安装");
+      const badgeTitle = p.optional && !p.installed ? ' title="默认复用日评环境（可选独立安装）"' : "";
+      return `<tr><th scope="row" class="col-fit">${escapeHTML(p.name)}</th><td class="col-fit">${escapeHTML(verTxt)}</td><td><code>${escapeHTML(p.executable)}</code></td><td class="col-fit col-actions"><span class="badge ${badgeCls}"${badgeTitle}>${badgeTxt}</span></td></tr>`;
     })
     .join("");
   const dockerBackends = Object.entries(catalog.backends).filter(([, b]) => b.components.length);
@@ -2138,6 +2150,7 @@ async function detail(id, gen) {
            : ""
        }
        ${t.detail ? `<dt>执行说明</dt><dd>${escapeHTML(t.detail)}</dd>` : ""}</dl></section>`;
+  applyProgressWidths(main);
   const stopBtn = main.querySelector("#stop-task");
   if (stopBtn) {
     stopBtn.onclick = async () => {
@@ -2286,7 +2299,7 @@ function renderDailyLiveBar(status) {
           <span><strong>${escapeHTML(t.subject_name)}</strong>${t.config_group ? ` <small>（${escapeHTML(t.config_group)}）</small>` : ""} <span class="badge ${t.is_running ? "running" : t.has_report ? "succeeded" : ""}">${escapeHTML(t.state)}</span></span>
           <span>${escapeHTML(parts.join(" · ") || "等待调度")}${tCache.length ? ` · ${escapeHTML(tCache.join(" / "))}` : ""}</span>
         </div>
-        <div class="daily-progress-track"><div class="daily-progress-fill" style="width:${pct}%"></div></div>
+        <div class="daily-progress-track"><div class="daily-progress-fill" data-progress-pct="${pct}"></div></div>
       </div>`;
     })
     .join("");
