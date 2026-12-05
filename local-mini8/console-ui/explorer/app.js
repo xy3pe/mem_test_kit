@@ -29,6 +29,30 @@ const tierLabels = [
   ["procedural", "程序记忆"],
   ["archival", "归档记忆"],
 ];
+const tierShortMap = {
+  working: "工作",
+  core: "核心",
+  episodic: "情景",
+  semantic: "语义",
+  procedural: "程序",
+  archival: "归档",
+};
+const lifecycleShortMap = {
+  active: "活跃",
+  archived: "归档",
+  superseded: "已替代",
+  deleted: "已删除",
+  expired: "已过期",
+};
+const verifyStopwords = new Set([
+  "the", "and", "for", "with", "that", "this", "these", "those", "from", "into", "about",
+  "have", "has", "had", "was", "were", "are", "been", "being", "will", "would", "could",
+  "should", "can", "may", "might", "did", "does", "not", "yes", "no", "you", "your", "yours",
+  "our", "their", "his", "her", "its", "who", "what", "when", "where", "which", "why", "how",
+  "user", "assistant", "based", "conversation", "mentioned", "worked", "using", "used",
+  "during", "after", "before", "between", "under", "over", "also", "just", "very", "more",
+  "most", "some", "any", "all", "both", "each", "other", "than", "then", "there", "here",
+]);
 
 let scope = {};
 let apiKey = "";
@@ -50,6 +74,9 @@ let questionsFilter = "all";
 let questionsSearch = "";
 let openQuestionId = deepQueryId || "";
 let deepHandled = false;
+let userSwitchedView = false;
+let verifyContext = null;
+let autoSelectNextRecord = false;
 
 function node(tag, text = "", className = "") {
   const element = document.createElement(tag);
@@ -222,13 +249,17 @@ async function discoverBackends() {
     }
 
     const initialHash = window.location.hash.slice(1);
-    if (Object.hasOwn(backendNames, initialHash) && backendConfig[initialHash]) {
+    if (userSwitchedView || initialHash === "logs") {
+      // Respect #logs anchor and any manual tab switch made while backend probes were in flight.
+    } else if (Object.hasOwn(backendNames, initialHash) && backendConfig[initialHash]) {
       changeView(initialHash);
     } else if (!isMcp) {
       if (deepUnitId) {
-        view = "records";
-        byId("tab-records").setAttribute("aria-pressed", "true");
-        await loadRecords(0);
+        if (view !== "records") {
+          changeView("records");
+        } else {
+          await loadRecords(0);
+        }
         if (!deepHandled) {
           deepHandled = true;
           await loadRecord(deepUnitId, null);
@@ -275,25 +306,127 @@ async function loadQuestions() {
   }
 }
 
-function pickVerificationKeyword(q) {
+function extractVerificationKeywords(q) {
+  const candidates = [];
+  const seen = new Set();
+  const add = (raw) => {
+    const clean = String(raw || "").trim();
+    if (!clean || clean.length < 2) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key) || verifyStopwords.has(key)) return;
+    seen.add(key);
+    candidates.push(clean);
+  };
+  const extractTokens = (text) => {
+    const str = String(text || "");
+    const matches = str.match(/[\u4e00-\u9fff]{2,8}|[A-Za-z0-9][A-Za-z0-9_.:-]{1,28}/g) || [];
+    for (const rawTok of matches) {
+      const tok = rawTok.replace(/^[:._-]+|[:._-]+$/g, "");
+      if (tok.length < 2) continue;
+      const low = tok.toLowerCase();
+      if (/^[a-z]+$/.test(low) && (low.length < 3 || verifyStopwords.has(low))) continue;
+      add(tok);
+      if (candidates.length >= 6) return;
+    }
+  };
   const refs = (q.reference_answers || []).map((x) => String(x || "").trim()).filter(Boolean);
-  if (refs.length) {
-    const clean = refs[0].replace(/[.,!?;:"'()（）《》【】]/g, " ").trim();
-    if (clean.length >= 2) return clean.slice(0, 40);
+  for (const ref of refs) {
+    const stripped = ref.replace(/[.,!?;:"'()（）《》【】]/g, " ").replace(/\s+/g, " ").trim();
+    if (stripped.length >= 2 && stripped.length <= 22 && stripped.split(" ").length <= 2) {
+      add(stripped);
+    }
+    extractTokens(stripped);
+    if (candidates.length >= 6) break;
   }
-  const golds = q.evidence_check?.gold_items || [];
-  for (const gi of golds) {
-    const t = String(gi.text || "").trim();
-    if (t.length >= 4) return t.slice(0, 32);
+  if (candidates.length < 6) {
+    for (const gi of q.evidence_check?.gold_items || []) {
+      extractTokens(gi.text);
+      if (candidates.length >= 6) break;
+    }
   }
-  return String(q.question || "").trim().slice(0, 32);
+  if (candidates.length < 6) extractTokens(q.question);
+  return candidates.slice(0, 6);
 }
 
-function jumpToOfflineSnapshotSearch(keyword) {
-  recordQuery = (keyword || "").trim();
+function renderVerifyBanner() {
+  const banner = byId("verify-banner");
+  const ctxEl = byId("verify-context");
+  const chipsEl = byId("verify-chips");
+  if (!banner || !ctxEl || !chipsEl) return;
+  if (!verifyContext || isMcp) {
+    banner.hidden = true;
+    return;
+  }
+  banner.hidden = false;
+  ctxEl.replaceChildren();
+  ctxEl.append(
+    node("span", "正在核查 "),
+    node("code", verifyContext.queryId),
+  );
+  if (verifyContext.refText) {
+    const refShort = verifyContext.refText.length > 64
+      ? verifyContext.refText.slice(0, 63) + "…"
+      : verifyContext.refText;
+    const refSpan = node("span", " · 标准答案：", "muted");
+    const refVal = node("strong", refShort);
+    refVal.title = verifyContext.refText;
+    ctxEl.append(refSpan, refVal);
+  }
+  chipsEl.replaceChildren();
+  const keywords = verifyContext.keywords || [];
+  if (keywords.length) {
+    chipsEl.hidden = false;
+    chipsEl.append(node("span", "快捷词：", "verify-chips-label"));
+    for (const kw of keywords) {
+      const btn = node("button", kw, "verify-chip");
+      btn.type = "button";
+      btn.setAttribute("aria-pressed", String(recordQuery.toLowerCase() === kw.toLowerCase()));
+      btn.addEventListener("click", () => {
+        recordQuery = kw;
+        if (recordQueryInput) recordQueryInput.value = kw;
+        if (recordQueryClear) recordQueryClear.hidden = false;
+        autoSelectNextRecord = true;
+        renderVerifyBanner();
+        loadRecords(0);
+      });
+      chipsEl.append(btn);
+    }
+    const allBtn = node("button", "全部快照", "verify-chip");
+    allBtn.type = "button";
+    allBtn.setAttribute("aria-pressed", String(!recordQuery));
+    allBtn.addEventListener("click", () => {
+      recordQuery = "";
+      if (recordQueryInput) recordQueryInput.value = "";
+      if (recordQueryClear) recordQueryClear.hidden = true;
+      autoSelectNextRecord = false;
+      renderVerifyBanner();
+      loadRecords(0);
+    });
+    chipsEl.append(allBtn);
+  } else {
+    chipsEl.hidden = true;
+  }
+}
+
+function jumpToOfflineSnapshotSearch(q) {
+  const keywords = extractVerificationKeywords(q);
+  const initialKw = keywords[0] || "";
+  verifyContext = {
+    queryId: q.query_id || "",
+    question: q.question || "",
+    refText: (q.reference_answers || []).filter(Boolean).join(" / "),
+    keywords,
+  };
+  recordQuery = initialKw;
   if (recordQueryInput) recordQueryInput.value = recordQuery;
   if (recordQueryClear) recordQueryClear.hidden = !recordQuery;
+  const tierEl = byId("tier");
+  if (tierEl) tierEl.value = "";
   offset = 0;
+  autoSelectNextRecord = true;
+  resetDetail();
+  renderVerifyBanner();
+  userSwitchedView = true;
   if (view === "records") {
     loadRecords(0);
   } else {
@@ -394,9 +527,9 @@ function renderQuestions() {
       }
 
       const actions = node("div", "", "q-body-actions");
-      const verifyBtn = node("button", "核查是否落库（搜记忆快照）→", "primary");
+      const verifyBtn = node("button", "在记忆快照中核查落库 →", "primary");
       verifyBtn.type = "button";
-      verifyBtn.addEventListener("click", () => jumpToOfflineSnapshotSearch(pickVerificationKeyword(q)));
+      verifyBtn.addEventListener("click", () => jumpToOfflineSnapshotSearch(q));
       actions.append(verifyBtn);
       body.append(actions);
 
@@ -671,11 +804,32 @@ function activateScope(event) {
   if (view === "records") loadRecords(0);
 }
 
-function recordButton(id, preview, info, row) {
+function appendHighlightedText(container, text, queryStr) {
+  const content = String(text || "");
+  const tokens = String(queryStr || "").trim().split(/\s+/).filter((t) => t.length >= 1);
+  if (!tokens.length || !content) {
+    container.textContent = content || "（空内容）";
+    return;
+  }
+  const escaped = tokens.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const re = new RegExp("(" + escaped.join("|") + ")", "gi");
+  const parts = content.split(re);
+  for (let i = 0; i < parts.length; i++) {
+    if (!parts[i]) continue;
+    if (i % 2 === 1) {
+      container.append(node("mark", parts[i], "hit-mark"));
+    } else {
+      container.append(document.createTextNode(parts[i]));
+    }
+  }
+}
+
+function recordButton(id, preview, info, row, highlightQuery = "") {
   const button = node("button", "", "record-link");
   button.type = "button";
-  button.append(node("span", preview || "（空内容）", "record-preview"),
-    node("span", info || id, "record-id"));
+  const previewEl = node("span", "", "record-preview");
+  appendHighlightedText(previewEl, preview || "（空内容）", highlightQuery);
+  button.append(previewEl, node("span", info || id, "record-id"));
   button.addEventListener("click", () => loadRecord(id, row));
   return button;
 }
@@ -720,31 +874,40 @@ async function loadRecords(targetOffset) {
       return;
     }
     offset = targetOffset;
+    let firstRow = null;
     for (const record of data.items) {
       const row = node("tr");
       const cell = node("td");
       const preview = record.layers?.l0 || record.layers?.l1 || record.segments?.map((part) => part.content).join("\n");
-      cell.append(recordButton(record.id, preview, "", row));
-      const tierCell = node("td");
-      tierCell.append(node("span", record.tier || "—", "badge"));
-      const lifecycleCell = node("td");
-      lifecycleCell.append(node("span", record.lifecycle || "—", "badge"));
+      cell.append(recordButton(record.id, preview, "", row, !isMcp ? recordQuery : ""));
+      const tierCell = node("td", "", "col-tag");
+      const tierTxt = tierShortMap[record.tier] || record.tier || "—";
+      tierCell.append(node("span", tierTxt, "badge"));
+      const lifecycleCell = node("td", "", "col-tag");
+      const lcTxt = lifecycleShortMap[record.lifecycle] || record.lifecycle || "—";
+      lifecycleCell.append(node("span", lcTxt, "badge"));
       row.append(cell, tierCell, lifecycleCell);
       rows.append(row);
+      if (!firstRow) firstRow = { id: record.id, row };
     }
     byId("records-empty").hidden = data.items.length !== 0;
     byId("records-empty").textContent = recordQuery
-      ? "离线快照中未检索到包含「" + recordQuery + "」的记忆记录。"
+      ? "离线快照中未命中「" + recordQuery + "」——可尝试点击上方其它快捷词或缩短关键词。"
       : "当前范围与层级下没有记忆记录。";
     const totalTxt = typeof data.total_count === "number" && recordQuery
-      ? "命中 " + data.count + " / " + data.total_count + " 条记忆（关键词：" + recordQuery + "）"
-      : data.count + " 条记忆";
+      ? "命中 " + data.count + " / " + data.total_count + " 条记忆"
+      : "共 " + data.count + " 条记忆";
     byId("count").textContent = totalTxt;
     byId("page-range").textContent = data.items.length
       ? (offset + 1) + "–" + (offset + data.items.length) + " / " + data.count
       : "";
     previous.disabled = offset === 0;
     next.disabled = offset + data.items.length >= data.count;
+    renderVerifyBanner();
+    if (autoSelectNextRecord) {
+      autoSelectNextRecord = false;
+      if (firstRow) loadRecord(firstRow.id, firstRow.row);
+    }
     status();
   } catch (error) {
     if (signal.aborted) return;
@@ -869,13 +1032,26 @@ recordSearchForm.addEventListener("submit", (event) => {
   event.preventDefault();
   recordQuery = recordQueryInput.value.trim();
   recordQueryClear.hidden = !recordQuery;
+  autoSelectNextRecord = Boolean(recordQuery);
   loadRecords(0);
 });
 recordQueryClear.addEventListener("click", () => {
   recordQuery = "";
   recordQueryInput.value = "";
   recordQueryClear.hidden = true;
+  autoSelectNextRecord = false;
   loadRecords(0);
+});
+byId("verify-back")?.addEventListener("click", () => {
+  if (verifyContext?.queryId) {
+    openQuestionId = verifyContext.queryId;
+  }
+  userSwitchedView = true;
+  changeView("questions");
+});
+byId("verify-close")?.addEventListener("click", () => {
+  verifyContext = null;
+  renderVerifyBanner();
 });
 byId("questions-filter-pills").addEventListener("click", (ev) => {
   const btn = ev.target.closest("button[data-qfilter]");
@@ -889,12 +1065,12 @@ byId("questions-search").addEventListener("input", (ev) => {
   renderQuestions();
 });
 
-byId("tab-questions").addEventListener("click", () => changeView("questions"));
-byId("tab-records").addEventListener("click", () => changeView("records"));
-byId("tab-search").addEventListener("click", () => changeView("search"));
-byId("tab-logs").addEventListener("click", () => changeView("logs"));
+byId("tab-questions").addEventListener("click", () => { userSwitchedView = true; changeView("questions"); });
+byId("tab-records").addEventListener("click", () => { userSwitchedView = true; changeView("records"); });
+byId("tab-search").addEventListener("click", () => { userSwitchedView = true; changeView("search"); });
+byId("tab-logs").addEventListener("click", () => { userSwitchedView = true; changeView("logs"); });
 for (const name of Object.keys(backendNames)) {
-  byId("tab-" + name).addEventListener("click", () => changeView(name));
+  byId("tab-" + name).addEventListener("click", () => { userSwitchedView = true; changeView(name); });
 }
 backendFilter.addEventListener("submit", (event) => {
   event.preventDefault();

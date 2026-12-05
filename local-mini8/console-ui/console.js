@@ -2176,7 +2176,8 @@ async function storagePage(gen, query) {
   const formatTaskOption = (t) => {
     const st = statusLabels[t.status] || t.status || "";
     const mode =
-      t.ephemeral_backend_destroyed || t.backend_mode === "ephemeral-docker"
+      t.ephemeral_backend_destroyed ||
+      (t.backend_mode === "ephemeral-docker" && t.status !== "running")
         ? "快照"
         : "实时";
     const scoreTxt = t.score != null ? ` · ${percent(t.score)}` : "";
@@ -2506,15 +2507,27 @@ async function storagePage(gen, query) {
 
       let targetStore = "";
       let targetQuery = wantedQuery || "";
-      if (targetQuery) {
+      let targetUnit = wantedUnit || "";
+      let deepMissed = false;
+      if (wantedStore && allStores.some((s) => s.id === wantedStore)) {
+        targetStore = wantedStore;
+      } else if (wantedHistory) {
+        const byHist = allStores.find((s) => s.name === wantedHistory);
+        if (byHist) targetStore = byHist.id;
+      }
+      if (!targetStore && targetQuery) {
         const matchedQ = allQuestions.find((q) => q.query_id === targetQuery);
         if (matchedQ) targetStore = matchedQ.store_id;
       }
-      if (!targetStore && wantedStore && allStores.some((s) => s.id === wantedStore)) {
-        targetStore = wantedStore;
-      } else if (!targetStore && wantedHistory) {
-        const byHist = allStores.find((s) => s.name === wantedHistory);
-        if (byHist) targetStore = byHist.id;
+      if (!targetStore && (wantedStore || wantedHistory || wantedQuery)) {
+        deepMissed = true;
+        targetQuery = "";
+        targetUnit = "";
+      } else if (targetStore && targetQuery) {
+        const belongs = allQuestions.some(
+          (q) => q.query_id === targetQuery && q.store_id === targetStore,
+        );
+        if (!belongs && allQuestions.length > 0) targetQuery = "";
       }
       if (!targetStore) {
         if (allQuestions.length > 0) {
@@ -2529,6 +2542,11 @@ async function storagePage(gen, query) {
       }
       activeStoreId = targetStore;
       activeQueryId = targetQuery;
+      activeUnitId = targetUnit;
+      if (deepMissed) {
+        pickerOpen = true;
+        notify(`未在当前任务中找到指定历史快照（${wantedHistory || wantedQuery || wantedStore}），已切换至可用样本`);
+      }
       setPickerOpen(pickerOpen && allStores.length > 0);
       renderPicker();
       frame();

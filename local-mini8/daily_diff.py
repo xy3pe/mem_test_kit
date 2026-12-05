@@ -16,6 +16,7 @@ from datetime import datetime
 from html import escape
 from pathlib import Path
 from typing import Any, Mapping, Sequence
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from failure_diagnosis import failure_label, failure_tone
@@ -1472,16 +1473,18 @@ def render_daily_diff_html(
             else ""
         )
         hid_val = str(q.get("history_id") or "")
+        qid_enc = escape(quote(str(q["query_id"]), safe=""))
+        hid_enc = escape(quote(hid_val, safe=""))
         b_mem_link = (
             f' <a class="chip" style="float:right;font-size:.74rem;padding:2px 8px;text-decoration:none" '
-            f'href="/#/storage?task={escape(base_mem_task_id)}&amp;history={escape(hid_val)}&amp;query={escape(q["query_id"])}" '
+            f'href="/#/storage?task={escape(quote(base_mem_task_id, safe=""))}&amp;history={hid_enc}&amp;query={qid_enc}" '
             f'target="_blank" rel="noopener noreferrer">查看样本记忆 ↗</a>'
             if (base_mem_task_id and hid_val)
             else ""
         )
         h_mem_link = (
             f' <a class="chip" style="float:right;font-size:.74rem;padding:2px 8px;text-decoration:none" '
-            f'href="/#/storage?task={escape(head_mem_task_id)}&amp;history={escape(hid_val)}&amp;query={escape(q["query_id"])}" '
+            f'href="/#/storage?task={escape(quote(head_mem_task_id, safe=""))}&amp;history={hid_enc}&amp;query={qid_enc}" '
             f'target="_blank" rel="noopener noreferrer">查看样本记忆 ↗</a>'
             if (head_mem_task_id and hid_val)
             else ""

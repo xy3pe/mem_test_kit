@@ -103,6 +103,7 @@ class MemoryInspectorIntegrationTests(unittest.TestCase):
                         "tier": "semantic",
                         "lifecycle": "active",
                         "tags": ["diet"],
+                        "temporal": {"event_time": "2026-05-19T08:30:00Z"},
                         "layers": {"l0": "用户对花生过敏", "l1": "饮食禁忌：花生过敏"},
                         "segments": [{"content": "注意我对花生严重过敏，不能吃坚果酱。"}],
                     },
@@ -284,10 +285,13 @@ class MemoryInspectorIntegrationTests(unittest.TestCase):
         self.assertEqual(listed["items"][0]["id"], "unit_a1")
         self.assertEqual(listed["tier_counts"], {"": 1, "episodic": 1})
 
-        # Tag search works offline
+        # Tag and temporal search work offline
         code, by_tag = req("POST", f"/api/explorer/{task_id}/{store_a}/list", {"scope": scope_a, "query": "diet"})
         self.assertEqual(code, 200)
         self.assertEqual([u["id"] for u in by_tag["items"]], ["unit_a2"])
+        code, by_time = req("POST", f"/api/explorer/{task_id}/{store_a}/list", {"scope": scope_a, "query": "2026-05-19"})
+        self.assertEqual(code, 200)
+        self.assertEqual([u["id"] for u in by_time["items"]], ["unit_a2"])
 
         # Full list returns tier_counts across all tiers
         code, all_list = req("POST", f"/api/explorer/{task_id}/{store_a}/list", {"scope": scope_a})
@@ -375,6 +379,30 @@ class MemoryInspectorIntegrationTests(unittest.TestCase):
         self.assertIn(f"/#/storage?task={tid_a}&amp;history=", online_diff_html)
         self.assertIn(f"/#/storage?task={tid_b}&amp;history=", online_diff_html)
 
+        # Diff HTML URL-encodes special characters (#, +, &) in history_id and query_id
+        special_diff = deepcopy(diff_doc)
+        special_diff["questions"][0]["history_id"] = "hist+a&b"
+        special_diff["questions"][0]["query_id"] = "conv-48#q0003"
+        special_html = render_daily_diff_html(
+            special_diff,
+            console_tasks=[
+                {"role": "Base", "id": tid_a, "task_id": tid_a, "name": "Run A", "report_href": f"/reports/{tid_a}/daily_eval_report.html"},
+                {"role": "Head", "id": tid_b, "task_id": tid_b, "name": "Run B", "report_href": f"/reports/{tid_b}/daily_eval_report.html"},
+            ],
+        )
+        self.assertIn(f"/#/storage?task={tid_a}&amp;history=hist%2Ba%26b&amp;query=conv-48%23q0003", special_html)
+
+    def test_resolve_report_task_matches_relative_run_dir_without_leading_slash(self):
+        rel_task = tasks.create(self.root, self.cfg)
+        folder = self.root / rel_task["id"]
+        doc = tasks.read_task(folder)
+        doc.update(status="succeeded", daily_run_dir="2026-12-06/agent_memory__rel_run")
+        tasks.write_json(folder / "task.json", doc)
+        self.assertEqual(
+            console_explorer.resolve_report_task(self.root, date="2026-12-06", run_name="agent_memory__rel_run"),
+            rel_task["id"],
+        )
+
     def test_fast_unit_stats_large_indented_json_and_thinking_split(self):
         # Verify byte-level counting on > 64 KiB indented snapshot files matches exact len(persisted_units)
         large_path = self.root / "large_snapshot.json"
@@ -406,6 +434,13 @@ class MemoryInspectorIntegrationTests(unittest.TestCase):
         src, cnt = console_explorer._store_unit_stats(large_path)
         self.assertEqual(src, "longmemeval")
         self.assertEqual(cnt, 220)
+
+        # Verify mmap chunk-boundary counting is exact even with tiny chunk_size=13
+        import mmap as _mmap
+        with large_path.open("rb") as fh, _mmap.mmap(fh.fileno(), 0, access=_mmap.ACCESS_READ) as mm:
+            s_i = mm.find(b'\n  "persisted_units": [')
+            e_i = mm.find(b"\n  ],", s_i)
+            self.assertEqual(console_explorer._count_bytes_in_mmap(mm, b"\n    {", s_i, e_i, chunk_size=13), 220)
 
         empty_large = self.root / "empty_large.json"
         empty_large.write_text(

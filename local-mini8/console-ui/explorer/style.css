@@ -263,6 +263,98 @@ code {
   flex: 1 1 200px;
 }
 
+/* Verification return banner (when jumping from a question to snapshot search) */
+.verify-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px;
+  background: var(--accent-wash);
+  border-bottom: 1px solid var(--accent-border);
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+.verify-banner-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+}
+.verify-back-btn {
+  min-height: 28px;
+  padding: 2px 10px;
+  font-size: 0.79rem;
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--panel);
+  border-color: var(--accent-border);
+}
+.verify-back-btn:hover:not(:disabled) {
+  background: #ffe8d6;
+  color: var(--accent-hover);
+}
+.verify-context {
+  flex: 1 1 200px;
+  min-width: 0;
+  font-size: 0.81rem;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.verify-close-btn {
+  min-height: 26px;
+  padding: 2px 8px;
+  font-size: 0.76rem;
+  color: var(--muted);
+  background: transparent;
+  border-color: transparent;
+}
+.verify-close-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.7);
+  border-color: var(--stroke-strong);
+  color: var(--text);
+}
+.verify-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.verify-chips-label {
+  font-size: 0.76rem;
+  color: var(--muted);
+  font-weight: 560;
+}
+.verify-chip {
+  min-height: 26px;
+  padding: 2px 9px;
+  font-size: 0.77rem;
+  font-weight: 520;
+  border-radius: 999px;
+  background: var(--panel);
+  border: 1px solid var(--stroke-strong);
+  color: var(--text-2);
+}
+.verify-chip:hover:not(:disabled) {
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+.verify-chip[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+  font-weight: 600;
+}
+.hit-mark {
+  background: #fde68a;
+  color: var(--text);
+  padding: 0 2px;
+  border-radius: 3px;
+}
+.records-table .col-tag {
+  width: 68px;
+  white-space: nowrap;
+  text-align: center;
+}
+
 /* Questions view */
 .q-filters {
   display: inline-flex;

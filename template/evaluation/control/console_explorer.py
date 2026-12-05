@@ -1,6 +1,7 @@
 """Bind the local Explorer to an evaluation task and its recorded storage allocation."""
 
 import json
+import mmap
 import os
 import re
 import socket
@@ -61,7 +62,8 @@ def resolve_report_task(root, *, date: str, run_name: str) -> str | None:
     """Resolve a console task ID for a console-served daily report (/daily-reports/<date>/<run_name>/...)."""
     if not date or not run_name:
         return None
-    suffix = f"/{date}/{run_name}"
+    rel_suffix = f"{date}/{run_name}"
+    suffix = f"/{rel_suffix}"
     candidates: list[tuple[str, str]] = []
     for path in root.glob("*/task.json"):
         if not tasks.ID.fullmatch(path.parent.name):
@@ -78,9 +80,9 @@ def resolve_report_task(root, *, date: str, run_name: str) -> str | None:
         run_dir = str(task.get("daily_run_dir") or "").replace("\\", "/").rstrip("/")
         target_id = str(task.get("daily_target_id") or "")
         matched = False
-        if run_dir.endswith(suffix):
+        if run_dir == rel_suffix or run_dir.endswith(suffix):
             matched = True
-        elif batch == date and (target_id == run_name or run_dir.endswith("/" + run_name)):
+        elif batch == date and (target_id == run_name or run_dir == run_name or run_dir.endswith("/" + run_name)):
             matched = True
         if matched:
             candidates.append((str(task.get("created") or ""), str(task["id"])))
@@ -176,9 +178,23 @@ def _metadata(path):
     return _store_metadata(path, stat.st_mtime_ns, stat.st_size)
 
 
+def _count_bytes_in_mmap(
+    mm: mmap.mmap, needle: bytes, start: int, end: int, chunk_size: int = 1024 * 1024
+) -> int:
+    total = 0
+    overlap = len(needle) - 1
+    pos = start
+    while pos < end:
+        stop = min(end, pos + chunk_size)
+        view_end = min(end, stop + overlap)
+        total += mm[pos:view_end].count(needle)
+        pos = stop
+    return total
+
+
 @lru_cache(maxsize=1024)
 def _cached_store_unit_stats(path_str: str, mtime_ns: int, size: int) -> tuple[str, int]:
-    """Return (source_id, persisted_unit_count) without full JSON parsing on indented multi-MB snapshots."""
+    """Return (source_id, persisted_unit_count) via streaming mmap scan without full JSON parsing."""
     del mtime_ns
     path = Path(path_str)
     if size <= 65536:
@@ -186,22 +202,23 @@ def _cached_store_unit_stats(path_str: str, mtime_ns: int, size: int) -> tuple[s
         raw = doc.get("persisted_units")
         unit_count = len(raw) if isinstance(raw, list) else 0
         return str(doc.get("source_id") or ""), unit_count
-    raw_bytes = path.read_bytes()
-    head = raw_bytes[:4096].decode("utf-8", errors="ignore")
-    sm = _HEAD_SOURCE_RE.search(head)
-    source_id = json.loads(sm.group(1)) if sm else ""
-    if raw_bytes.find(b'\n  "persisted_units": []') != -1:
-        return str(source_id or ""), 0
-    s_idx = raw_bytes.find(b'\n  "persisted_units": [')
-    if s_idx != -1:
-        e_idx = raw_bytes.find(b"\n  ],", s_idx)
-        if e_idx == -1:
-            e_idx = raw_bytes.find(b"\n  ]\n", s_idx)
-        if e_idx != -1:
-            # In valid indent=2 JSON, raw newlines cannot appear inside string literals,
-            # so "\n    {" inside persisted_units matches top-level unit objects 1:1.
-            return str(source_id or ""), raw_bytes.count(b"\n    {", s_idx, e_idx)
-    doc = json.loads(raw_bytes.decode("utf-8"))
+    with path.open("rb") as handle:
+        head = handle.read(4096).decode("utf-8", errors="ignore")
+        sm = _HEAD_SOURCE_RE.search(head)
+        source_id = json.loads(sm.group(1)) if sm else ""
+        with mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as mm:
+            if mm.find(b'\n  "persisted_units": []') != -1:
+                return str(source_id or ""), 0
+            s_idx = mm.find(b'\n  "persisted_units": [')
+            if s_idx != -1:
+                e_idx = mm.find(b"\n  ],", s_idx)
+                if e_idx == -1:
+                    e_idx = mm.find(b"\n  ]\n", s_idx)
+                if e_idx != -1:
+                    # In valid indent=2 JSON, raw newlines cannot appear inside string literals,
+                    # so "\n    {" inside persisted_units matches top-level unit objects 1:1.
+                    return str(source_id or ""), _count_bytes_in_mmap(mm, b"\n    {", s_idx, e_idx)
+    doc = tasks.read_json(path)
     raw = doc.get("persisted_units")
     unit_count = len(raw) if isinstance(raw, list) else 0
     return str(doc.get("source_id") or ""), unit_count
@@ -449,7 +466,7 @@ def _unit_search_blob(unit: dict) -> str:
         for seg in segments:
             if isinstance(seg, dict) and seg.get("content"):
                 parts.append(str(seg["content"]))
-    for key in ("tags", "provenance", "source_ref", "user_metadata", "system_metadata"):
+    for key in ("tags", "temporal", "provenance", "source_ref", "user_metadata", "system_metadata"):
         val = unit.get(key)
         if val:
             try:
