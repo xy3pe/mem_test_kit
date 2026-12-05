@@ -695,6 +695,76 @@ def canonical_from_full_yaml(
     )
 
 
+def canonical_from_sdk_profile(
+    sdk_profile: Mapping[str, Any],
+    *,
+    base_preset: str = "baseline_top50",
+    engine: str = DEFAULT_ENGINE,
+    access_mode: str = "sdk",
+    current_method: Mapping[str, Any] | None = None,
+    extra_specs: Mapping[str, Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Convert a Level 2 SDK Canvas profile dict back into canonical method state.
+
+    Only projects pure method keys present in BASE_METHOD_DEFAULTS / extra_specs (never
+    leaking SDK infra/wiring keys such as fulltext_store.*/entity_store.*/llm.*) and
+    preserves pure-method keys absent from sdk.BASE (globals.add_infer, classifier.default.target).
+    """
+    if not isinstance(sdk_profile, Mapping):
+        raise ValueError("sdk_profile 必须是对象映射")
+    flat_all = _flatten_leaf_map(sdk_profile)
+    pure_keys = set(_flatten_leaf_map(BASE_METHOD_DEFAULTS))
+    if isinstance(extra_specs, Mapping):
+        pure_keys.update(extra_specs.keys())
+
+    # Start from the current resolved pure-method tree so fields omitted by sdk.BASE
+    # (notably globals.add_infer and classifier.default.target) are preserved intact.
+    preserved_flat: dict[str, Any] = {}
+    if isinstance(current_method, Mapping):
+        try:
+            cur_res = resolve_canonical_method(current_method, extra_specs=extra_specs)
+            preserved_flat = _flatten_leaf_map(cur_res["resolved"])
+        except ValueError:
+            preserved_flat = {}
+
+    merged_flat: dict[str, Any] = dict(preserved_flat)
+    for k, v in flat_all.items():
+        if _is_forbidden_override_key(k):
+            continue
+        if k not in pure_keys:
+            continue
+        if isinstance(v, str) and v.startswith("${") and v.endswith("}"):
+            continue
+        merged_flat[k] = v
+
+    # sdk.BASE never models globals.add_infer or classifier.default.target, so keep them
+    # anchored to the previous pure-method state instead of dropping write_infer.
+    for canvas_absent_key in ("globals.add_infer", "classifier.default.target"):
+        if canvas_absent_key in preserved_flat and canvas_absent_key not in flat_all:
+            merged_flat[canvas_absent_key] = preserved_flat[canvas_absent_key]
+
+    clean_tree: dict[str, Any] = {}
+    for k, v in merged_flat.items():
+        if _is_forbidden_override_key(k):
+            continue
+        node = clean_tree
+        parts = k.split(".")
+        for part in parts[:-1]:
+            nxt = node.get(part)
+            if not isinstance(nxt, dict):
+                nxt = {}
+                node[part] = nxt
+            node = nxt
+        node[parts[-1]] = v
+    return canonical_from_full_yaml(
+        yaml.safe_dump(clean_tree, sort_keys=True, allow_unicode=True),
+        base_preset=base_preset,
+        engine=engine,
+        access_mode=access_mode,
+        extra_specs=extra_specs,
+    )
+
+
 def to_console_fields(canonical_doc: Mapping[str, Any]) -> dict[str, Any]:
     """Translate canonical method doc into fields consumed by daily_console/build_target_entry."""
     res = resolve_canonical_method(canonical_doc)

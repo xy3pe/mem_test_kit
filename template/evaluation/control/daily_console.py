@@ -936,6 +936,8 @@ def start(
             if resolved_keys.get("api_key"):
                 env["API_KEY"] = resolved_keys["api_key"]
                 env["MINI8_PROVIDER_KEY"] = resolved_keys["api_key"]
+            if resolved_keys.get("qa_api_key"):
+                env["QA_API_KEY"] = resolved_keys["qa_api_key"]
             if resolved_keys.get("judge_api_key"):
                 env["JUDGE_API_KEY"] = resolved_keys["judge_api_key"]
             if resolved_keys.get("embedding_api_key"):
@@ -1354,6 +1356,8 @@ def launch_from_profile(
         runtime=runtime,
         bench=bench,
         name_override=name_override,
+        allow_local=allow_local_sut,
+        task_root=root,
     )
     meta = profiles.profile_metadata_for_target(system_profile, model_profile)
     created = create(

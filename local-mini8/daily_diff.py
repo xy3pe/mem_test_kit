@@ -1571,6 +1571,8 @@ def render_daily_diff_html(
     if lat_cmp:
         lw = lat_cmp.get("write") or {}
         lr = lat_cmp.get("retrieval_paired_net_ms") or {}
+        lr_cold = lat_cmp.get("retrieval_paired_both_cold_ms") or {}
+        lr_warm = lat_cmp.get("retrieval_paired_both_warm_ms") or {}
         ll = lat_cmp.get("retrieval_paired_local_ms") or {}
         le = lat_cmp.get("user_e2e_paired_seconds") or {}
         lat_rows = [
@@ -1589,12 +1591,34 @@ def render_daily_diff_html(
                 lw.get("delta_effective_mean_pct"),
             ),
             (
-                "配对检索净耗时 P50 / P95（ms）",
+                "配对检索净耗时 P50 / P95（ms，混合）",
                 str(lr.get("paired_count", 0)),
                 f"{_fmt_num((lr.get('base') or {}).get('p50'), digits=1)} / {_fmt_num((lr.get('base') or {}).get('p95'), digits=1)}",
                 f"{_fmt_num((lr.get('head') or {}).get('p50'), digits=1)} / {_fmt_num((lr.get('head') or {}).get('p95'), digits=1)}",
                 lr.get("delta_p95_pct"),
             ),
+        ]
+        if (lr_cold.get("paired_count") or 0) > 0:
+            lat_rows.append(
+                (
+                    "配对检索净耗时 P50 / P95（ms，双冷）",
+                    str(lr_cold.get("paired_count", 0)),
+                    f"{_fmt_num((lr_cold.get('base') or {}).get('p50'), digits=1)} / {_fmt_num((lr_cold.get('base') or {}).get('p95'), digits=1)}",
+                    f"{_fmt_num((lr_cold.get('head') or {}).get('p50'), digits=1)} / {_fmt_num((lr_cold.get('head') or {}).get('p95'), digits=1)}",
+                    lr_cold.get("delta_p95_pct"),
+                )
+            )
+        if (lr_warm.get("paired_count") or 0) > 0:
+            lat_rows.append(
+                (
+                    "配对检索净耗时 P50 / P95（ms，双暖）",
+                    str(lr_warm.get("paired_count", 0)),
+                    f"{_fmt_num((lr_warm.get('base') or {}).get('p50'), digits=1)} / {_fmt_num((lr_warm.get('base') or {}).get('p95'), digits=1)}",
+                    f"{_fmt_num((lr_warm.get('head') or {}).get('p50'), digits=1)} / {_fmt_num((lr_warm.get('head') or {}).get('p95'), digits=1)}",
+                    lr_warm.get("delta_p95_pct"),
+                )
+            )
+        lat_rows.extend([
             (
                 "配对检索本地引擎 P50 / P95（ms）",
                 str(ll.get("paired_count", 0)),
@@ -1609,7 +1633,7 @@ def render_daily_diff_html(
                 f"{_fmt_num((le.get('head') or {}).get('p50'), digits=2)} / {_fmt_num((le.get('head') or {}).get('p95'), digits=2)}",
                 le.get("delta_p95_pct"),
             ),
-        ]
+        ])
         lat_tr = "".join(
             f'<tr><td class="col-nowrap"><strong>{escape(lbl)}</strong></td>'
             f'<td class="num">{escape(cnt)}</td>'
@@ -1720,10 +1744,15 @@ def render_daily_diff_html(
             f'<td><code>{escape(json.dumps(c.get("head"), ensure_ascii=False))}</code></td></tr>'
             for c in cfg_changes[:40]
         )
+        cfg_trunc_note = (
+            f'<p class="note">仅展示前 40 项，共 {len(cfg_changes)} 项变更（完整差异见 daily_diff.json）。</p>'
+            if len(cfg_changes) > 40
+            else ""
+        )
         cfg_diff_html = (
             f'<details id="sec-cfg-diff" style="margin:12px 0" {"open" if len(cfg_changes) <= 8 else ""}>'
             f'<summary><strong>配置与模型差异（Config Diff · 共 {len(cfg_changes)} 项变更）</strong></summary>'
-            f'<div style="margin-top:8px">{judge_warn_html}'
+            f'<div style="margin-top:8px">{judge_warn_html}{cfg_trunc_note}'
             f'<div class="scroll"><table><thead><tr><th>配置路径</th><th>变更</th><th>Base</th><th>Head</th></tr></thead>'
             f'<tbody>{cfg_rows_html}</tbody></table></div></div></details>'
         )
@@ -1878,9 +1907,17 @@ def render_daily_diff_html(
     if (pNext) pNext.disabled = page >= pages;
     var reBtn = document.getElementById('diff-reeval-btn');
     if (reBtn) {{
-      reBtn.disabled = total === 0;
-      reBtn.textContent = '用当前筛选的 ' + total + ' 题发起定向复测 →';
-      reBtn.dataset.qids = matched.slice(0, 100).map(function(r){{ return r.getAttribute('data-qid') || ''; }}).filter(Boolean).join(',');
+      var seenQ = {{}};
+      var uniqQ = [];
+      matched.forEach(function(r){{
+        var q = (r.getAttribute('data-qid') || '').trim();
+        if (q && !seenQ[q]) {{ seenQ[q] = true; uniqQ.push(q); }}
+      }});
+      reBtn.disabled = uniqQ.length === 0;
+      reBtn.textContent = uniqQ.length > 100
+        ? ('用当前筛选的前 100 / ' + uniqQ.length + ' 题发起定向复测 →')
+        : ('用当前筛选的 ' + uniqQ.length + ' 题发起定向复测 →');
+      reBtn.dataset.qids = uniqQ.slice(0, 100).join(',');
     }}
   }}
   tbl.addEventListener('click', function(e){{

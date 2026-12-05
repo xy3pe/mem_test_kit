@@ -445,10 +445,16 @@ def _accuracy_summary_for_outcomes(
     failed = [o for o in outcomes if o.status == "failed"]
     blocked = [o for o in outcomes if o.status == "blocked"]
 
-    scored_values = [float(o.score) for o in succeeded if o.score is not None]
+    scored_values = [
+        float(o.score) for o in succeeded
+        if o.score is not None and math.isfinite(float(o.score))
+    ]
     binary = [o for o in succeeded if o.passed is not None]
     binary_correct = sum(1 for o in binary if o.passed)
-    continuous = [o for o in succeeded if o.passed is None and o.score is not None]
+    continuous = [
+        o for o in succeeded
+        if o.passed is None and o.score is not None and math.isfinite(float(o.score))
+    ]
 
     overall_mean = (sum(scored_values) / len(scored_values)) if scored_values else None
     overall_mean_planned = (
@@ -468,7 +474,10 @@ def _accuracy_summary_for_outcomes(
     by_dataset = []
     for src in sorted(by_source):
         rows = by_source[src]
-        valid = [r for r in rows if r.status == "succeeded" and r.score is not None]
+        valid = [
+            r for r in rows
+            if r.status == "succeeded" and r.score is not None and math.isfinite(float(r.score))
+        ]
         metrics = sorted({r.metric_name for r in valid if r.metric_name})
         src_binary = [r for r in valid if r.passed is not None]
         src_pass = sum(1 for r in src_binary if r.passed) if src_binary else None
@@ -1571,6 +1580,8 @@ def _fmt_num(value: Any, *, digits: int = 2) -> str:
     if isinstance(value, int):
         return f"{value:,}"
     if isinstance(value, float):
+        if not math.isfinite(value):
+            return "—"
         if value.is_integer():
             return f"{int(value):,}"
         return f"{value:,.{digits}f}"
@@ -1578,9 +1589,9 @@ def _fmt_num(value: Any, *, digits: int = 2) -> str:
 
 
 def _fmt_pct(value: float | None) -> str:
-    if value is None:
+    if value is None or isinstance(value, bool) or not math.isfinite(float(value)):
         return "—"
-    return f"{value:.2f}%"
+    return f"{float(value):.2f}%"
 
 
 def _fmt_toggle(value: Any) -> str:
@@ -3406,6 +3417,14 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
         )
 
     all_q_rows = s3["questions"]
+    primary_cutoff_int = int(s3.get("primary_cutoff") or 0)
+    cutoffs_list = [int(c) for c in (s2.get("cutoffs") or s3.get("cutoffs") or ()) if str(c).isdigit()]
+    multi_cutoff = len(cutoffs_list) > 1
+    primary_q_rows = (
+        [r for r in all_q_rows if int(r.get("top_k", 0)) == primary_cutoff_int]
+        if multi_cutoff
+        else all_q_rows
+    ) or all_q_rows
     tok_by_key_html: dict[tuple[str, str, int], Mapping[str, Any]] = {
         (str(r["source_id"]), str(r["query_id"]), int(r["top_k"])): r
         for r in (s4.get("questions") or ())
@@ -3434,13 +3453,13 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
 
     failed_count_all = sum(
         1
-        for r in all_q_rows
+        for r in primary_q_rows
         if isinstance(r.get("diagnosis"), Mapping)
         and r["diagnosis"].get("code") not in {"", "passed"}
     )
     slow_count_all = 0
     if is_finite_number(slow_ret_threshold_ms) and float(slow_ret_threshold_ms) > 0.0:
-        for r in all_q_rows:
+        for r in primary_q_rows:
             dr = dur_by_key_html.get((str(r["source_id"]), str(r["query_id"]), int(r["top_k"])), {})
             rm = _row_ret_ms(dr)
             if rm is not None and rm >= float(slow_ret_threshold_ms):
@@ -3449,7 +3468,7 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
     diag_counts_all: Counter[str] = Counter()
     diag_labels_all: dict[str, str] = {}
     ds_labels_all: dict[str, str] = {}
-    for r in all_q_rows:
+    for r in primary_q_rows:
         ds_labels_all[str(r["source_id"])] = str(r["dataset_name"])
         d = r.get("diagnosis") if isinstance(r.get("diagnosis"), Mapping) else {}
         c = str(d.get("code") or "")
@@ -3458,7 +3477,7 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
             diag_labels_all[c] = str(d.get("label") or c)
 
     filter_chips = [
-        f'<button type="button" class="chip active" data-filter-mode="all">全部 ({len(all_q_rows)})</button>',
+        f'<button type="button" class="chip active" data-filter-mode="all">{"主 Top " + str(primary_cutoff_int) + " " if multi_cutoff else ""}全部 ({len(primary_q_rows)})</button>',
     ]
     if failed_count_all:
         filter_chips.append(
@@ -3466,12 +3485,19 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
         )
     if slow_count_all and is_finite_number(slow_ret_threshold_ms):
         filter_chips.append(
-            f'<button type="button" class="chip" data-filter-mode="slow">仅看慢检索 &ge;{_fmt_num(slow_ret_threshold_ms, digits=0)}ms ({slow_count_all})</button>'
+            f'<button type="button" class="chip" data-filter-mode="slow">仅看慢检索 &ge;{escape(_fmt_num(slow_ret_threshold_ms, digits=0))}ms ({slow_count_all})</button>'
         )
     for code, cnt in diag_counts_all.most_common():
         filter_chips.append(
             f'<button type="button" class="chip" data-filter-diag="{escape(code)}">{escape(diag_labels_all[code])} ({cnt})</button>'
         )
+    topk_select_html = ""
+    if multi_cutoff:
+        topk_opts = "".join(
+            f'<option value="{c}"{" selected" if c == primary_cutoff_int else ""}>Top {c}{"（主评）" if c == primary_cutoff_int else ""}</option>'
+            for c in sorted(set(cutoffs_list))
+        ) + '<option value="">全部 Top K</option>'
+        topk_select_html = f'<select id="q-topk-filter" class="filter-select" aria-label="按 Top K 筛选">{topk_opts}</select>'
     ds_select_html = ""
     if len(ds_labels_all) > 1:
         opts = '<option value="">全部数据集</option>' + "".join(
@@ -3517,7 +3543,7 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
         f'<div class="q-toolbar" id="q-toolbar">'
         f"{view_tabs_html}"
         f'<div class="chip-group">{"".join(filter_chips)}</div>'
-        f"{ds_select_html}{sort_select_html}{search_html}{expand_btns}"
+        f"{topk_select_html}{ds_select_html}{sort_select_html}{search_html}{expand_btns}"
         f"</div>"
         f'<p class="note">提示：可切换「总览 / 详细耗时 / 详细 Token / 全部列」通览全部题目的分阶段耗时与含缓存等效 Token；点击任意行可就地展开题干、标准答案与召回证据；支持导出当前筛选结果为 CSV。</p>'
     )
@@ -3807,8 +3833,13 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
         ],
         col_classes=["col-nowrap", "num", "num", "num", "num", "num", "num"],
     )
+    tok_rows_pool = (
+        [r for r in s4["questions"] if int(r.get("top_k", 0)) == primary_cutoff_int]
+        if multi_cutoff
+        else s4["questions"]
+    ) or s4["questions"]
     top_tok_rows_html = sorted(
-        s4["questions"],
+        tok_rows_pool,
         key=_top_token_sort_key,
         reverse=True,
     )[:10]
@@ -3984,8 +4015,13 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
             )
         )
     sec5_profile_html = "\n".join(lp_html_blocks)
+    slow_rows_pool = (
+        [r for r in s5["questions"] if int(r.get("top_k", 0)) == primary_cutoff_int]
+        if multi_cutoff
+        else s5["questions"]
+    ) or s5["questions"]
     top_slow_rows_html = sorted(
-        s5["questions"],
+        slow_rows_pool,
         key=lambda r: _row_ret_ms(r) if _row_ret_ms(r) is not None else -1.0,
         reverse=True,
     )[:10]
@@ -4202,7 +4238,15 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
   var table = document.getElementById('q-detail-table');
   if (!table) return;
   var tbody = table.querySelector('tbody');
-  var state = {{view: 'overview', mode: 'all', diag: '', ds: '', q: '', sort: 'default', page: 1, pageSize: 25}};
+  var topkEl = document.getElementById('q-topk-filter');
+  var state = {{view: 'overview', mode: 'all', diag: '', ds: '', topk: topkEl ? topkEl.value : '', q: '', sort: 'default', page: 1, pageSize: 25}};
+  if (topkEl) {{
+    topkEl.addEventListener('change', function() {{
+      state.topk = topkEl.value || '';
+      state.page = 1;
+      applyFilters();
+    }});
+  }}
   var lastMatched = [];
   var pairs = [];
   tbody.querySelectorAll('tr.q-row').forEach(function(row) {{
@@ -4282,6 +4326,7 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
       if (state.mode === 'slow' && row.getAttribute('data-slow') !== '1') show = false;
       if (state.diag && row.getAttribute('data-diag') !== state.diag) show = false;
       if (state.ds && row.getAttribute('data-ds') !== state.ds) show = false;
+      if (state.topk && row.getAttribute('data-topk') !== state.topk) show = false;
       if (state.q && (row.getAttribute('data-search') || '').indexOf(state.q) === -1) show = false;
       if (show) {{
         matched.push(p);
@@ -4326,6 +4371,30 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
     }}
     if (prevBtn) prevBtn.disabled = state.page <= 1;
     if (nextBtn) nextBtn.disabled = state.page >= pages;
+    syncReevalButton();
+  }}
+  function collectMatchedUniqueQids() {{
+    var seen = {{}};
+    var uniq = [];
+    lastMatched.forEach(function(p) {{
+      var row = p.row;
+      var qid = (row.getAttribute('data-qid') || (row.querySelector('code') && row.querySelector('code').textContent) || '').trim();
+      if (qid && !seen[qid]) {{
+        seen[qid] = true;
+        uniq.push(qid);
+      }}
+    }});
+    return uniq;
+  }}
+  function syncReevalButton() {{
+    var btn = document.getElementById('q-reeval-targeted');
+    if (!btn || btn.hidden) return;
+    var uniq = collectMatchedUniqueQids();
+    btn.disabled = uniq.length === 0;
+    btn.textContent = uniq.length > 100
+      ? ('用当前筛选的前 100 / ' + uniq.length + ' 题发起定向复测 →')
+      : ('用当前筛选的 ' + uniq.length + ' 题发起定向复测 →');
+    btn.dataset.qids = uniq.slice(0, 100).join(',');
   }}
   function csvCell(val) {{
     var s = String(val == null ? '' : val).replace(/\\s+/g, ' ').trim();
@@ -4377,28 +4446,67 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
   }}
   var expBtn = document.getElementById('q-export-csv');
   if (expBtn) expBtn.addEventListener('click', exportCsv);
+  var isConsole = !!document.querySelector('meta[name="mem2-console"]');
+  var consoleTaskMeta = document.querySelector('meta[name="mem2-console-task"]');
+  var consoleRouteMeta = document.querySelector('meta[name="mem2-console-route"]');
+  var consoleTaskId = consoleTaskMeta ? (consoleTaskMeta.getAttribute('content') || '').trim() : '';
+  if (isConsole && consoleRouteMeta && consoleRouteMeta.getAttribute('content') === 'task') {{
+    var crumbEl = document.querySelector('.topbar .breadcrumbs');
+    if (crumbEl) {{
+      var curNode = crumbEl.querySelector('.crumb-cur');
+      var curTxt = curNode ? curNode.textContent : '';
+      crumbEl.innerHTML = '';
+      var aTasks = document.createElement('a');
+      aTasks.href = '/#/tasks';
+      aTasks.textContent = '任务管理';
+      crumbEl.appendChild(aTasks);
+      if (consoleTaskId) {{
+        var sep1 = document.createElement('span');
+        sep1.className = 'sep';
+        sep1.textContent = '/';
+        var aDetail = document.createElement('a');
+        aDetail.href = '/#/task/' + encodeURIComponent(consoleTaskId);
+        aDetail.textContent = '任务详情';
+        crumbEl.appendChild(sep1);
+        crumbEl.appendChild(aDetail);
+      }}
+      if (curTxt) {{
+        var sep2 = document.createElement('span');
+        sep2.className = 'sep';
+        sep2.textContent = '/';
+        var curSpan = document.createElement('span');
+        curSpan.className = 'crumb-cur';
+        curSpan.textContent = curTxt;
+        crumbEl.appendChild(sep2);
+        crumbEl.appendChild(curSpan);
+      }}
+    }}
+  }}
   var reevalBtn = document.getElementById('q-reeval-targeted');
-  if (reevalBtn && (location.protocol === 'http:' || location.protocol === 'https:')) {{
+  if (reevalBtn && isConsole) {{
     reevalBtn.hidden = false;
     reevalBtn.addEventListener('click', function() {{
-      var qids = [];
-      table.querySelectorAll('tr.q-row').forEach(function(r) {{
-        if (!r.hidden && qids.length < 100) {{
-          var qid = r.getAttribute('data-qid') || (r.querySelector('code') && r.querySelector('code').textContent) || '';
-          if (qid) qids.push(qid.trim());
-        }}
-      }});
-      if (qids.length) window.open('/#/launch?query_ids=' + encodeURIComponent(qids.join(',')), '_blank', 'noopener,noreferrer');
+      var qids = reevalBtn.dataset.qids || collectMatchedUniqueQids().slice(0, 100).join(',');
+      if (qids) window.open('/#/launch?query_ids=' + encodeURIComponent(qids), '_blank', 'noopener,noreferrer');
     }});
+    syncReevalButton();
   }}
-  if ((location.protocol === 'http:' || location.protocol === 'https:') && table.getAttribute('data-subject-type') === 'agent_memory') {{
+  if (isConsole && table.getAttribute('data-subject-type') === 'agent_memory') {{
     var attachMemoryLinks = function(taskId) {{
       if (!taskId) return;
       var slots = table.querySelectorAll('.q-mem-links[data-hid]');
+      var histSeenQids = {{}};
       var histCounts = {{}};
       slots.forEach(function(s) {{
         var h = s.getAttribute('data-hid') || '';
-        if (h) histCounts[h] = (histCounts[h] || 0) + 1;
+        var q = s.getAttribute('data-qid') || '';
+        if (!h) return;
+        if (!histSeenQids[h]) histSeenQids[h] = {{}};
+        var qk = q || ('_slot_' + Object.keys(histSeenQids[h]).length);
+        if (!histSeenQids[h][qk]) {{
+          histSeenQids[h][qk] = true;
+          histCounts[h] = (histCounts[h] || 0) + 1;
+        }}
       }});
       slots.forEach(function(slot) {{
         var hid = slot.getAttribute('data-hid') || '';
@@ -4425,16 +4533,9 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
       }});
     }};
     var directMatch = /^\/reports\/([0-9a-f]{{32}})(?:\/|$)/.exec(location.pathname);
-    if (directMatch) {{
-      attachMemoryLinks(directMatch[1]);
-    }} else {{
-      var dailyMatch = /^\/daily-reports\/([^/]+)\/([^/]+)\/daily_eval_report\.html$/.exec(location.pathname);
-      if (dailyMatch && typeof fetch === 'function') {{
-        fetch('/api/explorer/resolve-report?date=' + encodeURIComponent(dailyMatch[1]) + '&run=' + encodeURIComponent(dailyMatch[2]))
-          .then(function(r) {{ return r.ok ? r.json() : null; }})
-          .then(function(d) {{ if (d && d.task_id) attachMemoryLinks(d.task_id); }})
-          .catch(function() {{}});
-      }}
+    var resolvedTaskId = consoleTaskId || (directMatch ? directMatch[1] : '');
+    if (resolvedTaskId) {{
+      attachMemoryLinks(resolvedTaskId);
     }}
   }}
   var tb = document.getElementById('q-toolbar');

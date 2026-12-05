@@ -354,11 +354,11 @@ class MemoryInspectorIntegrationTests(unittest.TestCase):
         rep_a = build_daily_report(_sample_run_data(), generated_at="2026-12-05T01:00:00+08:00")
         rep_b = build_daily_report(_sample_run_data(), generated_at="2026-12-05T02:00:00+08:00")
 
-        # Single report HTML contains hidden .q-mem-links with history_id + runtime console attach script
+        # Single report HTML contains hidden .q-mem-links with history_id + server-meta console attach script
         html_single = render_daily_report_html(rep_a)
         self.assertIn('class="q-mem-links"', html_single)
         self.assertIn('data-subject-type="agent_memory"', html_single)
-        self.assertIn("/api/explorer/resolve-report", html_single)
+        self.assertIn('meta[name="mem2-console-task"]', html_single)
         self.assertIn("查看该样本记忆 ↗", html_single)
 
         # Diff HTML includes deep-links when console_tasks carries task_id, and omits them when offline
@@ -527,6 +527,148 @@ class MemoryInspectorIntegrationTests(unittest.TestCase):
         self.assertEqual(qcat["items"][0]["store_id"], store_a)
         self.assertEqual(qcat["items"][3]["store_id"], store_b)
         self.assertTrue(qcat["items"][3]["has_snapshot"])
+
+    def test_audit_regressions_csp_meta_profiles_cache_prune_and_metadata(self):
+        from evaluation.control import canonical_method_profile as cmp_mod
+        from evaluation.control import console_ops
+        from evaluation.control import console_profiles as profiles
+        import daily_summary
+
+        # 1) Critical #1 + A4 + A8: console.py injects <meta name="mem2-console-task"> into /daily-reports HTML
+        task_id, folder, _sa, _sb, _scope = self._seed_task_with_snapshot_and_report()
+        daily_dir = self.root / "reports" / "2026-12-05" / "agent_memory__baseline_top50"
+        daily_dir.mkdir(parents=True)
+        (daily_dir / "daily_eval_report.html").write_text(
+            "<!doctype html><html><head><title>Daily</title></head><body>ok</body></html>",
+            encoding="utf-8",
+        )
+        server = console.ThreadingHTTPServer(("127.0.0.1", 0), console.Handler)
+        server.task_root = server.sut = server.bench = self.root
+        server.daily_reports = self.root / "reports"
+        server.revision, server.credential = "a" * 40, ""
+        server.tags = []
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        with closing(http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)) as conn:
+            conn.request("GET", "/daily-reports/2026-12-05/agent_memory__baseline_top50/daily_eval_report.html")
+            resp = conn.getresponse()
+            body = resp.read().decode("utf-8")
+        self.assertEqual(resp.status, 200)
+        self.assertIn('<meta name="mem2-console" content="1">', body)
+        self.assertIn(f'<meta name="mem2-console-task" content="{task_id}">', body)
+
+        # 2) Critical #2: saving existing routine profile preserves routine_config_group/target_id/order/cutoffs
+        seed = profiles.save_system_profile(
+            self.root,
+            {
+                "id": "agent_memory__baseline_top50",
+                "name": "Baseline Top50",
+                "subject_id": "agent_memory",
+                "cutoff": 50,
+                "cutoffs": [10, 50],
+                "daily_routine": True,
+                "routine_config_group": "baseline_top50",
+                "routine_target_id": "agent_memory__baseline_top50",
+                "routine_order": 0,
+                "method": {"base_preset": "baseline_top50", "feature_packs": ["write_infer", "hybrid_recall"], "overrides": {}},
+            },
+        )
+        edited = profiles.save_system_profile(
+            self.root,
+            {
+                "name": "Baseline Top50 Edited",
+                "subject_id": "agent_memory",
+                "cutoff": 50,
+                "daily_routine": True,
+                "method": seed["method"],
+            },
+            profile_id=seed["id"],
+        )
+        self.assertEqual(edited["routine_config_group"], "baseline_top50")
+        self.assertEqual(edited["routine_target_id"], "agent_memory__baseline_top50")
+        self.assertEqual(edited["routine_order"], 0)
+        self.assertEqual(edited["cutoffs"], [10, 50])
+
+        # 3) Critical #2/#3: canonical_from_sdk_profile preserves write_infer & classifier without leaking SDK infra keys
+        resolved_before = cmp_mod.resolve_canonical_method(seed["method"])
+        sdk_proj = deepcopy(resolved_before["sdk_profile"])
+        sdk_proj["globals"]["entity_enabled"] = True
+        roundtripped = cmp_mod.canonical_from_sdk_profile(sdk_proj, current_method=seed["method"])
+        self.assertIn("write_infer", roundtripped["canonical"]["feature_packs"])
+        self.assertIn("entity_recall", roundtripped["canonical"]["feature_packs"])
+        self.assertEqual(roundtripped["resolved"]["classifier"]["default"]["target"], "llm")
+        leaked_keys = [
+            k for k in roundtripped["canonical"].get("overrides", {})
+            if k.startswith(("llm.", "embedder.", "kv_store.", "doc_store.", "vector_store.", "fulltext_store.", "entity_store."))
+        ]
+        self.assertEqual(leaked_keys, [])
+        self.assertEqual(console_explorer._format_index_range([2, 4, 6, 8, 10, 12]), "#2–#12（共 6 题）")
+        import daily_report as dr_mod
+        self.assertEqual(dr_mod._fmt_num(float("nan")), "—")
+        self.assertEqual(dr_mod._fmt_pct(float("inf")), "—")
+        self.assertEqual(daily_summary._fmt_pct(float("nan")), "—")
+
+        # 4) Critical #8 + B2: compile_profile_to_console_config blocks local path probe & respects cache_defaults
+        mod_prof = profiles.list_model_profiles(self.root)[0]
+        tasks.update_cache_default(self.root, {"llm": False})
+        cfg_ok = profiles.compile_profile_to_console_config(
+            edited, mod_prof, sample="mini", allow_local=False, task_root=self.root,
+        )
+        self.assertFalse(cfg_ok["cache"]["llm"])
+        with self.assertRaises(ValueError) as ctx_etc:
+            profiles.compile_profile_to_console_config(
+                edited, mod_prof, sample="mini", sut_source_cfg={"repo_url": "/etc", "ref": "main"}, allow_local=False,
+            )
+        with self.assertRaises(ValueError) as ctx_miss:
+            profiles.compile_profile_to_console_config(
+                edited, mod_prof, sample="mini", sut_source_cfg={"repo_url": "/nonexistent_dir_xyz", "ref": "main"}, allow_local=False,
+            )
+        self.assertEqual(str(ctx_etc.exception), str(ctx_miss.exception))
+
+        # 5) Critical #6 + B2: prune SystemExit maps to Conflict, alert_env_overrides exports notify_on_judge_change
+        console_ops.save_alert_policy(
+            self.root,
+            {"enabled": True, "webhook_url": "https://hooks.example/test", "max_score_drop_pct": 2.5,
+             "max_retrieval_p95_increase_pct": 20.0, "notify_on_judge_change": True},
+        )
+        env_ov = console_ops.alert_env_overrides(self.root)
+        self.assertEqual(env_ov.get("DAILY_NOTIFY_ON_JUDGE_CHANGE"), "true")
+
+        # 6) Required A2 + A5 + C5: cutoff mismatch ignored by _match_daily_baseline, NaN rejected, anchored allocation & corrupt task.json
+        self.assertFalse(daily_summary._is_strict_number(float("nan")))
+        self.assertFalse(daily_summary._is_strict_number(float("inf")))
+        matched = console._match_daily_baseline(
+            folder,
+            {"config": {"subject_id": "agent_memory", "cutoff": 10}, "has_report": True},
+            {"days": [{"runs": [{"date": "2026-12-05", "run_name": "agent_memory__baseline_top50",
+                                 "subject_id": "agent_memory", "subject_name": "Agent Memory",
+                                 "config_group": "baseline_top50", "cutoff": 50,
+                                 "planned": 422, "succeeded": 422, "is_official_main": True}]}]},
+        )
+        self.assertIsNone(matched)
+        bad_dir = self.root / ("9" * 32)
+        bad_dir.mkdir()
+        (bad_dir / "task.json").write_text("{broken json", encoding="utf-8")
+        self.assertEqual(len(console_explorer.task_catalog(self.root)), 1)
+        tricky_path = self.root / "tricky_alloc.json"
+        tricky_path.write_text(
+            json.dumps(
+                {
+                    "history_id": "hist_tricky",
+                    "sample_id": 7,
+                    "persisted_units": [{"id": f"u{i}", "text": 'mention "allocation": null inside text ' + "x" * 400} for i in range(200)],
+                    "allocation": _make_allocation("run_tricky", 7, _scope),
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        hid_t, sid_t, alloc_t = console_explorer._fast_extract_store_metadata(tricky_path)
+        self.assertEqual((hid_t, sid_t), ("hist_tricky", 7))
+        self.assertIsNotNone(alloc_t)
 
 
 if __name__ == "__main__":

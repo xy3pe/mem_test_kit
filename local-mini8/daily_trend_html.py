@@ -7,6 +7,7 @@ import math
 from html import escape
 from typing import Any, Mapping
 
+from failure_diagnosis import FAILURE_TAXONOMY
 from report_theme import (
     REPORT_THEME_CSS,
     THEME_INIT_SCRIPT,
@@ -103,6 +104,15 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
         ],
     )
 
+    diag_labels_map = {
+        "context_noise": "上下文干扰",
+        "reasoning_error": "推理/作答错误",
+        "format_mismatch": "格式偏差",
+        "judge_mismatch": "判分偏差",
+        "passed": "通过",
+        **{code: str(meta.get("label") or code) for code, meta in FAILURE_TAXONOMY.items()},
+    }
+    diag_labels_json = _safe_json_for_script(diag_labels_map)
     return f"""<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -246,16 +256,8 @@ tbody tr:hover td.col-sticky-r{{background:var(--surface-hover)}}
 (function(){{
   var DATA = {embedded_json};
   var COLORS = ['#ea580c','#0d9488','#d97706','#6366f1','#db2777','#0284c7','#84cc16'];
-  var DIAG_LABELS = {{
-    retrieval_miss: '召回缺失',
-    context_noise: '上下文干扰',
-    reasoning_error: '推理/作答错误',
-    runtime_error: '执行异常',
-    format_mismatch: '格式偏差',
-    judge_mismatch: '判分偏差',
-    passed: '通过'
-  }};
-  var allowServerDiff = document.documentElement.classList.contains('is-embed') || /^https?:$/i.test(location.protocol || '');
+  var DIAG_LABELS = {diag_labels_json};
+  var allowServerDiff = document.documentElement.classList.contains('is-embed') || !!document.querySelector('meta[name="mem2-console"]');
   var selEl = document.getElementById('sel-filter');
   var incEl = document.getElementById('show-incomplete');
   var autoYEl = document.getElementById('auto-scale-y');
@@ -437,6 +439,9 @@ tbody tr:hover td.col-sticky-r{{background:var(--surface-hover)}}
     }});
     var dates = Object.keys(xSet).sort();
     var seriesNames = Object.keys(seriesMap).sort();
+    seriesNames.forEach(function(name){{
+      seriesMap[name].sort(function(a, b){{ return xKeyOf(a).localeCompare(xKeyOf(b)); }});
+    }});
 
     document.getElementById('chart-legend').innerHTML = seriesNames.map(function(name, idx){{
       var col = COLORS[idx % COLORS.length];
@@ -450,7 +455,7 @@ tbody tr:hover td.col-sticky-r{{background:var(--surface-hover)}}
     if (!dates.length) {{
       svg.innerHTML = '<text x="480" y="160" text-anchor="middle" fill="var(--muted)" font-size="14">当前筛选下暂无可绘制的数据</text>';
     }} else {{
-      var padL = 62, padR = 46, padT = 30, padB = 44, W = 960, H = 320;
+      var padL = 62, padR = 72, padT = 30, padB = 44, W = 960, H = 320;
       var plotW = W - padL - padR, plotH = H - padT - padB;
       var xOf = function(d){{
         var i = dates.indexOf(d);
@@ -507,7 +512,9 @@ tbody tr:hover td.col-sticky-r{{background:var(--surface-hover)}}
       var step = Math.max(1, Math.ceil(dates.length / maxTicks));
       dates.forEach(function(d, idx){{
         if (idx % step === 0 || idx === dates.length - 1) {{
-          parts.push('<text x="' + xOf(d) + '" y="' + (H - 14) + '" text-anchor="middle" fill="var(--muted)" font-size="11">' + esc(fmtXAxis(d)) + '</text>');
+          var tx = xOf(d);
+          var anchor = tx > (W - padR - 24) ? 'end' : (tx < padL + 24 ? 'start' : 'middle');
+          parts.push('<text x="' + tx + '" y="' + (H - 14) + '" text-anchor="' + anchor + '" fill="var(--muted)" font-size="11">' + esc(fmtXAxis(d)) + '</text>');
         }}
       }});
       var commitShownAtX = {{}};
@@ -547,7 +554,8 @@ tbody tr:hover td.col-sticky-r{{background:var(--surface-hover)}}
               var anchorCol = isJudgeChg ? '#b45309' : col;
               parts.push('<line x1="' + cx + '" y1="' + padT + '" x2="' + cx + '" y2="' + (H - padB) + '" stroke="' + anchorCol + '" stroke-dasharray="3,3" opacity="0.5"/>');
               if (stack < 2) {{
-                parts.push('<text x="' + cx + '" y="' + (padT - 8 - stack * 11) + '" text-anchor="middle" fill="' + anchorCol + '" font-size="10" font-family="ui-monospace,monospace">' + esc(tagTxt) + '</text>');
+                var tagAnchor = cx > (W - padR - 56) ? 'end' : (cx < padL + 56 ? 'start' : 'middle');
+                parts.push('<text x="' + cx + '" y="' + (padT - 8 - stack * 11) + '" text-anchor="' + tagAnchor + '" fill="' + anchorCol + '" font-size="10" font-family="ui-monospace,monospace">' + esc(tagTxt) + '</text>');
               }}
             }}
           }}

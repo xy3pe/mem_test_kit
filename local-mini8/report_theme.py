@@ -19,8 +19,10 @@ _SAFE_CSS_COLOR_RE = re.compile(r"^[#a-zA-Z0-9(),.%_\s-]+$")
 # Synchronous head script prevents dark-mode flash of unstyled content (FOUC).
 THEME_INIT_SCRIPT = (
     "<script>"
-    "(function(){try{"
-    "var t=localStorage.getItem('mem2-report-theme');"
+    "(function(){"
+    "var t=null;"
+    "try{t=localStorage.getItem('mem2-report-theme');}catch(e){}"
+    "try{"
     "if(t!=='dark'&&t!=='light'){t=window.matchMedia&&window.matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light';}"
     "document.documentElement.setAttribute('data-theme',t);"
     "}catch(e){}})();"
@@ -221,11 +223,11 @@ th.col-subj{white-space:nowrap;line-height:1.3;min-width:140px}
 table.kv-table th:first-child,table.kv-table td:first-child{width:210px;white-space:nowrap}
 table.kv-table td:first-child{color:var(--muted);font-weight:500}
 table.wide-table th{white-space:nowrap}
-table.wide-table th.col-sticky-idx,table.wide-table td.col-sticky-idx{position:sticky;left:0;z-index:2;width:44px;min-width:44px;white-space:nowrap}
+table.wide-table th.col-sticky-idx,table.wide-table td.col-sticky-idx{position:sticky;left:0;z-index:2;width:56px;min-width:56px;max-width:56px;white-space:nowrap}
 table.wide-table th.col-sticky-idx{background:var(--surface-2);z-index:3}
 table.wide-table tbody tr td.col-sticky-idx{background:var(--surface)}
 table.wide-table th.col-sticky,table.wide-table td.col-sticky{position:sticky;left:0;z-index:2;white-space:nowrap;box-shadow:1px 0 0 var(--line)}
-table.wide-table th.col-sticky-idx+th.col-sticky,table.wide-table td.col-sticky-idx+td.col-sticky{left:44px}
+table.wide-table th.col-sticky-idx+th.col-sticky,table.wide-table td.col-sticky-idx+td.col-sticky{left:56px}
 table.wide-table th.col-sticky{background:var(--surface-2);z-index:3}
 table.wide-table tbody tr td.col-sticky{background:var(--surface)}
 table.wide-table tbody tr:not(.q-row):not(.diff-row):nth-child(even) td.col-sticky{background:var(--surface-2)}
@@ -367,7 +369,7 @@ footer{margin-top:32px;padding-top:14px;border-top:1px solid var(--line);color:v
   main{padding:0;max-width:none}
   .card,.panel,header{box-shadow:none;break-inside:avoid}
   .scroll,details{box-shadow:none;overflow:visible}
-  table.wide-table th.col-sticky,table.wide-table td.col-sticky{position:static;box-shadow:none}
+  table.wide-table th.col-sticky,table.wide-table td.col-sticky,table.wide-table th.col-sticky-idx,table.wide-table td.col-sticky-idx,table.wide-table th.col-sticky-r,table.wide-table td.col-sticky-r{position:static;box-shadow:none}
 }
 """.strip()
 )

@@ -42,19 +42,24 @@ def task_catalog(root):
     for path in root.glob("*/task.json"):
         if not tasks.ID.fullmatch(path.parent.name):
             continue
-        task = tasks.read_json(path)
-        if task["config"].get("subject_id", "agent_memory") == "agent_memory" and task["status"] != "draft":
+        try:
+            task = tasks.read_json(path)
+            if not isinstance(task, dict):
+                continue
             cfg = task.get("config") or {}
-            rows.append({
-                "id": task["id"],
-                "name": cfg["name"],
-                "created": task["created"],
-                "status": task.get("status", ""),
-                "backend_mode": cfg.get("backend_mode", "external"),
-                "ephemeral_backend_destroyed": bool(task.get("ephemeral_backend_destroyed")),
-                "has_report": bool(task.get("has_report")) or (path.parent / "run/daily_eval_report.json").is_file(),
-                "score": task.get("score"),
-            })
+            if cfg.get("subject_id", "agent_memory") == "agent_memory" and task.get("status") != "draft":
+                rows.append({
+                    "id": task["id"],
+                    "name": cfg["name"],
+                    "created": task["created"],
+                    "status": task.get("status", ""),
+                    "backend_mode": cfg.get("backend_mode", "external"),
+                    "ephemeral_backend_destroyed": bool(task.get("ephemeral_backend_destroyed")),
+                    "has_report": bool(task.get("has_report")) or (path.parent / "run/daily_eval_report.json").is_file(),
+                    "score": task.get("score"),
+                })
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
     return sorted(rows, key=lambda t: (t["created"], t["id"]), reverse=True)
 
 
@@ -134,18 +139,20 @@ def _fast_extract_store_metadata(path):
         tail = handle.read(tail_len).decode("utf-8", errors="ignore")
     hm = _HEAD_HISTORY_RE.search(head)
     sm = _HEAD_SAMPLE_RE.search(head)
-    alloc_idx = tail.rfind('"allocation"')
+    # Anchor to top-level indent=2 key so `"allocation"` inside unit content text cannot shadow it.
+    alloc_idx = tail.rfind('\n  "allocation":')
     if hm and sm and alloc_idx != -1:
-        brace_idx = tail.find("{", alloc_idx)
-        null_idx = tail.find("null", alloc_idx)
-        if null_idx != -1 and (brace_idx == -1 or null_idx < brace_idx):
+        val_start = alloc_idx + len('\n  "allocation":')
+        rest = tail[val_start:].lstrip()
+        if rest.startswith("null"):
             return json.loads(hm.group(1)), int(sm.group(1)), None
-        if brace_idx != -1:
+        if rest.startswith("{"):
+            brace_idx = tail.find("{", val_start)
             try:
                 allocation, _ = json.JSONDecoder().raw_decode(tail, brace_idx)
                 if isinstance(allocation, dict):
                     return json.loads(hm.group(1)), int(sm.group(1)), allocation_from_mapping(allocation)
-            except ValueError:
+            except (ValueError, KeyError, TypeError):
                 pass
     build = tasks.read_json(path)
     allocation = build.get("allocation")
@@ -154,6 +161,7 @@ def _fast_extract_store_metadata(path):
 
 @lru_cache(maxsize=2048)
 def _store_metadata(path, mtime_ns, size):
+    del mtime_ns, size
     # Keep only the locator and menu fields, never a full conversation in this cache.
     return _fast_extract_store_metadata(path)
 
@@ -260,10 +268,14 @@ def _format_index_range(indices: list[int]) -> str:
             runs.append((start, prev))
             start = prev = cur
     runs.append((start, prev))
-    parts = [f"#{a}" if a == b else f"#{a}–#{b}" for a, b in runs[:4]]
     if len(runs) > 4:
-        parts.append("…")
-    return ", ".join(parts)
+        # Handle constant-stride multi-cutoff indices (e.g., #2, #4, #6, #8, #10) cleanly
+        if len(uniq) >= 3:
+            steps = {b - a for a, b in zip(uniq, uniq[1:])}
+            if len(steps) == 1:
+                return f"#{uniq[0]}–#{uniq[-1]}（共 {len(uniq)} 题）"
+        return f"#{uniq[0]}–#{uniq[-1]}（共 {len(uniq)} 题）"
+    return ", ".join(f"#{a}" if a == b else f"#{a}–#{b}" for a, b in runs)
 
 
 @lru_cache(maxsize=64)
@@ -329,9 +341,11 @@ def store_catalog(folder, *, history: str | None = None):
     build_dir = _build_dir(folder)
     if not build_dir.is_dir():
         return stores
-    for path in build_dir.glob("*.json"):
+    by_hist: dict[str, tuple[tuple[int, str], dict]] = {}
+    for path in sorted(build_dir.glob("*.json")):
         if HASH.fullmatch(path.stem):
             try:
+                stat = path.stat()
                 hist_id, sample, allocation = _metadata(path)
             except (OSError, ValueError, KeyError, TypeError):
                 continue
@@ -355,7 +369,7 @@ def store_catalog(folder, *, history: str | None = None):
             failed_indices = [int(q["_report_index"]) for q in q_rows if q.get("_report_index") and _is_question_failed(q)]
             rep_q = next((q for q in q_rows if _is_question_failed(q)), q_rows[0] if q_rows else None)
             rep_diag = rep_q.get("diagnosis") if isinstance(rep_q, dict) and isinstance(rep_q.get("diagnosis"), dict) else {}
-            stores.append({
+            entry = {
                 "id": path.stem,
                 "name": hist_id,
                 "sample": sample,
@@ -371,7 +385,12 @@ def store_catalog(folder, *, history: str | None = None):
                 "sample_question": _preview_text(rep_q.get("question") or "", 140) if rep_q else "",
                 "sample_query_id": str(rep_q.get("query_id") or "") if rep_q else "",
                 "sample_diagnosis": str(rep_diag.get("label") or "") if (rep_q and _is_question_failed(rep_q)) else "",
-            })
+            }
+            rank_key = (stat.st_mtime_ns, path.name)
+            prev = by_hist.get(hist_id)
+            if prev is None or rank_key > prev[0]:
+                by_hist[hist_id] = (rank_key, entry)
+    stores = [item for _, item in by_hist.values()]
     return sorted(stores, key=lambda s: (s["sample"], s["name"]))
 
 

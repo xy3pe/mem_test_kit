@@ -14,11 +14,13 @@ const isScheduledTask = (t) =>
   t.created_by === "daily-schedule";
 const sourceTag = (t) => {
   if (isScheduledTask(t)) return '<span class="source-tag scheduled">每日定时</span>';
+  if (t.trigger_source === "profile_suite") return '<span class="source-tag suite">对比套件</span>';
   if (t.trigger_source === "daily_manual") return '<span class="source-tag routine">例行</span>';
   return "";
 };
 const sourceLabel = (t) => {
   if (isScheduledTask(t)) return "每日定时自动触发";
+  if (t.trigger_source === "profile_suite") return "控制台发起对比套件";
   if (t.trigger_source === "daily_manual") return "网页手动触发例行";
   return "手动创建任务";
 };
@@ -302,7 +304,13 @@ async function listPage(gen, query) {
               .map(
                 (t) => `<label class="daily-target-item">
                   <input type="checkbox" name="sched_target" value="${escapeHTML(t.id)}"${schedSelectedSet.has(t.id) ? " checked" : ""}>
-                  <div><span>${escapeHTML(t.name || `${t.subject_name} · ${t.config_group}`)}${t.task_id ? ` <a class="inline-edit-link" href="#/config/${escapeHTML(t.task_id)}">编辑 ↗</a>` : ""}</span><small>${escapeHTML(t.description || t.id)}</small></div>
+                  <div><span>${escapeHTML(t.name || `${t.subject_name} · ${t.config_group}`)}${
+                    t.profile_id
+                      ? ` <a class="inline-edit-link" href="#/configs?profile=${encodeURIComponent(t.profile_id)}">编辑方案 ↗</a>`
+                      : t.task_id
+                        ? ` <a class="inline-edit-link" href="#/config/${escapeHTML(t.task_id)}">编辑 ↗</a>`
+                        : ""
+                  }</span><small>${escapeHTML(t.description || t.id)}</small></div>
                 </label>`,
               )
               .join("")}
@@ -491,7 +499,12 @@ async function listPage(gen, query) {
   schedToggle.onclick = () => {
     schedPanel.hidden = !schedPanel.hidden;
   };
-  schedClose.onclick = () => { schedPanel.hidden = true; };
+  schedClose.onclick = () => {
+    schedPanel.hidden = true;
+    if (location.hash.includes("schedule=1")) {
+      history.replaceState(null, "", "#/tasks");
+    }
+  };
   schedForm.querySelectorAll("[data-sched-preset]").forEach((b) => {
     b.onclick = () => {
       const mode = b.dataset.schedPreset;
@@ -573,6 +586,9 @@ async function listPage(gen, query) {
       });
       if (started?.batch_id) expandedSuites.add(started.batch_id);
       schedPanel.hidden = true;
+      if (location.hash.includes("schedule=1")) {
+        history.replaceState(null, "", "#/tasks");
+      }
       notify("已按定时配置立即启动例行评测");
       route();
     } catch (err) {
@@ -615,7 +631,16 @@ async function listPage(gen, query) {
     } else if (sub.status === "running") {
       actions.push(`<a href="#/suite/${encodeURIComponent(sub.batch_id)}">进度详情</a>`);
     }
-    if (sub.routine_config_id) {
+    const matchedAvail = availTargets.find(
+      (item) =>
+        (sub.target_id && item.id === sub.target_id) ||
+        (sub.run_name && item.output_dir === sub.run_name) ||
+        (sub.routine_config_id && item.task_id === sub.routine_config_id),
+    );
+    const subProfileId = sub.profile_id || matchedAvail?.profile_id || "";
+    if (subProfileId) {
+      actions.push(`<a href="#/configs?profile=${encodeURIComponent(subProfileId)}">编辑方案</a>`);
+    } else if (sub.routine_config_id) {
       actions.push(`<a href="#/config/${escapeHTML(sub.routine_config_id)}?from=configs">编辑模板</a>`);
     } else if (sub.console_task_id) {
       actions.push(`<a href="#/task/${escapeHTML(sub.console_task_id)}">查看配置</a>`);
@@ -668,7 +693,9 @@ async function listPage(gen, query) {
     const kindBadge =
       b.kind === "daily_routine"
         ? '<span class="source-tag scheduled">每日例行</span>'
-        : '<span class="source-tag suite">手动例行</span>';
+        : b.trigger_source === "profile_suite"
+          ? '<span class="source-tag suite">对比套件</span>'
+          : '<span class="source-tag suite">手动例行</span>';
     const src = b.sut_source || {};
     const srcLabel = b.is_official_main
       ? `mem2.0${src.short_commit ? ` · ${src.short_commit}` : ""}`
@@ -676,8 +703,17 @@ async function listPage(gen, query) {
     const suiteTitle =
       b.kind === "daily_routine"
         ? `${fmtBatchTime(b.batch_id)} 每日例行`
-        : `${src.repo_label || "手动例行"}${src.ref ? ` @ ${src.ref}` : ""} · ${fmtBatchTime(b.batch_id)}`;
-    const subParts = [srcLabel, b.is_smoke ? "8 题冒烟" : "422 题正式集"];
+        : b.trigger_source === "profile_suite"
+          ? `对比套件 · ${fmtBatchTime(b.batch_id)}`
+          : `${src.repo_label || "手动例行"}${src.ref ? ` @ ${src.ref}` : ""} · ${fmtBatchTime(b.batch_id)}`;
+    const presetLabel = b.is_smoke || b.sampling_preset === "smoke_8"
+      ? "8 题冒烟"
+      : b.sampling_preset === "targeted"
+        ? "定向复测"
+        : b.sampling_preset === "custom"
+          ? "自选样本"
+          : "422 题正式集";
+    const subParts = [srcLabel, presetLabel];
     if (b.triggered_by) subParts.push(`触发 ${b.triggered_by}`);
 
     const nowMs = Date.now();
@@ -980,7 +1016,12 @@ async function suiteDetailPage(batchId, gen) {
       if (t.json_url) links.push(`<a href="${escapeHTML(t.json_url)}" target="_blank" rel="noopener noreferrer">JSON</a>`);
       if (t.md_url) links.push(`<a href="${escapeHTML(t.md_url)}" target="_blank" rel="noopener noreferrer">MD</a>`);
       if (t.console_task_id) links.push(`<a href="#/task/${escapeHTML(t.console_task_id)}">查看配置</a>`);
-      if (t.routine_config_id) links.push(`<a href="#/config/${escapeHTML(t.routine_config_id)}">${t.console_task_id ? "编辑配置" : "查看配置"}</a>`);
+      const targetProfId = t.profile_id || (t.subject_id && t.config_group ? `${t.subject_id}__${t.config_group}` : "");
+      if (targetProfId && isRoutine) {
+        links.push(`<a href="#/configs?profile=${encodeURIComponent(targetProfId)}">编辑方案</a>`);
+      } else if (t.routine_config_id) {
+        links.push(`<a href="#/config/${escapeHTML(t.routine_config_id)}">${t.console_task_id ? "编辑配置" : "查看配置"}</a>`);
+      }
       if (t.prev_official_baseline?.diff_url) {
         links.push(`<a href="${escapeHTML(t.prev_official_baseline.diff_url)}" target="_blank" rel="noopener noreferrer" title="对比上期正式主干 ${escapeHTML(t.prev_official_baseline.batch_id)}">对比上期主干 ↗</a>`);
       }
@@ -1020,7 +1061,7 @@ async function suiteDetailPage(batchId, gen) {
     `<div class="metrics">${metric("批次状态", statusLabels[b.status] || b.status)}${metric("目标进度", `${b.completed_targets} / ${b.total_targets}`)}${metric("主基线均分", percent(b.primary_score))}${elapsedMetric}</div>
      <section class="panel"><div class="rowhead"><h2>批次信息</h2>${badge(b)}</div><dl class="meta">
        <dt>批次 ID</dt><dd><code>${escapeHTML(b.batch_id)}</code></dd>
-       <dt>触发方式</dt><dd>${escapeHTML(b.trigger_source === "daily_schedule" ? "每日定时自动触发" : b.trigger_source === "daily_manual" ? "控制台手动触发" : "命令行 / 外部触发")}${b.triggered_by ? ` · ${escapeHTML(b.triggered_by)}` : ""}</dd>
+       <dt>触发方式</dt><dd>${escapeHTML(b.trigger_source === "daily_schedule" ? "每日定时自动触发" : b.trigger_source === "profile_suite" ? "控制台发起对比套件" : b.trigger_source === "daily_manual" ? "控制台手动触发" : "命令行 / 外部触发")}${b.triggered_by ? ` · ${escapeHTML(b.triggered_by)}` : ""}</dd>
        <dt>开始 / 结束</dt><dd>${time(b.started_at)} / ${time(b.ended_at)}</dd>
        ${b.deadline_at ? `<dt>截止时间</dt><dd>${remainingHtml}</dd>` : ""}
        <dt>代码来源</dt><dd><code>${escapeHTML(src.repo_label || "openJiuwen/agent-memory")}</code>${src.ref ? ` @ <code>${escapeHTML(src.ref)}</code>` : ""}${src.short_commit ? ` · <code>${escapeHTML(src.short_commit)}</code>` : ""} <span class="branch-pill${b.is_formal_daily ? " official" : ""}">${b.is_formal_daily ? "纳入官方主趋势" : "与官方主趋势隔离"}</span></dd>
@@ -1246,6 +1287,7 @@ async function environmentPage(gen) {
   };
   refresh.onclick = loadCache;
   await loadCache();
+  if (gen !== generation) return;
   if (typeof window.mountEnvironmentOpsPanels === "function") {
     await window.mountEnvironmentOpsPanels(main.querySelector(".env-panels"));
   }
@@ -2072,10 +2114,13 @@ async function detail(id, gen) {
       (t.daily_target_id && item.id === t.daily_target_id) ||
       (t.daily_run_dir && item.output_dir === t.daily_run_dir),
   );
-  const routineConfigId = t.routine_config_id || matchedRoutineTarget?.task_id || "";
-  const routineEditBtn = routineConfigId
-    ? btn(`#/config/${routineConfigId}`, "编辑例行配置")
-    : "";
+  const routineProfileId = matchedRoutineTarget?.profile_id || t.system_profile_id || "";
+  const routineConfigId = !routineProfileId ? (t.routine_config_id || matchedRoutineTarget?.task_id || "") : "";
+  const routineEditBtn = routineProfileId
+    ? btn(`#/configs?profile=${encodeURIComponent(routineProfileId)}`, "编辑例行方案")
+    : routineConfigId
+      ? btn(`#/config/${routineConfigId}`, "编辑例行配置")
+      : "";
   const detailLiveDuration =
     t.status === "running" && t.started && Number.isFinite(Date.parse(t.started))
       ? `<div class="metric"><span>执行耗时</span><strong data-live-since="${Date.parse(t.started)}">${escapeHTML(duration(t))}</strong></div>`
@@ -2097,6 +2142,7 @@ async function detail(id, gen) {
        ${env ? `<dt>配置环境</dt><dd>${escapeHTML(env.machine)} · ${escapeHTML(settings.environments.python_envs[env.python_env]?.name ?? env.python_env)} · ${escapeHTML(env.backend_image)}</dd>` : ""}
        ${agent && resolvedSrc ? `<dt>代码来源</dt><dd><code>${escapeHTML(resolvedSrc.repo_label || resolvedSrc.repo_url || "官方仓")}</code>${resolvedSrc.ref ? ` @ <code>${escapeHTML(resolvedSrc.ref)}</code>` : ""}${resolvedSrc.short_commit ? ` · <code>${escapeHTML(resolvedSrc.short_commit)}</code>` : ""}${resolvedSrc.deps_warning ? `<br><small class="formerror">${escapeHTML(resolvedSrc.deps_warning)}</small>` : ""}</dd>` : ""}
        ${agent ? `<dt>记忆引擎</dt><dd>${escapeHTML(settings.memory_engines[cfg.engine].label)}</dd>` : ""}
+       ${t.profile_metadata || t.config_fingerprint ? `<dt>方案指纹</dt><dd>${t.system_profile_id ? `<a href="#/configs?profile=${encodeURIComponent(t.system_profile_id)}"><code>${escapeHTML(t.system_profile_id)}</code></a>${t.system_profile_revision ? ` v${escapeHTML(String(t.system_profile_revision))}` : ""} · ` : ""}<code>${escapeHTML(String(t.config_fingerprint || t.profile_metadata?.config_fingerprint || "").slice(0, 12) || "—")}</code>${t.judge_model_fingerprint || t.profile_metadata?.judge_model_fingerprint ? ` · Judge FP <code>${escapeHTML(String(t.judge_model_fingerprint || t.profile_metadata?.judge_model_fingerprint || "").slice(0, 10))}</code>` : ""}</dd>` : ""}
        <dt>缓存策略</dt><dd>${Object.entries(cacheLabels)
          .map(([key, label]) => label + (cfg.cache[key] ? "开启" : "关闭"))
          .join(" · ")} · ${escapeHTML(cacheScopeLabels[cfg.cache_scope || "isolated"] || cfg.cache_scope)}</dd>
@@ -2179,7 +2225,7 @@ async function storagePage(gen, query) {
     main.innerHTML = empty("记忆检视模块加载失败", "请刷新页面后重试。");
     return;
   }
-  activeInspectorCleanup = await window.mountMemoryInspector({
+  const cleanupFn = await window.mountMemoryInspector({
     main,
     query,
     api,
@@ -2192,6 +2238,13 @@ async function storagePage(gen, query) {
     btn,
     isCurrent: () => gen === generation,
   });
+  if (gen !== generation) {
+    if (typeof cleanupFn === "function") {
+      try { cleanupFn(); } catch { /* ignore */ }
+    }
+    return;
+  }
+  activeInspectorCleanup = cleanupFn;
 }
 
 function formatClockDuration(secs) {
@@ -2486,9 +2539,11 @@ async function route(opts = {}) {
     activeInspectorCleanup = null;
   }
   const gen = ++generation;
-  const [path, query] = location.hash.replace(/^#\/?/, "").split("?");
+  const [path, rawQuery = ""] = location.hash.replace(/^#\/?/, "").split("?");
+  const query = rawQuery.split("#")[0];
   const [page = "tasks", id] = path.split("/");
   main.classList.toggle("is-inspector-page", page === "storage");
+  document.body.classList.toggle("is-inspector-page", page === "storage");
   if (page === "reports") history.replaceState(null, "", "#/tasks");
   const active = ["configs", "profiles", "config", "copy"].includes(page)
         ? "config"

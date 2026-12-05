@@ -1,21 +1,51 @@
 "use strict";
 
 function sampleLabel(sample, presets) {
-  return typeof sample === "string"
-    ? presets[sample].label
-    : sample.view === "dimension"
+  if (typeof sample === "string") {
+    return presets?.[sample]?.label || sample;
+  }
+  if (sample && typeof sample === "object") {
+    if (sample.kind === "targeted") {
+      const cnt = Array.isArray(sample.query_ids) ? sample.query_ids.length : 0;
+      return cnt ? `定向复测题单（${cnt} 题）` : "定向复测题单";
+    }
+    return sample.view === "dimension"
       ? "自选样本 · 按测试维度"
       : "自选样本 · 按数据集";
+  }
+  return "默认样本";
 }
 
 function mountSampleEditor(panel, settings, initial) {
   const presets = settings.samples,
     capacity = presets.full.quotas;
+  if (initial && typeof initial === "object" && initial.kind === "targeted") {
+    let qids = Array.isArray(initial.query_ids) ? [...initial.query_ids] : [];
+    const label = String(initial.label || "");
+    panel.innerHTML = `<div class="rowhead"><h2>评测样本配置（定向复测题单）</h2><output aria-live="polite">${qids.length} 题</output></div>
+      <p class="help">每行或逗号分隔填写一个 <code>query_id</code>；如需改为常规样本配额，请前往「发起评测」。</p>
+      <textarea class="wb-textarea" id="sample-targeted-qids" rows="6" spellcheck="false"></textarea>`;
+    const ta = panel.querySelector("#sample-targeted-qids");
+    const out = panel.querySelector("output");
+    ta.value = qids.join("\n");
+    ta.addEventListener("input", () => {
+      qids = ta.value.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
+      out.textContent = `${qids.length} 题`;
+    });
+    return () => {
+      const parsed = ta.value.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
+      if (!parsed.length) throw new Error("定向题单至少需要 1 个 query_id");
+      const res = { kind: "targeted", query_ids: parsed };
+      if (label) res.label = label;
+      return res;
+    };
+  }
   const usingPreset = typeof initial === "string";
+  const fallbackKey = usingPreset && presets[initial] ? initial : "mini";
   let quotas = structuredClone(
-    usingPreset ? presets[initial].quotas : initial.quotas,
+    usingPreset || !initial?.quotas ? presets[fallbackKey].quotas : initial.quotas,
   );
-  let view = usingPreset ? "dataset" : initial.view;
+  let view = usingPreset || !initial?.view ? "dataset" : initial.view;
   const cells = Object.entries(capacity).flatMap(([dataset, row]) =>
     Object.entries(row).map(([dimension, count]) => ({
       dataset,
