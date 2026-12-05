@@ -150,6 +150,7 @@ def config_from_json(
         raise ValueError("未知的测试对象")
     if subject == "agent_memory":
         sdk_profile = cfg.pop("sdk_profile", None)
+        canonical_profile_doc = cfg.pop("canonical_profile", None)
         cfg.setdefault("access_mode", "sdk")
         if cfg["access_mode"] not in ("sdk", "mcp"):
             raise ValueError("未知的 Agent Memory 接入方式")
@@ -207,6 +208,10 @@ def config_from_json(
         cfg["rewrite"] = sdk_profile["query_parser"]["default"]["params"]["rewrite_enabled"]
         if sdk_profile["globals"]["schema_enabled"]:
             cfg["infer"] = True
+    if canonical_profile_doc is not None:
+        from . import canonical_method_profile as cmp_mod
+
+        cfg["canonical_profile"] = cmp_mod.validate_canonical_method(canonical_profile_doc)
     return cfg
 
 
@@ -1039,6 +1044,11 @@ def build_target_entry(
                 "query_rewrite_enabled": cfg["rewrite"],
                 "feature_arm": feature_arm,
                 "memory_overrides": active_overrides(cfg),
+                **(
+                    {"canonical_profile": cfg["canonical_profile"]}
+                    if isinstance(cfg.get("canonical_profile"), dict)
+                    else {}
+                ),
             },
         )
         if cfg.get("sdk_profile"):

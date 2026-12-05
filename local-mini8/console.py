@@ -17,6 +17,7 @@ from urllib.parse import parse_qsl, urlsplit
 KIT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(KIT / "template"))
 from evaluation.control import daily_console as tasks
+from evaluation.control import canonical_method_profile as canonical_profile
 from evaluation.control import console_explorer as explorer
 from evaluation.control import console_profiles as profiles
 from evaluation.control import daily_trigger
@@ -326,6 +327,20 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200, tasks.sdk.convert(body))
             if post and path == "/api/memory-config/validate":
                 return self.respond(200, tasks.validate_memory_config(body))
+            if not post and not delete and path == "/api/canonical-profile/catalog":
+                return self.respond(200, canonical_profile.catalog())
+            if post and path == "/api/canonical-profile/resolve":
+                return self.respond(200, canonical_profile.resolve_canonical_method(body))
+            if post and path == "/api/canonical-profile/from-yaml":
+                return self.respond(
+                    200,
+                    canonical_profile.canonical_from_full_yaml(
+                        str(body.get("yaml") or ""),
+                        base_preset=str(body.get("base_preset") or "baseline_top50"),
+                        engine=str(body.get("engine") or "in_memory"),
+                        access_mode=str(body.get("access_mode") or "sdk"),
+                    ),
+                )
             remote_user = _request_user(self.headers, self.server)
             if path == "/api/model-profiles":
                 if post:

@@ -997,6 +997,19 @@ def main(argv=None) -> int:
     if access_mode == "mcp":
         method_params["mcp_adapter"] = sha(template / "evaluation/sut/mcp_client.py")
     sdk_doc = None
+    if "canonical_profile" in method_params and "sdk_profile_digest" not in method_params:
+        from evaluation.control import canonical_method_profile as cmp_mod
+
+        canon_doc = method_params["canonical_profile"]
+        compiled_canon = cmp_mod.compile_canonical_to_memory_api(
+            resolved_memory_cfg["memory_api"],
+            canon_doc,
+            sut=sut,
+        )
+        resolved_memory_cfg = {"memory_api": compiled_canon["memory_api"]}
+        method_params["canonical_config_fingerprint"] = compiled_canon["config_fingerprint"]
+        if compiled_canon.get("entity_schema_sha256"):
+            method_params["schema_sha256"] = compiled_canon["entity_schema_sha256"]
     if "sdk_profile_digest" in method_params:
         from evaluation.control import console_sdk_profile as sdk
         prof_file = str(method_params.pop("sdk_profile_file", None) or "sdk-profile.json")

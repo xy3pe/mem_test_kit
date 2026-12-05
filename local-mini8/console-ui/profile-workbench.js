@@ -727,3 +727,297 @@ async function profilesPage(gen, query) {
   if (activeTab === "models") renderModelsTab();
   else renderSystemTab();
 }
+
+/* Phase 65: 3-Level Progressive Canonical Agent Memory Profile Editor */
+window.renderCanonicalProfileEditor = async function renderCanonicalProfileEditor(container, { existing, onSaved, onCancel }) {
+  const isEdit = Boolean(existing);
+  const initialSubject = existing?.subject_id || "agent_memory";
+  if (initialSubject !== "agent_memory") {
+    const sp = existing?.method?.system_params || (initialSubject === "resurface"
+      ? { batch_size: 32, embed_max_concurrency: 64, rerank_enabled: false, stem_english: false, neighbour_candidates: true }
+      : { batch_size: 32, chunk_size: 1200, chunk_overlap: 200 });
+    container.innerHTML = `<section class="panel">
+      <div class="rowhead"><h2>${isEdit ? "编辑竞品方案" : "新建竞品方案"}（${escapeHTML(SUBJECT_LABELS[initialSubject] || initialSubject)}）</h2><button type="button" id="cp-cancel">取消</button></div>
+      <form id="cp-comp-form">
+        <div class="form-row">
+          <label>方案名称<input type="text" id="cp-name" required value="${escapeHTML(existing?.name || "")}" /></label>
+          <label>Top K<input type="number" id="cp-cutoff" min="1" max="200" value="${existing?.cutoff || 50}" /></label>
+          <label><input type="checkbox" id="cp-routine" ${existing?.daily_routine ? "checked" : ""} /> 加入每日例行</label>
+        </div>
+        <label>说明<input type="text" id="cp-desc" value="${escapeHTML(existing?.description || "")}" /></label>
+        <label>原生参数 JSON<textarea id="cp-sp-json" rows="6" spellcheck="false">${escapeHTML(JSON.stringify(sp, null, 2))}</textarea></label>
+        <div class="actions"><button type="submit" class="primary">保存方案</button><span id="cp-err" class="error-inline"></span></div>
+      </form>
+    </section>`;
+    container.querySelector("#cp-cancel").onclick = onCancel;
+    container.querySelector("#cp-comp-form").onsubmit = async (ev) => {
+      ev.preventDefault();
+      const errEl = container.querySelector("#cp-err");
+      errEl.textContent = "";
+      try {
+        const parsed = JSON.parse(container.querySelector("#cp-sp-json").value);
+        const payload = {
+          name: container.querySelector("#cp-name").value.trim(),
+          description: container.querySelector("#cp-desc").value.trim(),
+          subject_id: initialSubject,
+          cutoff: Number(container.querySelector("#cp-cutoff").value),
+          daily_routine: container.querySelector("#cp-routine").checked,
+          method: { system_params: parsed },
+        };
+        const url = isEdit ? `/api/system-profiles/${encodeURIComponent(existing.id)}` : "/api/system-profiles";
+        await api(url, payload);
+        notify("记忆方案已保存");
+        await onSaved();
+      } catch (e) {
+        errEl.textContent = e.message;
+      }
+    };
+    return;
+  }
+
+  const cat = await api("/api/canonical-profile/catalog");
+  const curMethod = existing?.method && (existing.method.base_preset || existing.method.feature_packs)
+    ? existing.method
+    : {
+        engine: existing?.method?.engine || cat.default_engine || "in_memory",
+        access_mode: existing?.method?.access_mode || "sdk",
+        base_preset: "baseline_top50",
+        feature_packs: ["write_infer", "hybrid_recall"],
+        overrides: {},
+      };
+  let state = {
+    engine: curMethod.engine || "in_memory",
+    access_mode: curMethod.access_mode || "sdk",
+    base_preset: curMethod.base_preset || "baseline_top50",
+    feature_packs: [...(curMethod.feature_packs || ["write_infer", "hybrid_recall"])],
+    overrides: { ...(curMethod.overrides || {}) },
+  };
+  let resolvedCache = await api("/api/canonical-profile/resolve", state);
+  let activeLevel = "packs";
+  let yamlMode = "diff";
+
+  const presetOpts = (cat.base_presets || [])
+    .map((p) => `<option value="${escapeHTML(p.id)}" ${p.id === state.base_preset ? "selected" : ""}>${escapeHTML(p.label)}</option>`)
+    .join("");
+  const engineOpts = Object.entries(cat.engines || { in_memory: { label: "InMemoryEngine" } })
+    .map(([k, v]) => `<option value="${escapeHTML(k)}" ${k === state.engine ? "selected" : ""}>${escapeHTML(v.label || k)}</option>`)
+    .join("");
+
+  container.innerHTML = `<section class="panel">
+    <div class="rowhead">
+      <h2>${isEdit ? "编辑 Agent Memory 方案（单一真源）" : "新建 Agent Memory 方案（单一真源）"}</h2>
+      <div class="actions">
+        <code id="cp-live-fp" title="纯方法指纹">${escapeHTML(shortFp(resolvedCache.config_fingerprint))}</code>
+        <button type="button" id="cp-cancel">取消</button>
+      </div>
+    </div>
+    <form id="cp-form">
+      <div class="form-row">
+        <label>方案名称<input type="text" id="cp-name" required value="${escapeHTML(existing?.name || "")}" placeholder="如 baseline + 时序检索" /></label>
+        <label>检索深度 Top K<input type="number" id="cp-cutoff" min="1" max="200" value="${existing?.cutoff || 50}" /></label>
+        <label>记忆引擎<select id="cp-engine">${engineOpts}</select></label>
+        <label>接入方式<select id="cp-access"><option value="sdk" ${state.access_mode !== "mcp" ? "selected" : ""}>SDK 进程内</option><option value="mcp" ${state.access_mode === "mcp" ? "selected" : ""}>MCP 独立服务</option></select></label>
+      </div>
+      <div class="form-row">
+        <label>基线模板（Base Preset）<select id="cp-preset">${presetOpts}</select></label>
+        <label>说明<input type="text" id="cp-desc" value="${escapeHTML(existing?.description || "")}" /></label>
+        <label style="align-self:end"><input type="checkbox" id="cp-routine" ${existing?.daily_routine ? "checked" : ""} /> 加入每日例行</label>
+      </div>
+      <div class="tabs-bar" role="tablist">
+        <button type="button" class="tab-btn" data-clevel="packs" aria-selected="true">Level 1 · 能力开关与高频参数</button>
+        <button type="button" class="tab-btn" data-clevel="canvas" aria-selected="false">Level 2 · 插件流程画布</button>
+        <button type="button" class="tab-btn" data-clevel="yaml" aria-selected="false">Level 3 · YAML / 相对基线 Diff</button>
+      </div>
+      <div id="cp-view-packs"></div>
+      <div id="cp-view-canvas" hidden></div>
+      <div id="cp-view-yaml" hidden></div>
+      <div class="actions" style="margin-top:12px">
+        <button type="submit" class="primary">保存记忆方案</button>
+        <span id="cp-err" class="error-inline" role="alert"></span>
+      </div>
+    </form>
+  </section>`;
+
+  const errEl = container.querySelector("#cp-err");
+  const fpEl = container.querySelector("#cp-live-fp");
+  const packsView = container.querySelector("#cp-view-packs");
+  const canvasView = container.querySelector("#cp-view-canvas");
+  const yamlView = container.querySelector("#cp-view-yaml");
+
+  function getFlatVal(obj, dotted) {
+    return dotted.split(".").reduce((acc, part) => (acc && typeof acc === "object" ? acc[part] : undefined), obj);
+  }
+
+  async function syncResolved(nextState) {
+    errEl.textContent = "";
+    const res = await api("/api/canonical-profile/resolve", nextState);
+    state = res.canonical;
+    resolvedCache = res;
+    fpEl.textContent = shortFp(res.config_fingerprint);
+    renderActiveLevel();
+  }
+
+  function renderPacksView() {
+    const activeSet = new Set(state.feature_packs);
+    const packCards = (cat.feature_packs || [])
+      .map((pk) => {
+        const checked = activeSet.has(pk.id) ? "checked" : "";
+        return `<label class="feature-pack-card">
+          <input type="checkbox" class="cp-pack-chk" value="${escapeHTML(pk.id)}" ${checked} />
+          <div><strong>${escapeHTML(pk.label)}</strong><div class="help">${escapeHTML(pk.description)}</div></div>
+        </label>`;
+      })
+      .join("");
+    const hfControls = (cat.high_freq_params || [])
+      .filter((p) => !p.requires_pack || activeSet.has(p.requires_pack))
+      .map((p) => {
+        const curVal = getFlatVal(resolvedCache.resolved, p.key);
+        if (p.type === "boolean") {
+          return `<label><input type="checkbox" class="cp-hf" data-key="${escapeHTML(p.key)}" data-type="boolean" ${curVal ? "checked" : ""} /> ${escapeHTML(p.label)}</label>`;
+        }
+        if (p.type === "enum") {
+          const opts = Object.entries(p.choices || {})
+            .map(([ck, cl]) => `<option value="${escapeHTML(ck)}" ${ck === curVal ? "selected" : ""}>${escapeHTML(cl)}</option>`)
+            .join("");
+          return `<label>${escapeHTML(p.label)}<select class="cp-hf" data-key="${escapeHTML(p.key)}" data-type="enum">${opts}</select></label>`;
+        }
+        const step = p.type === "integer" ? "1" : "any";
+        return `<label>${escapeHTML(p.label)}<input type="number" class="cp-hf" data-key="${escapeHTML(p.key)}" data-type="${escapeHTML(p.type)}" step="${step}" value="${curVal ?? p.default}" /></label>`;
+      })
+      .join("");
+    const diffCount = Object.keys(resolvedCache.diff_vs_base || {}).length;
+    packsView.innerHTML = `<div class="feature-pack-grid">${packCards}</div>
+      <h3>高频参数（仅显示当前已开启能力相关项 · 相对基线变更 ${diffCount} 项）</h3>
+      <div class="form-row">${hfControls}</div>`;
+
+    packsView.querySelectorAll(".cp-pack-chk").forEach((chk) => {
+      chk.onchange = async () => {
+        const nextPacks = [...packsView.querySelectorAll(".cp-pack-chk:checked")].map((el) => el.value);
+        try {
+          await syncResolved({ ...state, feature_packs: nextPacks });
+        } catch (e) {
+          errEl.textContent = e.message;
+          renderPacksView();
+        }
+      };
+    });
+    packsView.querySelectorAll(".cp-hf").forEach((el) => {
+      el.onchange = async () => {
+        const key = el.dataset.key;
+        const kind = el.dataset.type;
+        const val = kind === "boolean" ? el.checked : kind === "integer" ? parseInt(el.value, 10) : kind === "number" ? Number(el.value) : el.value;
+        try {
+          await syncResolved({ ...state, overrides: { ...state.overrides, [key]: val } });
+        } catch (e) {
+          errEl.textContent = e.message;
+        }
+      };
+    });
+  }
+
+  function renderCanvasView() {
+    canvasView.innerHTML = `<p class="help">画布实时映射当前纯方法配置；在画布中修改组件实现或参数后将自动回写到同一真源。</p><div id="cp-canvas-host"></div>`;
+    const host = canvasView.querySelector("#cp-canvas-host");
+    if (typeof mountPluginCanvas === "function" && cat.sdk_canvas) {
+      mountPluginCanvas(host, cat.sdk_canvas, cat.engines || {}, resolvedCache.sdk_profile, state.engine, () => {
+        const doc = host.getProfile ? host.getProfile() : null;
+        if (doc) {
+          api("/api/canonical-profile/resolve", { ...state, engine: host.getEngine ? host.getEngine() : state.engine })
+            .then((r) => { resolvedCache = r; fpEl.textContent = shortFp(r.config_fingerprint); })
+            .catch(() => {});
+        }
+      });
+    } else {
+      host.innerHTML = '<p class="muted">画布组件未加载，请使用 Level 1 或 Level 3 YAML 视图。</p>';
+    }
+  }
+
+  function renderYamlView() {
+    const text = yamlMode === "diff" ? resolvedCache.diff_yaml : resolvedCache.full_yaml;
+    yamlView.innerHTML = `<div class="rowhead">
+      <div class="actions">
+        <button type="button" class="tab-btn" id="cp-yaml-diff" aria-selected="${yamlMode === "diff"}">仅看相对基线 Diff</button>
+        <button type="button" class="tab-btn" id="cp-yaml-full" aria-selected="${yamlMode === "full"}">完整纯方法 YAML</button>
+      </div>
+      ${yamlMode === "full" ? '<button type="button" id="cp-yaml-apply">↑ 应用完整 YAML 到能力开关</button>' : '<span class="help">切换至「完整纯方法 YAML」可反向编辑</span>'}
+    </div>
+    <textarea id="cp-yaml-text" rows="14" spellcheck="false" ${yamlMode === "diff" ? "readonly" : ""}>${escapeHTML(text || "")}</textarea>`;
+    yamlView.querySelector("#cp-yaml-diff").onclick = () => { yamlMode = "diff"; renderYamlView(); };
+    yamlView.querySelector("#cp-yaml-full").onclick = () => { yamlMode = "full"; renderYamlView(); };
+    const applyBtn = yamlView.querySelector("#cp-yaml-apply");
+    if (applyBtn) {
+      applyBtn.onclick = async () => {
+        errEl.textContent = "";
+        try {
+          const res = await api("/api/canonical-profile/from-yaml", {
+            yaml: yamlView.querySelector("#cp-yaml-text").value,
+            base_preset: state.base_preset,
+            engine: state.engine,
+            access_mode: state.access_mode,
+          });
+          state = res.canonical;
+          resolvedCache = res;
+          fpEl.textContent = shortFp(res.config_fingerprint);
+          notify("YAML 已同步至能力开关与画布");
+        } catch (e) {
+          errEl.textContent = e.message;
+        }
+      };
+    }
+  }
+
+  function renderActiveLevel() {
+    packsView.hidden = activeLevel !== "packs";
+    canvasView.hidden = activeLevel !== "canvas";
+    yamlView.hidden = activeLevel !== "yaml";
+    if (activeLevel === "packs") renderPacksView();
+    else if (activeLevel === "canvas") renderCanvasView();
+    else renderYamlView();
+  }
+
+  container.querySelectorAll(".tab-btn[data-clevel]").forEach((btn) => {
+    btn.onclick = () => {
+      activeLevel = btn.dataset.clevel;
+      container.querySelectorAll(".tab-btn[data-clevel]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.clevel === activeLevel)));
+      renderActiveLevel();
+    };
+  });
+  container.querySelector("#cp-preset").onchange = async (ev) => {
+    const preset = (cat.base_presets || []).find((p) => p.id === ev.target.value);
+    if (!preset) return;
+    await syncResolved({
+      ...state,
+      base_preset: preset.id,
+      feature_packs: [...(preset.feature_packs || [])],
+      overrides: { ...(preset.overrides || {}) },
+    });
+  };
+  container.querySelector("#cp-engine").onchange = async (ev) => {
+    await syncResolved({ ...state, engine: ev.target.value });
+  };
+  container.querySelector("#cp-access").onchange = async (ev) => {
+    await syncResolved({ ...state, access_mode: ev.target.value });
+  };
+  container.querySelector("#cp-cancel").onclick = onCancel;
+  container.querySelector("#cp-form").onsubmit = async (ev) => {
+    ev.preventDefault();
+    errEl.textContent = "";
+    try {
+      const payload = {
+        name: container.querySelector("#cp-name").value.trim(),
+        description: container.querySelector("#cp-desc").value.trim(),
+        subject_id: "agent_memory",
+        cutoff: Number(container.querySelector("#cp-cutoff").value),
+        daily_routine: container.querySelector("#cp-routine").checked,
+        method: state,
+      };
+      const url = isEdit ? `/api/system-profiles/${encodeURIComponent(existing.id)}` : "/api/system-profiles";
+      await api(url, payload);
+      notify("记忆方案已保存");
+      await onSaved();
+    } catch (e) {
+      errEl.textContent = e.message;
+    }
+  };
+  renderActiveLevel();
+};

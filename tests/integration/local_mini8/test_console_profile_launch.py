@@ -164,6 +164,35 @@ class ConsoleProfileHttpAndSuiteTests(unittest.TestCase):
         self.assertEqual(run_spec["config_group"]["judge_llm"]["model"], "Judge-Special-V1")
         self.assertEqual(run_spec["config_group"]["profile_metadata"]["system_profile_id"], "sp_demo")
 
+    def test_canonical_profile_http_endpoints_and_roundtrip(self):
+        code, cat = self._req("GET", "/api/canonical-profile/catalog")
+        self.assertEqual(code, 200)
+        self.assertEqual(cat["schema_version"], 2)
+        self.assertGreaterEqual(len(cat["feature_packs"]), 8)
+
+        code, resolved = self._req("POST", "/api/canonical-profile/resolve", {
+            "base_preset": "baseline_top50",
+            "feature_packs": ["write_infer", "hybrid_recall", "layered_index"],
+            "overrides": {"fuser.default.params.fusion_rrf_k": 33},
+        })
+        self.assertEqual(code, 200)
+        self.assertIn("globals.layers_index_enabled", resolved["diff_vs_base"])
+
+        code, from_yaml = self._req("POST", "/api/canonical-profile/from-yaml", {
+            "yaml": resolved["full_yaml"],
+            "base_preset": "baseline_top50",
+        })
+        self.assertEqual(code, 200)
+        self.assertEqual(from_yaml["config_fingerprint"], resolved["config_fingerprint"])
+
+        # Reject forbidden transport key via /api/canonical-profile/resolve
+        code, err = self._req("POST", "/api/canonical-profile/resolve", {
+            "base_preset": "baseline_top50",
+            "overrides": {"globals.llm_api_key": "sk-bad"},
+        })
+        self.assertEqual(code, 400)
+        self.assertIn("禁止", err["error"])
+
 
 if __name__ == "__main__":
     unittest.main()

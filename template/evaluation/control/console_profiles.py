@@ -763,7 +763,9 @@ def _profile_from_legacy_task_doc(task_doc: Mapping[str, Any]) -> dict[str, Any]
     subject = str(cfg.get("subject_id") or "agent_memory")
     cutoff = int(cfg.get("cutoff") or 50)
     if subject == "agent_memory":
-        method: dict[str, Any] = {
+        from . import canonical_method_profile as cmp_mod
+
+        legacy_method: dict[str, Any] = {
             "engine": cfg.get("engine", DEFAULT_ENGINE),
             "access_mode": cfg.get("access_mode", "sdk"),
             "infer": bool(cfg.get("infer", False)),
@@ -772,7 +774,8 @@ def _profile_from_legacy_task_doc(task_doc: Mapping[str, Any]) -> dict[str, Any]
             "overrides": dict(cfg.get("overrides") or {}),
         }
         if cfg.get("sdk_profile"):
-            method["sdk_profile"] = deepcopy(cfg["sdk_profile"])
+            legacy_method["sdk_profile"] = deepcopy(cfg["sdk_profile"])
+        method = cmp_mod.migrate_legacy_method_to_canonical(legacy_method)
     else:
         method = {"system_params": dict(cfg.get("system_params") or {})}
     group = str(task_doc.get("routine_config_group") or "")
@@ -842,14 +845,16 @@ def _seed_system_profiles_unlocked(root: Path, kit: Path | None = None) -> None:
                 cutoff = int(target.get("primary_cutoff") or 50)
                 cutoffs = [int(c) for c in (target.get("cutoffs") or [cutoff])]
                 if subject == "agent_memory":
-                    method: dict[str, Any] = {
+                    from . import canonical_method_profile as cmp_mod
+
+                    method = cmp_mod.migrate_legacy_method_to_canonical({
                         "engine": DEFAULT_ENGINE,
                         "access_mode": "sdk",
                         "infer": bool(sp.get("infer", True)),
                         "classifier": str(sp.get("classifier") or ("llm" if sp.get("infer", True) else "keyword")),
                         "rewrite": bool(sp.get("query_rewrite_enabled", False)),
                         "overrides": {},
-                    }
+                    })
                 else:
                     method = {"system_params": {k: sp[k] for k in _COMPETITOR_FIELDS[subject] if k in sp}}
                 pid = _normalize_slug(str(target.get("id") or f"{subject}__{target.get('config_group')}"), f"sp_{idx}")
@@ -1120,6 +1125,8 @@ def compile_profile_to_console_config(
             "milvus_port": int(rt.get("milvus_port") or 19539),
             "overrides": dict(legacy_fields.get("overrides") or {}),
         })
+        if legacy_fields.get("canonical_profile"):
+            base_cfg["canonical_profile"] = deepcopy(legacy_fields["canonical_profile"])
         if legacy_fields.get("sdk_profile"):
             sdk_doc = deepcopy(legacy_fields["sdk_profile"])
             # Bind ModelProfile roles cleanly into SDK profile slots
