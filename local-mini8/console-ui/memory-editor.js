@@ -248,6 +248,7 @@ function mountMemoryConfig(form, settings, cfg) {
     row.querySelector("button").onclick = () => {
       row.remove();
       graphChanged();
+      form.dispatchEvent(new Event("input", { bubbles: true }));
     };
     kv.append(row);
     return name;
@@ -316,6 +317,7 @@ function mountMemoryConfig(form, settings, cfg) {
   form.querySelector("#add-kv").onclick = () => {
     addRow().focus();
     graphChanged();
+    form.dispatchEvent(new Event("input", { bubbles: true }));
   };
   form.addEventListener("input", (event) => {
     if (event.target === text) {
@@ -353,7 +355,7 @@ function mountMemoryConfig(form, settings, cfg) {
   };
 }
 
-function mountMemoryModes(form, settings, cfg, sdkYaml, sourceId, copy) {
+function mountMemoryModes(form, settings, cfg, sdkYaml, sourceId, copy, forceMode = null) {
   const access = form.querySelector("#memory-access");
   access.value = cfg.access_mode || "sdk";
   const showAccess = () => {
@@ -388,7 +390,7 @@ function mountMemoryModes(form, settings, cfg, sdkYaml, sourceId, copy) {
     showText(cfg.sdk_profile ? sdkYaml : catalog.yaml);
   }
   const requested = new URLSearchParams(location.hash.split("?")[1]).get("profile");
-  mode.value = sourceId ? (cfg.sdk_profile ? "sdk" : "daily") : (requested === "sdk" ? "sdk" : "daily");
+  mode.value = forceMode || (sourceId ? (cfg.sdk_profile ? "sdk" : "daily") : (requested === "sdk" ? "sdk" : "daily"));
   mode.onchange = render;
   render();
   box.oninput = () => {

@@ -859,3 +859,36 @@ class ConsoleTests(unittest.TestCase):
         self.assertIsNone(alloc)
         # Dead local port returns False from _tcp_listening
         self.assertFalse(console_explorer._tcp_listening("http://127.0.0.1:1"))
+
+        # 4) console_explorer log_page trims incomplete trailing UTF-8 sequence for running task & isolates corrupted builds
+        log_task = tasks.create(self.root, self.cfg)
+        log_dir = self.root / log_task["id"]
+        doc_run = tasks.read_task(log_dir)
+        doc_run["status"] = "running"
+        tasks.write_json(log_dir / "task.json", doc_run)
+        # Write valid Chinese + 2 leading bytes of a 3-byte UTF-8 char (incomplete)
+        (log_dir / "execution.log").write_bytes("日志开始".encode("utf-8") + b"\xe4\xb8")
+        page = console_explorer.log_page(log_dir, {})
+        self.assertTrue(page["task_active"])
+        self.assertEqual(page["text"], "日志开始")
+        self.assertEqual(page["end"], len("日志开始".encode("utf-8")))
+        # Corrupted history-build JSON is ignored rather than crashing store_catalog
+        hdir = log_dir / "run" / "history-build"
+        hdir.mkdir(parents=True)
+        (hdir / ("a" * 64 + ".json")).write_text("{corrupt", encoding="utf-8")
+        self.assertEqual(console_explorer.store_catalog(log_dir), [])
+
+        # 5) SDK routine target records sdk_profile_file matching the suffixed filename
+        profile = deepcopy(sdk.EXAMPLE)
+        profile["globals"]["rerank_enabled"] = False
+        sdk_cfg = {**self.cfg, "sdk_profile": profile}
+        sdk_dir = self.root / "sdk-routine-out"
+        sdk_dir.mkdir()
+        target = tasks.build_target_entry(
+            sdk_dir, ROOT, sdk_cfg,
+            target_id="agent_memory__sdk_custom",
+            config_group="sdk_custom",
+            artifact_suffix="0_sdk_custom",
+        )
+        self.assertEqual(target["system_params"]["sdk_profile_file"], "sdk-profile-0_sdk_custom.json")
+        self.assertTrue((sdk_dir / "sdk-profile-0_sdk_custom.json").is_file())

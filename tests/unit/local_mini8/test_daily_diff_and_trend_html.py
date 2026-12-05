@@ -211,7 +211,7 @@ class DailyDiffTests(unittest.TestCase):
 
             ds_names = {row["source_id"]: row["dataset_name"] for row in diff_doc["by_dataset"]}
             self.assertEqual(ds_names["halumem"], "HaluMem")
-            self.assertEqual(ds_names["perltqa_zh"], "PerLTQA (ZH)")
+            self.assertEqual(ds_names["perltqa_zh"], "PerLTQA 中文")
 
             transitions = {
                 (t["from_code"], t["to_code"]): t["count"]
@@ -491,7 +491,7 @@ class UnifiedReportThemeTests(unittest.TestCase):
         self.assertIn(".warn-banner{", REPORT_THEME_CSS)
         self.assertNotIn("\n.warn{", REPORT_THEME_CSS)
         # Dark-mode sticky open row must use opaque background so scrolled text cannot bleed through
-        self.assertIn("--surface-open:#17253e;", REPORT_THEME_CSS)
+        self.assertIn("--surface-open:#2a1e16;", REPORT_THEME_CSS)
         # Only rows with data-target (expandable) get pointer cursor
         self.assertIn("tr.q-row[data-target]{cursor:pointer}", REPORT_THEME_CSS)
         self.assertNotIn(",tr.q-row{cursor:pointer}", REPORT_THEME_CSS)

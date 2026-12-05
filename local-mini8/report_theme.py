@@ -105,7 +105,7 @@ REPORT_THEME_CSS = (
   --surface:#1c1b19;
   --surface-2:#242320;
   --surface-hover:#2d2b27;
-  --surface-open:#17253e;
+  --surface-open:#2a1e16;
   --ink:#f4f3ef;
   --ink-2:#d4d2c9;
   --muted:#a19f96;
@@ -163,6 +163,7 @@ a:hover{color:var(--accent-hover);text-decoration:underline}
 main{max-width:1380px;margin:0 auto;padding:24px clamp(16px,3vw,36px) 60px}
 header.page-head,header{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:20px 24px;margin-bottom:18px;box-shadow:var(--shadow-sm)}
 .eyebrow{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--accent);letter-spacing:.03em;text-transform:uppercase}
+h1,h2,h3,[id]{scroll-margin-top:64px}
 h1{margin:6px 0 8px;font-size:clamp(20px,2.5vw,27px);line-height:1.25;letter-spacing:-0.02em;color:var(--ink)}
 h2{margin:28px 0 12px;font-size:17px;font-weight:700;letter-spacing:-0.01em;color:var(--ink);display:flex;align-items:center;gap:8px}
 h2::before{content:"";width:4px;height:16px;border-radius:99px;background:var(--accent);display:inline-block;flex-shrink:0}
@@ -220,14 +221,20 @@ th.col-subj{white-space:nowrap;line-height:1.3;min-width:140px}
 table.kv-table th:first-child,table.kv-table td:first-child{width:210px;white-space:nowrap}
 table.kv-table td:first-child{color:var(--muted);font-weight:500}
 table.wide-table th{white-space:nowrap}
-table.wide-table th.col-sticky,table.wide-table td.col-sticky{position:sticky;left:0;z-index:2;white-space:nowrap;box-shadow:1px 0 0 var(--line)}
+table.wide-table th.col-sticky-idx,table.wide-table td.col-sticky-idx{position:sticky;left:0;z-index:2;width:44px;min-width:44px;white-space:nowrap}
+table.wide-table th.col-sticky-idx{background:var(--surface-2);z-index:3}
+table.wide-table tbody tr td.col-sticky-idx{background:var(--surface)}
+table.wide-table th.col-sticky,table.wide-table td.col-sticky{position:sticky;left:44px;z-index:2;white-space:nowrap;box-shadow:1px 0 0 var(--line)}
 table.wide-table th.col-sticky{background:var(--surface-2);z-index:3}
 table.wide-table tbody tr td.col-sticky{background:var(--surface)}
-table.wide-table tbody tr:nth-child(even) td.col-sticky{background:var(--surface-2)}
-table.wide-table tbody tr:hover td.col-sticky{background:var(--surface-hover)}
-table.wide-table tbody tr.q-row.is-open td.col-sticky,table.wide-table tbody tr.diff-row.is-open td.col-sticky{background:var(--surface-open)}
+table.wide-table tbody tr.q-row:nth-child(4n+3) td,table.wide-table tbody tr.q-row:nth-child(4n+3) td.col-sticky,table.wide-table tbody tr.q-row:nth-child(4n+3) td.col-sticky-idx{background:var(--surface-2)}
+table.wide-table tbody tr:hover td.col-sticky,table.wide-table tbody tr:hover td.col-sticky-idx{background:var(--surface-hover)}
+table.wide-table tbody tr.q-row.is-open td.col-sticky,table.wide-table tbody tr.q-row.is-open td.col-sticky-idx,table.wide-table tbody tr.diff-row.is-open td.col-sticky{background:var(--surface-open)}
 tbody tr:nth-child(even){background:var(--surface-2)}
+tbody tr.q-row:nth-child(even),tbody tr.diff-row:nth-child(even){background:var(--surface)}
+tbody tr.q-row:nth-child(4n+3),tbody tr.diff-row:nth-child(4n+3){background:var(--surface-2)}
 tbody tr:hover{background:var(--surface-hover)}
+tr.empty-filter-row td{text-align:center;padding:24px 12px;color:var(--muted);background:var(--surface)!important}
 
 /* Badges & Code */
 code{font-family:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;font-size:12px;background:var(--code-bg);color:var(--code-ink);padding:2px 5px;border-radius:5px;border:1px solid var(--line)}
@@ -289,6 +296,7 @@ button.diag-toggle[aria-expanded="true"] .caret{transform:rotate(180deg)}
 .caret{display:inline-block;transition:transform .15s ease}
 tr.diag-row>td,tr.detail-row>td{padding:0;background:var(--surface-2);border-bottom:2px solid var(--accent);vertical-align:top}
 .diag-body,.detail-box{padding:16px 20px;font-size:13px}
+table.wide-table .diag-body{position:sticky;left:0;max-width:min(1280px,calc(100vw - 64px));box-sizing:border-box}
 .q-perf-strip{display:flex;flex-direction:column;gap:5px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-sm);padding:8px 12px;margin-bottom:10px;font-size:12px;color:var(--ink-2)}
 .q-perf-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px}
 .q-perf-label{display:inline-block;padding:1px 6px;border-radius:4px;background:var(--surface-2);border:1px solid var(--line);color:var(--muted);font-size:11px;font-weight:700;letter-spacing:.02em}
@@ -521,3 +529,50 @@ def render_stacked_bar_html(
         f'<div class="stacked-legend">{"".join(legend_parts)}</div>'
         "</div>"
     )
+
+
+# Canonical shared dataset & task-family label tables across all report generators.
+DATASET_LABELS: dict[str, str] = {
+    "beam": "BEAM",
+    "locomo_refined": "LoCoMo Refined",
+    "longmemeval": "LongMemEval",
+    "personamem": "PersonaMem",
+    "evermembench": "EverMemBench",
+    "halumem": "HaluMem",
+    "perltqa_zh": "PerLTQA 中文",
+    "timlmembench_zh": "TimlMemBench 中文",
+    "lifebench_zh": "LifeBench 中文",
+    "groupmembench": "GroupMemBench",
+}
+
+TASK_FAMILY_LABELS: dict[str, str] = {
+    "single_fact_recall": "单事实召回",
+    "multi_fact_synthesis": "多事实综合",
+    "multi_hop_synthesis": "多事实综合",
+    "inferential_reasoning": "推理判断",
+    "temporal_reasoning": "时序推理",
+    "knowledge_update": "知识更新",
+    "preference_personalization": "偏好与个性化",
+    "ownership_attribution": "归属辨别",
+    "abstention": "拒答（信息不足）",
+    "contradiction_resolution": "矛盾消解",
+    "forget_compliance": "遗忘指令遵循",
+    "sensitive_protection": "敏感信息保护",
+    "instruction_compliance": "指令遵循",
+    "instruction_following": "指令遵循",
+    "event_ordering": "事件排序",
+    "summarization": "摘要总结",
+}
+
+
+def sanitize_json_value(value: Any) -> Any:
+    """Recursively replace non-finite float values (NaN/Inf) with None for strict JSON."""
+    if isinstance(value, bool) or value is None:
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, Mapping):
+        return {k: sanitize_json_value(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [sanitize_json_value(v) for v in value]
+    return value

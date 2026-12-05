@@ -999,7 +999,10 @@ def main(argv=None) -> int:
     sdk_doc = None
     if "sdk_profile_digest" in method_params:
         from evaluation.control import console_sdk_profile as sdk
-        public = json.loads((Path(args.suite_config).resolve().parent / "sdk-profile.json").read_text())
+        prof_file = str(method_params.pop("sdk_profile_file", None) or "sdk-profile.json")
+        if not prof_file or Path(prof_file).name != prof_file:
+            raise ValueError(f"非法的 SDK 配置文件名: {prof_file!r}")
+        public = json.loads((Path(args.suite_config).resolve().parent / prof_file).read_text(encoding="utf-8"))
         if sdk.digest(public) != method_params.pop("sdk_profile_digest"):
             raise ValueError("冻结的 SDK 配置校验失败")
         sdk_doc = sdk.validate(public["profile"])

@@ -1036,10 +1036,13 @@ def build_target_entry(
             public_profile = {"profile": doc, "bindings": bindings}
             prof_name = f"sdk-profile-{artifact_suffix}.json" if artifact_suffix else "sdk-profile.json"
             write_json(Path(artifact_dir) / prof_name, public_profile)
-            template_target["system_params"].update(
-                sdk_profile_digest=sdk.digest(public_profile),
-                schema_temporal_enabled=doc["globals"]["schema_temporal_enabled"],
-            )
+            sdk_params = {
+                "sdk_profile_digest": sdk.digest(public_profile),
+                "schema_temporal_enabled": doc["globals"]["schema_temporal_enabled"],
+            }
+            if artifact_suffix:
+                sdk_params["sdk_profile_file"] = prof_name
+            template_target["system_params"].update(sdk_params)
     else:
         template_target["system_params"].update(cfg["system_params"])
     return template_target

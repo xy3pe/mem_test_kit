@@ -1,16 +1,20 @@
 """Deployment inventory for the daily console. No remote calls or service management."""
 
-from configparser import ConfigParser
+from configparser import ConfigParser, Error as ConfigParserError
 from functools import lru_cache
 from pathlib import Path
 from shlex import split
+import socket
 from string import Template
 import subprocess
+import time
 
 import yaml
 
 
 CACHE_DATABASES = {"llm": "llm-responses.sqlite3", "embedding": "embedding-vectors.sqlite3"}
+_DOCKER_IMG_CACHE: dict[str, tuple[float, bool | None]] = {}
+_DOCKER_IMG_TTL = 60.0
 
 
 def cache_storage(directories):
@@ -19,12 +23,12 @@ def cache_storage(directories):
         for key, name in CACHE_DATABASES.items():
             try:
                 size = (directory / name).stat().st_size
-            except FileNotFoundError:
+            except OSError:
                 continue
-            for suffix in ("-wal", "-shm"):
+            for suffix in ("-wal", "-shm", "-journal"):
                 try:
                     size += (directory / (name + suffix)).stat().st_size
-                except FileNotFoundError:
+                except OSError:
                     pass
             usage[key]["bytes"] += size
             usage[key]["databases"] += 1
@@ -72,9 +76,35 @@ def interpreter_info(bench, profile):
     if cfg.is_file():
         # pyvenv.cfg is a sectionless key/value file (uv uses version_info, venv uses version).
         info = ConfigParser(interpolation=None)
-        info.read_string("[venv]\n" + cfg.read_text(encoding="utf8"))
-        version = info["venv"].get("version_info") or info["venv"].get("version", "")
+        try:
+            info.read_string("[venv]\n" + cfg.read_text(encoding="utf8"))
+            version = info["venv"].get("version_info") or info["venv"].get("version", "")
+        except (ConfigParserError, OSError):
+            version = ""
     return {**profiles()["python_envs"][profile], "version": version, "installed": path.is_file()}
+
+
+def _docker_image_ready(image_ref: str) -> bool | None:
+    if not image_ref or image_ref == "sqlite":
+        return None
+    now = time.monotonic()
+    cached = _DOCKER_IMG_CACHE.get(image_ref)
+    if cached is not None and (now - cached[0]) < _DOCKER_IMG_TTL:
+        return cached[1]
+    ready: bool | None = None
+    try:
+        res = subprocess.run(
+            ["docker", "image", "inspect", image_ref],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=1.5,
+            check=False,
+        )
+        ready = res.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        ready = None
+    _DOCKER_IMG_CACHE[image_ref] = (now, ready)
+    return ready
 
 
 @lru_cache(maxsize=1)
@@ -82,6 +112,7 @@ def image_components():
     recipe = Path(__file__).resolve().parents[3] / "local-mini8/backend/Dockerfile"
     components = []
     build_args = {}
+    name_map = {"elasticsearch": "Elasticsearch", "redis": "Redis", "milvus": "Milvus"}
     for line in recipe.read_text(encoding="utf8").splitlines():
         directive = line.strip().split(maxsplit=1)
         if len(directive) < 2:
@@ -96,7 +127,7 @@ def image_components():
         ref = Template(split(value)[0]).substitute(build_args).partition("@")[0]
         repo, version = ref.rsplit(":", 1)
         name = repo.rsplit("/", 1)[-1]
-        components.append({"name": {"elasticsearch": "Elasticsearch", "redis": "Redis", "milvus": "Milvus"}[name],
+        components.append({"name": name_map.get(name, name),
                            "version": version, "image": ref})
     return components
 
@@ -104,8 +135,11 @@ def image_components():
 def inventory(bench):
     catalog = profiles()
     return {"machines": catalog["machines"],
+            "hostname": socket.gethostname(),
             "python_envs": {key: interpreter_info(bench, key) for key in catalog["python_envs"]},
-            "backends": {key: {**spec, "components": [] if key == "sqlite" else image_components()}
+            "backends": {key: {**spec,
+                               "components": [] if key == "sqlite" else image_components(),
+                               "local_ready": _docker_image_ready(key)}
                          for key, spec in catalog["backends"].items()}}
 
 

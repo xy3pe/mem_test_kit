@@ -1555,7 +1555,10 @@ def sync_schedule_routine_targets(
             current = [tid for tid in current if tid != removed_target_id]
         if added_target_id and added_target_id in valid_set and added_target_id not in current:
             current.append(added_target_id)
-        cfg["targets"] = current or valid_ids
+        fallback_ids = [t["id"] for t in available_daily_targets(kit) if t.get("enabled")]
+        cfg["targets"] = current or valid_ids or fallback_ids
+        if not valid_ids:
+            cfg["enabled"] = False
         _write_json_atomic(sched_file, cfg)
 
 

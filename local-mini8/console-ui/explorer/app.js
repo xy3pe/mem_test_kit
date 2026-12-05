@@ -44,6 +44,16 @@ function status(message = "", error = false) {
   target.classList.toggle("error", error);
 }
 
+async function parseJsonSafe(response) {
+  const raw = await response.text();
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
 async function call(operation, payload, signal) {
   const headers = { "Content-Type": "application/json" };
   if (apiKey) headers.Authorization = "Bearer " + apiKey;
@@ -54,11 +64,12 @@ async function call(operation, payload, signal) {
     body: JSON.stringify(!isMcp && ["elasticsearch", "milvus"].includes(operation)
       ? { ...payload, layer: Number(byId("backend-layer").value) } : payload),
   });
-  const data = await response.json();
+  const data = await parseJsonSafe(response);
   if (!response.ok) {
     const hint = response.status === 401 ? " 请在更多范围选项中设置 API Key。" : "";
-    throw new Error((data.error || data.message || "请求失败 (" + response.status + ").") + hint);
+    throw new Error((data?.error || data?.message || "请求失败 (" + response.status + ").") + hint);
   }
+  if (data === null) throw new Error("服务返回了非 JSON 内容，请稍后刷新重试。");
   return data;
 }
 
@@ -74,7 +85,7 @@ function resetDetail() {
   byId("detail-body").hidden = true;
   byId("detail-body").replaceChildren();
   byId("detail-subtitle").textContent = "选择左侧记忆查看详情。";
-  document.querySelectorAll("tr.selected").forEach((row) => row.classList.remove("selected"));
+  document.querySelectorAll("tr.selected, li.selected").forEach((row) => row.classList.remove("selected"));
 }
 
 function changeView(nextView) {
@@ -127,9 +138,19 @@ async function discoverBackends() {
     for (const name of Object.keys(backendNames)) {
       byId("tab-" + name).hidden = !backendConfig[name];
     }
+    const searchTab = byId("tab-search");
+    const searchDisabled = !isMcp && (Boolean(backendConfig.ephemeral_recycled) || !backendConfig.elasticsearch);
+    if (searchTab) {
+      searchTab.disabled = searchDisabled;
+      searchTab.title = searchDisabled ? "临时容器已回收或 Elasticsearch 未在线，仅支持浏览持久化记忆快照与日志" : "";
+    }
+    if (searchDisabled && view === "search") changeView("records");
     const initial = window.location.hash.slice(1);
     if (Object.hasOwn(backendNames, initial) && backendConfig[initial]) changeView(initial);
     else if (!isMcp && view === "records") await loadRecords(0);
+    if (backendConfig.ephemeral_recycled) {
+      status("临时容器已回收，当前仅浏览持久化记忆快照与运行日志。");
+    }
   } catch (error) {
     if (!isMcp) status(error.message, true);
   }
@@ -242,9 +263,11 @@ async function readLogs(direction) {
       retry = false;
       throw new Error("当前来源尚无可读取的日志。");
     }
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || data.message || "读取日志失败。");
+    const data = await parseJsonSafe(response);
+    if (!response.ok) throw new Error(data?.error || data?.message || "读取日志失败 (" + response.status + ")。");
+    if (data === null) throw new Error("日志接口返回了非 JSON 内容。");
     if (signal.aborted) return;
+    const MAX_LOG_CHARS = 512000;
     const scrollTop = output.scrollTop;
     const scrollHeight = output.scrollHeight;
     const atBottom = scrollHeight - scrollTop - output.clientHeight < 24;
@@ -254,20 +277,27 @@ async function readLogs(direction) {
       logPage.start = data.start;
       output.scrollTop = scrollTop + output.scrollHeight - scrollHeight;
     } else if (sameFile && direction === "after" && data.start === logPage.end) {
-      if (data.text) output.append(document.createTextNode(data.text));
+      if (data.text) {
+        output.append(document.createTextNode(data.text));
+        if (output.textContent.length > MAX_LOG_CHARS) {
+          output.textContent = output.textContent.slice(-MAX_LOG_CHARS);
+        }
+      }
       logPage.end = data.end;
       if (atBottom) output.scrollTop = output.scrollHeight;
     } else {
-      output.textContent = data.text;
+      output.textContent = data.text.length > MAX_LOG_CHARS ? data.text.slice(-MAX_LOG_CHARS) : data.text;
       logPage = data;
       output.scrollTop = output.scrollHeight;
     }
+    const finished = data.task_active === false && logPage.end >= data.size;
     byId("log-range").textContent = data.size
       ? (logPage.start === 0 ? "从文件开头 · " : "可加载更早日志 · ") +
         (logPage.end - logPage.start).toLocaleString() + " / " +
-        data.size.toLocaleString() + " 字节"
+        data.size.toLocaleString() + " 字节" + (finished ? "（任务已结束）" : "")
       : "日志为空。";
     if (logPage.end < data.size) delay = 0;
+    if (finished) retry = false;
     status();
   } catch (error) {
     if (!signal.aborted) status(error.message, true);
@@ -385,7 +415,7 @@ async function loadRecord(id, row) {
     raw.append(node("summary", "原始记录 JSON"), node("pre", JSON.stringify(record, null, 2)));
     body.append(
       fieldGroup("标识", {
-        Tier: record.tier, Lifecycle: record.lifecycle, Scope: record.scope, Tags: record.tags,
+        "层级": record.tier, "生命周期": record.lifecycle, "范围": record.scope, "标签": record.tags,
       }),
       fieldGroup("内容", {
         "L0 摘要": record.layers?.l0,
@@ -394,9 +424,9 @@ async function loadRecord(id, row) {
       }),
       fieldGroup("时间与来源", {
         ...record.temporal, "来源引用": record.source_ref,
-        Provenance: record.provenance, Supersedes: record.supersedes,
+        "溯源": record.provenance, "替代记录": record.supersedes,
       }),
-      fieldGroup("元数据", { User: record.user_metadata, System: record.system_metadata }),
+      fieldGroup("元数据", { "用户元数据": record.user_metadata, "系统元数据": record.system_metadata }),
       raw,
     );
     body.hidden = false;
@@ -434,7 +464,7 @@ async function runSearch(event) {
     for (const hit of data.items) {
       const item = node("li");
       const score = typeof hit.score === "number" ? " · 得分 " + hit.score.toFixed(3) : "";
-      item.append(recordButton(hit.unit_id, hit.abstract || hit.overview || hit.content, hit.unit_id + score));
+      item.append(recordButton(hit.unit_id, hit.abstract || hit.overview || hit.content, hit.unit_id + score, item));
       hits.append(item);
     }
     const errors = byId("channel-errors");

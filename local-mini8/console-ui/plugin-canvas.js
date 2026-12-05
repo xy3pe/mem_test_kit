@@ -493,6 +493,20 @@ function mountPluginCanvas(panel, catalog, engines, initial, initialEngine, sour
       set("globals.schema_temporal_force_enabled", false);
     } else if (key === "globals.schema_temporal_enabled" && !value) {
       set("globals.schema_temporal_force_enabled", false);
+    } else if (key === "globals.embedder_dim" || key === "vector_store.default.params.dim" || key === "vector_store.schema_entities.params.dim") {
+      set("globals.embedder_dim", value);
+      set("vector_store.default.params.dim", value);
+      set("vector_store.schema_entities.params.dim", value);
+      note = "已同步更新 Embedding 与向量库维度。";
+    } else if (["fulltext_store.default.params.hosts", "fulltext_store.schema_entities.params.hosts", "entity_store.default.params.hosts"].includes(key)) {
+      set("fulltext_store.default.params.hosts", value);
+      set("fulltext_store.schema_entities.params.hosts", value);
+      set("entity_store.default.params.hosts", value);
+      note = "已同步同类 Elasticsearch 服务地址。";
+    } else if (["vector_store.default.params.uri", "vector_store.schema_entities.params.uri"].includes(key)) {
+      set("vector_store.default.params.uri", value);
+      set("vector_store.schema_entities.params.uri", value);
+      note = "已同步同类 Milvus 服务地址。";
     }
     changed();
     return note;
@@ -607,9 +621,19 @@ function mountPluginCanvas(panel, catalog, engines, initial, initialEngine, sour
   inspector.onchange = ({target}) => {
     if (target.matches("[data-engine]")) { engine = target.value; changed(); select("engine"); return; }
     if (!target.matches("select[data-field], input[type=checkbox][data-field]")) return;
+    const focusField = target.dataset.field;
+    const openDetailsIdx = [...inspector.querySelectorAll("details")].map((d, idx) => (d.open ? idx : -1)).filter((i) => i >= 0);
     const note = edit(target);
     if (!active(nodes.get(selected))) selected = null;
     renderCards(); library(); feedback(note);
+    const rebuiltDetails = [...inspector.querySelectorAll("details")];
+    for (const idx of openDetailsIdx) {
+      if (rebuiltDetails[idx]) rebuiltDetails[idx].open = true;
+    }
+    if (focusField) {
+      const nextTarget = inspector.querySelector(`[data-field="${CSS.escape(focusField)}"]`);
+      if (nextTarget) nextTarget.focus({ preventScroll: true });
+    }
   };
   port.addEventListener("wheel", e => {
     if (!e.ctrlKey && !e.metaKey) return;

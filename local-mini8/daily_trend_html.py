@@ -51,9 +51,21 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
 
     raw_keys = {
         str(r.get("selection_key") or "default")
-        for r in (primary_rows + archived_rows)
+        for r in primary_rows
         if isinstance(r, Mapping)
     }
+    if not raw_keys:
+        raw_keys = {
+            str(r.get("selection_key") or "default")
+            for r in archived_rows
+            if isinstance(r, Mapping) and not r.get("is_smoke") and not r.get("is_custom_branch")
+        }
+    if not raw_keys:
+        raw_keys = {
+            str(r.get("selection_key") or "default")
+            for r in archived_rows
+            if isinstance(r, Mapping)
+        }
 
     def _selection_key_priority(sk: str) -> tuple[int, int, str]:
         low = sk.lower()
@@ -117,7 +129,8 @@ html.is-embed{{
   --shadow-sm:none;
 }}
 html.is-embed body{{background:transparent;overflow-x:hidden}}
-html.is-embed .topbar,html.is-embed header.page-head,html.is-embed footer,html.is-embed .embed-hide{{display:none!important}}
+html.is-embed .topbar,html.is-embed header.page-head,html.is-embed footer{{display:none!important}}
+html.is-embed .embed-hide{{display:none!important}}
 html.is-embed main{{max-width:none;margin:0;padding:0 0 8px}}
 html.is-embed .toolbar{{margin:0 0 14px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:11px 14px}}
 html.is-embed .cards{{margin:0 0 16px}}
@@ -234,7 +247,17 @@ tbody tr:hover td.col-sticky-r{{background:var(--surface-hover)}}
 <script>
 (function(){{
   var DATA = {embedded_json};
-  var COLORS = ['#c2410c','#0f766e','#b45309','#3f3f46','#7c3aed','#0369a1','#71717a'];
+  var COLORS = ['#ea580c','#0d9488','#d97706','#6366f1','#db2777','#0284c7','#84cc16'];
+  var DIAG_LABELS = {{
+    retrieval_miss: '召回缺失',
+    context_noise: '上下文干扰',
+    reasoning_error: '推理/作答错误',
+    runtime_error: '执行异常',
+    format_mismatch: '格式偏差',
+    judge_mismatch: '判分偏差',
+    passed: '通过'
+  }};
+  var allowServerDiff = document.documentElement.classList.contains('is-embed') || /^https?:$/i.test(location.protocol || '');
   var selEl = document.getElementById('sel-filter');
   var incEl = document.getElementById('show-incomplete');
   var autoYEl = document.getElementById('auto-scale-y');
@@ -291,7 +314,7 @@ tbody tr:hover td.col-sticky-r{{background:var(--surface-hover)}}
     var parts = Object.keys(d).filter(function(k){{ return k !== 'passed' && d[k] > 0; }})
       .sort(function(a,b){{ return d[b] - d[a]; }})
       .slice(0, 3)
-      .map(function(k){{ return k + ':' + d[k]; }});
+      .map(function(k){{ return (DIAG_LABELS[k] || k) + ':' + d[k]; }});
     return parts.length ? parts.join(' · ') : '无错题';
   }}
   function safeRelHref(raw){{
@@ -312,7 +335,7 @@ tbody tr:hover td.col-sticky-r{{background:var(--surface-hover)}}
     var rh = safeRelHref(r.report_html);
     if (rh) links.push('<a href="' + esc(rh) + '" target="_blank" rel="noopener noreferrer">报告 ↗</a>');
     var dd = safeRelHref(r.date_dir || r.batch_id || '');
-    if (dd) links.push('<a href="' + esc(dd + '/daily-summary.html') + '" target="_blank" rel="noopener noreferrer">汇总 ↗</a>');
+    if (dd && r.has_summary !== false) links.push('<a href="' + esc(dd + '/daily-summary.html') + '" target="_blank" rel="noopener noreferrer">汇总 ↗</a>');
     return links.join(' · ') || '—';
   }}
   function subjectCell(r, bold){{
@@ -370,8 +393,8 @@ tbody tr:hover td.col-sticky-r{{background:var(--surface-hover)}}
       var rh = safeRelHref(r.report_html);
       if (rh) cardActs.push('<a href="' + esc(rh) + '" target="_blank" rel="noopener noreferrer">查看报告 ↗</a>');
       var dd = safeRelHref(r.date_dir || r.batch_id || '');
-      if (dd) cardActs.push('<a href="' + esc(dd + '/daily-summary.html') + '" target="_blank" rel="noopener noreferrer">当日汇总 ↗</a>');
-      if (prev) {{
+      if (dd && r.has_summary !== false) cardActs.push('<a href="' + esc(dd + '/daily-summary.html') + '" target="_blank" rel="noopener noreferrer">当日汇总 ↗</a>');
+      if (prev && allowServerDiff) {{
         var prevDate = safeRelHref(prev.date_dir || prev.batch_id || '');
         var prevRun = safeRelHref(runDirNameOf(prev));
         var curRun = safeRelHref(runDirNameOf(r));
@@ -429,7 +452,7 @@ tbody tr:hover td.col-sticky-r{{background:var(--surface-hover)}}
     if (!dates.length) {{
       svg.innerHTML = '<text x="480" y="160" text-anchor="middle" fill="var(--muted)" font-size="14">当前筛选下暂无可绘制的数据</text>';
     }} else {{
-      var padL = 62, padR = 24, padT = 26, padB = 44, W = 960, H = 320;
+      var padL = 62, padR = 46, padT = 30, padB = 44, W = 960, H = 320;
       var plotW = W - padL - padR, plotH = H - padT - padB;
       var xOf = function(d){{
         var i = dates.indexOf(d);
@@ -438,6 +461,7 @@ tbody tr:hover td.col-sticky-r{{background:var(--surface-hover)}}
       if (autoYWrap) autoYWrap.style.display = cfg.fixed100 ? 'inline-flex' : 'none';
       var minY = 0;
       var maxY = 100;
+      var yTicks = [0, 25, 50, 75, 100];
       var obsMin = Infinity, obsMax = -Infinity;
       seriesNames.forEach(function(name){{
         if (hiddenSeries[name]) return;
@@ -451,17 +475,21 @@ tbody tr:hover td.col-sticky-r{{background:var(--surface-hover)}}
       }});
       if (cfg.fixed100) {{
         if (autoYEl && autoYEl.checked && isFinite(obsMin) && isFinite(obsMax)) {{
-          var span = Math.max(6, obsMax - obsMin);
-          var pad = Math.max(3, span * 0.25);
-          minY = Math.max(0, Math.floor((obsMin - pad) / 5) * 5);
-          maxY = Math.min(100, Math.ceil((obsMax + pad) / 5) * 5);
-          if (maxY - minY < 10) {{
-            minY = Math.max(0, minY - 5);
-            maxY = Math.min(100, maxY + 5);
+          var rawSpan = Math.max(4, obsMax - obsMin);
+          var niceSteps = [2, 5, 10, 20, 25];
+          var stepY = niceSteps.find(function(s){{ return rawSpan / s <= 4; }}) || 25;
+          minY = Math.max(0, Math.floor((obsMin - stepY * 0.6) / stepY) * stepY);
+          maxY = Math.min(100, Math.ceil((obsMax + stepY * 0.6) / stepY) * stepY);
+          if (maxY - minY < stepY * 2) {{
+            minY = Math.max(0, minY - stepY);
+            maxY = Math.min(100, maxY + stepY);
           }}
+          yTicks = [];
+          for (var tv = minY; tv <= maxY + 1e-6; tv += stepY) yTicks.push(Math.round(tv));
         }}
       }} else {{
         maxY = (isFinite(obsMax) && obsMax > 0) ? obsMax * 1.15 : 100;
+        yTicks = [0, 0.25, 0.5, 0.75, 1.0].map(function(ratio){{ return maxY * ratio; }});
       }}
       var ySpan = Math.max(1e-6, maxY - minY);
       var yOf = function(v){{ return padT + plotH * (1 - Math.max(0, Math.min(ySpan, v - minY)) / ySpan); }};
@@ -471,11 +499,10 @@ tbody tr:hover td.col-sticky-r{{background:var(--surface-hover)}}
         defs.push('<linearGradient id="grad-' + idx + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="' + col + '" stop-opacity="0.18"/><stop offset="100%" stop-color="' + col + '" stop-opacity="0.01"/></linearGradient>');
       }});
       var parts = ['<defs>' + defs.join('') + '</defs>'];
-      [0, 0.25, 0.5, 0.75, 1.0].forEach(function(ratio){{
-        var gv = minY + ySpan * ratio;
+      yTicks.forEach(function(gv, tIdx){{
         var y = yOf(gv);
         var tickTxt = cfg.fixed100 ? Math.round(gv) + '%' : (gv >= 100 ? Math.round(gv) : gv.toFixed(1)) + cfg.unit;
-        parts.push('<line x1="' + padL + '" y1="' + y + '" x2="' + (W - padR) + '" y2="' + y + '" stroke="var(--line)" stroke-width="1" stroke-dasharray="' + (ratio === 0 ? '' : '3,3') + '"/>');
+        parts.push('<line x1="' + padL + '" y1="' + y + '" x2="' + (W - padR) + '" y2="' + y + '" stroke="var(--line)" stroke-width="1" stroke-dasharray="' + (tIdx === 0 ? '' : '3,3') + '"/>');
         parts.push('<text x="' + (padL - 8) + '" y="' + (y + 4) + '" text-anchor="end" fill="var(--muted)" font-size="11">' + esc(tickTxt) + '</text>');
       }});
       var maxTicks = useBatchAxis ? 6 : 8;
@@ -485,6 +512,7 @@ tbody tr:hover td.col-sticky-r{{background:var(--surface-hover)}}
           parts.push('<text x="' + xOf(d) + '" y="' + (H - 14) + '" text-anchor="middle" fill="var(--muted)" font-size="11">' + esc(fmtXAxis(d)) + '</text>');
         }}
       }});
+      var commitShownAtX = {{}};
       seriesNames.forEach(function(name, idx){{
         if (hiddenSeries[name]) return;
         var col = COLORS[idx % COLORS.length];
@@ -503,8 +531,17 @@ tbody tr:hover td.col-sticky-r{{background:var(--surface-hover)}}
           var mVal = valOf(r);
           var cx = xOf(xk), cy = yOf(mVal);
           if (r.commit && prevCommit && r.commit !== prevCommit) {{
-            parts.push('<line x1="' + cx + '" y1="' + padT + '" x2="' + cx + '" y2="' + (H - padB) + '" stroke="' + col + '" stroke-dasharray="3,3" opacity="0.45"/>');
-            parts.push('<text x="' + cx + '" y="' + (padT - 8) + '" text-anchor="middle" fill="' + col + '" font-size="10" font-family="ui-monospace,monospace">' + esc(String(r.commit).slice(0, 7)) + '</text>');
+            var shortSha = String(r.commit).slice(0, 7);
+            var ck = xk + '|' + shortSha;
+            if (!commitShownAtX[ck]) {{
+              var stack = commitShownAtX[xk] || 0;
+              commitShownAtX[ck] = true;
+              commitShownAtX[xk] = stack + 1;
+              parts.push('<line x1="' + cx + '" y1="' + padT + '" x2="' + cx + '" y2="' + (H - padB) + '" stroke="' + col + '" stroke-dasharray="3,3" opacity="0.45"/>');
+              if (stack < 2) {{
+                parts.push('<text x="' + cx + '" y="' + (padT - 8 - stack * 11) + '" text-anchor="middle" fill="' + col + '" font-size="10" font-family="ui-monospace,monospace">' + esc(shortSha) + '</text>');
+              }}
+            }}
           }}
           if (r.commit) prevCommit = r.commit;
           var batchLabel = fmtBatch(r.date_dir || r.batch_id || r.run_date);

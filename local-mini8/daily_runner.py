@@ -672,6 +672,7 @@ def build_daily_trend(reports_root: Path) -> dict[str, Any]:
                             "report_html": os.path.relpath(html_path, root)
                             if html_path.is_file()
                             else None,
+                            "has_summary": (date_dir / "daily-summary.html").is_file(),
                         }
                     )
                 except (OSError, ValueError, KeyError, TypeError, AttributeError):
@@ -762,14 +763,7 @@ def build_daily_trend(reports_root: Path) -> dict[str, Any]:
     }
 
 
-def write_daily_trend(reports_root: Path) -> dict[str, str]:
-    root = Path(reports_root).resolve()
-    root.mkdir(parents=True, exist_ok=True)
-    trend = build_daily_trend(root)
-    json_path = root / "daily-trend.json"
-    md_path = root / "daily-trend.md"
-    _atomic_write(json_path, json.dumps(trend, ensure_ascii=False, indent=2) + "\n")
-
+def render_daily_trend_markdown(trend: Mapping[str, Any]) -> str:
     def _fmt(v: Any, suffix: str = "", *, signed: bool = False) -> str:
         if v is None or v == "":
             return "—"
@@ -883,7 +877,22 @@ def write_daily_trend(reports_root: Path) -> dict[str, str]:
             )
         lines.extend(["", "</details>"])
     lines.append("")
-    _atomic_write(md_path, "\n".join(lines))
+    return "\n".join(lines)
+
+
+def write_daily_trend(reports_root: Path) -> dict[str, str]:
+    root = Path(reports_root).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    trend = build_daily_trend(root)
+    json_path = root / "daily-trend.json"
+    md_path = root / "daily-trend.md"
+    from report_theme import sanitize_json_value
+
+    _atomic_write(
+        json_path,
+        json.dumps(sanitize_json_value(trend), ensure_ascii=False, indent=2, allow_nan=False) + "\n",
+    )
+    _atomic_write(md_path, render_daily_trend_markdown(trend))
     html_path = root / "daily-trend.html"
     _atomic_write(html_path, render_daily_trend_html(trend))
     return {
