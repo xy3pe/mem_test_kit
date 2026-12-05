@@ -584,6 +584,7 @@ def diff_runs(
                     "source_id": src,
                     "dataset_name": ds_name,
                     "query_id": qid,
+                    "history_id": str((bq or {}).get("history_id") or (hq or {}).get("history_id") or ""),
                     "canonical_family": fam,
                     "family_label": FAMILY_LABELS.get(fam, fam or "—"),
                     "question": q_text,
@@ -1419,6 +1420,12 @@ def render_daily_diff_html(
         for tr in diff_doc["root_cause_transitions"]
     ) or '<tr><td colspan="5" class="muted">配对题目中无根因迁移。</td></tr>'
 
+    base_mem_task_id = ""
+    head_mem_task_id = ""
+    if console_tasks and len(console_tasks) >= 2:
+        base_mem_task_id = str(console_tasks[0].get("task_id") or "")
+        head_mem_task_id = str(console_tasks[1].get("task_id") or "")
+
     q_rows_parts: list[str] = []
     for idx, q in enumerate(diff_doc["questions"], start=1):
         change = q["change"]
@@ -1464,6 +1471,21 @@ def render_daily_diff_html(
             if q["head"].get("retrieved_preview")
             else ""
         )
+        hid_val = str(q.get("history_id") or "")
+        b_mem_link = (
+            f' <a class="chip" style="float:right;font-size:.74rem;padding:2px 8px;text-decoration:none" '
+            f'href="/#/storage?task={escape(base_mem_task_id)}&amp;history={escape(hid_val)}&amp;query={escape(q["query_id"])}" '
+            f'target="_blank" rel="noopener noreferrer">查看样本记忆 ↗</a>'
+            if (base_mem_task_id and hid_val)
+            else ""
+        )
+        h_mem_link = (
+            f' <a class="chip" style="float:right;font-size:.74rem;padding:2px 8px;text-decoration:none" '
+            f'href="/#/storage?task={escape(head_mem_task_id)}&amp;history={escape(hid_val)}&amp;query={escape(q["query_id"])}" '
+            f'target="_blank" rel="noopener noreferrer">查看样本记忆 ↗</a>'
+            if (head_mem_task_id and hid_val)
+            else ""
+        )
         q_rows_parts.append(
             f'<tr class="q-row" data-qid="{escape(q["query_id"])}" data-change="{escape(change)}" data-ds="{escape(q["source_id"])}" '
             f'data-search="{escape(search_blob)}" data-target="{row_id}">'
@@ -1482,10 +1504,10 @@ def render_daily_diff_html(
             f'<div class="kv-row"><div class="kv-k">标准答案</div><div class="kv-v"><strong>{escape(" / ".join(str(x) for x in q["reference_answers"]) or "—")}</strong></div></div>'
             f"</div>"
             f'<div class="cmp-cols">'
-            f'<div class="cmp-card side-base"><h4>Base · {escape(base["label"])}</h4>'
+            f'<div class="cmp-card side-base"><h4>Base · {escape(base["label"])}{b_mem_link}</h4>'
             f'<div class="sub-meta">证据命中：{escape(q["base"]["evidence_hit"])} · 根因：{escape(q["base"]["diag_reason"] or q["base"]["diag_label"])}{escape(b_lat_txt)}</div>'
             f'<pre>{escape(q["base"]["model_answer"] or "（无作答文本）")}</pre>{b_ret_html}</div>'
-            f'<div class="cmp-card {head_side_cls}"><h4>Head · {escape(head["label"])}</h4>'
+            f'<div class="cmp-card {head_side_cls}"><h4>Head · {escape(head["label"])}{h_mem_link}</h4>'
             f'<div class="sub-meta">证据命中：{escape(q["head"]["evidence_hit"])} · 根因：{escape(q["head"]["diag_reason"] or q["head"]["diag_label"])}{escape(h_lat_txt)}</div>'
             f'<pre>{escape(q["head"]["model_answer"] or "（无作答文本）")}</pre>{h_ret_html}</div>'
             f"</div></div></td></tr>"

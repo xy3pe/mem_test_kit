@@ -1250,13 +1250,62 @@ label small,
 .cache-panel .memory-switch { vertical-align: middle; }
 .cache-error { color: var(--fail-ink); margin-bottom: 0; }
 .cache-error:empty { display: none; }
-.explorer-controls { display: flex; gap: 8px 20px; flex-wrap: wrap; margin-bottom: 12px; }
-.explorer-controls label { min-width: 0; max-width: 100%; }
-.explorer-controls label[hidden] { display: none; }
-.explorer-controls select { max-width: min(42rem, 100%); }
+.explorer-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px 16px;
+  padding: 13px 16px;
+  margin-bottom: 12px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.explorer-controls > label {
+  min-width: 0;
+  max-width: 100%;
+}
+.explorer-controls > label[hidden],
+.explorer-controls .explorer-filter-group[hidden] {
+  display: none;
+}
+.explorer-controls .explorer-task-field {
+  flex: 1 1 260px;
+}
+.explorer-controls .explorer-store-field {
+  flex: 1.5 1 340px;
+}
+.explorer-controls .explorer-search-field {
+  flex: 0.7 1 180px;
+}
+.explorer-controls select,
+.explorer-controls input[type="search"] {
+  width: 100%;
+  max-width: 100%;
+}
+.explorer-controls .explorer-failed-toggle {
+  min-height: 34px;
+  white-space: nowrap;
+}
+.explorer-failed-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  background: var(--fail-bg);
+  color: var(--fail-ink);
+  border: 1px solid var(--fail-border);
+}
+.explorer-failed-badge.is-zero {
+  background: var(--surface-2);
+  color: var(--muted);
+  border-color: var(--line);
+}
 .sample-row.is-partial .memory-switch input:checked + span { background: #d97706; border-color: #b45309; }
 .sample-row.is-partial small { color: #b45309; font-weight: 560; }
-.explorer-frame { width: 100%; height: calc(100vh - 210px); min-height: 520px; display: block; border: 0; }
+.explorer-frame { width: 100%; height: calc(100vh - 230px); min-height: 560px; display: block; border: 0; }
 .env-host-strip {
   display: flex; align-items: center; flex-wrap: wrap; gap: 8px 18px;
   padding: 10px 14px; margin-bottom: 14px;

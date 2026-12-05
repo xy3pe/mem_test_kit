@@ -201,7 +201,7 @@ const selectedDailyDiff = new Set();
 let dailyResizeListener = null;
 const reportUrl = (id) => `/reports/${id}/daily_eval_report.html`;
 const reportLink = (id) => `<a href="${reportUrl(id)}" target="_blank" rel="noopener">查看报告 ↗</a>`;
-const storageLink = (id) => `<a href="#/storage?task=${id}">浏览存储</a>`;
+const storageLink = (id) => `<a href="#/storage?task=${id}">记忆检视</a>`;
 const hasStorage = (task) => subjectOf(task.config) === "agent_memory" && task.status !== "draft";
 
 async function listPage(gen, query) {
@@ -615,7 +615,7 @@ async function listPage(gen, query) {
       actions.push(`<a href="#/task/${escapeHTML(sub.console_task_id)}">查看配置</a>`);
     }
     if (sub.console_task_id && sub.subject_id === "agent_memory") {
-      actions.push(`<a href="#/storage?task=${escapeHTML(sub.console_task_id)}">存储</a>`);
+      actions.push(`<a href="#/storage?task=${escapeHTML(sub.console_task_id)}">记忆</a>`);
     }
     const titleLabel = sub.config_group
       ? `${sub.subject_name} · ${sub.config_group}`
@@ -2055,7 +2055,7 @@ async function detail(id, gen) {
   const reportBtn = t.has_report
     ? `<a class="btn" href="${reportUrl(id)}" target="_blank" rel="noopener">查看报告 ↗</a>`
     : "";
-  const storageBtn = hasStorage(t) ? btn(`#/storage?task=${id}`, "浏览存储") : "";
+  const storageBtn = hasStorage(t) ? btn(`#/storage?task=${id}`, "记忆检视") : "";
   const activeBatchId = dailyActive?.batch_id || "";
   const showLiveDaily =
     Boolean(dailyActive?.active && activeBatchId) &&
@@ -2173,59 +2173,181 @@ async function detail(id, gen) {
 async function storagePage(gen, query) {
   const catalog = await api("/api/explorer");
   if (gen !== generation) return;
-  const sources = catalog.tasks.map(t => [t.id, `${t.name} · #${t.id.slice(0, 8)}`]);
-  if (catalog.mcp) sources.push(["mcp", "本机 MCP 运行时"]);
+  const formatTaskOption = (t) => {
+    const st = statusLabels[t.status] || t.status || "";
+    const mode =
+      t.ephemeral_backend_destroyed || t.backend_mode === "ephemeral-docker"
+        ? "快照"
+        : "实时";
+    const scoreTxt = t.score != null ? ` · ${percent(t.score)}` : "";
+    return `${t.name}${st ? ` · ${st}` : ""}${scoreTxt} · ${mode} · #${t.id.slice(0, 8)}`;
+  };
+  const sources = catalog.tasks.map((t) => [t.id, formatTaskOption(t)]);
+  if (catalog.mcp) sources.push(["mcp", "本机 MCP 运行时 · 实时"]);
   const params = new URLSearchParams(query);
   const initial = params.get("task") || sources[0]?.[0];
   if (initial && !sources.some(([id]) => id === initial)) {
-    main.innerHTML = header("存储浏览器", "指定任务没有可浏览的存储。", btn("#/tasks", "返回任务管理"));
+    main.innerHTML = header("记忆检视", "指定任务没有可检视的记忆快照。", btn("#/tasks", "返回任务管理"));
     return;
   }
-  main.innerHTML = header("存储浏览器", "查看任务的记忆快照、检索结果与底层存储。") +
-    (sources.length ? `<div class="explorer-controls"><label>任务 ID / 数据来源<select id="explorer-task">${sources.map(([id, label]) => opt(id, label, initial)).join("")}</select></label>
-       <label>记忆范围<select id="explorer-store"></select></label></div><div id="explorer-view"></div>` :
-      empty("尚无可浏览的任务", "启动 Agent Memory 任务后，这里会显示任务日志和已生成的存储。"));
+  main.innerHTML =
+    header(
+      "记忆检视",
+      "查看被测 Agent Memory 在评测时写入记忆库的记忆快照、关联错题，以及在线后端索引。",
+    ) +
+    (sources.length
+      ? `<div class="explorer-controls">
+           <label class="explorer-task-field">评测任务 / 数据来源
+             <select id="explorer-task">${sources.map(([id, label]) => opt(id, label, initial)).join("")}</select>
+           </label>
+           <label class="explorer-store-field">对话样本
+             <select id="explorer-store"></select>
+           </label>
+           <label class="explorer-search-field" id="explorer-search-wrap">样本过滤
+             <input type="search" id="explorer-store-filter" placeholder="筛选数据集 / history_id" />
+           </label>
+           <label class="switch-inline explorer-failed-toggle" id="explorer-failed-wrap">
+             <span class="memory-switch"><input type="checkbox" role="switch" id="explorer-failed-only" /><span aria-hidden="true"></span></span>
+             <span>仅看有错题</span>
+             <span id="explorer-failed-badge" class="explorer-failed-badge is-zero">0</span>
+           </label>
+         </div>
+         <div id="explorer-view"></div>`
+      : empty("尚无可检视的任务", "启动 Agent Memory 评测任务后，这里会显示离线记忆快照、关联题目与执行日志。"));
   if (!sources.length) return;
-  const task = main.querySelector("#explorer-task"), store = main.querySelector("#explorer-store");
+  const task = main.querySelector("#explorer-task");
+  const store = main.querySelector("#explorer-store");
+  const storeFilter = main.querySelector("#explorer-store-filter");
+  const failedOnly = main.querySelector("#explorer-failed-only");
+  const failedBadge = main.querySelector("#explorer-failed-badge");
+  const searchWrap = main.querySelector("#explorer-search-wrap");
+  const failedWrap = main.querySelector("#explorer-failed-wrap");
   const view = main.querySelector("#explorer-view");
+
+  let allStores = [];
+  let pendingQuery = params.get("query") || "";
+  let pendingUnit = params.get("unit") || "";
+
+  function formatStoreOption(s) {
+    const ds = s.dataset_label || s.dataset;
+    const prefix = ds ? `[${ds}] ` : "";
+    const sampleTxt = s.sample != null ? ` · 样本 #${s.sample}` : "";
+    const unitTxt = typeof s.unit_count === "number" ? ` · ${s.unit_count} 条记忆` : "";
+    let qTxt = "";
+    if (s.question_count > 0) {
+      qTxt =
+        s.failed_count > 0
+          ? ` · ${s.passed_count}/${s.question_count} 通过（${s.failed_count} 错）`
+          : ` · ${s.passed_count}/${s.question_count} 全部通过`;
+    }
+    const warn = s.failed_count > 0 ? "⚠ " : "";
+    return `${warn}${prefix}${s.name}${sampleTxt}${unitTxt}${qTxt}`;
+  }
+
   function frame() {
-    const args = new URLSearchParams({task:task.value});
-    if (task.value !== "mcp") args.set("store", store.value || "logs-only");
+    const args = new URLSearchParams({ task: task.value });
+    if (task.value !== "mcp") {
+      args.set("store", store.value || "logs-only");
+      const curStore = allStores.find((s) => s.id === store.value);
+      if (curStore?.name) args.set("history", curStore.name);
+      if (pendingQuery) args.set("query", pendingQuery);
+      if (pendingUnit) args.set("unit", pendingUnit);
+    }
     history.replaceState(null, "", "#/storage?" + args);
     const iframe = document.createElement("iframe");
-    iframe.title = "记忆与存储浏览器";
+    iframe.title = "记忆检视器";
     iframe.className = "explorer-frame";
     iframe.src = "/explorer?" + args;
     view.replaceChildren(iframe);
   }
-  async function loadStores(wanted) {
+
+  function rebuildStoreOptions(preferredId) {
+    const kw = (storeFilter.value || "").trim().toLowerCase();
+    const onlyFailed = failedOnly.checked;
+    let visible = allStores.filter((s) => {
+      if (onlyFailed && !(s.failed_count > 0)) return false;
+      if (kw) {
+        const hay = `${s.name} ${s.dataset || ""} ${s.dataset_label || ""} #${s.sample ?? ""}`.toLowerCase();
+        if (!hay.includes(kw)) return false;
+      }
+      return true;
+    });
+    if (preferredId && !visible.some((s) => s.id === preferredId)) {
+      const exact = allStores.find((s) => s.id === preferredId);
+      if (exact) visible = [exact, ...visible];
+    }
+    store.replaceChildren(...visible.map((s) => new Option(formatStoreOption(s), s.id)));
+    if (preferredId && visible.some((s) => s.id === preferredId)) {
+      store.value = preferredId;
+    } else if (!visible.length) {
+      store.add(new Option(allStores.length ? "当前筛选下无匹配样本" : "尚无记忆快照", ""));
+    }
+    store.disabled = visible.length < 2;
+  }
+
+  async function loadStores(wantedStore, wantedHistory) {
     const source = task.value;
+    const isMcpMode = source === "mcp";
+    allStores = [];
     store.replaceChildren();
     store.disabled = true;
-    store.parentElement.hidden = source === "mcp";
-    view.textContent = "正在读取存储范围…";
+    store.parentElement.hidden = isMcpMode;
+    searchWrap.hidden = isMcpMode;
+    failedWrap.hidden = isMcpMode;
+    storeFilter.value = "";
+    failedOnly.checked = false;
+    view.textContent = "正在读取任务记忆样本…";
     try {
-      const stores = source === "mcp" ? [] : await api(`/api/explorer/${source}/stores`);
+      const stores = isMcpMode ? [] : await api(`/api/explorer/${source}/stores`);
       if (gen !== generation || task.value !== source) return;
-      store.replaceChildren(
-        ...stores.map((s) =>
-          new Option(
-            s.sample != null ? `${s.name}（样本 #${s.sample}）` : s.name,
-            s.id,
-          ),
-        ),
-      );
-      if (stores.some(s => s.id === wanted)) store.value = wanted;
-      if (!stores.length) store.add(new Option("尚无记忆快照", ""));
-      store.disabled = stores.length < 2;
+      allStores = stores || [];
+      const failedSamples = allStores.filter((s) => s.failed_count > 0).length;
+      failedBadge.textContent = `${failedSamples} / ${allStores.length}`;
+      failedBadge.classList.toggle("is-zero", failedSamples === 0);
+      failedOnly.disabled = failedSamples === 0;
+      let targetId = "";
+      if (wantedStore && allStores.some((s) => s.id === wantedStore)) {
+        targetId = wantedStore;
+      } else if (wantedHistory) {
+        const byHist = allStores.find((s) => s.name === wantedHistory);
+        if (byHist) targetId = byHist.id;
+      }
+      rebuildStoreOptions(targetId);
       frame();
     } catch (err) {
       if (gen === generation && task.value === source) view.textContent = err.message;
     }
   }
-  task.onchange = () => loadStores(null);
-  store.onchange = frame;
-  await loadStores(params.get("store"));
+
+  task.onchange = () => {
+    pendingQuery = "";
+    pendingUnit = "";
+    loadStores(null, null);
+  };
+  store.onchange = () => {
+    pendingQuery = "";
+    pendingUnit = "";
+    frame();
+  };
+  storeFilter.oninput = () => {
+    const prev = store.value;
+    rebuildStoreOptions(prev);
+    if (store.value !== prev) {
+      pendingQuery = "";
+      pendingUnit = "";
+      frame();
+    }
+  };
+  failedOnly.onchange = () => {
+    const prev = store.value;
+    rebuildStoreOptions(null);
+    if (store.value !== prev) {
+      pendingQuery = "";
+      pendingUnit = "";
+      frame();
+    }
+  };
+  await loadStores(params.get("store"), params.get("history"));
 }
 
 function formatClockDuration(secs) {
@@ -2528,7 +2650,7 @@ async function route(opts = {}) {
     if (a.dataset.nav === active) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   });
-  const titleMap = { tasks: "任务管理", config: "配置管理", environments: "环境管理", storage: "存储浏览器", daily: "日评趋势" };
+  const titleMap = { tasks: "任务管理", config: "配置管理", environments: "环境管理", storage: "记忆检视", daily: "日评趋势" };
   document.title = `${page === "launch" ? "发起评测" : titleMap[active]} · Agent Memory`;
   main.setAttribute("aria-busy", "true");
   try {

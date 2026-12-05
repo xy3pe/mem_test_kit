@@ -1,0 +1,364 @@
+"""Integration tests for Phase 68 Memory Inspector API, offline search, and report deep-links."""
+
+from copy import deepcopy
+from contextlib import closing
+import http.client
+import json
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import unittest
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "template"))
+sys.path.insert(0, str(ROOT / "local-mini8"))
+
+import console  # noqa: E402
+from daily_diff import diff_runs, render_daily_diff_html  # noqa: E402
+from daily_report import build_daily_report, render_daily_report_html, write_daily_report  # noqa: E402
+from evaluation.control import console_explorer, daily_console as tasks  # noqa: E402
+
+
+def _make_allocation(run_id: str, sample_id: int, scope: dict) -> dict:
+    return {
+        "schema_version": 1,
+        "memory_store_id": "c" * 64,
+        "run_id": run_id,
+        "sample_id": sample_id,
+        "sample_attempt": 1,
+        "purpose": "daily_eval_history",
+        "method_fingerprint": "d" * 64,
+        "created_at": "2026-12-05T00:00:00+00:00",
+        "scope": scope,
+        "redis": {
+            "url_identity": "redis://127.0.0.1:1/0",
+            "database": 0,
+            "scope_prefix": f"{scope['org']}:{scope['space']}:{scope['user']}:{scope['agent']}:{scope['session']}:",
+        },
+        "elasticsearch": {"endpoint_identity": "http://127.0.0.1:1", "indexes": ["idx_0", "idx_1", "idx_2"]},
+        "milvus": {"uri_identity": "http://127.0.0.1:1", "collections": ["col_0", "col_1", "col_2"]},
+    }
+
+
+class MemoryInspectorIntegrationTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.cfg = {
+            **deepcopy(tasks.DEFAULT),
+            "name": "Memory Inspector Fixture",
+            "endpoint": "https://model.example/v1",
+            "backend_mode": "ephemeral-docker",
+            "cache_scope": "shared_ro",
+        }
+
+    def _seed_task_with_snapshot_and_report(self):
+        task = tasks.create(self.root, self.cfg)
+        folder = self.root / task["id"]
+        doc = tasks.read_task(folder)
+        doc.update(
+            status="succeeded",
+            has_report=True,
+            completed=3,
+            score=33.33,
+            ephemeral_backend_destroyed=True,
+            daily_batch_id="2026-12-05",
+            daily_target_id="agent_memory__baseline_top50",
+            daily_run_dir="/tmp/reports/2026-12-05/agent_memory__baseline_top50",
+        )
+        tasks.write_json(folder / "task.json", doc)
+
+        run_dir = folder / "run"
+        hdir = console_explorer._build_dir(folder)
+        hdir.mkdir(parents=True)
+        tasks.write_json(run_dir / "mini8-run.json", {"run_id": "run_inspector_01"})
+
+        scope_a = {"org": "o1", "space": "s1", "user": "u1", "agent": "a1", "session": "sess_a"}
+        scope_b = {"org": "o1", "space": "s1", "user": "u1", "agent": "a1", "session": "sess_b"}
+        store_a = "1" * 64
+        store_b = "2" * 64
+
+        tasks.write_json(
+            hdir / f"{store_a}.json",
+            {
+                "history_id": "hist_alpha",
+                "source_id": "locomo_refined",
+                "sample_id": 1,
+                "allocation": _make_allocation("run_inspector_01", 1, scope_a),
+                "persisted_units": [
+                    {
+                        "id": "unit_a1",
+                        "scope": scope_a,
+                        "tier": "episodic",
+                        "lifecycle": "active",
+                        "tags": ["travel", "kyoto"],
+                        "layers": {"l0": "用户计划十月去京都赏枫", "l1": "十月京都旅行计划"},
+                        "segments": [{"content": "我打算今年十月中旬去京都看红叶。"}],
+                    },
+                    {
+                        "id": "unit_a2",
+                        "scope": scope_a,
+                        "tier": "semantic",
+                        "lifecycle": "active",
+                        "tags": ["diet"],
+                        "layers": {"l0": "用户对花生过敏", "l1": "饮食禁忌：花生过敏"},
+                        "segments": [{"content": "注意我对花生严重过敏，不能吃坚果酱。"}],
+                    },
+                ],
+            },
+        )
+        tasks.write_json(
+            hdir / f"{store_b}.json",
+            {
+                "history_id": "hist_beta",
+                "source_id": "longmemeval",
+                "sample_id": 2,
+                "allocation": _make_allocation("run_inspector_01", 2, scope_b),
+                "persisted_units": [
+                    {
+                        "id": "unit_b1",
+                        "scope": scope_b,
+                        "tier": "core",
+                        "lifecycle": "active",
+                        "layers": {"l0": "用户是一名后端工程师"},
+                        "segments": [{"content": "我在杭州做分布式存储研发。"}],
+                    }
+                ],
+            },
+        )
+        tasks.write_json(
+            run_dir / "daily_eval_report.json",
+            {
+                "1_test_subject": {"subject_id": "agent_memory", "subject_type": "agent_memory"},
+                "3_question_results_and_accuracy": {
+                    "questions": [
+                        {
+                            "source_id": "locomo_refined",
+                            "dataset_name": "LoCoMo Refined",
+                            "query_id": "q_alpha_fail",
+                            "history_id": "hist_alpha",
+                            "canonical_family": "single_hop",
+                            "top_k": 50,
+                            "is_primary_cutoff": True,
+                            "status": "succeeded",
+                            "score": 0.0,
+                            "passed": False,
+                            "result_label": "错误",
+                            "question": "用户十月计划去哪个城市旅行？",
+                            "reference_answers": ["京都"],
+                            "model_answer": "不确定",
+                            "judge_rationale": "未提及京都",
+                            "diagnosis": {
+                                "code": "retrieval_missed",
+                                "label": "检索未召回",
+                                "reason": "标准证据已落库但 Top 50 未召回",
+                            },
+                            "evidence_check": {
+                                "gold_total": 1,
+                                "persisted_hits": 1,
+                                "retrieved_hits": 0,
+                                "gold_items": [{"text": "去京都看红叶", "persisted_in_store": True, "retrieved_in_top_k": False}],
+                            },
+                            "retrieved_contexts": [
+                                {"rank": 1, "unit_id": "unit_a2", "score": 0.42, "content": "用户对花生过敏", "is_gold": False},
+                                {"rank": 2, "unit_id": "unit_missing", "score": 0.31, "content": "已删除片段", "is_gold": False},
+                            ],
+                        },
+                        {
+                            "source_id": "locomo_refined",
+                            "dataset_name": "LoCoMo Refined",
+                            "query_id": "q_alpha_pass",
+                            "history_id": "hist_alpha",
+                            "canonical_family": "single_hop",
+                            "top_k": 50,
+                            "is_primary_cutoff": True,
+                            "status": "succeeded",
+                            "score": 1.0,
+                            "passed": True,
+                            "result_label": "正确",
+                            "question": "用户对什么食物过敏？",
+                            "reference_answers": ["花生"],
+                            "model_answer": "花生",
+                            "diagnosis": {"code": "passed", "label": "通过", "reason": "通过"},
+                            "evidence_check": {"gold_total": 1, "persisted_hits": 1, "retrieved_hits": 1, "gold_items": []},
+                            "retrieved_contexts": [
+                                {"rank": 1, "unit_id": "unit_a2", "score": 0.91, "content": "用户对花生过敏", "is_gold": True},
+                            ],
+                        },
+                        {
+                            "source_id": "longmemeval",
+                            "dataset_name": "LongMemEval",
+                            "query_id": "q_beta_pass",
+                            "history_id": "hist_beta",
+                            "canonical_family": "single_hop",
+                            "top_k": 50,
+                            "is_primary_cutoff": True,
+                            "status": "succeeded",
+                            "score": 1.0,
+                            "passed": True,
+                            "result_label": "正确",
+                            "question": "用户的职业是什么？",
+                            "reference_answers": ["后端工程师"],
+                            "model_answer": "后端工程师",
+                            "diagnosis": {"code": "passed", "label": "通过", "reason": "通过"},
+                            "evidence_check": {"gold_total": 0, "gold_items": []},
+                            "retrieved_contexts": [],
+                        },
+                    ]
+                },
+            },
+        )
+        return task["id"], folder, store_a, store_b, scope_a
+
+    def test_store_catalog_offline_search_questions_and_resolve_report_http(self):
+        task_id, _folder, store_a, store_b, scope_a = self._seed_task_with_snapshot_and_report()
+        # Also create a competitor task with the same daily batch to ensure resolve-report ignores it
+        comp_cfg = deepcopy(tasks.defaults()["subjects"]["resurface"]["config"])
+        comp_cfg.update(name="Resurface Daily", endpoint="https://model.example/v1")
+        comp = tasks.create(self.root, comp_cfg)
+        comp_dir = self.root / comp["id"]
+        comp_doc = tasks.read_task(comp_dir)
+        comp_doc.update(
+            status="succeeded",
+            daily_batch_id="2026-12-05",
+            daily_target_id="resurface__default_top50",
+            daily_run_dir="/tmp/reports/2026-12-05/resurface__default_top50",
+        )
+        tasks.write_json(comp_dir / "task.json", comp_doc)
+
+        server = console.ThreadingHTTPServer(("127.0.0.1", 0), console.Handler)
+        server.task_root = server.sut = server.bench = self.root
+        server.daily_reports = self.root / "reports"
+        server.revision, server.credential = "a" * 40, ""
+        server.tags = []
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        origin = f"http://127.0.0.1:{server.server_port}"
+
+        def req(method: str, path: str, body=None):
+            headers = {"Origin": origin}
+            raw = None
+            if body is not None:
+                headers["Content-Type"] = "application/json"
+                raw = json.dumps(body).encode("utf-8")
+            with closing(http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)) as conn:
+                conn.request(method, path, raw, headers)
+                resp = conn.getresponse()
+                return resp.status, json.loads(resp.read().decode("utf-8"))
+
+        # 1) /api/explorer includes enriched task metadata
+        code, cat = req("GET", "/api/explorer")
+        self.assertEqual(code, 200)
+        self.assertEqual(len(cat["tasks"]), 1)
+        self.assertEqual(cat["tasks"][0]["id"], task_id)
+        self.assertEqual(cat["tasks"][0]["backend_mode"], "ephemeral-docker")
+        self.assertTrue(cat["tasks"][0]["ephemeral_backend_destroyed"])
+
+        # 2) /api/explorer/<task>/stores returns unit_count + dataset + pass/fail counts + ?history filter
+        code, stores = req("GET", f"/api/explorer/{task_id}/stores")
+        self.assertEqual(code, 200)
+        self.assertEqual([s["id"] for s in stores], [store_a, store_b])
+        sa, sb = stores
+        self.assertEqual(sa["dataset"], "locomo_refined")
+        self.assertEqual(sa["dataset_label"], "LoCoMo Refined")
+        self.assertEqual(sa["unit_count"], 2)
+        self.assertEqual(sa["question_count"], 2)
+        self.assertEqual(sa["passed_count"], 1)
+        self.assertEqual(sa["failed_count"], 1)
+        self.assertEqual(sb["failed_count"], 0)
+        self.assertEqual(sb["unit_count"], 1)
+
+        code, filtered = req("GET", f"/api/explorer/{task_id}/stores?history=hist_alpha")
+        self.assertEqual(code, 200)
+        self.assertEqual([s["id"] for s in filtered], [store_a])
+
+        # 3) Offline keyword search & tier_counts on list
+        code, listed = req("POST", f"/api/explorer/{task_id}/{store_a}/list", {"scope": scope_a, "query": "京都"})
+        self.assertEqual(code, 200, listed)
+        self.assertEqual(listed["total_count"], 2)
+        self.assertEqual(listed["count"], 1)
+        self.assertEqual(listed["items"][0]["id"], "unit_a1")
+        self.assertEqual(listed["tier_counts"], {"": 1, "episodic": 1})
+
+        # Tag search works offline
+        code, by_tag = req("POST", f"/api/explorer/{task_id}/{store_a}/list", {"scope": scope_a, "query": "diet"})
+        self.assertEqual(code, 200)
+        self.assertEqual([u["id"] for u in by_tag["items"]], ["unit_a2"])
+
+        # Full list returns tier_counts across all tiers
+        code, all_list = req("POST", f"/api/explorer/{task_id}/{store_a}/list", {"scope": scope_a})
+        self.assertEqual(code, 200)
+        self.assertEqual(all_list["tier_counts"], {"": 2, "episodic": 1, "semantic": 1})
+
+        # 4) Questions endpoint isolates to hist_alpha & checks exists_in_snapshot
+        code, qres = req("POST", f"/api/explorer/{task_id}/{store_a}/questions", {"scope": scope_a})
+        self.assertEqual(code, 200)
+        self.assertEqual(qres["history_id"], "hist_alpha")
+        self.assertEqual(qres["count"], 2)
+        self.assertEqual(qres["failed_count"], 1)
+        self.assertEqual([q["query_id"] for q in qres["items"]], ["q_alpha_fail", "q_alpha_pass"])
+        ctxs = qres["items"][0]["retrieved_contexts"]
+        self.assertTrue(ctxs[0]["exists_in_snapshot"])
+        self.assertFalse(ctxs[1]["exists_in_snapshot"])
+
+        # 5) Backends reports mode="snapshot" and ephemeral_recycled=True
+        code, binfo = req("POST", f"/api/explorer/{task_id}/{store_a}/backends", {})
+        self.assertEqual(code, 200)
+        self.assertEqual(binfo["mode"], "snapshot")
+        self.assertTrue(binfo["ephemeral_recycled"])
+
+        # 6) /api/explorer/resolve-report maps agent_memory daily run and ignores competitor
+        code, resolved = req("GET", "/api/explorer/resolve-report?date=2026-12-05&run=agent_memory__baseline_top50")
+        self.assertEqual(code, 200)
+        self.assertEqual(resolved["task_id"], task_id)
+        code, comp_res = req("GET", "/api/explorer/resolve-report?date=2026-12-05&run=resurface__default_top50")
+        self.assertEqual(code, 200)
+        self.assertIsNone(comp_res["task_id"])
+
+    def test_report_and_diff_memory_inspector_deep_links_and_offline_isolation(self):
+        sys.path.insert(0, str(ROOT / "tests/unit/local_mini8"))
+        from test_daily_report import _sample_run_data
+
+        rep_a = build_daily_report(_sample_run_data(), generated_at="2026-12-05T01:00:00+08:00")
+        rep_b = build_daily_report(_sample_run_data(), generated_at="2026-12-05T02:00:00+08:00")
+
+        # Single report HTML contains hidden .q-mem-links with history_id + runtime console attach script
+        html_single = render_daily_report_html(rep_a)
+        self.assertIn('class="q-mem-links"', html_single)
+        self.assertIn('data-subject-type="agent_memory"', html_single)
+        self.assertIn("/api/explorer/resolve-report", html_single)
+        self.assertIn("查看该样本记忆 ↗", html_single)
+
+        # Diff HTML includes deep-links when console_tasks carries task_id, and omits them when offline
+        dir_a = self.root / "run_a"
+        dir_b = self.root / "run_b"
+        dir_a.mkdir()
+        dir_b.mkdir()
+        write_daily_report(rep_a, dir_a)
+        write_daily_report(rep_b, dir_b)
+        diff_doc = diff_runs(dir_a, dir_b)
+        self.assertTrue(all(q.get("history_id") for q in diff_doc["questions"]))
+
+        offline_diff_html = render_daily_diff_html(diff_doc)
+        self.assertNotIn("查看样本记忆 ↗", offline_diff_html)
+
+        tid_a = "a" * 32
+        tid_b = "b" * 32
+        online_diff_html = render_daily_diff_html(
+            diff_doc,
+            console_tasks=[
+                {"role": "Base", "id": tid_a, "task_id": tid_a, "name": "Run A", "report_href": f"/reports/{tid_a}/daily_eval_report.html"},
+                {"role": "Head", "id": tid_b, "task_id": tid_b, "name": "Run B", "report_href": f"/reports/{tid_b}/daily_eval_report.html"},
+            ],
+        )
+        self.assertIn("查看样本记忆 ↗", online_diff_html)
+        self.assertIn(f"/#/storage?task={tid_a}&amp;history=", online_diff_html)
+        self.assertIn(f"/#/storage?task={tid_b}&amp;history=", online_diff_html)
+
+
+if __name__ == "__main__":
+    unittest.main()

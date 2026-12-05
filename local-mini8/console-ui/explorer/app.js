@@ -1,13 +1,18 @@
-// Adapted from agent-memory 951df80b for the evaluation console.
+// Memory Inspector & Storage Diagnostics (compatible with offline snapshots, live backends, and MCP runtime).
 const source = new URLSearchParams(location.search);
 const isMcp = source.get("task") === "mcp";
 const store = source.get("store");
+const deepQueryId = source.get("query") || "";
+const deepUnitId = source.get("unit") || "";
 const apiBase = "/api/explorer/" + (isMcp ? "mcp" : encodeURIComponent(source.get("task")) + "/" + encodeURIComponent(store)) + "/";
 const byId = (id) => document.getElementById(id);
 const pageSize = 20;
 const scopeFields = ["org", "space", "user", "agent", "session"];
 const scopeForm = byId("scope-form");
 const searchForm = byId("search-form");
+const recordSearchForm = byId("record-search-form");
+const recordQueryInput = byId("record-query");
+const recordQueryClear = byId("record-query-clear");
 const backendFilter = byId("backend-filter");
 const backendNames = { redis: "Redis", elasticsearch: "Elasticsearch", milvus: "Milvus" };
 const backendLabels = {
@@ -15,10 +20,20 @@ const backendLabels = {
   elasticsearch: ["Elasticsearch 文档", "关键词", "输入要查询的索引文本", "查询文档"],
   milvus: ["Milvus 向量", "逻辑记录 ID", "输入完整 ID", "筛选向量"],
 };
+const tierLabels = [
+  ["", "全部层级"],
+  ["working", "工作记忆"],
+  ["core", "核心记忆"],
+  ["episodic", "情景记忆"],
+  ["semantic", "语义记忆"],
+  ["procedural", "程序记忆"],
+  ["archival", "归档记忆"],
+];
 
 let scope = {};
 let apiKey = "";
 let offset = 0;
+let recordQuery = "";
 let view = "records";
 let resultsRequest;
 let detailRequest;
@@ -30,11 +45,16 @@ let backendConfig;
 let backendScope = "";
 let backendQuery = "";
 let backendPage = 0;
+let questionsData = null;
+let questionsFilter = "all";
+let questionsSearch = "";
+let openQuestionId = deepQueryId || "";
+let deepHandled = false;
 
 function node(tag, text = "", className = "") {
   const element = document.createElement(tag);
   element.textContent = text;
-  element.className = className;
+  if (className) element.className = className;
   return element;
 }
 
@@ -84,8 +104,19 @@ function resetDetail() {
   detailRequest?.abort();
   byId("detail-body").hidden = true;
   byId("detail-body").replaceChildren();
-  byId("detail-subtitle").textContent = "选择左侧记忆查看详情。";
-  document.querySelectorAll("tr.selected, li.selected").forEach((row) => row.classList.remove("selected"));
+  byId("detail-subtitle").textContent = "点击左侧记忆快照或题目召回项查看完整落库内容。";
+  document.querySelectorAll("tr.selected, li.selected, .q-retrieved-item.selected").forEach((row) => row.classList.remove("selected"));
+}
+
+function updateModeBar(mode, pillText, descText) {
+  const bar = byId("mode-bar");
+  const pill = byId("mode-pill");
+  const desc = byId("mode-desc");
+  if (!bar || !pill || !desc) return;
+  pill.textContent = pillText;
+  pill.className = "mode-pill " + (mode === "live" ? "is-live" : "is-snapshot");
+  desc.textContent = descText;
+  bar.hidden = false;
 }
 
 function changeView(nextView) {
@@ -95,16 +126,19 @@ function changeView(nextView) {
   if (Object.hasOwn(backendNames, view) || Object.hasOwn(backendNames, nextView)) resetDetail();
   status();
   view = nextView;
-  const memoryView = view === "records" || view === "search";
+  const memoryView = view === "questions" || view === "records" || view === "search";
   scopeForm.hidden = !isMcp || !memoryView;
   byId("workspace").hidden = !memoryView;
+  byId("questions").hidden = view !== "questions";
   byId("records").hidden = view !== "records";
   byId("search").hidden = view !== "search";
   byId("logs").hidden = view !== "logs";
   byId("backend").hidden = !Object.hasOwn(backendNames, view);
-  for (const tab of ["records", "search", "logs", ...Object.keys(backendNames)]) {
-    byId("tab-" + tab).setAttribute("aria-pressed", String(view === tab));
+  for (const tab of ["questions", "records", "search", "logs", ...Object.keys(backendNames)]) {
+    const el = byId("tab-" + tab);
+    if (el) el.setAttribute("aria-pressed", String(view === tab));
   }
+  if (view === "questions") renderQuestions();
   if (view === "records") loadRecords(offset);
   if (view === "logs") readLogs(logPage ? "after" : undefined);
   if (Object.hasOwn(backendNames, view)) {
@@ -122,6 +156,14 @@ function changeView(nextView) {
   }
 }
 
+function offlineReason(name) {
+  if (backendConfig?.ephemeral_recycled) {
+    return "临时容器已回收，当前仅可浏览离线记忆快照、关联题目与执行日志";
+  }
+  const label = backendNames[name] || "Elasticsearch";
+  return "当前任务 " + label + " 端口未在线，暂不可使用实时诊断视图";
+}
+
 async function discoverBackends() {
   try {
     backendConfig = await call("backends", {});
@@ -131,41 +173,264 @@ async function discoverBackends() {
       backendScope = org + "/" + user;
       const scopes = backendConfig.scopes ?? [backendScope];
       const select = byId("backend-scope-select");
-      select.replaceChildren(...scopes.map((scope) => new Option(scope, scope)));
+      select.replaceChildren(...scopes.map((sc) => new Option(sc, sc)));
       select.value = backendScope;
       byId("backend-scope-choice").hidden = scopes.length < 2;
     }
+
     for (const name of Object.keys(backendNames)) {
-      byId("tab-" + name).hidden = !backendConfig[name];
+      const tab = byId("tab-" + name);
+      if (!tab) continue;
+      if (isMcp) {
+        tab.hidden = !backendConfig[name];
+        tab.disabled = false;
+        tab.title = "";
+      } else {
+        tab.hidden = false;
+        const available = Boolean(backendConfig[name]);
+        tab.disabled = !available;
+        tab.title = available ? "实时查看 " + backendNames[name] + " 存储内容" : offlineReason(name);
+      }
     }
+
     const searchTab = byId("tab-search");
     const searchDisabled = !isMcp && !backendConfig.elasticsearch;
     if (searchTab) {
       searchTab.disabled = searchDisabled;
-      searchTab.title = searchDisabled
-        ? (backendConfig.ephemeral_recycled
-            ? "临时容器已回收，当前仅浏览持久化记忆快照与运行日志"
-            : "当前任务 Elasticsearch 端口未在线，暂不支持检索轨迹")
-        : "";
+      searchTab.title = searchDisabled ? offlineReason("elasticsearch") : (isMcp ? "" : "对在线 Elasticsearch L2 全文索引进行诊断试查");
     }
+
+    if (isMcp) {
+      updateModeBar("live", "MCP 实时模式", "已连接本机 MCP 运行时，可实时浏览记忆记录、检索轨迹与底层后端。");
+    } else if (backendConfig.mode === "live") {
+      const offline = backendConfig.backends_offline || [];
+      const extra = offline.length ? "（离线：" + offline.join(" / ") + "）" : "";
+      updateModeBar("live", "实时模式", "外部后端在线，可检视离线记忆快照、关联题目、执行日志及在线 Redis / ES / Milvus" + extra + "。");
+    } else if (backendConfig.ephemeral_recycled) {
+      updateModeBar("snapshot", "快照模式", "临时容器已回收，可完整检索离线记忆快照、关联题目与执行日志（底层实时探针已置灰）。");
+    } else {
+      updateModeBar("snapshot", "快照模式", "当前任务后端端口未在线，可完整检索离线记忆快照、关联题目与执行日志（底层实时探针已置灰）。");
+    }
+
     const noticeEl = byId("explorer-notice");
-    if (noticeEl) {
-      if (backendConfig.ephemeral_recycled) {
-        noticeEl.textContent = "临时容器已回收，当前仅浏览持久化记忆快照与运行日志。";
-        noticeEl.hidden = false;
-      } else if (Array.isArray(backendConfig.backends_offline) && backendConfig.backends_offline.length) {
-        noticeEl.textContent = "部分外部后端端口未在线（" + backendConfig.backends_offline.join(" / ") + "），已自动隐藏对应实时视图。";
-        noticeEl.hidden = false;
+    if (noticeEl) noticeEl.hidden = true;
+
+    if (searchDisabled && view === "search") changeView("records");
+
+    if (!isMcp) {
+      await loadQuestions();
+    }
+
+    const initialHash = window.location.hash.slice(1);
+    if (Object.hasOwn(backendNames, initialHash) && backendConfig[initialHash]) {
+      changeView(initialHash);
+    } else if (!isMcp) {
+      if (deepUnitId) {
+        view = "records";
+        byId("tab-records").setAttribute("aria-pressed", "true");
+        await loadRecords(0);
+        if (!deepHandled) {
+          deepHandled = true;
+          await loadRecord(deepUnitId, null);
+        }
+      } else if (deepQueryId || (questionsData && questionsData.count > 0 && initialHash !== "records")) {
+        changeView("questions");
       } else {
-        noticeEl.hidden = true;
+        await loadRecords(0);
       }
     }
-    if (searchDisabled && view === "search") changeView("records");
-    const initial = window.location.hash.slice(1);
-    if (Object.hasOwn(backendNames, initial) && backendConfig[initial]) changeView(initial);
-    else if (!isMcp && view === "records") await loadRecords(0);
   } catch (error) {
     if (!isMcp) status(error.message, true);
+  }
+}
+
+async function loadQuestions() {
+  const qTab = byId("tab-questions");
+  const qCountEl = byId("tab-questions-count");
+  if (!qTab) return;
+  qTab.hidden = false;
+  try {
+    const data = await call("questions", { scope });
+    questionsData = data;
+    if (qCountEl) {
+      qCountEl.textContent = data.failed_count > 0 ? data.failed_count + " 错 / " + data.count : String(data.count);
+      qCountEl.hidden = false;
+    }
+    if (!openQuestionId && data.items?.length) {
+      const firstFailed = data.items.find((q) => q.failed);
+      openQuestionId = (firstFailed || data.items[0]).query_id;
+    }
+    if (view === "questions") renderQuestions();
+  } catch {
+    questionsData = { count: 0, failed_count: 0, passed_count: 0, has_report: false, items: [] };
+    if (qCountEl) {
+      qCountEl.textContent = "0";
+      qCountEl.hidden = false;
+    }
+  }
+}
+
+function pickVerificationKeyword(q) {
+  const refs = (q.reference_answers || []).map((x) => String(x || "").trim()).filter(Boolean);
+  if (refs.length) {
+    const clean = refs[0].replace(/[.,!?;:"'()（）《》【】]/g, " ").trim();
+    if (clean.length >= 2) return clean.slice(0, 40);
+  }
+  const golds = q.evidence_check?.gold_items || [];
+  for (const gi of golds) {
+    const t = String(gi.text || "").trim();
+    if (t.length >= 4) return t.slice(0, 32);
+  }
+  return String(q.question || "").trim().slice(0, 32);
+}
+
+function jumpToOfflineSnapshotSearch(keyword) {
+  recordQuery = (keyword || "").trim();
+  if (recordQueryInput) recordQueryInput.value = recordQuery;
+  if (recordQueryClear) recordQueryClear.hidden = !recordQuery;
+  offset = 0;
+  if (view === "records") {
+    loadRecords(0);
+  } else {
+    changeView("records");
+  }
+}
+
+function diagBadgeClass(code, failed) {
+  if (!failed || code === "passed") return "badge pass";
+  if (code && (code.includes("write") || code.includes("extract") || code.includes("error"))) return "badge fail";
+  return "badge warn";
+}
+
+function renderQuestions() {
+  const host = byId("questions-list");
+  const emptyEl = byId("questions-empty");
+  const summaryEl = byId("questions-summary");
+  host.replaceChildren();
+  const data = questionsData;
+  if (!data || !data.items?.length) {
+    summaryEl.textContent = data?.has_report ? "该对话样本在评测报告中没有关联题目。" : "任务尚未生成评测报告，暂无关联题目。";
+    emptyEl.hidden = false;
+    return;
+  }
+  summaryEl.textContent = (data.dataset_label ? data.dataset_label + " · " : "") +
+    data.count + " 道题 · " + data.passed_count + " 通过 · " + data.failed_count + " 错题";
+
+  const kw = questionsSearch.trim().toLowerCase();
+  const visible = data.items.filter((q) => {
+    if (questionsFilter === "failed" && !q.failed) return false;
+    if (kw) {
+      const hay = [q.query_id, q.question, q.diagnosis?.label, q.diagnosis?.reason, ...(q.reference_answers || [])]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      if (!hay.includes(kw)) return false;
+    }
+    return true;
+  });
+
+  if (!visible.length) {
+    emptyEl.textContent = questionsFilter === "failed" ? "该样本下所有题目均已通过，无错题。" : "当前筛选条件下无匹配题目。";
+    emptyEl.hidden = false;
+    return;
+  }
+  emptyEl.hidden = true;
+
+  let deepScrollTarget = null;
+  for (const q of visible) {
+    const isOpen = openQuestionId === q.query_id;
+    const card = node("article", "", "q-card" + (isOpen ? " is-selected" : ""));
+    const headBtn = node("button", "", "q-card-head");
+    headBtn.type = "button";
+    headBtn.setAttribute("aria-expanded", String(isOpen));
+
+    const metaRow = node("div", "", "q-card-meta");
+    metaRow.append(node("code", q.query_id));
+    const scoreTxt = q.score != null ? (Number(q.score) * 100).toFixed(0) + "%" : (q.result_label || "—");
+    metaRow.append(node("span", (q.passed ? "通过 " : "未通过 ") + scoreTxt, "badge " + (q.passed ? "pass" : "fail")));
+    if (q.diagnosis?.label && q.failed) {
+      metaRow.append(node("span", q.diagnosis.label, diagBadgeClass(q.diagnosis.code, q.failed)));
+    }
+    const ev = q.evidence_check || {};
+    if (ev.gold_total > 0) {
+      const pHit = ev.persisted_hits != null ? "落库 " + ev.persisted_hits + "/" + ev.gold_total : "";
+      const rHit = ev.retrieved_hits != null ? "召回 " + ev.retrieved_hits + "/" + ev.gold_total : "";
+      const evTxt = [pHit, rHit].filter(Boolean).join(" · ");
+      if (evTxt) metaRow.append(node("span", evTxt, "badge"));
+    }
+    headBtn.append(metaRow, node("div", q.question || "（无题干）", "q-card-text"));
+    headBtn.addEventListener("click", () => {
+      openQuestionId = openQuestionId === q.query_id ? "" : q.query_id;
+      renderQuestions();
+    });
+    card.append(headBtn);
+
+    if (isOpen) {
+      const body = node("div", "", "q-card-body");
+      const dl = node("dl", "", "q-detail-kv");
+      const addKv = (k, v) => {
+        if (!v) return;
+        dl.append(node("dt", k), node("dd", v));
+      };
+      addKv("标准答案", (q.reference_answers || []).join(" / "));
+      addKv("模型作答", q.model_answer);
+      addKv("错因诊断", q.diagnosis?.reason || q.diagnosis?.label);
+      addKv("判分理由", q.judge_rationale);
+      if (q.error) addKv("运行报错", q.error);
+      body.append(dl);
+
+      const actions = node("div", "", "q-body-actions");
+      const verifyBtn = node("button", "核查是否落库（搜记忆快照）→", "primary");
+      verifyBtn.type = "button";
+      verifyBtn.addEventListener("click", () => jumpToOfflineSnapshotSearch(pickVerificationKeyword(q)));
+      actions.append(verifyBtn);
+      body.append(actions);
+
+      const ctxs = q.retrieved_contexts || [];
+      body.append(node("div", "召回记忆列表（共 " + ctxs.length + " 条 · 点击 unit_id 在右侧查看落库记忆详情）", "q-retrieved-head"));
+      if (ctxs.length) {
+        const list = node("ul", "", "q-retrieved-list");
+        for (const ctx of ctxs) {
+          const li = node("li", "", "q-retrieved-item" + (ctx.is_gold ? " is-gold" : ""));
+          const top = node("div", "", "q-retrieved-top");
+          const tags = node("div", "", "q-retrieved-tags");
+          tags.append(node("span", "#" + (ctx.rank ?? "—"), "badge"));
+          if (typeof ctx.score === "number") {
+            tags.append(node("span", "score " + ctx.score.toFixed(3), "muted"));
+          }
+          if (ctx.is_gold) tags.append(node("span", "标准证据命中", "badge pass"));
+          if (ctx.timestamp) tags.append(node("span", ctx.timestamp, "muted"));
+          top.append(tags);
+
+          if (ctx.unit_id) {
+            const uBtn = node("button", ctx.unit_id, "q-unit-btn");
+            uBtn.type = "button";
+            if (!ctx.exists_in_snapshot) {
+              uBtn.disabled = true;
+              uBtn.title = "该 unit_id 不在当前持久化快照中";
+            } else {
+              uBtn.title = "点击在右侧查看该条落库记忆完整详情";
+              uBtn.addEventListener("click", () => loadRecord(ctx.unit_id, li));
+            }
+            top.append(uBtn);
+          }
+          li.append(top, node("div", ctx.content || "（无内容预览）", "q-retrieved-snippet"));
+          list.append(li);
+        }
+        body.append(list);
+      } else {
+        body.append(node("p", "本题无召回记录。", "muted"));
+      }
+      card.append(body);
+      if (deepQueryId && q.query_id === deepQueryId && !deepHandled) {
+        deepScrollTarget = card;
+      }
+    }
+    host.append(card);
+  }
+  if (deepScrollTarget) {
+    deepHandled = true;
+    deepScrollTarget.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
 }
 
@@ -179,8 +444,8 @@ function resetBackend() {
 }
 
 async function loadBackendPage(page) {
-  const source = view;
-  const signal = startResults("正在读取 " + backendNames[source] + "…");
+  const src = view;
+  const signal = startResults("正在读取 " + backendNames[src] + "…");
   detailRequest?.abort();
   byId("backend-detail").hidden = true;
   byId("backend-detail-label").textContent = "选择记录查看存储内容。";
@@ -194,7 +459,7 @@ async function loadBackendPage(page) {
   byId("backend-page").textContent = "";
   const payload = { offset: page * pageSize, query: backendQuery, scope: backendScope };
   try {
-    const data = await call(source, payload, signal);
+    const data = await call(src, payload, signal);
     if (signal.aborted) return;
     backendPage = page;
     for (const item of data.items) {
@@ -202,20 +467,20 @@ async function loadBackendPage(page) {
       const cell = node("td");
       const button = node("button", item.id, "record-link record-id");
       button.type = "button";
-      button.addEventListener("click", () => loadBackendRecord(source, item.id, row));
+      button.addEventListener("click", () => loadBackendRecord(src, item.id, row));
       cell.append(button);
       row.append(cell);
-      if (source === "elasticsearch") row.append(node("td", item.score?.toFixed(3) ?? "—"));
+      if (src === "elasticsearch") row.append(node("td", item.score?.toFixed(3) ?? "—"));
       rows.append(row);
     }
     empty.hidden = data.items.length > 0;
     empty.textContent = page === 0 ? "没有匹配的记录。" : "这一页没有记录。";
-    if (source === "milvus") {
+    if (src === "milvus") {
       byId("backend-page").textContent = "页码 " + (page + 1);
     } else {
-      const pageableCount = source === "redis" ? data.count : Math.min(data.count, 10000);
+      const pageableCount = src === "redis" ? data.count : Math.min(data.count, 10000);
       byId("backend-page").textContent =
-        data.count + (source === "redis" ? " 条记录" : " 份文档") +
+        data.count + (src === "redis" ? " 条记录" : " 份文档") +
         " · 页码 " + (page + 1) + " / " + Math.max(1, Math.ceil(pageableCount / pageSize));
     }
     previous.disabled = page === 0;
@@ -226,7 +491,7 @@ async function loadBackendPage(page) {
   }
 }
 
-async function loadBackendRecord(source, id, row) {
+async function loadBackendRecord(src, id, row) {
   resetDetail();
   detailRequest = new AbortController();
   const signal = detailRequest.signal;
@@ -236,7 +501,7 @@ async function loadBackendRecord(source, id, row) {
   row.classList.add("selected");
   label.textContent = "正在读取 " + id + "…";
   try {
-    const data = await call(source, { id, scope: backendScope }, signal);
+    const data = await call(src, { id, scope: backendScope }, signal);
     if (signal.aborted) return;
     let value = data.text;
     if (!data.truncated) {
@@ -376,8 +641,20 @@ function recordButton(id, preview, info, row) {
   return button;
 }
 
+function updateTierOptions(tierCounts) {
+  if (!tierCounts || typeof tierCounts !== "object") return;
+  const select = byId("tier");
+  const cur = select.value;
+  for (const opt of select.options) {
+    const base = tierLabels.find(([v]) => v === opt.value)?.[1] || opt.value;
+    const cnt = tierCounts[opt.value] ?? 0;
+    opt.textContent = base + " (" + cnt + ")";
+  }
+  select.value = cur;
+}
+
 async function loadRecords(targetOffset) {
-  const signal = startResults("正在读取记忆…");
+  const signal = startResults("正在读取记忆快照…");
   const rows = byId("record-rows");
   const previous = byId("previous");
   const next = byId("next");
@@ -389,10 +666,17 @@ async function loadRecords(targetOffset) {
   const payload = { scope, offset: targetOffset, limit: pageSize };
   const tier = byId("tier").value;
   if (tier) payload.filters = { field: "tier", op: "eq", value: tier };
+  if (!isMcp && recordQuery) payload.query = recordQuery;
   try {
     const data = await call("list", payload, signal);
     if (signal.aborted) return;
-    if (targetOffset > 0 && data.items.length === 0) {
+    if (data.tier_counts) updateTierOptions(data.tier_counts);
+    const recCountEl = byId("tab-records-count");
+    if (recCountEl && typeof data.total_count === "number") {
+      recCountEl.textContent = String(data.total_count);
+      recCountEl.hidden = false;
+    }
+    if (targetOffset > 0 && data.items.length === 0 && data.count > 0) {
       await loadRecords(Math.max(0, Math.floor((data.count - 1) / pageSize) * pageSize));
       return;
     }
@@ -400,17 +684,23 @@ async function loadRecords(targetOffset) {
     for (const record of data.items) {
       const row = node("tr");
       const cell = node("td");
-      const preview = record.layers?.l0 || record.segments?.map((part) => part.content).join("\n");
+      const preview = record.layers?.l0 || record.layers?.l1 || record.segments?.map((part) => part.content).join("\n");
       cell.append(recordButton(record.id, preview, "", row));
       const tierCell = node("td");
-      tierCell.append(node("span", record.tier, "badge"));
+      tierCell.append(node("span", record.tier || "—", "badge"));
       const lifecycleCell = node("td");
-      lifecycleCell.append(node("span", record.lifecycle, "badge"));
+      lifecycleCell.append(node("span", record.lifecycle || "—", "badge"));
       row.append(cell, tierCell, lifecycleCell);
       rows.append(row);
     }
     byId("records-empty").hidden = data.items.length !== 0;
-    byId("count").textContent = data.count + " 条记忆";
+    byId("records-empty").textContent = recordQuery
+      ? "离线快照中未检索到包含「" + recordQuery + "」的记忆记录。"
+      : "当前范围与层级下没有记忆记录。";
+    const totalTxt = typeof data.total_count === "number" && recordQuery
+      ? "命中 " + data.count + " / " + data.total_count + " 条记忆（关键词：" + recordQuery + "）"
+      : data.count + " 条记忆";
+    byId("count").textContent = totalTxt;
     byId("page-range").textContent = data.items.length
       ? (offset + 1) + "–" + (offset + data.items.length) + " / " + data.count
       : "";
@@ -485,7 +775,7 @@ async function runSearch(event) {
     status("请输入查询内容。", true);
     return;
   }
-  const signal = startResults("正在检索…");
+  const signal = startResults("正在试查…");
   byId("search-output").hidden = true;
   const pipeline = searchForm.elements.pipeline.value.trim();
   const context = { scope };
@@ -536,6 +826,31 @@ async function runSearch(event) {
 
 scopeForm.addEventListener("submit", activateScope);
 searchForm.addEventListener("submit", runSearch);
+recordSearchForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  recordQuery = recordQueryInput.value.trim();
+  recordQueryClear.hidden = !recordQuery;
+  loadRecords(0);
+});
+recordQueryClear.addEventListener("click", () => {
+  recordQuery = "";
+  recordQueryInput.value = "";
+  recordQueryClear.hidden = true;
+  loadRecords(0);
+});
+byId("questions-filter-pills").addEventListener("click", (ev) => {
+  const btn = ev.target.closest("button[data-qfilter]");
+  if (!btn) return;
+  questionsFilter = btn.dataset.qfilter;
+  byId("questions-filter-pills").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
+  renderQuestions();
+});
+byId("questions-search").addEventListener("input", (ev) => {
+  questionsSearch = ev.currentTarget.value;
+  renderQuestions();
+});
+
+byId("tab-questions").addEventListener("click", () => changeView("questions"));
 byId("tab-records").addEventListener("click", () => changeView("records"));
 byId("tab-search").addEventListener("click", () => changeView("search"));
 byId("tab-logs").addEventListener("click", () => changeView("logs"));
@@ -564,17 +879,29 @@ byId("log-follow").addEventListener("click", (event) => {
 byId("tier").addEventListener("change", () => loadRecords(0));
 byId("previous").addEventListener("click", () => loadRecords(Math.max(0, offset - pageSize)));
 byId("next").addEventListener("click", () => loadRecords(offset + pageSize));
+
 if (isMcp) {
   scopeForm.hidden = false;
+  byId("tab-records-label").textContent = "记忆记录";
+  byId("records-title").textContent = "记忆记录";
+  byId("tab-search").textContent = "检索轨迹";
+  byId("search-title").textContent = "检索轨迹";
+  byId("search-help").textContent = "调用活动 MemoryAPI，查看各检索阶段的候选数与耗时。";
+  byId("tab-group-offline-label").textContent = "记忆与日志";
+  byId("tab-group-live-label").textContent = "检索与存储";
   activateScope();
 } else {
   byId("pipeline-option").hidden = true;
-  byId("records-title").textContent = "任务记忆快照";
-  byId("search-help").textContent = "查询所选任务的 L2 全文索引，查看此次 Elasticsearch 查询的命中数与耗时。";
+  recordSearchForm.hidden = false;
+  byId("records-title").textContent = "记忆快照（离线可搜）";
   byId("logs-title").textContent = "任务执行日志";
 }
+
 if (!isMcp && store === "logs-only") {
-  document.querySelectorAll(".tabs button:not(#tab-logs)").forEach(tab => { tab.hidden = true; });
+  document.querySelectorAll(".tabs button:not(#tab-logs)").forEach((tab) => { tab.hidden = true; });
+  byId("tab-group-live").hidden = true;
+  byId("tabs-sep").hidden = true;
+  updateModeBar("snapshot", "仅日志", "该任务尚未落盘记忆快照，当前仅展示执行日志。");
   changeView("logs");
 } else if (isMcp || (store && source.get("task"))) {
   if (window.location.hash === "#logs") changeView("logs");
