@@ -210,6 +210,82 @@ def _parse_optional_int(value: Any) -> int | None:
     return None
 
 
+def _semantic_config_snapshot(doc: Mapping[str, Any]) -> dict[str, Any]:
+    s2 = doc.get("2_config_group") if isinstance(doc.get("2_config_group"), Mapping) else {}
+    llm = s2.get("llm") if isinstance(s2.get("llm"), Mapping) else {}
+    qa_llm = s2.get("qa_llm") if isinstance(s2.get("qa_llm"), Mapping) else {}
+    judge_llm = s2.get("judge_llm") if isinstance(s2.get("judge_llm"), Mapping) else {}
+    emb = s2.get("embedding") if isinstance(s2.get("embedding"), Mapping) else {}
+    pm = s2.get("profile_metadata") if isinstance(s2.get("profile_metadata"), Mapping) else {}
+    raw_sp = s2.get("system_params") if isinstance(s2.get("system_params"), Mapping) else {}
+    clean_sp = {
+        k: v
+        for k, v in raw_sp.items()
+        if k not in {"sdk_profile_digest", "sdk_profile_file", "canonical_config_fingerprint", "schema_sha256"}
+    }
+    return {
+        "config_group": str(s2.get("config_group") or ""),
+        "primary_cutoff": s2.get("primary_cutoff"),
+        "llm_model": str(llm.get("model") or ""),
+        "qa_model": str(qa_llm.get("model") or pm.get("qa_model") or llm.get("model") or ""),
+        "judge_model": str(judge_llm.get("model") or pm.get("judge_model") or llm.get("model") or ""),
+        "embedding_model": str(emb.get("model") or ""),
+        "embedding_dim": emb.get("dimensions"),
+        "system_params": clean_sp,
+    }
+
+
+def _flatten_cfg(obj: Any, prefix: str = "") -> dict[str, Any]:
+    if isinstance(obj, Mapping):
+        if not obj:
+            return {prefix: {}} if prefix else {}
+        out: dict[str, Any] = {}
+        for k in sorted(obj.keys(), key=str):
+            kp = f"{prefix}.{k}" if prefix else str(k)
+            out.update(_flatten_cfg(obj[k], kp))
+        return out
+    return {prefix: obj}
+
+
+def _build_report_config_diff(
+    base_doc: Mapping[str, Any], head_doc: Mapping[str, Any]
+) -> dict[str, Any]:
+    snap_a = _semantic_config_snapshot(base_doc)
+    snap_b = _semantic_config_snapshot(head_doc)
+    flat_a = _flatten_cfg(snap_a)
+    flat_b = _flatten_cfg(snap_b)
+    changes: list[dict[str, Any]] = []
+    for key in sorted(set(flat_a) | set(flat_b)):
+        in_a, in_b = key in flat_a, key in flat_b
+        va, vb = flat_a.get(key), flat_b.get(key)
+        if in_a and not in_b:
+            changes.append({"path": key, "kind": "removed", "base": va, "head": None})
+        elif not in_a and in_b:
+            changes.append({"path": key, "kind": "added", "base": None, "head": vb})
+        elif va != vb:
+            changes.append({"path": key, "kind": "changed", "base": va, "head": vb})
+    pm_a = (base_doc.get("2_config_group") or {}).get("profile_metadata") or {}
+    pm_b = (head_doc.get("2_config_group") or {}).get("profile_metadata") or {}
+    judge_changed = bool(
+        snap_a["judge_model"] != snap_b["judge_model"]
+        or (
+            pm_a.get("judge_model_fingerprint")
+            and pm_b.get("judge_model_fingerprint")
+            and pm_a.get("judge_model_fingerprint") != pm_b.get("judge_model_fingerprint")
+        )
+    )
+    return {
+        "same": len(changes) == 0,
+        "change_count": len(changes),
+        "judge_changed": judge_changed,
+        "base_judge_model": snap_a["judge_model"],
+        "head_judge_model": snap_b["judge_model"],
+        "base_config_fingerprint": str(pm_a.get("config_fingerprint") or (base_doc.get("2_config_group") or {}).get("method_fingerprint") or ""),
+        "head_config_fingerprint": str(pm_b.get("config_fingerprint") or (head_doc.get("2_config_group") or {}).get("method_fingerprint") or ""),
+        "changes": changes,
+    }
+
+
 def _select_questions_by_cutoff(
     doc: Mapping[str, Any], *, cutoff: int | None
 ) -> tuple[int, dict[tuple[str, str], dict[str, Any]]]:
@@ -948,12 +1024,15 @@ def diff_runs(
         },
     }
 
+    config_diff = _build_report_config_diff(base_doc, head_doc)
+
     doc: dict[str, Any] = {
         "schema_version": 1,
         "generated_at": datetime.now(SHANGHAI_TZ).isoformat(timespec="seconds"),
         "cutoff": {"base": base_k, "head": head_k},
         "base": base_meta,
         "head": head_meta,
+        "config_diff": config_diff,
         "paired_summary": {
             "total_union_questions": len(all_keys),
             "paired_count": paired_count,
@@ -1121,6 +1200,24 @@ def render_daily_diff_markdown(diff_doc: Mapping[str, Any]) -> str:
                 f"| {_md_cell(row['dataset_name'])} | {row['paired_count']} | "
                 f"{_fmt_pct(row['base_mean_score_percent'])} | {_fmt_pct(row['head_mean_score_percent'])} | "
                 f"{_fmt_pct(row['delta_mean_score_percent'], signed=True)} | +{row['improved']} / -{row['regressed']} |"
+            )
+        lines.append("")
+
+    cfg_diff = diff_doc.get("config_diff") or {}
+    if cfg_diff.get("changes"):
+        lines.extend(["## 0. 配置与模型差异（Config Diff）", ""])
+        if cfg_diff.get("judge_changed"):
+            lines.append(
+                f"> **注意：Judge 判分模型发生变化**（`{cfg_diff.get('base_judge_model')}` → `{cfg_diff.get('head_judge_model')}`），分数变化可能受判分口径影响。"
+            )
+            lines.append("")
+        lines.extend([
+            "| 参数路径 | 变更 | Base | Head |",
+            "| --- | --- | --- | --- |",
+        ])
+        for ch in cfg_diff["changes"][:30]:
+            lines.append(
+                f"| `{_md_cell(ch['path'])}` | {_md_cell(ch['kind'])} | `{_md_cell(json.dumps(ch.get('base'), ensure_ascii=False))}` | `{_md_cell(json.dumps(ch.get('head'), ensure_ascii=False))}` |"
             )
         lines.append("")
 
@@ -1368,7 +1465,7 @@ def render_daily_diff_html(
             else ""
         )
         q_rows_parts.append(
-            f'<tr class="q-row" data-change="{escape(change)}" data-ds="{escape(q["source_id"])}" '
+            f'<tr class="q-row" data-qid="{escape(q["query_id"])}" data-change="{escape(change)}" data-ds="{escape(q["source_id"])}" '
             f'data-search="{escape(search_blob)}" data-target="{row_id}">'
             f'<td class="col-nowrap">{change_badge}</td>'
             f'<td class="col-nowrap"><code>{escape(q["query_id"])}</code></td>'
@@ -1581,6 +1678,36 @@ def render_daily_diff_html(
         else "—"
     )
     changed_count = ps["regressed_count"] + ps["improved_count"]
+    cfg_diff = diff_doc.get("config_diff") or {}
+    cfg_changes = cfg_diff.get("changes") or []
+    cfg_diff_html = ""
+    if cfg_changes or cfg_diff.get("judge_changed"):
+        judge_warn_html = (
+            f'<p style="margin:0 0 8px;color:var(--warn-ink,#b45309);font-weight:600">'
+            f'注意：Judge 判分模型发生变化（<code>{escape(str(cfg_diff.get("base_judge_model") or ""))}</code> → '
+            f'<code>{escape(str(cfg_diff.get("head_judge_model") or ""))}</code>），请谨慎区分系统改动与判分口径差异。</p>'
+            if cfg_diff.get("judge_changed")
+            else ""
+        )
+        cfg_rows_html = "".join(
+            f'<tr><td><code>{escape(str(c["path"]))}</code></td><td>{escape(str(c["kind"]))}</td>'
+            f'<td><code>{escape(json.dumps(c.get("base"), ensure_ascii=False))}</code></td>'
+            f'<td><code>{escape(json.dumps(c.get("head"), ensure_ascii=False))}</code></td></tr>'
+            for c in cfg_changes[:40]
+        )
+        cfg_diff_html = (
+            f'<details id="sec-cfg-diff" style="margin:12px 0" {"open" if len(cfg_changes) <= 8 else ""}>'
+            f'<summary><strong>配置与模型差异（Config Diff · 共 {len(cfg_changes)} 项变更）</strong></summary>'
+            f'<div style="margin-top:8px">{judge_warn_html}'
+            f'<div class="scroll"><table><thead><tr><th>配置路径</th><th>变更</th><th>Base</th><th>Head</th></tr></thead>'
+            f'<tbody>{cfg_rows_html}</tbody></table></div></div></details>'
+        )
+    reeval_btn_html = (
+        '<button type="button" class="chip" id="diff-reeval-btn" style="margin-left:auto" '
+        'title="带着当前筛选出的题目 ID 跳转发起定向复测">用当前筛选题发起定向复测 →</button>'
+        if (console_tasks or back_href)
+        else ""
+    )
     return f"""<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -1608,6 +1735,7 @@ def render_daily_diff_html(
   </nav>
 </header>
 <div class="{banner_cls}"><strong>{escape(banner_title)}</strong>{banner_body}</div>
+{cfg_diff_html}
 <div class="cards">
   <div class="card"><div class="label">配对综合均分变化</div><div class="val {delta_val_cls}">{escape(_fmt_pct(delta_val, signed=True))}</div><div class="sub">{escape(_fmt_pct(ps["base_mean_score_percent"]))} → {escape(_fmt_pct(ps["head_mean_score_percent"]))}（{ps["paired_count"]} 题）</div></div>
   <div class="card"><div class="label">修复 / 退化题数</div><div class="val"><span style="color:var(--pass-ink)">+{ps["improved_count"]}</span> / <span style="color:var(--fail-ink)">-{ps["regressed_count"]}</span></div><div class="sub">净胜 {ps["net_wins"]:+d} 题 · 持平 {ps["unchanged_count"]} 题</div></div>
@@ -1632,6 +1760,7 @@ def render_daily_diff_html(
       <button type="button" class="chip" data-filter="all">全部配对题 ({ps["paired_count"]})</button>
       <select id="diff-ds" class="filter-select" aria-label="按数据集筛选"><option value="">全部数据集</option>{"".join(f'<option value="{escape(str(r["source_id"]))}">{escape(str(r["dataset_name"]))} ({r["paired_count"]})</option>' for r in diff_doc["by_dataset"])}</select>
       <input id="diff-search" class="filter-input" type="search" placeholder="搜索题目 ID 或题干…">
+      {reeval_btn_html}
     </div>
     <div class="scroll"><table id="diff-table"><thead><tr><th class="col-nowrap">变化</th><th class="col-nowrap">题目 ID</th><th class="col-nowrap">数据集</th><th class="col-nowrap">题型</th><th class="col-nowrap">Base 结果与根因</th><th class="col-nowrap">Head 结果与根因</th><th class="num">分差</th></tr></thead><tbody>{"".join(q_rows_parts)}</tbody></table></div>
     <div class="q-pager" id="diff-pager">
@@ -1722,6 +1851,12 @@ def render_daily_diff_html(
     }}
     if (pPrev) pPrev.disabled = page <= 1;
     if (pNext) pNext.disabled = page >= pages;
+    var reBtn = document.getElementById('diff-reeval-btn');
+    if (reBtn) {{
+      reBtn.disabled = total === 0;
+      reBtn.textContent = '用当前筛选的 ' + total + ' 题发起定向复测 →';
+      reBtn.dataset.qids = matched.slice(0, 100).map(function(r){{ return r.getAttribute('data-qid') || ''; }}).filter(Boolean).join(',');
+    }}
   }}
   tbl.addEventListener('click', function(e){{
     var r = e.target.closest('tr.q-row');
@@ -1735,6 +1870,11 @@ def render_daily_diff_html(
   document.getElementById('diff-toolbar').addEventListener('click', function(e){{
     var c = e.target.closest('button.chip');
     if (!c) return;
+    if (c.id === 'diff-reeval-btn') {{
+      var qids = c.dataset.qids || '';
+      if (qids) window.open('/#/launch?query_ids=' + encodeURIComponent(qids), '_blank', 'noopener,noreferrer');
+      return;
+    }}
     mode = c.getAttribute('data-filter');
     page = 1;
     document.querySelectorAll('#diff-toolbar .chip').forEach(function(x){{ x.classList.toggle('active', x === c); }});

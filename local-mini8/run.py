@@ -193,6 +193,26 @@ def freeze_selection(
         src: registry.create(src).materialize(req)
         for src, req in parse_sampling_config(cfg).items()
     }
+    targeted_qids = cfg.get("sampling", {}).get("targeted_query_ids")
+    if isinstance(targeted_qids, list) and targeted_qids:
+        from dataclasses import replace
+
+        wanted = {str(q).strip() for q in targeted_qids if str(q).strip()}
+        filtered_selections = {}
+        for src, bundle in selections.items():
+            kept_queries = tuple(q for q in bundle.queries if q.query_id in wanted)
+            if not kept_queries:
+                continue
+            needed_hids = {q.history_id for q in kept_queries}
+            kept_histories = tuple(h for h in bundle.histories if h.history_id in needed_hids)
+            filtered_selections[src] = replace(
+                bundle,
+                histories=kept_histories,
+                queries=kept_queries,
+            )
+        if not filtered_selections:
+            raise SystemExit("Targeted query_ids matched zero queries in canonical pool.")
+        selections = filtered_selections
     if not selections:
         raise SystemExit("Sampling config selected zero sources.")
     if "beam" in selections:
@@ -222,6 +242,10 @@ def freeze_selection(
         "raw_inputs": raw,
         "sources": sources,
     }
+    if cfg.get("sampling", {}).get("selection_kind") == "targeted":
+        manifest["selection_kind"] = "targeted"
+        manifest["is_smoke"] = True
+        manifest["targeted_query_ids"] = list(targeted_qids or [])
     write_immutable(manifest_path, manifest)
     return manifest
 
@@ -997,6 +1021,19 @@ def main(argv=None) -> int:
     if access_mode == "mcp":
         method_params["mcp_adapter"] = sha(template / "evaluation/sut/mcp_client.py")
     sdk_doc = None
+    if "canonical_profile" in method_params and "sdk_profile_digest" not in method_params:
+        from evaluation.control import canonical_method_profile as cmp_mod
+
+        canon_doc = method_params["canonical_profile"]
+        compiled_canon = cmp_mod.compile_canonical_to_memory_api(
+            resolved_memory_cfg["memory_api"],
+            canon_doc,
+            sut=sut,
+        )
+        resolved_memory_cfg = {"memory_api": compiled_canon["memory_api"]}
+        method_params["canonical_config_fingerprint"] = compiled_canon["config_fingerprint"]
+        if compiled_canon.get("entity_schema_sha256"):
+            method_params["schema_sha256"] = compiled_canon["entity_schema_sha256"]
     if "sdk_profile_digest" in method_params:
         from evaluation.control import console_sdk_profile as sdk
         prof_file = str(method_params.pop("sdk_profile_file", None) or "sdk-profile.json")
@@ -1076,15 +1113,22 @@ def main(argv=None) -> int:
     if sdk_doc is not None:
         deployment = canonical_sha256([deployment, bindings, target.system_params["sdk_profile_digest"]])
     run_date = args.run_date or datetime.now(SHANGHAI_TZ).strftime("%Y-%m-%d")
+    if target.judge_llm is not None:
+        os.environ["JUDGE_MODEL"] = target.judge_llm.model
+        os.environ["JUDGE_BASE_URL"] = target.judge_llm.endpoint
+    if target.qa_llm is not None:
+        os.environ["QA_MODEL_NAME"] = target.qa_llm.model
+        os.environ["QA_BASE_URL"] = target.qa_llm.endpoint
+
     if not identity_path.exists():
-        write_immutable(
-            identity_path,
-            {
-                "run_id": f"daily-{target.subject_id}-{target.config_group}-{uuid.uuid4().hex[:12]}",
-                "method_fingerprint": method,
-                "deployment_id": deployment,
-            },
-        )
+        identity_doc = {
+            "run_id": f"daily-{target.subject_id}-{target.config_group}-{uuid.uuid4().hex[:12]}",
+            "method_fingerprint": method,
+            "deployment_id": deployment,
+        }
+        if target.profile_metadata:
+            identity_doc["profile_metadata"] = dict(target.profile_metadata)
+        write_immutable(identity_path, identity_doc)
     identity = json.loads(identity_path.read_text(encoding="utf-8"))
     if (
         method != identity["method_fingerprint"]

@@ -613,6 +613,12 @@ def build_daily_trend(reports_root: Path) -> dict[str, Any]:
                     sut_mr = str(s1.get("sut_mr") or "").strip()
                     is_official_main = _is_report_official_main(s1)
                     is_custom_branch = not is_official_main
+                    pm_s2 = s2.get("profile_metadata") if isinstance(s2.get("profile_metadata"), dict) else {}
+                    llm_s2 = s2.get("llm") if isinstance(s2.get("llm"), dict) else {}
+                    judge_s2 = s2.get("judge_llm") if isinstance(s2.get("judge_llm"), dict) else {}
+                    cfg_fp = str(pm_s2.get("config_fingerprint") or s2.get("method_fingerprint") or "")[:12]
+                    sut_model = str(llm_s2.get("model") or "")
+                    judge_model = str(judge_s2.get("model") or pm_s2.get("judge_model") or sut_model)
                     rows.append(
                         {
                             "run_date": str(s1.get("run_date") or date_dir.name)[:10],
@@ -628,6 +634,9 @@ def build_daily_trend(reports_root: Path) -> dict[str, Any]:
                             "is_custom_branch": is_custom_branch,
                             "is_official_main": not is_custom_branch,
                             "config_group": str(s2.get("config_group", "")),
+                            "config_fingerprint": cfg_fp,
+                            "sut_model": sut_model,
+                            "judge_model": judge_model,
                             "commit": str(s1.get("commit", ""))[:12],
                             "selection_key": selection_key,
                             "generated_at": str(report.get("generated_at") or ""),

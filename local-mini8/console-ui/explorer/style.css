@@ -11,6 +11,7 @@
   --text-2: #3f3f46;
   --muted: #71717a;
   --accent: #c2410c;
+  --accent-hover: #9a3412;
   --accent-ink: #ffffff;
   --accent-wash: #fff5ee;
   --accent-border: #f2cbb0;
@@ -40,15 +41,21 @@ button, input, select {
   font-size: 0.84rem;
 }
 button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
   padding: 0.4rem 0.88rem;
   font-weight: 560;
+  line-height: 1.35;
+  white-space: nowrap;
   cursor: pointer;
   transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
 button:hover:not(:disabled) { background: var(--raised); }
 button:disabled { opacity: 0.45; cursor: not-allowed; }
-button.primary { background: var(--text); color: #ffffff; border-color: var(--text); font-weight: 580; }
-button.primary:hover:not(:disabled) { background: #27272a; border-color: #27272a; color: #ffffff; }
+button.primary { background: var(--accent); color: #ffffff; border-color: var(--accent); font-weight: 580; }
+button.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); color: #ffffff; }
 button:focus-visible, a:focus-visible, summary:focus-visible {
   outline: 2px solid rgba(194, 65, 12, 0.45);
   outline-offset: 2px;
@@ -166,7 +173,7 @@ pre {
 .explorer-notice {
   margin: 0.45rem 0 0; padding: 0.5rem 0.75rem;
   border: 1px solid var(--accent-border); border-radius: var(--radius-sm);
-  background: var(--accent-wash); color: var(--ink); font-size: 0.82rem;
+  background: var(--accent-wash); color: var(--text); font-size: 0.82rem;
 }
 .explorer-notice[hidden] { display: none; }
 .hits li.selected { background: var(--accent-wash); border-radius: var(--radius-sm); padding-left: 0.45rem; padding-right: 0.45rem; }

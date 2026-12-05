@@ -196,6 +196,9 @@ class TargetConfig:
     embedding: EmbeddingSettings
     cache: CachePolicy
     system_params: Mapping[str, Any] = field(default_factory=dict)
+    qa_llm: LLMSettings | None = None
+    judge_llm: LLMSettings | None = None
+    profile_metadata: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         _require_slug(self.id, "target.id")
@@ -256,11 +259,26 @@ class TargetConfig:
                 "sampling_config": str(self.sampling_config),
                 "longmemeval_granularity": self.longmemeval_granularity,
                 "llm": asdict(self.llm),
+                **(
+                    {"qa_llm": asdict(self.qa_llm)}
+                    if self.qa_llm is not None
+                    else {}
+                ),
+                **(
+                    {"judge_llm": asdict(self.judge_llm)}
+                    if self.judge_llm is not None
+                    else {}
+                ),
                 "embedding": {
                     **asdict(self.embedding),
                     "digest": embedding_digest,
                 },
                 "system_params": dict(self.system_params),
+                **(
+                    {"profile_metadata": dict(self.profile_metadata)}
+                    if self.profile_metadata
+                    else {}
+                ),
                 "cache_policy": {
                     **asdict(self.cache),
                     "cache_dir": cache_dir,
@@ -426,6 +444,32 @@ def load_suite_config(
         system_params = merged.get("system_params") or {}
         if not isinstance(system_params, Mapping):
             raise SuiteConfigError(f"{target_id}.system_params must be a mapping")
+        profile_metadata = merged.get("profile_metadata") or {}
+        if not isinstance(profile_metadata, Mapping):
+            raise SuiteConfigError(f"{target_id}.profile_metadata must be a mapping")
+
+        def _parse_optional_llm(field_key: str) -> LLMSettings | None:
+            raw_role = merged.get(field_key)
+            if not raw_role:
+                return None
+            if not isinstance(raw_role, Mapping):
+                raise SuiteConfigError(f"{target_id}.{field_key} must be a mapping")
+            return LLMSettings(
+                model=str(raw_role.get("model") or llm.model),
+                endpoint=str(raw_role.get("endpoint") or raw_role.get("base_url") or llm.endpoint),
+                max_tokens=int(raw_role.get("max_tokens", llm.max_tokens)),
+                thinking_enabled=bool(raw_role.get("thinking_enabled", llm.thinking_enabled)),
+                reasoning_effort=str(raw_role.get("reasoning_effort", llm.reasoning_effort) or ""),
+                temperature=float(raw_role.get("temperature", llm.temperature)),
+                max_attempts=int(raw_role.get("max_attempts", llm.max_attempts)),
+                attempt_timeout_seconds=float(raw_role.get("attempt_timeout_seconds", llm.attempt_timeout_seconds)),
+                deadline_seconds=float(raw_role.get("deadline_seconds", llm.deadline_seconds)),
+                qa_timeout_seconds=float(raw_role.get("qa_timeout_seconds", llm.qa_timeout_seconds)),
+                rpm=float(raw_role.get("rpm", llm.rpm)),
+            )
+
+        qa_llm = _parse_optional_llm("qa_llm")
+        judge_llm = _parse_optional_llm("judge_llm")
 
         targets.append(
             TargetConfig(
@@ -456,6 +500,9 @@ def load_suite_config(
                 embedding=embedding,
                 cache=cache,
                 system_params=dict(system_params),
+                qa_llm=qa_llm,
+                judge_llm=judge_llm,
+                profile_metadata=dict(profile_metadata),
             )
         )
 

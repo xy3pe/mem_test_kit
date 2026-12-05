@@ -103,7 +103,6 @@ const expandedSuites = new Set();
 const expandedArchived = new Set();
 const suiteLogState = new Map();
 const suiteArchivedOpen = new Set();
-let suiteExpandInitialized = false;
 let activeFormDirtyCheck = null;
 let lastHash = location.hash;
 let skipGuardOnce = false;
@@ -176,6 +175,15 @@ function notify(msg) {
     if (n.textContent === msg) n.textContent = "";
   }, 4500);
 }
+function applyProgressWidths(root = main) {
+  if (!root) return;
+  for (const el of root.querySelectorAll("[data-progress-pct]")) {
+    const pct = Number(el.dataset.progressPct);
+    if (Number.isFinite(pct)) {
+      el.style.width = `${Math.max(0, Math.min(100, pct)).toFixed(2)}%`;
+    }
+  }
+}
 function header(title, sub, action = "", back = "") {
   return `${back ? `<div class="crumb"><a href="#/tasks">任务管理</a> / ${escapeHTML(back)}</div>` : ""}<div class="head"><div><h1>${escapeHTML(title)}</h1><small>${escapeHTML(sub)}</small></div><div class="actions">${action}</div></div>`;
 }
@@ -222,19 +230,6 @@ async function listPage(gen, query) {
   }
   for (const key of selectedReports) {
     if (!availableDiffKeys.has(key)) selectedReports.delete(key);
-  }
-
-  // Default expand active suites + the latest completed suite on initial visit.
-  if (!suiteExpandInitialized && dailyRuns.length) {
-    suiteExpandInitialized = true;
-    let expandedOneDone = false;
-    for (const b of dailyRuns) {
-      if (b.active) expandedSuites.add(b.batch_id);
-      else if (!expandedOneDone) {
-        expandedSuites.add(b.batch_id);
-        expandedOneDone = true;
-      }
-    }
   }
 
   const availTargets = liveStatus?.available_targets || schedStatus?.available_targets || [];
@@ -389,7 +384,7 @@ async function listPage(gen, query) {
       "任务管理",
       "统一管理每日例行、单次评测与跨报告配对 Diff。",
       `<button type="button" id="daily-schedule-toggle">${schedBtnLabel}</button>` +
-        btn("#/config", "+ 新建任务", true),
+        btn("#/launch", "+ 发起评测", true),
     ) +
     schedulePanelHtml +
     `<div class="metrics">${metric("执行记录", totalExecCount)}${metric("运行中", runningExecCount)}${metric("已完成", completedExecCount)}${metric("可对比报告", availableDiffKeys.size)}</div>
@@ -603,7 +598,7 @@ async function listPage(gen, query) {
     }
     const rate = (100 * done) / planned;
     const pctWidth = Math.max(0, Math.min(100, rate));
-    return `<div class="progress-cell"><div class="progress-head"><strong>${percent(rate)}</strong><small>${done} / ${planned} 题</small></div><div class="progress-bar" aria-hidden="true"><span class="progress-fill ${escapeHTML(status)}" style="width:${pctWidth.toFixed(2)}%"></span></div></div>`;
+    return `<div class="progress-cell"><div class="progress-head"><strong>${percent(rate)}</strong><small>${done} / ${planned} 题</small></div><div class="progress-bar" aria-hidden="true"><span class="progress-fill ${escapeHTML(status)}" data-progress-pct="${pctWidth.toFixed(2)}"></span></div></div>`;
   }
 
   function renderChildRow(sub, isArchived = false) {
@@ -696,7 +691,6 @@ async function listPage(gen, query) {
       suiteActions.push(`<a href="${escapeHTML(b.summary_url)}" target="_blank" rel="noopener noreferrer">汇总对比 ↗</a>`);
     }
     suiteActions.push(`<a href="#/suite/${encodeURIComponent(b.batch_id)}">详情</a>`);
-    suiteActions.push(`<a href="#/configs">管理配置</a>`);
     if (b.active && b.can_stop) {
       suiteActions.push(`<button type="button" class="btn-sm danger-btn" data-stop-suite="${escapeHTML(b.batch_id)}">优雅停止</button>`);
     }
@@ -853,7 +847,8 @@ async function listPage(gen, query) {
       ? `<div class="tablewrap"><table class="task-table"><thead><tr><th>任务 / 批次</th><th class="col-fit">状态</th><th class="col-fit">开始时间（上海）</th><th class="col-fit num">执行耗时</th><th class="col-fit">执行进度</th><th class="col-fit col-center">评测均分</th><th class="col-fit col-actions">操作</th></tr></thead><tbody>${bodyHtml}</tbody></table></div>`
       : totalExecCount
         ? empty("没有匹配的任务或批次", "调整类型、状态或搜索条件后即可查看。")
-        : empty("还没有评测记录", btn("#/config", "新建第一个单任务"));
+        : empty("还没有评测记录", btn("#/launch", "+ 发起评测", true));
+    applyProgressWidths(rows);
     syncSelection();
     startLiveClockTicker();
   }
@@ -947,7 +942,6 @@ async function suiteDetailPage(batchId, gen) {
 
   const actionsHtml =
     (b.has_summary ? `<a class="btn primary" href="${escapeHTML(b.summary_url)}" target="_blank" rel="noopener noreferrer">当日汇总对比 ↗</a>` : "") +
-    btn("#/configs", "管理例行配置") +
     btn("#/tasks?schedule=1", "每日定时设置") +
     (b.active && b.can_stop ? '<button type="button" id="suite-stop" class="danger-btn">优雅停止</button>' : "");
 
@@ -973,7 +967,7 @@ async function suiteDetailPage(batchId, gen) {
       const progCell =
         rate == null
           ? `<span class="muted">—</span>`
-          : `<div class="progress-cell"><div class="progress-head"><strong>${percent(rate)}</strong><small>${t.succeeded} / ${t.planned} 题</small></div><div class="progress-bar" aria-hidden="true"><span class="progress-fill ${escapeHTML(t.status)}" style="width:${pctW.toFixed(2)}%"></span></div></div>`;
+          : `<div class="progress-cell"><div class="progress-head"><strong>${percent(rate)}</strong><small>${t.succeeded} / ${t.planned} 题</small></div><div class="progress-bar" aria-hidden="true"><span class="progress-fill ${escapeHTML(t.status)}" data-progress-pct="${pctW.toFixed(2)}"></span></div></div>`;
       const cacheParts = [];
       if (t.cache?.llm) cacheParts.push(`LLM ${t.cache.llm.hit_rate_percent}%`);
       if (t.cache?.embedding) cacheParts.push(`Emb ${t.cache.embedding.hit_rate_percent}%`);
@@ -1004,7 +998,7 @@ async function suiteDetailPage(batchId, gen) {
     .join("");
 
   const archivedSection = (b.archived_runs || []).length
-    ? `<section class="panel"><details id="suite-archived-details"${suiteArchivedOpen.has(batchId) ? " open" : ""}><summary>同日历史重跑记录（${b.archived_runs.length} 条）</summary><div class="tablewrap" style="margin-top:12px"><table><thead><tr><th>目录名</th><th class="col-fit">状态</th><th class="col-fit col-center">均分</th><th class="col-fit col-actions">报告</th></tr></thead><tbody>${b.archived_runs
+    ? `<section class="panel"><details id="suite-archived-details"${suiteArchivedOpen.has(batchId) ? " open" : ""}><summary>同日历史重跑记录（${b.archived_runs.length} 条）</summary><div class="tablewrap wb-mt-12"><table><thead><tr><th>目录名</th><th class="col-fit">状态</th><th class="col-fit col-center">均分</th><th class="col-fit col-actions">报告</th></tr></thead><tbody>${b.archived_runs
         .map(
           (r) =>
             `<tr><td><code>${escapeHTML(r.run_name)}</code></td><td class="col-fit">${badge(r)}</td><td class="col-fit col-center">${percent(r.score)}</td><td class="col-fit col-actions">${r.has_html ? `<a href="${escapeHTML(r.html_url)}" target="_blank" rel="noopener noreferrer">查看报告 ↗</a>` : '<span class="muted">—</span>'}</td></tr>`,
@@ -1034,6 +1028,7 @@ async function suiteDetailPage(batchId, gen) {
      </section>
      ${archivedSection}
      ${logSection}`;
+  applyProgressWidths(main);
 
   const stopBtn = main.querySelector("#suite-stop");
   if (stopBtn) {
@@ -1144,8 +1139,9 @@ async function environmentPage(gen) {
     .map((p) => {
       const verTxt = p.installed ? (p.version || "已就绪") : (p.optional ? "—" : "未读取");
       const badgeCls = p.installed ? "succeeded" : "";
-      const badgeTxt = p.installed ? "已安装" : (p.optional ? "复用日评环境（可选独立）" : "未安装");
-      return `<tr><th scope="row" class="col-fit">${escapeHTML(p.name)}</th><td class="col-fit">${escapeHTML(verTxt)}</td><td><code>${escapeHTML(p.executable)}</code></td><td class="col-fit col-actions"><span class="badge ${badgeCls}">${badgeTxt}</span></td></tr>`;
+      const badgeTxt = p.installed ? "已安装" : (p.optional ? "复用日评" : "未安装");
+      const badgeTitle = p.optional && !p.installed ? ' title="默认复用日评环境（可选独立安装）"' : "";
+      return `<tr><th scope="row" class="col-fit">${escapeHTML(p.name)}</th><td class="col-fit">${escapeHTML(verTxt)}</td><td><code>${escapeHTML(p.executable)}</code></td><td class="col-fit col-actions"><span class="badge ${badgeCls}"${badgeTitle}>${badgeTxt}</span></td></tr>`;
     })
     .join("");
   const dockerBackends = Object.entries(catalog.backends).filter(([, b]) => b.components.length);
@@ -1246,6 +1242,9 @@ async function environmentPage(gen) {
   };
   refresh.onclick = loadCache;
   await loadCache();
+  if (typeof window.mountEnvironmentOpsPanels === "function") {
+    await window.mountEnvironmentOpsPanels(main.querySelector(".env-panels"));
+  }
 }
 function subjectTabs(initial, container, show, canSwitch = null) {
   const tabs = document.createElement("div");
@@ -2135,6 +2134,7 @@ async function detail(id, gen) {
            : ""
        }
        ${t.detail ? `<dt>执行说明</dt><dd>${escapeHTML(t.detail)}</dd>` : ""}</dl></section>`;
+  applyProgressWidths(main);
   const stopBtn = main.querySelector("#stop-task");
   if (stopBtn) {
     stopBtn.onclick = async () => {
@@ -2283,7 +2283,7 @@ function renderDailyLiveBar(status) {
           <span><strong>${escapeHTML(t.subject_name)}</strong>${t.config_group ? ` <small>（${escapeHTML(t.config_group)}）</small>` : ""} <span class="badge ${t.is_running ? "running" : t.has_report ? "succeeded" : ""}">${escapeHTML(t.state)}</span></span>
           <span>${escapeHTML(parts.join(" · ") || "等待调度")}${tCache.length ? ` · ${escapeHTML(tCache.join(" / "))}` : ""}</span>
         </div>
-        <div class="daily-progress-track"><div class="daily-progress-fill" style="width:${pct}%"></div></div>
+        <div class="daily-progress-track"><div class="daily-progress-fill" data-progress-pct="${pct}"></div></div>
       </div>`;
     })
     .join("");
@@ -2349,7 +2349,7 @@ async function dailyPage(gen, query) {
          <small title="日评归档目录：${escapeHTML(catalog.reports_dir)}">${escapeHTML(subTitle)}</small>
        </div>
        <div class="actions">
-         <a class="btn" href="#/tasks">前往任务管理 / 定时设置 →</a>
+         <a class="btn" href="#/tasks?schedule=1">每日定时设置</a>
          <div class="daily-tabs" role="tablist" aria-label="日评视图">
            <button type="button" role="tab" data-daily-tab="trend" aria-selected="${initialTab === "trend"}">跨天趋势</button>
            <button type="button" role="tab" data-daily-tab="archive" aria-selected="${initialTab === "archive"}">正式日评基线 <span class="tab-count">${totalRuns}</span></button>
@@ -2519,7 +2519,7 @@ async function route(opts = {}) {
   const [path, query] = location.hash.replace(/^#\/?/, "").split("?");
   const [page = "tasks", id] = path.split("/");
   if (page === "reports") history.replaceState(null, "", "#/tasks");
-  const active = ["configs", "config", "copy"].includes(page)
+  const active = ["configs", "profiles", "config", "copy"].includes(page)
         ? "config"
         : ["environments", "storage", "daily"].includes(page)
           ? page
@@ -2528,7 +2528,8 @@ async function route(opts = {}) {
     if (a.dataset.nav === active) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   });
-  document.title = `${{ tasks: "任务管理", config: "配置管理", environments: "环境管理", storage: "存储浏览器", daily: "日评趋势" }[active]} · Agent Memory`;
+  const titleMap = { tasks: "任务管理", config: "配置管理", environments: "环境管理", storage: "存储浏览器", daily: "日评趋势" };
+  document.title = `${page === "launch" ? "发起评测" : titleMap[active]} · Agent Memory`;
   main.setAttribute("aria-busy", "true");
   try {
     if (!settings) {
@@ -2539,7 +2540,9 @@ async function route(opts = {}) {
       }
     }
     if (gen !== generation) return;
-    if (page === "daily") await dailyPage(gen, query);
+    if (page === "launch" && typeof launchPage === "function") await launchPage(gen, query);
+    else if ((page === "configs" || page === "profiles") && typeof profilesPage === "function") await profilesPage(gen, query);
+    else if (page === "daily") await dailyPage(gen, query);
     else if (page === "storage") await storagePage(gen, query);
     else if (page === "environments") await environmentPage(gen);
     else if (page === "configs") await configLibrary(gen);

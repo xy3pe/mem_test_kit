@@ -1,0 +1,229 @@
+"""Integration tests for Phase 64 Console Profile APIs, 4-dimension launch, and suite_config metadata."""
+
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import threading
+import unittest
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "local-mini8"))
+sys.path.insert(0, str(ROOT / "template"))
+
+import console
+import suite_config
+from evaluation.control import console_profiles as profiles
+from evaluation.control import daily_console
+
+
+class ConsoleProfileHttpAndSuiteTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name) / "tasks"
+        self.bench = Path(self.tmp.name) / "bench"
+        self.reports = Path(self.tmp.name) / "reports"
+        self.sut = Path(self.tmp.name) / "sut"
+        self.root.mkdir(parents=True)
+        (self.bench / "cache").mkdir(parents=True)
+        (self.bench / "env/venv/bin").mkdir(parents=True)
+        (self.sut / "jiuwen_memory/api").mkdir(parents=True)
+        self.reports.mkdir(parents=True)
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), console.Handler)
+        self.server.task_root = self.root
+        self.server.bench = self.bench
+        self.server.sut = self.sut
+        self.server.daily_reports = self.reports
+        self.server.revision = "a" * 40
+        self.server.tags = []
+        self.server.credential = "test-cred"
+        self.server.public_origin = None
+        self.server.max_concurrent = 2
+        self.server.explorer_mcp = ""
+        self.server.allow_local_sut = True
+        self.port = self.server.server_address[1]
+        self.base = f"http://127.0.0.1:{self.port}"
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.tmp.cleanup()
+
+    def _req(self, method: str, path: str, payload=None):
+        data = json.dumps(payload).encode("utf-8") if payload is not None else None
+        headers = {"Origin": self.base}
+        if data is not None:
+            headers["Content-Type"] = "application/json"
+        req = Request(self.base + path, data=data, headers=headers, method=method)
+        try:
+            with urlopen(req, timeout=10) as resp:
+                return resp.status, json.loads(resp.read().decode("utf-8"))
+        except HTTPError as exc:
+            return exc.code, json.loads(exc.read().decode("utf-8"))
+
+    def test_profile_crud_diff_and_launch_dispatch(self):
+        # 1. Model profiles seeded & CRUD
+        code, mp_list = self._req("GET", "/api/model-profiles")
+        self.assertEqual(code, 200)
+        self.assertEqual(len(mp_list["profiles"]), 1)
+        default_mp = mp_list["profiles"][0]
+
+        new_mp = {
+            "id": "qwen_judge",
+            "name": "Qwen Judge Preset",
+            "roles": {
+                **default_mp["roles"],
+                "judge_llm": {**default_mp["roles"]["judge_llm"], "model": "Qwen3-Judge"},
+            },
+        }
+        code, saved_mp = self._req("POST", "/api/model-profiles", new_mp)
+        self.assertEqual(code, 201)
+        self.assertNotEqual(saved_mp["judge_model_fingerprint"], default_mp["judge_model_fingerprint"])
+
+        # Reject plaintext key over HTTP
+        bad_mp = {
+            "name": "bad",
+            "roles": {
+                **default_mp["roles"],
+                "construction_llm": {**default_mp["roles"]["construction_llm"], "api_key_env": "sk-plaintext"},
+            },
+        }
+        code, err = self._req("POST", "/api/model-profiles", bad_mp)
+        self.assertEqual(code, 400)
+        self.assertIn("明文 API Key", err["error"])
+
+        # 2. System profiles seeded from daily_suite.yml & CRUD + Diff
+        code, sp_list = self._req("GET", "/api/system-profiles")
+        self.assertEqual(code, 200)
+        self.assertGreaterEqual(len(sp_list["profiles"]), 2)
+        first_id = sp_list["profiles"][0]["id"]
+        second_id = sp_list["profiles"][1]["id"]
+
+        code, diff_doc = self._req("GET", f"/api/system-profiles/diff?a={first_id}&b={second_id}")
+        self.assertEqual(code, 200)
+        self.assertIn("changes", diff_doc)
+        self.assertFalse(diff_doc["same"])
+
+        # 3. Single-profile /api/launch delegates to daily_console.launch_from_profile
+        with mock.patch.object(daily_console, "launch_from_profile", return_value={"id": "a" * 32, "status": "running"}) as m_single:
+            code, res = self._req("POST", "/api/launch", {
+                "profile_ids": [first_id],
+                "model_profile_id": "qwen_judge",
+                "sample": "mini",
+                "runtime": {"workers": 2, "cache_scope": "shared_ro", "backend_mode": "ephemeral-docker"},
+            })
+        self.assertEqual(code, 201)
+        self.assertEqual(res["mode"], "single")
+        self.assertEqual(m_single.call_count, 1)
+
+        # 4. Multi-profile /api/launch delegates to daily_trigger.launch_profile_suite
+        with mock.patch.object(console.daily_trigger, "launch_profile_suite", return_value={"batch_id": "2026-12-05_15-00-00", "targets": [first_id, second_id]}) as m_suite:
+            code, res = self._req("POST", "/api/launch", {
+                "profile_ids": [first_id, second_id],
+                "model_profile_id": "qwen_judge",
+                "sample": "mini",
+            })
+        self.assertEqual(code, 202)
+        self.assertEqual(res["mode"], "suite")
+        self.assertEqual(m_suite.call_count, 1)
+
+    def test_build_target_entry_and_suite_config_roundtrip_model_roles_and_metadata(self):
+        sp = profiles.validate_system_profile({
+            "id": "sp_demo",
+            "name": "Demo Profile",
+            "subject_id": "agent_memory",
+            "cutoff": 20,
+            "method": {"engine": "in_memory", "access_mode": "sdk", "infer": True, "classifier": "llm", "rewrite": False, "overrides": {}},
+        })
+        mp = profiles.list_model_profiles(self.root, kit=ROOT)[0]
+        mp["roles"]["judge_llm"]["model"] = "Judge-Special-V1"
+        mp["roles"]["qa_llm"]["model"] = "QA-Special-V1"
+        cfg = profiles.compile_profile_to_console_config(sp, mp, sample="mini", bench=self.bench)
+        meta = profiles.profile_metadata_for_target(sp, mp)
+
+        suite_path = daily_console.write_suite(self.root, ROOT, cfg, model_profile=mp, profile_metadata=meta)
+        loaded = suite_config.load_suite_config(suite_path)
+        t = loaded.targets[0]
+        self.assertIsNotNone(t.judge_llm)
+        self.assertEqual(t.judge_llm.model, "Judge-Special-V1")
+        self.assertIsNotNone(t.qa_llm)
+        self.assertEqual(t.qa_llm.model, "QA-Special-V1")
+        self.assertEqual(t.profile_metadata["system_profile_id"], "sp_demo")
+        self.assertEqual(t.profile_metadata["config_fingerprint"], sp["config_fingerprint"])
+
+        run_spec = t.to_run_spec(run_date="2026-12-05")
+        self.assertEqual(run_spec["config_group"]["judge_llm"]["model"], "Judge-Special-V1")
+        self.assertEqual(run_spec["config_group"]["profile_metadata"]["system_profile_id"], "sp_demo")
+
+    def test_canonical_profile_http_endpoints_and_roundtrip(self):
+        code, cat = self._req("GET", "/api/canonical-profile/catalog")
+        self.assertEqual(code, 200)
+        self.assertEqual(cat["schema_version"], 2)
+        self.assertGreaterEqual(len(cat["feature_packs"]), 8)
+
+        code, resolved = self._req("POST", "/api/canonical-profile/resolve", {
+            "base_preset": "baseline_top50",
+            "feature_packs": ["write_infer", "hybrid_recall", "layered_index"],
+            "overrides": {"fuser.default.params.fusion_rrf_k": 33},
+        })
+        self.assertEqual(code, 200)
+        self.assertIn("globals.layers_index_enabled", resolved["diff_vs_base"])
+
+        code, from_yaml = self._req("POST", "/api/canonical-profile/from-yaml", {
+            "yaml": resolved["full_yaml"],
+            "base_preset": "baseline_top50",
+        })
+        self.assertEqual(code, 200)
+        self.assertEqual(from_yaml["config_fingerprint"], resolved["config_fingerprint"])
+
+        # Reject forbidden transport key via /api/canonical-profile/resolve
+        code, err = self._req("POST", "/api/canonical-profile/resolve", {
+            "base_preset": "baseline_top50",
+            "overrides": {"globals.llm_api_key": "sk-bad"},
+        })
+        self.assertEqual(code, 400)
+        self.assertIn("禁止", err["error"])
+
+    def test_system_profile_daily_routine_drives_trigger_defaults(self):
+        # Creating a daily_routine=True SystemProfile immediately surfaces in /api/daily/trigger-defaults
+        code, created = self._req("POST", "/api/system-profiles", {
+            "id": "custom_layered_routine",
+            "name": "Agent Memory · 分层例行",
+            "subject_id": "agent_memory",
+            "cutoff": 50,
+            "daily_routine": True,
+            "routine_config_group": "layered_routine",
+            "routine_target_id": "agent_memory__layered_routine",
+            "method": {
+                "base_preset": "l0_l1_layered",
+                "feature_packs": ["write_infer", "hybrid_recall", "layered_index"],
+                "overrides": {},
+            },
+        })
+        self.assertEqual(code, 201)
+        code, td = self._req("GET", "/api/daily/trigger-defaults")
+        self.assertEqual(code, 200)
+        tids = [t["id"] for t in td["available_targets"]]
+        self.assertIn("agent_memory__layered_routine", tids)
+
+        # Toggling daily_routine=False removes it from /api/daily/trigger-defaults
+        code, updated = self._req("POST", f"/api/system-profiles/{created['id']}", {
+            **created,
+            "daily_routine": False,
+        })
+        self.assertEqual(code, 200)
+        code, td2 = self._req("GET", "/api/daily/trigger-defaults")
+        self.assertNotIn("agent_memory__layered_routine", [t["id"] for t in td2["available_targets"]])
+
+
+if __name__ == "__main__":
+    unittest.main()

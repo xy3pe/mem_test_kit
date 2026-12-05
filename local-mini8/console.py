@@ -17,8 +17,13 @@ from urllib.parse import parse_qsl, urlsplit
 KIT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(KIT / "template"))
 from evaluation.control import daily_console as tasks
+from evaluation.control import canonical_method_profile as canonical_profile
 from evaluation.control import console_explorer as explorer
+from evaluation.control import console_ops
+from evaluation.control import console_profiles as profiles
+from evaluation.control import console_sampling as sampling
 from evaluation.control import daily_trigger
+from evaluation.control import sut_schema
 from evaluation.control import sut_source
 from evaluation.sut.explorer_backends import BackendError, local_url
 from daily_diff import diff_runs, render_daily_diff_html, render_daily_diff_markdown
@@ -267,6 +272,7 @@ def _match_daily_baseline(folder: Path, task: dict, daily_catalog: dict) -> dict
 ASSETS = Path(__file__).with_name("console-ui")
 STATIC = {"/": ("index.html", "text/html"), "/console.css": ("console.css", "text/css"),
           "/console.js": ("console.js", "text/javascript"),
+          "/profile-workbench.js": ("profile-workbench.js", "text/javascript"),
           "/plugin-canvas.js": ("plugin-canvas.js", "text/javascript"),
           "/plugin-canvas.css": ("plugin-canvas.css", "text/css"),
           "/sample-editor.js": ("sample-editor.js", "text/javascript"),
@@ -293,7 +299,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def dispatch(self, post=False):
+    def dispatch(self, post=False, delete=False):
         try:
             host = self.headers.get("Host", "")
             allowed_hosts, allowed_origins = _allowed_hosts_and_origins(self.server)
@@ -304,16 +310,19 @@ class Handler(BaseHTTPRequestHandler):
             req_origin = self.headers.get("Origin")
             if path.startswith(("/explorer", "/api/explorer")) and req_origin not in (None, *allowed_origins):
                 return self.respond(403, {"error": "仅限同源页面访问"})
+            if delete:
+                if req_origin not in allowed_origins:
+                    return self.respond(403, {"error": "仅接受同源页面发起删除"})
             if post:
                 if req_origin not in allowed_origins or self.headers.get_content_type() != "application/json":
                     return self.respond(403, {"error": "仅接受同源页面提交的 JSON"})
                 length = int(self.headers.get("Content-Length") or 0)
-                if not 0 < length <= 32768:
+                if not 0 < length <= 65536:
                     return self.respond(413, {"error": "无效的请求长度"})
                 body = json.loads(self.rfile.read(length))
                 if not isinstance(body, dict):
                     raise ValueError("请求必须为对象")
-            if not post and path in STATIC:
+            if not post and not delete and path in STATIC:
                 name, mime = STATIC[path]
                 return self.respond(200, (ASSETS / name).read_bytes(), mime, explorer_page=path == "/explorer")
             root = self.server.task_root
@@ -321,7 +330,217 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200, tasks.sdk.convert(body))
             if post and path == "/api/memory-config/validate":
                 return self.respond(200, tasks.validate_memory_config(body))
+            if not post and not delete and path == "/api/sut-schema":
+                return self.respond(200, sut_schema.load_sut_schema(self.server.sut))
+            if not post and not delete and path == "/api/canonical-profile/catalog":
+                loaded_schema = sut_schema.load_sut_schema(self.server.sut)
+                return self.respond(200, canonical_profile.catalog(extra_schema=loaded_schema))
+            if post and path == "/api/canonical-profile/resolve":
+                loaded_schema = sut_schema.load_sut_schema(self.server.sut)
+                return self.respond(
+                    200,
+                    canonical_profile.resolve_canonical_method(body, extra_specs=loaded_schema.get("parameters")),
+                )
+            if post and path == "/api/canonical-profile/from-yaml":
+                loaded_schema = sut_schema.load_sut_schema(self.server.sut)
+                return self.respond(
+                    200,
+                    canonical_profile.canonical_from_full_yaml(
+                        str(body.get("yaml") or ""),
+                        base_preset=str(body.get("base_preset") or "baseline_top50"),
+                        engine=str(body.get("engine") or "in_memory"),
+                        access_mode=str(body.get("access_mode") or "sdk"),
+                        extra_specs=loaded_schema.get("parameters"),
+                    ),
+                )
+            if post and path == "/api/maintenance/prune":
+                keep_days = body.get("keep_days", 7)
+                apply_flag = body.get("apply", False)
+                skip_backend = body.get("skip_backend", False)
+                res = console_ops.run_maintenance_prune(
+                    KIT,
+                    _daily_reports_root(self.server),
+                    keep_days=keep_days,
+                    apply=apply_flag,
+                    skip_backend=skip_backend,
+                )
+                return self.respond(200, res)
+            if path == "/api/alerts/policy":
+                if post:
+                    return self.respond(200, console_ops.save_alert_policy(root, body))
+                return self.respond(200, console_ops.get_alert_policy(root))
             remote_user = _request_user(self.headers, self.server)
+            if path == "/api/model-profiles":
+                if post:
+                    saved = profiles.save_model_profile(root, body, kit=KIT, created_by=remote_user)
+                    return self.respond(201, saved)
+                return self.respond(200, {"profiles": profiles.list_model_profiles(root, kit=KIT)})
+            match = re.fullmatch(r"/api/model-profiles/([a-zA-Z0-9][a-zA-Z0-9._-]{0,63})(?:/(delete))?", path)
+            if match:
+                mp_id, action = match.groups()
+                if delete or (post and action == "delete"):
+                    return self.respond(200, profiles.delete_model_profile(root, mp_id, kit=KIT))
+                if post and action is None:
+                    return self.respond(200, profiles.save_model_profile(root, body, profile_id=mp_id, kit=KIT, created_by=remote_user))
+                if not post and not delete and action is None:
+                    return self.respond(200, profiles.get_model_profile(root, mp_id, kit=KIT))
+            if not post and not delete and path == "/api/system-profiles/diff":
+                qp = dict(parse_qsl(url.query))
+                id_a = str(qp.get("a") or "").strip()
+                id_b = str(qp.get("b") or "").strip()
+                if not id_a or not id_b:
+                    raise ValueError("请指定两份需要对比的记忆方案 ID（a 与 b）")
+                return self.respond(200, profiles.diff_system_profiles(root, id_a, id_b, kit=KIT))
+            if path == "/api/system-profiles":
+                if post:
+                    saved = profiles.save_system_profile(root, body, kit=KIT, created_by=remote_user)
+                    if saved.get("daily_routine"):
+                        daily_trigger.sync_schedule_routine_targets(
+                            _daily_reports_root(self.server),
+                            self.server.bench,
+                            KIT,
+                            root,
+                            added_target_id=saved.get("routine_target_id"),
+                        )
+                    return self.respond(201, saved)
+                qp = dict(parse_qsl(url.query))
+                subj_filter = str(qp.get("subject_id") or "").strip() or None
+                routine_only = str(qp.get("routine_only") or "").strip().lower() in {"1", "true", "yes"}
+                return self.respond(200, {"profiles": profiles.list_system_profiles(root, kit=KIT, subject_id=subj_filter, routine_only=routine_only)})
+            match = re.fullmatch(r"/api/system-profiles/([a-zA-Z0-9][a-zA-Z0-9._-]{0,63})(?:/(delete))?", path)
+            if match:
+                sp_id, action = match.groups()
+                if delete or (post and action == "delete"):
+                    prev_sp = profiles.get_system_profile(root, sp_id, kit=KIT)
+                    res = profiles.delete_system_profile(root, sp_id, kit=KIT)
+                    removed_tid = prev_sp.get("routine_target_id") or sp_id
+                    for leg in tasks.list_routine_configs(root):
+                        if leg.get("routine_target_id") == removed_tid:
+                            tasks.set_daily_routine(tasks.task_dir(root, leg["id"]), False)
+                    daily_trigger.sync_schedule_routine_targets(
+                        _daily_reports_root(self.server),
+                        self.server.bench,
+                        KIT,
+                        root,
+                        removed_target_id=removed_tid,
+                    )
+                    return self.respond(200, res)
+                if post and action is None:
+                    prev_tid = ""
+                    try:
+                        prev_tid = str(profiles.get_system_profile(root, sp_id, kit=KIT).get("routine_target_id") or "")
+                    except FileNotFoundError:
+                        pass
+                    saved = profiles.save_system_profile(root, body, profile_id=sp_id, kit=KIT, created_by=remote_user)
+                    if saved.get("daily_routine"):
+                        daily_trigger.sync_schedule_routine_targets(
+                            _daily_reports_root(self.server),
+                            self.server.bench,
+                            KIT,
+                            root,
+                            added_target_id=saved.get("routine_target_id"),
+                        )
+                    elif prev_tid:
+                        for leg in tasks.list_routine_configs(root):
+                            if leg.get("routine_target_id") == prev_tid:
+                                tasks.set_daily_routine(tasks.task_dir(root, leg["id"]), False)
+                        daily_trigger.sync_schedule_routine_targets(
+                            _daily_reports_root(self.server),
+                            self.server.bench,
+                            KIT,
+                            root,
+                            removed_target_id=prev_tid,
+                        )
+                    return self.respond(200, saved)
+                if not post and not delete and action is None:
+                    return self.respond(200, profiles.get_system_profile(root, sp_id, kit=KIT))
+            if post and path == "/api/eval-sets/preview":
+                qids = body.get("query_ids")
+                return self.respond(200, sampling.preview_targeted_queries(KIT, qids, bench=self.server.bench))
+            if post and path == "/api/eval-sets":
+                created_es = sampling.save_eval_set(
+                    root,
+                    body.get("query_ids"),
+                    label=str(body.get("label") or ""),
+                    source_run=str(body.get("source_run") or ""),
+                )
+                return self.respond(201, created_es)
+            match = re.fullmatch(r"/api/eval-sets/([a-f0-9]{16,32})", path)
+            if not post and not delete and match:
+                return self.respond(200, sampling.get_eval_set(root, match[1]))
+            if post and path == "/api/launch/sweep-preview":
+                base_pid = str(body.get("profile_id") or "").strip()
+                if not base_pid:
+                    raise ValueError("请选择一个基准记忆方案（profile_id）")
+                base_prof = profiles.get_system_profile(root, base_pid, kit=KIT)
+                variants = profiles.preview_1d_sweep(
+                    base_prof,
+                    str(body.get("param_key") or ""),
+                    body.get("values"),
+                )
+                return self.respond(200, {"base_profile_id": base_pid, "variants": variants})
+            if post and path == "/api/launch":
+                raw_pids = body.get("profile_ids")
+                if not isinstance(raw_pids, list) or not raw_pids or not all(isinstance(x, str) and x.strip() for x in raw_pids):
+                    raise ValueError("请选择至少一个记忆方案（profile_ids）")
+                pid_list = list(dict.fromkeys(x.strip() for x in raw_pids))
+                sys_profs = [profiles.get_system_profile(root, pid, kit=KIT) for pid in pid_list]
+                sweep_spec = body.get("sweep")
+                if isinstance(sweep_spec, dict) and sweep_spec.get("param_key"):
+                    if len(sys_profs) != 1:
+                        raise ValueError("1D 参数扫描仅支持基于单个基准记忆方案展开")
+                    variants = profiles.preview_1d_sweep(
+                        sys_profs[0],
+                        str(sweep_spec.get("param_key") or ""),
+                        sweep_spec.get("values"),
+                    )
+                    sys_profs = [v["profile"] for v in variants]
+                mp_id = str(body.get("model_profile_id") or "default").strip()
+                mod_prof = profiles.get_model_profile(root, mp_id, kit=KIT)
+                sample_spec = body.get("sample", "mini")
+                sut_src_cfg = body.get("sut_source")
+                rt_cfg = body.get("runtime") if isinstance(body.get("runtime"), dict) else {}
+                svc_keys = body.get("service_keys") if isinstance(body.get("service_keys"), dict) else {}
+                allow_local_sut = bool(getattr(self.server, "allow_local_sut", False))
+                if len(sys_profs) == 1:
+                    started = tasks.launch_from_profile(
+                        root,
+                        Path(__file__).resolve(),
+                        self.server.credential,
+                        self.server.bench,
+                        self.server.sut,
+                        self.server.revision,
+                        system_profile=sys_profs[0],
+                        model_profile=mod_prof,
+                        sample=sample_spec,
+                        sut_source_cfg=sut_src_cfg,
+                        runtime=rt_cfg,
+                        service_keys=svc_keys,
+                        created_by=remote_user,
+                        max_concurrent=getattr(self.server, "max_concurrent", 0),
+                        allow_local_sut=allow_local_sut,
+                        reports_root=_daily_reports_root(self.server),
+                        name_override=str(body.get("name") or ""),
+                    )
+                    return self.respond(201, {"mode": "single", "task": started})
+                batch = daily_trigger.launch_profile_suite(
+                    _daily_reports_root(self.server),
+                    self.server.bench,
+                    KIT,
+                    self.server.sut,
+                    system_profiles=sys_profs,
+                    model_profile=mod_prof,
+                    sample=sample_spec,
+                    sut_source_cfg=sut_src_cfg,
+                    runtime=rt_cfg,
+                    service_keys=svc_keys,
+                    deadline_at=str(body.get("deadline_at") or ""),
+                    task_root=root,
+                    triggered_by=remote_user or "console",
+                    credential=self.server.credential,
+                    allow_local=allow_local_sut,
+                )
+                return self.respond(202, {"mode": "suite", "batch": batch})
             if path.startswith("/api/explorer"):
                 return self.explorer(path, dict(parse_qsl(url.query)), body if post else None)
             if path == "/api/cache-defaults":
@@ -812,6 +1031,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         self.dispatch(post=True)
+
+    def do_DELETE(self):
+        self.dispatch(delete=True)
 
 
 def main():
