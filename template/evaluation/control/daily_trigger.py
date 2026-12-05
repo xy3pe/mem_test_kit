@@ -1603,3 +1603,597 @@ class DailyScheduler:
             except Exception as exc:
                 print(f"[daily-scheduler] unexpected loop error: {exc}", flush=True)
             self._stop.wait(self.poll_interval_seconds)
+
+
+# ---------------------------------------------------------------------------
+# Unified daily/suite batch listing & detail APIs (for #/tasks & #/suite/<id>)
+# ---------------------------------------------------------------------------
+
+def is_smoke_or_mini_run(run_name: str, selection_key: str = "", planned: Any = None) -> bool:
+    """Return True for smoke/mini/single-question runs that must not pollute formal daily trend."""
+    rname = (run_name or "").strip().lower()
+    if rname.endswith(("__smoke", "-smoke", "__mini8", "-mini8")):
+        return True
+    skey = (selection_key or "").strip().lower()
+    if skey:
+        if any(tok in skey for tok in ("smoke", "mini", "console-one", "one-")):
+            return True
+        if skey.startswith("daily"):
+            return False
+    if isinstance(planned, int) and 0 < planned <= 16:
+        return True
+    return False
+
+
+def _linked_console_tasks_map(task_root: Path | None) -> dict[tuple[str, str], dict[str, str]]:
+    """Map `(daily_batch_id, daily_target_id)` -> `{task_id, trigger_source, created_by}`."""
+    mapping: dict[tuple[str, str], dict[str, str]] = {}
+    if task_root is None:
+        return mapping
+    root = Path(task_root)
+    if not root.is_dir():
+        return mapping
+    for tfile in root.glob("*/task.json"):
+        doc = _read_json_safe(tfile)
+        if not isinstance(doc, dict):
+            continue
+        batch_id = str(doc.get("daily_batch_id") or "").strip()
+        target_id = str(doc.get("daily_target_id") or "").strip()
+        task_id = str(doc.get("id") or tfile.parent.name).strip()
+        if batch_id and target_id and task_id:
+            mapping[(batch_id, target_id)] = {
+                "task_id": task_id,
+                "trigger_source": str(doc.get("trigger_source") or ""),
+                "created_by": str(doc.get("created_by") or ""),
+            }
+    return mapping
+
+
+def _build_batch_target_entry(
+    batch_id: str,
+    target_dir: Path,
+    *,
+    suite_active: bool,
+    linked_map: dict[tuple[str, str], dict[str, str]],
+) -> dict[str, Any]:
+    run_name = target_dir.name
+    report_path = target_dir / "daily_eval_report.json"
+    report_doc = _read_json_safe(report_path) if report_path.is_file() else None
+    report_doc = report_doc if isinstance(report_doc, dict) else {}
+    spec_doc = _read_json_safe(target_dir / "run-spec.json")
+    spec_doc = spec_doc if isinstance(spec_doc, dict) else {}
+    status_doc = _read_json_safe(target_dir / "run-status.json")
+    status_doc = status_doc if isinstance(status_doc, dict) else {}
+
+    s1 = report_doc.get("1_test_subject") if isinstance(report_doc.get("1_test_subject"), dict) else {}
+    s2 = report_doc.get("2_config_group") if isinstance(report_doc.get("2_config_group"), dict) else {}
+    s3 = report_doc.get("3_question_results_and_accuracy") if isinstance(report_doc.get("3_question_results_and_accuracy"), dict) else {}
+    s4 = report_doc.get("4_question_token_usage_by_stage") if isinstance(report_doc.get("4_question_token_usage_by_stage"), dict) else {}
+    s5 = report_doc.get("5_question_duration_by_stage") if isinstance(report_doc.get("5_question_duration_by_stage"), dict) else {}
+    s6 = report_doc.get("6_cache_hit_rate_stats") if isinstance(report_doc.get("6_cache_hit_rate_stats"), dict) else {}
+    acc = s3.get("overall_accuracy") if isinstance(s3.get("overall_accuracy"), dict) else {}
+    sel = s1.get("selection") if isinstance(s1.get("selection"), dict) else {}
+    lp = s5.get("latency_profile") if isinstance(s5.get("latency_profile"), dict) else {}
+    lr = lp.get("retrieval") if isinstance(lp.get("retrieval"), dict) else {}
+    lw = lp.get("write") if isinstance(lp.get("write"), dict) else {}
+    le = lp.get("user_e2e") if isinstance(lp.get("user_e2e"), dict) else {}
+    tot = s4.get("totals_by_stage") if isinstance(s4.get("totals_by_stage"), dict) else {}
+
+    spec_subj = spec_doc.get("subject") if isinstance(spec_doc.get("subject"), dict) else {}
+    spec_cg = spec_doc.get("config_group") if isinstance(spec_doc.get("config_group"), dict) else {}
+
+    subject_id = str(s1.get("subject_id") or spec_subj.get("subject_id") or "").strip()
+    if not subject_id and "__" in run_name:
+        subject_id = run_name.split("__", 1)[0]
+    subject_name = str(s1.get("subject_name") or spec_subj.get("subject_name") or subject_id or run_name)
+    config_group = str(s2.get("config_group") or spec_cg.get("name") or "").strip()
+    if not config_group and "__" in run_name:
+        parts = run_name.split("__")
+        if len(parts) >= 2:
+            config_group = parts[1]
+
+    subj_for_official = s1 or spec_subj
+    is_official_main = sut_source.is_report_official_main(subj_for_official) if subj_for_official else True
+    repo_url = str(s1.get("sut_repo") or s1.get("repository") or spec_subj.get("sut_repo") or spec_subj.get("repository") or "").strip()
+    sut_ref = str(s1.get("ref") or s1.get("sut_branch") or spec_subj.get("ref") or spec_subj.get("sut_branch") or "").strip()
+    sut_mr = str(s1.get("sut_mr") or spec_subj.get("sut_mr") or "").strip()
+    commit = str(s1.get("commit") or spec_subj.get("commit") or "").strip()
+    selection_key = str(sel.get("selection_key") or "").strip()
+    cutoff = s2.get("primary_cutoff") or s3.get("primary_cutoff") or spec_cg.get("primary_cutoff")
+
+    has_report = report_path.is_file()
+    has_html = (target_dir / "daily_eval_report.html").is_file()
+    has_md = (target_dir / "daily_eval_report.md").is_file()
+
+    locked = _is_file_locked(target_dir / ".daily-run.lock")
+    raw_state = str(status_doc.get("state") or "").strip().lower()
+    competitor_active = (
+        suite_active
+        and not locked
+        and not has_report
+        and raw_state in {"", "running", "preflight"}
+        and (
+            (target_dir / "scores").is_dir()
+            or (target_dir / "retrieval").is_dir()
+            or (target_dir / "identity.json").is_file()
+        )
+    )
+    is_running = locked or (suite_active and raw_state in {"preflight", "running"}) or competitor_active
+
+    jobs = _read_job_progress(target_dir) if (is_running or not has_report) else {}
+    planned = acc.get("planned_questions")
+    succeeded = acc.get("succeeded_questions")
+    if planned is None and jobs.get("query_eval"):
+        planned = jobs["query_eval"].get("total")
+    if succeeded is None and jobs.get("query_eval"):
+        succeeded = jobs["query_eval"].get("succeeded")
+
+    score = acc.get("overall_mean_score_percent")
+    if is_running:
+        status = "running"
+    elif has_report:
+        if isinstance(planned, int) and planned > 0 and isinstance(succeeded, int) and succeeded < planned:
+            status = "interrupted"
+        else:
+            status = "succeeded"
+    elif raw_state == "failed":
+        status = "failed"
+    elif suite_active:
+        status = "queued"
+    else:
+        status = "interrupted"
+
+    cache_summary: dict[str, Any] = {}
+    if s6:
+        llm_c = s6.get("llm_cache") if isinstance(s6.get("llm_cache"), dict) else {}
+        emb_c = s6.get("embedding_cache") if isinstance(s6.get("embedding_cache"), dict) else {}
+        if llm_c.get("hit_rate_percent") is not None:
+            cache_summary["llm"] = {
+                "hits": int(llm_c.get("hits") or 0),
+                "total": int(llm_c.get("lookups") or llm_c.get("total") or 0),
+                "hit_rate_percent": float(llm_c["hit_rate_percent"]),
+            }
+        if emb_c.get("item_hit_rate_percent") is not None or emb_c.get("hit_rate_percent") is not None:
+            rate = emb_c.get("item_hit_rate_percent") if emb_c.get("item_hit_rate_percent") is not None else emb_c.get("hit_rate_percent")
+            cache_summary["embedding"] = {
+                "hits": int(emb_c.get("item_hits") or emb_c.get("hits") or 0),
+                "total": int(emb_c.get("item_lookups") or emb_c.get("lookups") or 0),
+                "hit_rate_percent": float(rate),
+            }
+    elif is_running:
+        cache_summary = _read_cache_summary(target_dir)
+
+    is_smoke = is_smoke_or_mini_run(run_name, selection_key, planned)
+    is_formal_daily = bool(is_official_main and not is_smoke)
+    linked = linked_map.get((batch_id, run_name)) or {}
+    group_key = f"{subject_id}__{config_group}" if (subject_id and config_group) else run_name
+
+    return {
+        "batch_id": batch_id,
+        "run_name": run_name,
+        "run_dir": f"{batch_id}/{run_name}",
+        "target_id": str(spec_doc.get("target_id") or group_key),
+        "group_key": group_key,
+        "subject_id": subject_id or "agent_memory",
+        "subject_name": subject_name,
+        "config_group": config_group,
+        "repository": repo_url,
+        "repo_label": sut_source.short_repo_label(repo_url) if repo_url else "",
+        "sut_ref": sut_ref,
+        "sut_mr": sut_mr,
+        "is_official_main": is_official_main,
+        "is_smoke": is_smoke,
+        "is_formal_daily": is_formal_daily,
+        "commit": commit[:12],
+        "selection_key": selection_key,
+        "cutoff": cutoff,
+        "status": status,
+        "is_running": is_running,
+        "started_at": str(s1.get("started_at") or status_doc.get("started_at") or ""),
+        "finished_at": str(s1.get("finished_at") or status_doc.get("updated_at") or ""),
+        "note": str(status_doc.get("note") or ""),
+        "score": score,
+        "succeeded": succeeded,
+        "planned": planned,
+        "jobs": jobs,
+        "cache": cache_summary,
+        "ret_p50_ms": (lr.get("net_ms") or {}).get("p50"),
+        "ret_p95_ms": (lr.get("net_ms") or {}).get("p95"),
+        "write_p50_ms": (lw.get("add_ack_ms") or {}).get("p50"),
+        "e2e_p50_s": (le.get("net_seconds") or {}).get("p50"),
+        "llm_total_tokens": (tot.get("all_llm") or {}).get("total_tokens"),
+        "llm_logical_tokens": (tot.get("all_llm") or {}).get("logical_total_tokens"),
+        "has_report": has_report,
+        "has_html": has_html,
+        "has_md": has_md,
+        "html_url": f"/daily-reports/{batch_id}/{run_name}/daily_eval_report.html" if has_html else "",
+        "json_url": f"/daily-reports/{batch_id}/{run_name}/daily_eval_report.json" if has_report else "",
+        "md_url": f"/daily-reports/{batch_id}/{run_name}/daily_eval_report.md" if has_md else "",
+        "console_task_id": linked.get("task_id", ""),
+        "linked_trigger_source": linked.get("trigger_source", ""),
+        "linked_created_by": linked.get("created_by", ""),
+    }
+
+
+def _dedupe_batch_targets(entries: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Keep the primary latest/valid run per `(subject_id, config_group)` and collapse same-day reruns."""
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    order: list[str] = []
+    for item in entries:
+        key = item["group_key"]
+        if key not in grouped:
+            grouped[key] = []
+            order.append(key)
+        grouped[key].append(item)
+
+    def _rank(item: dict[str, Any]) -> tuple[int, int, int, str, str]:
+        return (
+            1 if item.get("is_running") else 0,
+            1 if (item.get("has_report") and not item.get("is_smoke")) else 0,
+            1 if item.get("has_report") else 0,
+            str(item.get("finished_at") or item.get("started_at") or ""),
+            str(item.get("run_name") or ""),
+        )
+
+    primary: list[dict[str, Any]] = []
+    archived: list[dict[str, Any]] = []
+    for key in order:
+        bucket = grouped[key]
+        if len(bucket) == 1:
+            primary.append(bucket[0])
+            continue
+        ranked = sorted(bucket, key=_rank, reverse=True)
+        primary.append(ranked[0])
+        archived.extend(ranked[1:])
+    return primary, archived
+
+
+def _batch_sort_and_aggregate(
+    batch_id: str,
+    batch_dir: Path | None,
+    *,
+    is_active: bool,
+    active_status: dict[str, Any],
+    suite_targets_by_id: dict[str, dict[str, Any]],
+    linked_map: dict[tuple[str, str], dict[str, str]],
+) -> dict[str, Any]:
+    raw_entries: list[dict[str, Any]] = []
+    if batch_dir is not None and batch_dir.is_dir():
+        for sub in sorted(batch_dir.iterdir(), key=lambda p: p.name):
+            if not sub.is_dir() or sub.name.startswith((".", "_")):
+                continue
+            if not (
+                (sub / "daily_eval_report.json").is_file()
+                or (sub / "run-status.json").is_file()
+                or (sub / "run-spec.json").is_file()
+                or (sub / ".daily-run.lock").is_file()
+                or (sub / "scores").is_dir()
+                or (sub / "retrieval").is_dir()
+            ):
+                continue
+            raw_entries.append(
+                _build_batch_target_entry(
+                    batch_id,
+                    sub,
+                    suite_active=is_active,
+                    linked_map=linked_map,
+                )
+            )
+
+    # For active batches, append planned targets that haven't created directories yet as `queued`.
+    if is_active:
+        seen_ids = {e["target_id"] for e in raw_entries} | {e["run_name"] for e in raw_entries}
+        planned_q = 8 if active_status.get("sampling_preset") == "smoke_8" else 422
+        for tid in active_status.get("planned_targets") or []:
+            if tid in seen_ids:
+                continue
+            meta = suite_targets_by_id.get(tid) or {}
+            linked = linked_map.get((batch_id, tid)) or {}
+            raw_entries.append(
+                {
+                    "batch_id": batch_id,
+                    "run_name": tid,
+                    "run_dir": f"{batch_id}/{tid}",
+                    "target_id": tid,
+                    "group_key": tid,
+                    "subject_id": str(meta.get("subject_id") or "agent_memory"),
+                    "subject_name": str(meta.get("subject_name") or tid),
+                    "config_group": str(meta.get("config_group") or ""),
+                    "repository": "",
+                    "repo_label": "",
+                    "sut_ref": "",
+                    "sut_mr": "",
+                    "is_official_main": bool(active_status.get("is_official_main", True)),
+                    "is_smoke": active_status.get("sampling_preset") == "smoke_8",
+                    "is_formal_daily": bool(active_status.get("is_official_main", True)) and active_status.get("sampling_preset") != "smoke_8",
+                    "commit": "",
+                    "selection_key": "",
+                    "cutoff": meta.get("primary_cutoff") or 50,
+                    "status": "queued",
+                    "is_running": False,
+                    "started_at": "",
+                    "finished_at": "",
+                    "note": "",
+                    "score": None,
+                    "succeeded": 0,
+                    "planned": planned_q,
+                    "jobs": {},
+                    "cache": {},
+                    "ret_p50_ms": None,
+                    "ret_p95_ms": None,
+                    "write_p50_ms": None,
+                    "e2e_p50_s": None,
+                    "llm_total_tokens": None,
+                    "llm_logical_tokens": None,
+                    "has_report": False,
+                    "has_html": False,
+                    "has_md": False,
+                    "html_url": "",
+                    "json_url": "",
+                    "md_url": "",
+                    "console_task_id": linked.get("task_id", ""),
+                    "linked_trigger_source": linked.get("trigger_source", ""),
+                    "linked_created_by": linked.get("created_by", ""),
+                }
+            )
+
+    primary_targets, archived_runs = _dedupe_batch_targets(raw_entries)
+
+    # Order targets cleanly: baseline_top50 first, then agent_memory, then competitors.
+    def _target_order(item: dict[str, Any]) -> tuple[int, str]:
+        if item["subject_id"] == "agent_memory" and item["config_group"] == "baseline_top50":
+            return (0, item["run_name"])
+        if item["subject_id"] == "agent_memory":
+            return (1, item["run_name"])
+        return (2, item["run_name"])
+
+    primary_targets.sort(key=_target_order)
+
+    # Derive batch-level flags, source, timing, and summary metrics.
+    agent_targets = [t for t in primary_targets if t["subject_id"] == "agent_memory"]
+    if is_active:
+        is_official_main = bool(active_status.get("is_official_main", True))
+        sampling_preset = str(active_status.get("sampling_preset") or "daily_422")
+        sut_info = dict(active_status.get("sut_source") or {})
+        triggered_by = str(active_status.get("triggered_by") or "")
+        trigger_source = (
+            "daily_schedule"
+            if triggered_by in {"daily", "daily-schedule"}
+            else ("daily_manual" if active_status.get("can_stop") else "cron/cli")
+        )
+    else:
+        is_official_main = all(t["is_official_main"] for t in agent_targets) if agent_targets else True
+        all_smoke = bool(primary_targets) and all(t["is_smoke"] for t in primary_targets)
+        sampling_preset = "smoke_8" if all_smoke else "daily_422"
+        src_t = agent_targets[0] if agent_targets else (primary_targets[0] if primary_targets else {})
+        repo = str(src_t.get("repository") or sut_source.OFFICIAL_SUT_REPO)
+        sut_info = {
+            "repo_url": repo,
+            "repo_label": sut_source.short_repo_label(repo),
+            "ref": str(src_t.get("sut_ref") or ""),
+            "sut_mr": str(src_t.get("sut_mr") or ""),
+            "commit": str(src_t.get("commit") or ""),
+            "short_commit": str(src_t.get("commit") or "")[:12],
+        }
+        linked_src = next((t["linked_trigger_source"] for t in primary_targets if t.get("linked_trigger_source")), "")
+        linked_by = next((t["linked_created_by"] for t in primary_targets if t.get("linked_created_by")), "")
+        trigger_source = linked_src or ("daily_schedule" if is_official_main else "daily_manual")
+        triggered_by = linked_by or ("daily-schedule" if trigger_source == "daily_schedule" else "daily")
+
+    is_smoke = sampling_preset == "smoke_8" or (bool(primary_targets) and all(t["is_smoke"] for t in primary_targets))
+    is_formal_daily = bool(is_official_main and not is_smoke)
+    kind = "daily_routine" if is_formal_daily else "custom_suite"
+
+    completed_targets = sum(1 for t in primary_targets if t["status"] == "succeeded")
+    report_count = sum(1 for t in primary_targets if t["has_report"])
+    if is_active:
+        batch_status = "running"
+    elif primary_targets and completed_targets == len(primary_targets):
+        batch_status = "succeeded"
+    elif report_count > 0:
+        batch_status = "interrupted"
+    elif any(t["status"] == "failed" for t in primary_targets):
+        batch_status = "failed"
+    else:
+        batch_status = "interrupted"
+
+    primary_target = next(
+        (t for t in primary_targets if t["subject_id"] == "agent_memory" and t["config_group"] == "baseline_top50" and t["score"] is not None),
+        next((t for t in primary_targets if t["score"] is not None), None),
+    )
+    primary_score = primary_target["score"] if primary_target else None
+    primary_label = (
+        f"{primary_target['subject_name']} ({primary_target['config_group']})"
+        if primary_target and primary_target.get("config_group")
+        else (primary_target["subject_name"] if primary_target else "")
+    )
+
+    started_times = sorted(t["started_at"] for t in primary_targets if t.get("started_at"))
+    finished_times = sorted(t["finished_at"] for t in primary_targets if t.get("finished_at"))
+    started_at = (active_status.get("started_at") if is_active else "") or (started_times[0] if started_times else "")
+    ended_at = "" if is_active else (finished_times[-1] if finished_times else "")
+
+    elapsed_seconds = active_status.get("elapsed_seconds") if is_active else None
+    if elapsed_seconds is None and started_at and ended_at:
+        s_ep = _parse_iso_epoch(started_at)
+        e_ep = _parse_iso_epoch(ended_at)
+        if s_ep is not None and e_ep is not None:
+            elapsed_seconds = max(0, int(e_ep - s_ep))
+
+    if is_active:
+        batch_cache = active_status.get("cache") or {}
+    else:
+        lh = lt = eh = et = 0
+        for t in primary_targets:
+            c = t.get("cache") or {}
+            if c.get("llm"):
+                lh += int(c["llm"].get("hits") or 0)
+                lt += int(c["llm"].get("total") or 0)
+            if c.get("embedding"):
+                eh += int(c["embedding"].get("hits") or 0)
+                et += int(c["embedding"].get("total") or 0)
+        batch_cache = {}
+        if lt > 0:
+            batch_cache["llm"] = {"hits": lh, "total": lt, "hit_rate_percent": round(100.0 * lh / lt, 1)}
+        if et > 0:
+            batch_cache["embedding"] = {"hits": eh, "total": et, "hit_rate_percent": round(100.0 * eh / et, 1)}
+
+    has_summary = bool(batch_dir is not None and (batch_dir / "daily-summary.html").is_file())
+    return {
+        "batch_id": batch_id,
+        "kind": kind,
+        "status": batch_status,
+        "active": is_active,
+        "can_stop": bool(active_status.get("can_stop")) if is_active else False,
+        "phase": str(active_status.get("phase") or "running") if is_active else batch_status,
+        "is_official_main": is_official_main,
+        "is_smoke": is_smoke,
+        "is_formal_daily": is_formal_daily,
+        "sampling_preset": sampling_preset,
+        "triggered_by": triggered_by,
+        "trigger_source": trigger_source,
+        "started_at": started_at,
+        "ended_at": ended_at,
+        "elapsed_seconds": elapsed_seconds,
+        "deadline_at": str(active_status.get("deadline_at") or "") if is_active else "",
+        "remaining_seconds": active_status.get("remaining_seconds") if is_active else None,
+        "sut_source": sut_info,
+        "has_summary": has_summary,
+        "summary_url": f"/daily-reports/{batch_id}/daily-summary.html" if has_summary else "",
+        "total_targets": len(primary_targets),
+        "completed_targets": completed_targets,
+        "report_count": report_count,
+        "primary_score": primary_score,
+        "primary_label": primary_label,
+        "cache": batch_cache,
+        "targets": primary_targets,
+        "archived_runs": archived_runs,
+    }
+
+
+def list_daily_runs(
+    reports_root: Path,
+    bench: Path,
+    kit: Path,
+    *,
+    task_root: Path | None = None,
+    sut_revision_sha: str = "",
+) -> dict[str, Any]:
+    """Return unified list of active + historical daily/suite batches for `#/tasks` Tree Table."""
+    reports_root = Path(reports_root).resolve()
+    bench = Path(bench).resolve()
+    kit = Path(kit).resolve()
+    active_status = get_daily_run_status(
+        reports_root, bench, kit, sut_revision_sha=sut_revision_sha
+    )
+    active_batch_id = str(active_status.get("batch_id") or "") if active_status.get("active") else ""
+    suite_targets_by_id = {item["id"]: item for item in daily_suite_targets(kit)}
+    linked_map = _linked_console_tasks_map(task_root)
+
+    seen_batches: set[str] = set()
+    batches: list[dict[str, Any]] = []
+
+    if active_batch_id:
+        candidate = reports_root / active_batch_id
+        batches.append(
+            _batch_sort_and_aggregate(
+                active_batch_id,
+                candidate if candidate.is_dir() else None,
+                is_active=True,
+                active_status=active_status,
+                suite_targets_by_id=suite_targets_by_id,
+                linked_map=linked_map,
+            )
+        )
+        seen_batches.add(active_batch_id)
+
+    if reports_root.is_dir():
+        for child in sorted(reports_root.iterdir(), key=lambda p: p.name, reverse=True):
+            if not child.is_dir() or not _DATE_DIR_RE.fullmatch(child.name):
+                continue
+            if child.name in seen_batches:
+                continue
+            entry = _batch_sort_and_aggregate(
+                child.name,
+                child,
+                is_active=False,
+                active_status=active_status,
+                suite_targets_by_id=suite_targets_by_id,
+                linked_map=linked_map,
+            )
+            if entry["targets"] or entry["has_summary"]:
+                batches.append(entry)
+                seen_batches.add(child.name)
+
+    return {
+        "runs": batches,
+        "active": active_status,
+    }
+
+
+def get_daily_run_detail(
+    reports_root: Path,
+    bench: Path,
+    kit: Path,
+    batch_id: str,
+    *,
+    task_root: Path | None = None,
+    sut_revision_sha: str = "",
+) -> dict[str, Any]:
+    """Return full detail for one daily/suite batch (`#/suite/<batch_id>`)."""
+    if not _DATE_DIR_RE.fullmatch(batch_id or ""):
+        raise FileNotFoundError("无效的批次 ID")
+    reports_root = Path(reports_root).resolve()
+    bench = Path(bench).resolve()
+    listing = list_daily_runs(
+        reports_root,
+        bench,
+        kit,
+        task_root=task_root,
+        sut_revision_sha=sut_revision_sha,
+    )
+    runs = listing["runs"]
+    idx = next((i for i, item in enumerate(runs) if item["batch_id"] == batch_id), None)
+    if idx is None:
+        raise FileNotFoundError(f"找不到批次 {batch_id}")
+
+    detail = dict(runs[idx])
+    older_official = [r for r in runs[idx + 1 :] if r.get("is_formal_daily")]
+
+    enriched_targets: list[dict[str, Any]] = []
+    for target in detail.get("targets") or []:
+        t_copy = dict(target)
+        prev_match = None
+        if t_copy.get("has_report"):
+            for prev_batch in older_official:
+                cand = next(
+                    (
+                        pt
+                        for pt in prev_batch.get("targets") or []
+                        if pt.get("has_report")
+                        and pt.get("group_key") == t_copy.get("group_key")
+                        and pt.get("is_formal_daily")
+                    ),
+                    None,
+                )
+                if cand is not None:
+                    prev_match = {
+                        "batch_id": prev_batch["batch_id"],
+                        "run_name": cand["run_name"],
+                        "score": cand.get("score"),
+                        "diff_url": f"/daily-diffs/{prev_batch['batch_id']}/{cand['run_name']}/{batch_id}/{t_copy['run_name']}",
+                    }
+                    break
+        t_copy["prev_official_baseline"] = prev_match
+        enriched_targets.append(t_copy)
+    detail["targets"] = enriched_targets
+
+    log_tail = ""
+    if detail.get("active") and listing["active"].get("log_tail"):
+        log_tail = listing["active"]["log_tail"]
+    else:
+        log_candidate = bench / "logs" / f"daily-console-{batch_id}.log"
+        if log_candidate.is_file():
+            log_tail = _tail_text(log_candidate)
+    detail["log_tail"] = log_tail
+    return detail
