@@ -276,7 +276,8 @@ STATIC = {"/": ("index.html", "text/html"), "/console.css": ("console.css", "tex
           "/plugin-canvas.js": ("plugin-canvas.js", "text/javascript"),
           "/plugin-canvas.css": ("plugin-canvas.css", "text/css"),
           "/sample-editor.js": ("sample-editor.js", "text/javascript"),
-          "/memory-editor.js": ("memory-editor.js", "text/javascript")}
+          "/memory-editor.js": ("memory-editor.js", "text/javascript"),
+          "/memory-inspector.js": ("memory-inspector.js", "text/javascript")}
 STATIC.update({"/explorer": ("explorer/index.html", "text/html"),
                "/explorer/app.js": ("explorer/app.js", "text/javascript"),
                "/explorer/style.css": ("explorer/style.css", "text/css")})

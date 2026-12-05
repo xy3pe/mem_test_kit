@@ -77,6 +77,8 @@ let deepHandled = false;
 let userSwitchedView = false;
 let verifyContext = null;
 let autoSelectNextRecord = false;
+let activeQuestionContexts = null;
+let detailOriginMeta = null;
 
 function node(tag, text = "", className = "") {
   const element = document.createElement(tag);
@@ -127,11 +129,107 @@ function startResults(message) {
   return resultsRequest.signal;
 }
 
+function updateDetailHeadingForView() {
+  const titleEl = byId("detail-title");
+  if (!titleEl) return;
+  if (view === "questions") titleEl.textContent = "召回记忆详情";
+  else if (view === "records") titleEl.textContent = "落库记忆详情";
+  else if (view === "search") titleEl.textContent = isMcp ? "检索命中详情" : "试查命中详情";
+  else titleEl.textContent = "记忆详情";
+}
+
+function renderDetailOrigin(selectedUnitId = "") {
+  const originEl = byId("detail-origin");
+  if (!originEl) return;
+  originEl.replaceChildren();
+  if (view === "questions" && activeQuestionContexts) {
+    const { queryId, entries } = activeQuestionContexts;
+    originEl.hidden = false;
+    const desc = node("div", "", "detail-origin-line");
+    const cur =
+      (detailOriginMeta?.kind === "question" && detailOriginMeta.queryId === queryId
+        ? entries.find((e) => e.ctx === detailOriginMeta.ctx)
+        : null) ||
+      entries.find((e) => e.ctx.unit_id === selectedUnitId) ||
+      null;
+    desc.append(node("span", "关联说明：", "detail-origin-k"));
+    if (cur) {
+      desc.append(
+        node("span", "当前展示左侧题目 "),
+        node("code", queryId),
+        node("span", " 召回的第 "),
+        node("strong", "#" + (cur.ctx.rank ?? "—")),
+        node("span", " 条落库记忆"),
+      );
+      if (cur.ctx.is_gold) desc.append(node("span", "标准证据命中", "badge pass"));
+      if (typeof cur.ctx.score === "number") {
+        desc.append(node("span", "相关度 " + cur.ctx.score.toFixed(3), "muted"));
+      }
+    } else if (entries.length) {
+      desc.append(
+        node("span", "选择下方或左侧题目 "),
+        node("code", queryId),
+        node("span", " 的召回记忆，即可查看其落库全文"),
+      );
+    } else {
+      desc.append(node("span", "左侧题目 "), node("code", queryId), node("span", " 未召回任何记忆。"));
+    }
+    originEl.append(desc);
+
+    if (entries.length) {
+      const strip = node("div", "", "detail-rank-strip");
+      strip.append(node("span", "快捷切换召回项：", "detail-origin-k"));
+      const maxPills = 12;
+      const shown = entries.slice(0, maxPills);
+      for (const entry of shown) {
+        const { ctx, li } = entry;
+        const canOpen = Boolean(ctx.unit_id && ctx.exists_in_snapshot);
+        const label = "#" + (ctx.rank ?? "—") + (ctx.is_gold ? " ★" : "");
+        const btn = node("button", label, "detail-rank-pill" + (ctx.is_gold ? " is-gold" : ""));
+        btn.type = "button";
+        btn.disabled = !canOpen;
+        btn.setAttribute("aria-pressed", String(Boolean(selectedUnitId && cur && cur.ctx === ctx)));
+        btn.title = canOpen
+          ? "查看召回 #" + (ctx.rank ?? "—") + (ctx.is_gold ? "（标准证据命中）" : "") + " · " + ctx.unit_id
+          : "该条召回不在当前持久化快照中";
+        if (canOpen) {
+          btn.addEventListener("click", () => {
+            detailOriginMeta = { kind: "question", queryId, ctx };
+            loadRecord(ctx.unit_id, li);
+          });
+        }
+        strip.append(btn);
+      }
+      if (entries.length > maxPills) {
+        strip.append(node("span", "等共 " + entries.length + " 条（可在左侧展开全部）", "muted"));
+      }
+      originEl.append(strip);
+    }
+    return;
+  }
+  if (view === "records" && selectedUnitId) {
+    originEl.hidden = false;
+    const desc = node("div", "", "detail-origin-line");
+    desc.append(
+      node("span", "关联说明：", "detail-origin-k"),
+      node("span", recordQuery ? "来自当前对话样本记忆快照中命中「" + recordQuery + "」的记录" : "来自当前对话样本写入记忆库的离线快照"),
+    );
+    originEl.append(desc);
+    return;
+  }
+  originEl.hidden = true;
+}
+
 function resetDetail() {
   detailRequest?.abort();
   byId("detail-body").hidden = true;
   byId("detail-body").replaceChildren();
-  byId("detail-subtitle").textContent = "点击左侧记忆快照或题目召回项查看完整落库内容。";
+  updateDetailHeadingForView();
+  byId("detail-subtitle").textContent =
+    view === "questions"
+      ? "选择左侧题目下方的召回记忆（或上方快捷序号），查看其完整落库内容。"
+      : "点击左侧任意记忆记录查看其完整落库内容。";
+  renderDetailOrigin("");
   document.querySelectorAll("tr.selected, li.selected, .q-retrieved-item.selected").forEach((row) => row.classList.remove("selected"));
 }
 
@@ -165,8 +263,19 @@ function changeView(nextView) {
     const el = byId("tab-" + tab);
     if (el) el.setAttribute("aria-pressed", String(view === tab));
   }
-  if (view === "questions") renderQuestions();
-  if (view === "records") loadRecords(offset);
+  if (view === "questions") {
+    updateDetailHeadingForView();
+    renderQuestions();
+  }
+  if (view === "records") {
+    updateDetailHeadingForView();
+    renderDetailOrigin("");
+    loadRecords(offset);
+  }
+  if (view === "search") {
+    updateDetailHeadingForView();
+    renderDetailOrigin("");
+  }
   if (view === "logs") readLogs(logPage ? "after" : undefined);
   if (Object.hasOwn(backendNames, view)) {
     const [title, label, placeholder, action] = backendLabels[view];
@@ -516,7 +625,14 @@ function renderQuestions() {
     }
     headBtn.append(metaRow, node("div", q.question || "（无题干）", "q-card-text"));
     headBtn.addEventListener("click", () => {
-      openQuestionId = openQuestionId === q.query_id ? "" : q.query_id;
+      const nextId = openQuestionId === q.query_id ? "" : q.query_id;
+      openQuestionId = nextId;
+      if (nextId && window.parent && window.parent !== window) {
+        try {
+          window.parent.postMessage({ type: "mem2-inspector-question", queryId: nextId }, location.origin);
+        } catch { /* Ignore cross-origin parent */ }
+      }
+      resetDetail();
       renderQuestions();
     });
     card.append(headBtn);
@@ -605,7 +721,8 @@ function renderQuestions() {
       body.append(actions);
 
       const ctxs = q.retrieved_contexts || [];
-      body.append(node("div", "召回记忆（共 " + ctxs.length + " 条 · 点击任意卡片在右侧查看落库记忆详情）", "q-section-label"));
+      body.append(node("div", "召回记忆（共 " + ctxs.length + " 条 · 点击任意卡片可在右侧「召回记忆详情」查看完整落库内容）", "q-section-label"));
+      const qEntries = [];
       if (ctxs.length) {
         const list = node("ul", "", "q-retrieved-list");
         const initialCap = 6;
@@ -635,12 +752,13 @@ function renderQuestions() {
               uBtn.title = "点击查看落库记忆 " + ctx.unit_id;
               const openIt = (ev) => {
                 ev?.stopPropagation();
+                detailOriginMeta = { kind: "question", queryId: q.query_id, ctx };
                 loadRecord(ctx.unit_id, li);
               };
               uBtn.addEventListener("click", openIt);
               li.addEventListener("click", openIt);
               if (!autoLoadTarget || (ctx.is_gold && !autoLoadTarget.isGold)) {
-                autoLoadTarget = { unitId: ctx.unit_id, li, isGold: Boolean(ctx.is_gold) };
+                autoLoadTarget = { unitId: ctx.unit_id, li, ctx, isGold: Boolean(ctx.is_gold) };
               }
             }
             top.append(uBtn);
@@ -651,6 +769,7 @@ function renderQuestions() {
             hiddenItems.push(li);
           }
           list.append(li);
+          qEntries.push({ ctx, li });
         });
         body.append(list);
         if (hiddenItems.length) {
@@ -662,10 +781,15 @@ function renderQuestions() {
           });
           body.append(moreBtn);
         }
+        activeQuestionContexts = { queryId: q.query_id, entries: qEntries };
+        renderDetailOrigin("");
         if (autoLoadTarget && byId("detail-body").hidden) {
+          detailOriginMeta = { kind: "question", queryId: q.query_id, ctx: autoLoadTarget.ctx };
           loadRecord(autoLoadTarget.unitId, autoLoadTarget.li);
         }
       } else {
+        activeQuestionContexts = { queryId: q.query_id, entries: [] };
+        renderDetailOrigin("");
         body.append(node("p", "本题无召回记录。", "muted"));
       }
       card.append(body);
@@ -1020,7 +1144,9 @@ async function loadRecord(id, row) {
   try {
     const record = await call("get", { scope, unit_id: id }, signal);
     if (signal.aborted) return;
-    subtitle.textContent = record.id;
+    updateDetailHeadingForView();
+    subtitle.textContent = "记忆 ID：" + record.id;
+    renderDetailOrigin(record.id);
 
     // 1) Human-readable top badge bar (tier, lifecycle, time, tags)
     const chipsBar = node("div", "", "detail-chips");
@@ -1028,7 +1154,7 @@ async function loadRecord(id, row) {
     const lcTxt = lifecycleShortMap[record.lifecycle] || record.lifecycle;
     if (lcTxt) chipsBar.append(node("span", lcTxt, "badge " + (record.lifecycle === "active" ? "pass" : "")));
     const temp = record.temporal && typeof record.temporal === "object" ? record.temporal : {};
-    const primaryTime = temp.event_time || temp.occurred_at || temp.created_at || temp.timestamp;
+    const primaryTime = temp.t_event || temp.event_time || temp.occurred_at || temp.t_ingest || temp.created_at || temp.timestamp;
     if (primaryTime) chipsBar.append(node("span", formatShortTime(primaryTime), "badge"));
     if (Array.isArray(record.tags)) {
       for (const tg of record.tags.slice(0, 8)) {
@@ -1064,6 +1190,12 @@ async function loadRecord(id, row) {
     // 3) Concise time & provenance metadata (skip empty fields)
     const metaFields = {};
     const timeLabels = {
+      t_event: "事件时间",
+      t_ingest: "入库时间",
+      t_valid_from: "生效时间",
+      t_valid_to: "失效时间",
+      t_created: "创建时间",
+      t_updated: "更新时间",
       event_time: "事件时间",
       occurred_at: "发生时间",
       created_at: "写入时间",

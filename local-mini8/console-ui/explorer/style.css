@@ -678,6 +678,58 @@ tr.selected { background: var(--accent-wash); }
 .pager { display: flex; justify-content: space-between; align-items: center; gap: 0.7rem; padding: 0.75rem 1rem; border-top: 1px solid var(--stroke); }
 .pager div { display: flex; gap: 0.4rem; }
 .detail { min-height: 220px; position: sticky; top: 8px; max-height: calc(100vh - 96px); overflow-y: auto; }
+.detail-origin {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 14px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--stroke);
+  font-size: 0.8rem;
+  color: var(--text-2);
+}
+.detail-origin-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 6px;
+  line-height: 1.45;
+}
+.detail-origin-k {
+  font-size: 0.75rem;
+  font-weight: 620;
+  color: var(--muted);
+}
+.detail-rank-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.detail-rank-pill {
+  min-height: 24px;
+  padding: 1px 8px;
+  font-size: 0.75rem;
+  font-weight: 560;
+  border-radius: 999px;
+  border: 1px solid var(--stroke-strong);
+  background: var(--panel);
+  color: var(--text-2);
+}
+.detail-rank-pill.is-gold {
+  border-color: var(--pass-border);
+  background: var(--pass-bg);
+  color: var(--pass-ink);
+}
+.detail-rank-pill:hover:not(:disabled) {
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+.detail-rank-pill[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
 #detail-body, #search-output, #backend-detail { padding: 0.95rem 1.05rem 1.1rem; }
 .detail-chips {
   display: flex;

@@ -199,6 +199,7 @@ const backendModeLabels = {
 const selectedReports = new Set();
 const selectedDailyDiff = new Set();
 let dailyResizeListener = null;
+let activeInspectorCleanup = null;
 const reportUrl = (id) => `/reports/${id}/daily_eval_report.html`;
 const reportLink = (id) => `<a href="${reportUrl(id)}" target="_blank" rel="noopener">查看报告 ↗</a>`;
 const storageLink = (id) => `<a href="#/storage?task=${id}">记忆检视</a>`;
@@ -397,12 +398,17 @@ async function listPage(gen, query) {
        <div class="toolbar">
          <input type="search" aria-label="搜索任务或批次" placeholder="搜索批次、名称、分支或模型" value="${escapeHTML(taskFilter.q)}">
          <select id="filter-status" aria-label="筛选状态">${opt("", "全部状态", taskFilter.s)}${Object.entries(statusLabels).map(([k, v]) => opt(k, v, taskFilter.s)).join("")}</select>
-         <span class="compare-count" aria-live="polite"></span><button type="button" id="compare" disabled title="仅支持 2 个单任务并排对比">报告对比 ↗</button><button type="button" id="compare-diff" class="primary" disabled title="勾选任意 2 份报告（单任务或例行子报告）发起同题配对 Diff">配对 Diff ↗</button>
+         <div class="compare-bar" id="compare-bar" hidden>
+           <span class="compare-count" aria-live="polite"></span>
+           <button type="button" id="compare-clear" class="btn-sm">清空</button>
+           <button type="button" id="compare-diff" class="primary" disabled title="勾选任意 2 份报告（单任务或例行子报告）发起同题配对 Diff">配对 Diff ↗</button>
+         </div>
        </div>
      </div><div id="rows"></div></section>`;
 
   const rows = main.querySelector("#rows");
-  const compare = main.querySelector("#compare");
+  const compareBar = main.querySelector("#compare-bar");
+  const compareClear = main.querySelector("#compare-clear");
   const compareDiff = main.querySelector("#compare-diff");
   const search = main.querySelector('input[type="search"]');
   const statusSel = main.querySelector("#filter-status");
@@ -586,10 +592,10 @@ async function listPage(gen, query) {
         ? "该项尚无报告"
         : "勾选任意 2 份报告发起同题配对 Diff（先选为基线）";
     }
-    const bothTasks = keys.length === 2 && keys.every((k) => k.startsWith("task:"));
-    compare.disabled = !bothTasks;
+    compareBar.hidden = keys.length === 0;
     compareDiff.disabled = keys.length !== 2;
-    main.querySelector(".compare-count").textContent = `已选 ${keys.length}/2 · 先选为基线`;
+    main.querySelector(".compare-count").textContent =
+      keys.length === 1 ? "已选 1/2（先选为基线，再选 1 份）" : `已选 ${keys.length}/2 · 可发起对比`;
   }
 
   function renderProgressCell(done, planned, status) {
@@ -898,11 +904,9 @@ async function listPage(gen, query) {
     else selectedReports.delete(key);
     syncSelection();
   };
-  compare.onclick = () => {
-    const keys = [...selectedReports];
-    if (keys.length === 2 && keys.every((k) => k.startsWith("task:"))) {
-      window.open(`/comparisons/${keys[0].slice(5)}/${keys[1].slice(5)}`, "_blank", "noopener");
-    }
+  compareClear.onclick = () => {
+    selectedReports.clear();
+    syncSelection();
   };
   compareDiff.onclick = () => {
     const keys = [...selectedReports];
@@ -2171,467 +2175,23 @@ async function detail(id, gen) {
   }
 }
 async function storagePage(gen, query) {
-  const catalog = await api("/api/explorer");
-  if (gen !== generation) return;
-  const formatTaskOption = (t) => {
-    const st = statusLabels[t.status] || t.status || "";
-    const mode =
-      t.ephemeral_backend_destroyed ||
-      (t.backend_mode === "ephemeral-docker" && t.status !== "running")
-        ? "快照"
-        : "实时";
-    const scoreTxt = t.score != null ? ` · ${percent(t.score)}` : "";
-    return `${t.name}${st ? ` · ${st}` : ""}${scoreTxt} · ${mode} · #${t.id.slice(0, 8)}`;
-  };
-  const sources = catalog.tasks.map((t) => [t.id, formatTaskOption(t)]);
-  if (catalog.mcp) sources.push(["mcp", "本机 MCP 运行时 · 实时"]);
-  const params = new URLSearchParams(query);
-  const initial = params.get("task") || sources[0]?.[0];
-  if (initial && !sources.some(([id]) => id === initial)) {
-    main.innerHTML = header("记忆检视", "指定任务没有可检视的记忆快照。", btn("#/tasks", "返回任务管理"));
+  if (typeof window.mountMemoryInspector !== "function") {
+    main.innerHTML = empty("记忆检视模块加载失败", "请刷新页面后重试。");
     return;
   }
-  const hasDeepTarget = Boolean(params.get("store") || params.get("history") || params.get("query") || params.get("unit"));
-  main.innerHTML =
-    header(
-      "记忆检视",
-      "按评测题目或对话样本快速定位，查看被测 Agent Memory 落库的记忆快照、关联错题与在线后端索引。",
-    ) +
-    (sources.length
-      ? `<div class="explorer-topbar">
-           <label class="explorer-task-field">评测任务 / 数据来源
-             <select id="explorer-task">${sources.map(([id, label]) => opt(id, label, initial)).join("")}</select>
-           </label>
-           <div class="explorer-current-bar" id="explorer-current-bar" hidden>
-             <div class="explorer-current-meta" id="explorer-current-meta"></div>
-             <div class="explorer-current-actions">
-               <button type="button" id="explorer-prev-item" title="切换到上一项" disabled>← 上一项</button>
-               <button type="button" id="explorer-next-item" title="切换到下一项" disabled>下一项 →</button>
-               <button type="button" id="explorer-toggle-picker" aria-expanded="${String(!hasDeepTarget)}">切换题目 / 样本 ▾</button>
-             </div>
-           </div>
-         </div>
-         <section class="explorer-picker" id="explorer-picker" hidden>
-           <div class="picker-toolbar">
-             <div class="picker-mode-tabs" id="picker-mode-tabs" role="tablist" aria-label="查找维度">
-               <button type="button" role="tab" data-picker-mode="questions" aria-selected="true">按题目找 <span class="tab-count" id="picker-q-count">0</span></button>
-               <button type="button" role="tab" data-picker-mode="stores" aria-selected="false">按对话样本 <span class="tab-count" id="picker-s-count">0</span></button>
-             </div>
-             <input type="search" id="explorer-picker-search" class="picker-search" placeholder="搜索题干关键词、query_id、错因或样本 history_id…" aria-label="搜索题目或样本" />
-             <label class="switch-inline explorer-failed-toggle" id="explorer-failed-wrap">
-               <span class="memory-switch"><input type="checkbox" role="switch" id="explorer-failed-only" /><span aria-hidden="true"></span></span>
-               <span>仅看错题</span>
-               <span id="explorer-failed-badge" class="explorer-failed-badge is-zero">0</span>
-             </label>
-           </div>
-           <div class="picker-datasets" id="picker-datasets" role="group" aria-label="按数据集筛选"></div>
-           <div class="picker-list" id="picker-list"></div>
-           <div class="picker-footer" id="picker-footer" hidden></div>
-         </section>
-         <div id="explorer-view"></div>`
-      : empty("尚无可检视的任务", "启动 Agent Memory 评测任务后，这里会显示离线记忆快照、关联题目与执行日志。"));
-  if (!sources.length) return;
-  const task = main.querySelector("#explorer-task");
-  const currentBar = main.querySelector("#explorer-current-bar");
-  const currentMeta = main.querySelector("#explorer-current-meta");
-  const prevBtn = main.querySelector("#explorer-prev-item");
-  const nextBtn = main.querySelector("#explorer-next-item");
-  const togglePickerBtn = main.querySelector("#explorer-toggle-picker");
-  const pickerEl = main.querySelector("#explorer-picker");
-  const modeTabs = main.querySelector("#picker-mode-tabs");
-  const qCountBadge = main.querySelector("#picker-q-count");
-  const sCountBadge = main.querySelector("#picker-s-count");
-  const searchInput = main.querySelector("#explorer-picker-search");
-  const failedOnly = main.querySelector("#explorer-failed-only");
-  const failedBadge = main.querySelector("#explorer-failed-badge");
-  const datasetsEl = main.querySelector("#picker-datasets");
-  const listEl = main.querySelector("#picker-list");
-  const footerEl = main.querySelector("#picker-footer");
-  const view = main.querySelector("#explorer-view");
-
-  let allStores = [];
-  let allQuestions = [];
-  let allDatasets = [];
-  let pickerMode = "questions";
-  let selectedDataset = "";
-  let pickerOpen = !hasDeepTarget;
-  const PICKER_PAGE_SIZE = 25;
-  let pickerPage = 0;
-  let activeStoreId = "";
-  let activeQueryId = params.get("query") || "";
-  let activeUnitId = params.get("unit") || "";
-
-  function setPickerOpen(open) {
-    pickerOpen = open;
-    pickerEl.hidden = task.value === "mcp" || !open;
-    togglePickerBtn.setAttribute("aria-expanded", String(open));
-    togglePickerBtn.textContent = open ? "收起列表 ▴" : "切换题目 / 样本 ▾";
-  }
-
-  function diagClass(code, failed) {
-    if (!failed || code === "passed") return "badge succeeded";
-    if (code && (code.includes("write") || code.includes("extract") || code.includes("error"))) return "badge failed";
-    return "badge interrupted";
-  }
-
-  function filteredItems() {
-    const kw = (searchInput.value || "").trim().toLowerCase();
-    const onlyFailed = failedOnly.checked;
-    if (pickerMode === "questions") {
-      return allQuestions.filter((q) => {
-        if (selectedDataset && q.dataset !== selectedDataset) return false;
-        if (onlyFailed && !q.failed) return false;
-        if (kw) {
-          const hay = `${q.query_id} ${q.question} ${q.history_id} ${q.dataset} ${q.dataset_label} ${q.diagnosis_label}`.toLowerCase();
-          if (!hay.includes(kw)) return false;
-        }
-        return true;
-      });
-    }
-    return allStores.filter((s) => {
-      if (selectedDataset && s.dataset !== selectedDataset) return false;
-      if (onlyFailed && !(s.failed_count > 0)) return false;
-      if (kw) {
-        const hay = `${s.name} ${s.dataset || ""} ${s.dataset_label || ""} #${s.sample ?? ""} ${s.sample_question || ""} ${s.sample_query_id || ""} ${s.sample_diagnosis || ""}`.toLowerCase();
-        if (!hay.includes(kw)) return false;
-      }
-      return true;
-    });
-  }
-
-  function updateCurrentBar() {
-    if (task.value === "mcp") {
-      currentBar.hidden = true;
-      return;
-    }
-    currentBar.hidden = false;
-    const st = allStores.find((s) => s.id === activeStoreId);
-    const curQ = activeQueryId
-      ? allQuestions.find((q) => q.query_id === activeQueryId && (!activeStoreId || q.store_id === activeStoreId))
-      : null;
-    if (!st) {
-      currentMeta.innerHTML = `<span class="muted">当前任务尚无已落盘的记忆快照（仅可查看执行日志）。</span>`;
-    } else {
-      const ds = st.dataset_label || st.dataset;
-      const qStatus =
-        st.question_count > 0
-          ? st.failed_count > 0
-            ? `<span class="badge failed">${st.failed_count} 错 / ${st.question_count} 题</span>`
-            : `<span class="badge succeeded">${st.passed_count}/${st.question_count} 通过</span>`
-          : "";
-      const preview = curQ
-        ? `<div class="explorer-current-q" title="${escapeHTML(curQ.question)}"><code>${escapeHTML(curQ.query_id)}</code> ${escapeHTML(curQ.question)}</div>`
-        : st.sample_question
-          ? `<div class="explorer-current-q" title="${escapeHTML(st.sample_question)}">${st.failed_count > 0 ? "代表错题：" : "关联题干："}${escapeHTML(st.sample_question)}</div>`
-          : "";
-      currentMeta.innerHTML =
-        `<div class="explorer-current-line">` +
-        (ds ? `<span class="badge">${escapeHTML(ds)}</span>` : "") +
-        `<strong>对话样本 <code>${escapeHTML(st.name)}</code></strong>` +
-        `<span class="muted">样本 #${st.sample} · ${st.unit_count} 条记忆</span>` +
-        qStatus +
-        `</div>${preview}`;
-    }
-    const items = filteredItems();
-    const idx =
-      pickerMode === "questions"
-        ? items.findIndex((q) => q.query_id === activeQueryId && q.store_id === activeStoreId)
-        : items.findIndex((s) => s.id === activeStoreId);
-    prevBtn.disabled = items.length < 2 || idx <= 0;
-    nextBtn.disabled = items.length < 2 || (idx >= 0 && idx >= items.length - 1);
-  }
-
-  function renderDatasets() {
-    if (!allDatasets.length) {
-      datasetsEl.replaceChildren();
-      datasetsEl.hidden = true;
-      return;
-    }
-    datasetsEl.hidden = false;
-    const isQ = pickerMode === "questions";
-    const totalCount = isQ ? allQuestions.length : allStores.length;
-    const totalFailed = isQ
-      ? allQuestions.filter((q) => q.failed).length
-      : allStores.filter((s) => s.failed_count > 0).length;
-    const pills = [
-      `<button type="button" class="picker-ds-pill" data-ds="" aria-pressed="${String(selectedDataset === "")}">全部 <span class="picker-ds-num">${totalCount}</span>${totalFailed ? ` <span class="picker-ds-err">${totalFailed} 错</span>` : ""}</button>`,
-    ];
-    for (const d of allDatasets) {
-      const cnt = isQ ? d.question_count : d.store_count;
-      const err = isQ ? d.failed_count : d.failed_store_count;
-      if (isQ && cnt === 0) continue;
-      pills.push(
-        `<button type="button" class="picker-ds-pill" data-ds="${escapeHTML(d.dataset)}" aria-pressed="${String(selectedDataset === d.dataset)}">${escapeHTML(d.dataset_label)} <span class="picker-ds-num">${cnt}</span>${err ? ` <span class="picker-ds-err">${err} 错</span>` : ""}</button>`,
-      );
-    }
-    datasetsEl.innerHTML = pills.join("");
-  }
-
-  function renderPicker() {
-    const isQ = pickerMode === "questions";
-    modeTabs.querySelectorAll("button[data-picker-mode]").forEach((b) => {
-      const m = b.dataset.pickerMode;
-      b.setAttribute("aria-selected", String(m === pickerMode));
-      if (m === "questions") b.disabled = allQuestions.length === 0;
-    });
-    const failedTotal = isQ
-      ? allQuestions.filter((q) => q.failed).length
-      : allStores.filter((s) => s.failed_count > 0).length;
-    const allTotal = isQ ? allQuestions.length : allStores.length;
-    failedBadge.textContent = `${failedTotal} / ${allTotal}`;
-    failedBadge.classList.toggle("is-zero", failedTotal === 0);
-    failedOnly.disabled = failedTotal === 0;
-    renderDatasets();
-
-    const items = filteredItems();
-    if (!items.length) {
-      listEl.innerHTML = `<div class="picker-empty">${allTotal ? "当前筛选条件下无匹配项，可清空关键词或取消「仅看错题」。" : "当前任务尚无已落盘的记忆快照。"}</div>`;
-      footerEl.hidden = true;
-      updateCurrentBar();
-      return;
-    }
-    const totalPages = Math.max(1, Math.ceil(items.length / PICKER_PAGE_SIZE));
-    if (pickerPage >= totalPages) pickerPage = totalPages - 1;
-    if (pickerPage < 0) pickerPage = 0;
-    const startIdx = pickerPage * PICKER_PAGE_SIZE;
-    const slice = items.slice(startIdx, startIdx + PICKER_PAGE_SIZE);
-    if (isQ) {
-      listEl.innerHTML = slice
-        .map((q) => {
-          const isActive = q.store_id === activeStoreId && q.query_id === activeQueryId;
-          const scoreTxt = q.score != null ? `${Math.round(Number(q.score) * 100)}%` : "";
-          return `<button type="button" class="picker-row${isActive ? " is-active" : ""}" data-pick-store="${escapeHTML(q.store_id)}" data-pick-query="${escapeHTML(q.query_id)}">
-            <div class="picker-row-top">
-              <div class="picker-row-tags">
-                <span class="badge ${q.passed ? "succeeded" : "failed"}">${q.passed ? "通过" : "未通过"}${scoreTxt ? ` ${scoreTxt}` : ""}</span>
-                ${q.failed && q.diagnosis_label ? `<span class="${diagClass(q.diagnosis_code, true)}">${escapeHTML(q.diagnosis_label)}</span>` : ""}
-                <span class="badge">${escapeHTML(q.dataset_label)}</span>
-                <code class="picker-qid">${escapeHTML(q.query_id)}</code>
-              </div>
-              <span class="picker-sample-chip" title="所属对话样本 ${escapeHTML(q.history_id)}">样本 ${escapeHTML(q.history_id)} · ${q.unit_count} 条记忆</span>
-            </div>
-            <div class="picker-row-q" title="${escapeHTML(q.question)}">${escapeHTML(q.question || "（无题干）")}</div>
-          </button>`;
-        })
-        .join("");
-    } else {
-      listEl.innerHTML = slice
-        .map((s) => {
-          const isActive = s.id === activeStoreId;
-          const qBadge =
-            s.question_count > 0
-              ? s.failed_count > 0
-                ? `<span class="badge failed">${s.failed_count} 错 / ${s.question_count} 题</span>`
-                : `<span class="badge succeeded">${s.passed_count}/${s.question_count} 通过</span>`
-              : `<span class="badge">无报告题目</span>`;
-          return `<button type="button" class="picker-row${isActive ? " is-active" : ""}" data-pick-store="${escapeHTML(s.id)}" data-pick-query="${escapeHTML(s.sample_query_id || "")}">
-            <div class="picker-row-top">
-              <div class="picker-row-tags">
-                ${qBadge}
-                ${s.sample_diagnosis ? `<span class="badge interrupted">${escapeHTML(s.sample_diagnosis)}</span>` : ""}
-                ${s.dataset_label ? `<span class="badge">${escapeHTML(s.dataset_label)}</span>` : ""}
-                <strong class="picker-hist">${escapeHTML(s.name)}</strong>
-                <span class="muted">样本 #${s.sample}</span>
-              </div>
-              <span class="picker-sample-chip">${s.unit_count} 条记忆</span>
-            </div>
-            ${s.sample_question ? `<div class="picker-row-q" title="${escapeHTML(s.sample_question)}">${s.failed_count > 0 ? "代表错题：" : "关联题干："}${escapeHTML(s.sample_question)}</div>` : ""}
-          </button>`;
-        })
-        .join("");
-    }
-    const endIdx = startIdx + slice.length;
-    footerEl.hidden = false;
-    footerEl.innerHTML =
-      `<span class="muted">第 ${startIdx + 1}–${endIdx} / 共 ${items.length} ${isQ ? "道题（错题已置顶）" : "个对话样本"}</span>` +
-      `<div class="picker-pager">` +
-      `<button type="button" id="picker-prev-page" ${pickerPage === 0 ? "disabled" : ""}>上一页</button>` +
-      `<span class="picker-page-num">第 ${pickerPage + 1} / ${totalPages} 页</span>` +
-      `<button type="button" id="picker-next-page" ${pickerPage + 1 >= totalPages ? "disabled" : ""}>下一页</button>` +
-      `</div>`;
-    footerEl.querySelector("#picker-prev-page").onclick = () => {
-      if (pickerPage > 0) {
-        pickerPage -= 1;
-        listEl.scrollTop = 0;
-        renderPicker();
-      }
-    };
-    footerEl.querySelector("#picker-next-page").onclick = () => {
-      if (pickerPage + 1 < totalPages) {
-        pickerPage += 1;
-        listEl.scrollTop = 0;
-        renderPicker();
-      }
-    };
-    updateCurrentBar();
-  }
-
-  function frame() {
-    const args = new URLSearchParams({ task: task.value });
-    if (task.value !== "mcp") {
-      args.set("store", activeStoreId || "logs-only");
-      const curStore = allStores.find((s) => s.id === activeStoreId);
-      if (curStore?.name) args.set("history", curStore.name);
-      if (activeQueryId) args.set("query", activeQueryId);
-      if (activeUnitId) args.set("unit", activeUnitId);
-    }
-    history.replaceState(null, "", "#/storage?" + args);
-    const iframe = document.createElement("iframe");
-    iframe.title = "记忆检视器";
-    iframe.className = "explorer-frame";
-    iframe.src = "/explorer?" + args;
-    view.replaceChildren(iframe);
-    updateCurrentBar();
-  }
-
-  function selectTarget(storeId, queryId, unitId = "") {
-    activeStoreId = storeId || "";
-    activeQueryId = queryId || "";
-    activeUnitId = unitId || "";
-    renderPicker();
-    frame();
-  }
-
-  async function loadTaskCatalog(wantedStore, wantedHistory, wantedQuery, wantedUnit) {
-    const source = task.value;
-    const isMcpMode = source === "mcp";
-    allStores = [];
-    allQuestions = [];
-    allDatasets = [];
-    selectedDataset = "";
-    pickerPage = 0;
-    searchInput.value = "";
-    failedOnly.checked = false;
-    activeStoreId = "";
-    activeQueryId = wantedQuery || "";
-    activeUnitId = wantedUnit || "";
-    currentBar.hidden = isMcpMode;
-    pickerEl.hidden = true;
-    view.textContent = isMcpMode ? "正在连接本机 MCP 运行时…" : "正在加载任务题目与记忆样本索引…";
-    if (isMcpMode) {
-      frame();
-      return;
-    }
-    try {
-      const data = await api(`/api/explorer/${source}/questions`);
-      if (gen !== generation || task.value !== source) return;
-      allStores = data.stores || [];
-      allQuestions = data.items || [];
-      allDatasets = data.datasets || [];
-      qCountBadge.textContent = String(allQuestions.length);
-      sCountBadge.textContent = String(allStores.length);
-      pickerMode = allQuestions.length > 0 ? "questions" : "stores";
-
-      let targetStore = "";
-      let targetQuery = wantedQuery || "";
-      let targetUnit = wantedUnit || "";
-      let deepMissed = false;
-      if (wantedStore && allStores.some((s) => s.id === wantedStore)) {
-        targetStore = wantedStore;
-      } else if (wantedHistory) {
-        const byHist = allStores.find((s) => s.name === wantedHistory);
-        if (byHist) targetStore = byHist.id;
-      }
-      if (!targetStore && targetQuery) {
-        const matchedQ = allQuestions.find((q) => q.query_id === targetQuery);
-        if (matchedQ) targetStore = matchedQ.store_id;
-      }
-      if (!targetStore && (wantedStore || wantedHistory || wantedQuery)) {
-        deepMissed = true;
-        targetQuery = "";
-        targetUnit = "";
-      } else if (targetStore && targetQuery) {
-        const belongs = allQuestions.some(
-          (q) => q.query_id === targetQuery && q.store_id === targetStore,
-        );
-        if (!belongs && allQuestions.length > 0) targetQuery = "";
-      }
-      if (!targetStore) {
-        if (allQuestions.length > 0) {
-          targetStore = allQuestions[0].store_id;
-          targetQuery = allQuestions[0].query_id;
-        } else if (allStores.length > 0) {
-          targetStore = allStores[0].id;
-        }
-      } else if (!targetQuery) {
-        const firstQ = allQuestions.find((q) => q.store_id === targetStore);
-        if (firstQ) targetQuery = firstQ.query_id;
-      }
-      activeStoreId = targetStore;
-      activeQueryId = targetQuery;
-      activeUnitId = targetUnit;
-      const initItems = filteredItems();
-      const initIdx =
-        pickerMode === "questions"
-          ? initItems.findIndex((q) => q.query_id === activeQueryId && q.store_id === activeStoreId)
-          : initItems.findIndex((s) => s.id === activeStoreId);
-      pickerPage = initIdx >= 0 ? Math.floor(initIdx / PICKER_PAGE_SIZE) : 0;
-      if (deepMissed) {
-        pickerOpen = true;
-        notify(`未在当前任务中找到指定历史快照（${wantedHistory || wantedQuery || wantedStore}），已切换至可用样本`);
-      }
-      setPickerOpen(pickerOpen && allStores.length > 0);
-      renderPicker();
-      frame();
-    } catch (err) {
-      if (gen === generation && task.value === source) view.textContent = err.message;
-    }
-  }
-
-  task.onchange = () => {
-    pickerOpen = true;
-    loadTaskCatalog(null, null, "", "");
-  };
-  togglePickerBtn.onclick = () => setPickerOpen(!pickerOpen);
-  modeTabs.onclick = (ev) => {
-    const btn = ev.target.closest("button[data-picker-mode]");
-    if (!btn || btn.disabled) return;
-    pickerMode = btn.dataset.pickerMode;
-    pickerPage = 0;
-    listEl.scrollTop = 0;
-    renderPicker();
-  };
-  datasetsEl.onclick = (ev) => {
-    const pill = ev.target.closest("button[data-ds]");
-    if (!pill) return;
-    selectedDataset = pill.dataset.ds || "";
-    pickerPage = 0;
-    listEl.scrollTop = 0;
-    renderPicker();
-  };
-  searchInput.oninput = () => {
-    pickerPage = 0;
-    listEl.scrollTop = 0;
-    renderPicker();
-  };
-  failedOnly.onchange = () => {
-    pickerPage = 0;
-    listEl.scrollTop = 0;
-    renderPicker();
-  };
-  listEl.onclick = (ev) => {
-    const row = ev.target.closest("button[data-pick-store]");
-    if (!row) return;
-    selectTarget(row.dataset.pickStore, row.dataset.pickQuery, "");
-  };
-  function stepSelection(delta) {
-    const items = filteredItems();
-    if (!items.length) return;
-    const curIdx =
-      pickerMode === "questions"
-        ? items.findIndex((q) => q.query_id === activeQueryId && q.store_id === activeStoreId)
-        : items.findIndex((s) => s.id === activeStoreId);
-    const nextIdx = curIdx < 0 ? 0 : Math.min(items.length - 1, Math.max(0, curIdx + delta));
-    const target = items[nextIdx];
-    if (!target) return;
-    pickerPage = Math.floor(nextIdx / PICKER_PAGE_SIZE);
-    if (pickerMode === "questions") selectTarget(target.store_id, target.query_id, "");
-    else selectTarget(target.id, target.sample_query_id || "", "");
-  }
-  prevBtn.onclick = () => stepSelection(-1);
-  nextBtn.onclick = () => stepSelection(1);
-
-  await loadTaskCatalog(params.get("store"), params.get("history"), params.get("query"), params.get("unit"));
+  activeInspectorCleanup = await window.mountMemoryInspector({
+    main,
+    query,
+    api,
+    notify,
+    escapeHTML,
+    opt,
+    percent,
+    statusLabels,
+    empty,
+    btn,
+    isCurrent: () => gen === generation,
+  });
 }
 
 function formatClockDuration(secs) {
@@ -2921,9 +2481,14 @@ async function route(opts = {}) {
     window.removeEventListener("message", dailyResizeListener);
     dailyResizeListener = null;
   }
+  if (activeInspectorCleanup) {
+    try { activeInspectorCleanup(); } catch { /* ignore */ }
+    activeInspectorCleanup = null;
+  }
   const gen = ++generation;
   const [path, query] = location.hash.replace(/^#\/?/, "").split("?");
   const [page = "tasks", id] = path.split("/");
+  main.classList.toggle("is-inspector-page", page === "storage");
   if (page === "reports") history.replaceState(null, "", "#/tasks");
   const active = ["configs", "profiles", "config", "copy"].includes(page)
         ? "config"
