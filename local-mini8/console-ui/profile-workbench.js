@@ -51,7 +51,7 @@ async function renderProfileDiffModal(container, diffDoc, escapeHTML) {
   container.innerHTML = `<section class="panel profile-diff-panel">
     <div class="rowhead">
       <h2>方案配置差异（Config Diff）</h2>
-      <div class="actions"><button type="button" class="btn-sm" id="close-profile-diff">关闭</button></div>
+      <div class="actions"><button type="button" id="close-profile-diff">关闭</button></div>
     </div>
     <p class="help wb-help-top">
       基线：<strong>${escapeHTML(diffDoc.base_label)}</strong> <code>${escapeHTML(shortFp(diffDoc.base_fingerprint))}</code>
@@ -142,7 +142,7 @@ async function launchPage(gen, query) {
                 <textarea id="launch-query-ids" class="wb-textarea" rows="4" placeholder="粘贴题目 query_id，或从单次报告 / 配对 Diff 页一键带入">${escapeHTML(initialQueryIds.join("\n"))}</textarea>
               </label>
               <div class="wb-action-bar">
-                <button type="button" class="btn-sm" id="launch-preview-targeted">预估题量与对话历史数</button>
+                <button type="button" id="launch-preview-targeted">预估题量与对话历史数</button>
                 <span id="launch-targeted-summary" class="wb-status-inline" role="status"></span>
               </div>
             </div>
@@ -169,7 +169,7 @@ async function launchPage(gen, query) {
                 </label>
               </div>
               <div class="wb-action-bar">
-                <button type="button" class="btn-sm" id="launch-verify-ref">校验分支 / MR</button>
+                <button type="button" id="launch-verify-ref">校验分支 / MR</button>
                 <span id="launch-ref-status" class="wb-status-inline" role="status"></span>
               </div>
             </div>
@@ -270,7 +270,7 @@ async function launchPage(gen, query) {
     listHost.innerHTML = visible
       .map((p) => {
         const checked = selectedIds.has(p.id) ? "checked" : "";
-        const routineTag = p.daily_routine ? '<span class="source-tag routine">每日例行</span>' : "";
+        const routineTag = p.daily_routine ? '<span class="source-tag scheduled">每日例行</span>' : "";
         return `<label class="launch-profile-card">
           <input type="checkbox" name="launch_profile" value="${escapeHTML(p.id)}" ${checked} />
           <div class="launch-profile-body">
@@ -502,18 +502,10 @@ async function profilesPage(gen, query) {
       "统一管理纯方法记忆方案（同步驱动每日定时与手动评测）与 5 角色模型预设，支持版本指纹追踪与方案 Config Diff。",
       `<a class="btn primary" href="#/launch">+ 发起评测</a>`,
     ) +
-    `<div class="wb-top-tabs">
-      <div class="kind-pills" id="cfg-main-tabs" role="tablist">
-        <button type="button" data-ptab="system" aria-pressed="${activeTab === "system"}">记忆方案（${sysProfiles.length}）</button>
-        <button type="button" data-ptab="models" aria-pressed="${activeTab === "models"}">模型预设（${modProfiles.length}）</button>
-        <button type="button" data-ptab="legacy" aria-pressed="${activeTab === "legacy"}">历史草稿</button>
-      </div>
-      <div class="kind-pills" id="cfg-subj-pills" role="group" ${activeTab !== "system" ? "hidden" : ""}>
-        <button type="button" data-sf="all" aria-pressed="true">全部对象</button>
-        <button type="button" data-sf="agent_memory" aria-pressed="false">Agent Memory</button>
-        <button type="button" data-sf="resurface" aria-pressed="false">Resurface</button>
-        <button type="button" data-sf="mnemotree" aria-pressed="false">mnemotree</button>
-      </div>
+    `<div class="subject-tabs" id="cfg-main-tabs" role="tablist" aria-label="配置管理分类">
+      <button type="button" role="tab" data-ptab="system" aria-selected="${activeTab === "system"}">记忆方案（${sysProfiles.length}）</button>
+      <button type="button" role="tab" data-ptab="models" aria-selected="${activeTab === "models"}">模型预设（${modProfiles.length}）</button>
+      <button type="button" role="tab" data-ptab="legacy" aria-selected="${activeTab === "legacy"}">历史草稿</button>
     </div>
     <div id="profiles-diff-slot"></div>
     <div id="profiles-editor-slot"></div>
@@ -522,7 +514,6 @@ async function profilesPage(gen, query) {
   const bodyEl = document.getElementById("profiles-body");
   const diffSlot = document.getElementById("profiles-diff-slot");
   const editorSlot = document.getElementById("profiles-editor-slot");
-  const subjPills = document.getElementById("cfg-subj-pills");
 
   function refreshTabCounts() {
     const sysBtn = document.querySelector('#cfg-main-tabs button[data-ptab="system"]');
@@ -532,42 +523,55 @@ async function profilesPage(gen, query) {
   }
 
   function renderSystemTab() {
-    subjPills.hidden = false;
     const filtered = sysProfiles.filter((p) => subjFilter === "all" || p.subject_id === subjFilter);
     const rows = filtered
       .map((p) => {
         const checked = selectedForDiff.has(p.id) ? "checked" : "";
         return `<tr>
-          <td class="col-chk"><input type="checkbox" class="sp-diff-chk" value="${escapeHTML(p.id)}" aria-label="选择对比 ${escapeHTML(p.name)}" ${checked} /></td>
-          <td><strong>${escapeHTML(p.name)}</strong>${p.description ? `<small>${escapeHTML(p.description)}</small>` : ""}</td>
+          <td class="col-chk"><label class="compare-choice"><input type="checkbox" class="sp-diff-chk" value="${escapeHTML(p.id)}" aria-label="选择对比 ${escapeHTML(p.name)}" ${checked} /></label></td>
+          <td><strong>${escapeHTML(p.name)}</strong>${p.daily_routine ? '<span class="source-tag scheduled">每日例行</span>' : ""}${p.description ? `<small>${escapeHTML(p.description)}</small>` : ""}</td>
           <td class="col-fit"><span class="badge">${escapeHTML(SUBJECT_LABELS[p.subject_id] || p.subject_id)}</span></td>
           <td class="cell-wrap">${escapeHTML(summarizeMethod(p))}</td>
           <td class="col-fit"><code>v${p.revision || 1}</code> · <code title="${escapeHTML(p.config_fingerprint)}">${escapeHTML(shortFp(p.config_fingerprint))}</code></td>
-          <td class="col-fit">${p.daily_routine ? '<span class="source-tag routine">每日例行</span>' : '<span class="muted">实验方案</span>'}</td>
           <td class="col-fit col-actions">
-            <div class="row-actions">
-              <a class="btn btn-sm" href="#/launch?profiles=${encodeURIComponent(p.id)}">发起</a>
-              <button type="button" class="btn-sm sp-edit" data-id="${escapeHTML(p.id)}">编辑</button>
-              <button type="button" class="btn-sm sp-copy" data-id="${escapeHTML(p.id)}">复制</button>
-              <button type="button" class="btn-sm btn-danger-ghost sp-del" data-id="${escapeHTML(p.id)}">删除</button>
+            <div class="task-links">
+              <a href="#/launch?profiles=${encodeURIComponent(p.id)}">发起</a>
+              <button type="button" class="link-btn sp-edit" data-id="${escapeHTML(p.id)}">编辑</button>
+              <button type="button" class="link-btn sp-copy" data-id="${escapeHTML(p.id)}">复制</button>
+              <button type="button" class="link-btn danger-link sp-del" data-id="${escapeHTML(p.id)}">删除</button>
             </div>
           </td>
         </tr>`;
       })
       .join("");
     bodyEl.innerHTML = `<section class="panel">
-      <div class="rowhead">
-        <h2>记忆方案列表</h2>
+      <div class="tasks-panel-head">
+        <div class="kind-pills" id="cfg-subj-pills" role="group" aria-label="按对象筛选">
+          <button type="button" data-sf="all" aria-pressed="${subjFilter === "all"}">全部对象</button>
+          <button type="button" data-sf="agent_memory" aria-pressed="${subjFilter === "agent_memory"}">Agent Memory</button>
+          <button type="button" data-sf="resurface" aria-pressed="${subjFilter === "resurface"}">Resurface</button>
+          <button type="button" data-sf="mnemotree" aria-pressed="${subjFilter === "mnemotree"}">mnemotree</button>
+        </div>
         <div class="actions">
-          <button type="button" class="btn-sm" id="sp-diff-btn" ${selectedForDiff.size === 2 ? "" : "disabled"}>对比所选 2 份方案（Config Diff）</button>
-          <button type="button" class="btn-sm primary" id="sp-new-btn">+ 新建记忆方案</button>
+          <button type="button" id="sp-diff-btn" ${selectedForDiff.size === 2 ? "" : "disabled"}>对比所选 2 份方案（Config Diff）</button>
+          <button type="button" class="primary" id="sp-new-btn">+ 新建记忆方案</button>
         </div>
       </div>
       <div class="tablewrap"><table>
-        <thead><tr><th class="col-chk">对比</th><th>方案名称</th><th class="col-fit">对象</th><th>核心方法摘要</th><th class="col-fit">版本 / 指纹</th><th class="col-fit">调度</th><th class="col-fit col-actions">操作</th></tr></thead>
-        <tbody>${rows || '<tr><td colspan="7" class="wb-empty-cell">当前筛选下暂无记忆方案</td></tr>'}</tbody>
+        <thead><tr><th class="col-chk">对比</th><th>方案名称</th><th class="col-fit">对象</th><th>核心方法摘要</th><th class="col-fit">版本 / 指纹</th><th class="col-fit col-actions">操作</th></tr></thead>
+        <tbody>${rows || '<tr><td colspan="6" class="wb-empty-cell">当前筛选下暂无记忆方案</td></tr>'}</tbody>
       </table></div>
     </section>`;
+
+    const subjPillsEl = bodyEl.querySelector("#cfg-subj-pills");
+    if (subjPillsEl) {
+      subjPillsEl.addEventListener("click", (ev) => {
+        const btn = ev.target.closest("button[data-sf]");
+        if (!btn) return;
+        subjFilter = btn.dataset.sf;
+        renderSystemTab();
+      });
+    }
 
     bodyEl.querySelectorAll(".sp-diff-chk").forEach((chk) => {
       chk.onchange = () => {
@@ -644,21 +648,20 @@ async function profilesPage(gen, query) {
   }
 
   function renderModelsTab() {
-    subjPills.hidden = true;
     const rows = modProfiles
       .map((m) => {
         const r = m.roles || {};
         return `<tr>
-          <td><strong>${escapeHTML(m.name)}</strong>${m.is_default ? '<span class="source-tag routine">默认</span>' : ""}${m.description ? `<small>${escapeHTML(m.description)}</small>` : ""}</td>
+          <td><strong>${escapeHTML(m.name)}</strong>${m.is_default ? '<span class="source-tag scheduled">默认</span>' : ""}${m.description ? `<small>${escapeHTML(m.description)}</small>` : ""}</td>
           <td><code>${escapeHTML(r.construction_llm?.model || "")}</code><small>${escapeHTML(r.construction_llm?.base_url || "")}</small></td>
           <td class="col-fit"><code>${escapeHTML(r.qa_llm?.model || "")}</code></td>
           <td class="col-fit"><code>${escapeHTML(r.judge_llm?.model || "")}</code><small>FP ${escapeHTML(shortFp(m.judge_model_fingerprint))}</small></td>
           <td class="col-fit"><code>${escapeHTML(r.embedding?.model || "")}</code><small>${r.embedding?.dimensions || 1024}d</small></td>
           <td class="col-fit">${r.reranker?.enabled ? `<code>${escapeHTML(r.reranker.model)}</code>` : '<span class="muted">关闭</span>'}</td>
           <td class="col-fit col-actions">
-            <div class="row-actions">
-              <button type="button" class="btn-sm mp-edit" data-id="${escapeHTML(m.id)}">编辑</button>
-              <button type="button" class="btn-sm btn-danger-ghost mp-del" data-id="${escapeHTML(m.id)}">删除</button>
+            <div class="task-links">
+              <button type="button" class="link-btn mp-edit" data-id="${escapeHTML(m.id)}">编辑</button>
+              <button type="button" class="link-btn danger-link mp-del" data-id="${escapeHTML(m.id)}">删除</button>
             </div>
           </td>
         </tr>`;
@@ -667,7 +670,7 @@ async function profilesPage(gen, query) {
     bodyEl.innerHTML = `<section class="panel">
       <div class="rowhead">
         <h2>模型预设（5 角色独立托管 · 严禁落盘明文 Key）</h2>
-        <button type="button" class="btn-sm primary" id="mp-new-btn">+ 新建模型预设</button>
+        <button type="button" class="primary" id="mp-new-btn">+ 新建模型预设</button>
       </div>
       <div class="tablewrap"><table>
         <thead><tr><th>预设名称</th><th>写入 / 抽取 LLM</th><th class="col-fit">问答 LLM</th><th class="col-fit">判分 Judge LLM</th><th class="col-fit">Embedding</th><th class="col-fit">Reranker</th><th class="col-fit col-actions">操作</th></tr></thead>
@@ -711,15 +714,15 @@ async function profilesPage(gen, query) {
       <div class="rowhead">
         <h2>${isEdit ? "编辑模型预设" : "新建模型预设"}</h2>
         <div class="actions">
-          <button type="button" class="btn-sm" id="mp-sync-main">问答 &amp; Judge 同步主模型</button>
-          <button type="button" class="btn-sm" id="mp-ed-cancel">取消</button>
+          <button type="button" id="mp-sync-main">问答 &amp; Judge 同步主模型</button>
+          <button type="button" id="mp-ed-cancel">取消</button>
         </div>
       </div>
       <form id="mp-ed-form">
         <div class="form-row-desc">
           <label>预设名称<input type="text" id="mp-name" required value="${escapeHTML(existing?.name || "")}" placeholder="如 DeepSeek + Qwen Judge" /></label>
           <label>说明<input type="text" id="mp-desc" value="${escapeHTML(existing?.description || "")}" placeholder="可选，说明模型用途或评测对比维度" /></label>
-          <label class="check-inline wb-check-slot"><input type="checkbox" id="mp-def" ${existing?.is_default ? "checked" : ""} /> 设为默认模型预设</label>
+          <label class="switch-inline wb-check-slot"><span class="memory-switch"><input type="checkbox" role="switch" id="mp-def" ${existing?.is_default ? "checked" : ""} /><span aria-hidden="true"></span></span>设为默认模型预设</label>
         </div>
         <fieldset class="wb-fieldset wb-mt-12"><legend>写入 / 抽取 LLM（construction_llm）</legend>
           <div class="mp-role-grid-3">
@@ -756,7 +759,7 @@ async function profilesPage(gen, query) {
         </fieldset>
         <fieldset class="wb-fieldset"><legend>外部 Reranker（可选）</legend>
           <div class="mp-rerank-grid">
-            <label class="check-inline wb-check-slot"><input type="checkbox" id="mp-r-en" ${r.reranker?.enabled ? "checked" : ""} /> 启用外部精排</label>
+            <label class="switch-inline wb-check-slot"><span class="memory-switch"><input type="checkbox" role="switch" id="mp-r-en" ${r.reranker?.enabled ? "checked" : ""} /><span aria-hidden="true"></span></span>启用外部精排</label>
             <label>Model<input type="text" id="mp-r-model" value="${escapeHTML(r.reranker?.model || "")}" /></label>
             <label>Base URL<input type="text" id="mp-r-url" value="${escapeHTML(r.reranker?.base_url || "")}" /></label>
             <label>协议<select id="mp-r-dialect"><option value="cohere" ${r.reranker?.dialect !== "dashscope" ? "selected" : ""}>cohere</option><option value="dashscope" ${r.reranker?.dialect === "dashscope" ? "selected" : ""}>dashscope</option></select></label>
@@ -852,7 +855,6 @@ async function profilesPage(gen, query) {
   }
 
   async function renderLegacyTab() {
-    subjPills.hidden = true;
     bodyEl.innerHTML = '<section class="panel"><p class="muted">正在加载历史草稿…</p></section>';
     try {
       const allTasks = await api("/api/tasks");
@@ -864,9 +866,9 @@ async function profilesPage(gen, query) {
           <td class="col-fit"><code>${escapeHTML(t.config?.model || "")}</code></td>
           <td class="col-fit">${t.planned || 0} 题</td>
           <td class="col-fit col-actions">
-            <div class="row-actions">
-              <a class="btn btn-sm" href="#/config/${encodeURIComponent(t.id)}?from=configs">编辑</a>
-              <a class="btn btn-sm" href="#/copy/${encodeURIComponent(t.id)}">复制</a>
+            <div class="task-links">
+              <a href="#/config/${encodeURIComponent(t.id)}?from=configs">编辑</a>
+              <a href="#/copy/${encodeURIComponent(t.id)}">复制</a>
             </div>
           </td>
         </tr>`)
@@ -874,7 +876,7 @@ async function profilesPage(gen, query) {
       bodyEl.innerHTML = `<section class="panel">
         <div class="rowhead">
           <h2>历史单任务草稿（旧表单兼容）</h2>
-          <a class="btn btn-sm" href="#/config?from=configs">+ 打开传统单任务表单</a>
+          <a class="btn" href="#/config?from=configs">+ 打开传统单任务表单</a>
         </div>
         <p class="help wb-help-top">推荐优先使用「记忆方案 + 模型预设」并在「发起评测」一屏组合运行；此处仅保留历史草稿与旧版单任务表单入口。</p>
         <div class="tablewrap"><table>
@@ -891,20 +893,12 @@ async function profilesPage(gen, query) {
     const btn = ev.target.closest("button[data-ptab]");
     if (!btn) return;
     activeTab = btn.dataset.ptab;
-    document.querySelectorAll("#cfg-main-tabs button").forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
+    document.querySelectorAll("#cfg-main-tabs button").forEach((b) => b.setAttribute("aria-selected", String(b === btn)));
     diffSlot.innerHTML = "";
     editorSlot.innerHTML = "";
     if (activeTab === "models") renderModelsTab();
     else if (activeTab === "legacy") renderLegacyTab();
     else renderSystemTab();
-  });
-
-  subjPills.addEventListener("click", (ev) => {
-    const btn = ev.target.closest("button[data-sf]");
-    if (!btn) return;
-    subjFilter = btn.dataset.sf;
-    subjPills.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
-    renderSystemTab();
   });
 
   if (activeTab === "models") renderModelsTab();
@@ -924,13 +918,13 @@ window.renderCanonicalProfileEditor = async function renderCanonicalProfileEdito
     container.innerHTML = `<section class="panel">
       <div class="rowhead">
         <h2>${isEdit ? "编辑竞品方案" : "新建竞品方案"}（${escapeHTML(SUBJECT_LABELS[initialSubject] || initialSubject)}）</h2>
-        <button type="button" class="btn-sm" id="cp-cancel">取消</button>
+        <button type="button" id="cp-cancel">取消</button>
       </div>
       <form id="cp-comp-form">
         <div class="form-row-comp">
           <label>方案名称<input type="text" id="cp-name" required value="${escapeHTML(existing?.name || "")}" /></label>
           <label>检索深度 Top K<input type="number" id="cp-cutoff" min="1" max="200" value="${existing?.cutoff || 50}" /></label>
-          <label class="check-inline wb-check-slot"><input type="checkbox" id="cp-routine" ${existing?.daily_routine ? "checked" : ""} /> 加入每日例行</label>
+          <label class="switch-inline wb-check-slot"><span class="memory-switch"><input type="checkbox" role="switch" id="cp-routine" ${existing?.daily_routine ? "checked" : ""} /><span aria-hidden="true"></span></span>加入每日例行</label>
         </div>
         <div class="form-row">
           <label>说明<input type="text" id="cp-desc" value="${escapeHTML(existing?.description || "")}" /></label>
@@ -1005,7 +999,7 @@ window.renderCanonicalProfileEditor = async function renderCanonicalProfileEdito
       <h2>${isEdit ? "编辑 Agent Memory 方案（单一纯方法真源）" : "新建 Agent Memory 方案（单一纯方法真源）"}</h2>
       <div class="actions">
         <code id="cp-live-fp" title="纯方法指纹">${escapeHTML(shortFp(resolvedCache.config_fingerprint))}</code>
-        <button type="button" class="btn-sm" id="cp-cancel">取消</button>
+        <button type="button" id="cp-cancel">取消</button>
       </div>
     </div>
     <form id="cp-form">
@@ -1018,7 +1012,7 @@ window.renderCanonicalProfileEditor = async function renderCanonicalProfileEdito
       <div class="form-row-desc">
         <label>基线模板（Base Preset）<select id="cp-preset">${presetOpts}</select></label>
         <label>说明<input type="text" id="cp-desc" value="${escapeHTML(existing?.description || "")}" placeholder="说明本次方案关注点" /></label>
-        <label class="check-inline wb-check-slot"><input type="checkbox" id="cp-routine" ${existing?.daily_routine ? "checked" : ""} /> 加入每日例行</label>
+        <label class="switch-inline wb-check-slot"><span class="memory-switch"><input type="checkbox" role="switch" id="cp-routine" ${existing?.daily_routine ? "checked" : ""} /><span aria-hidden="true"></span></span>加入每日例行</label>
       </div>
       <div class="wb-level-bar">
         <div class="kind-pills" id="cp-level-pills" role="tablist">
@@ -1074,7 +1068,7 @@ window.renderCanonicalProfileEditor = async function renderCanonicalProfileEdito
       .map((p) => {
         const curVal = getFlatVal(resolvedCache.resolved, p.key);
         if (p.type === "boolean") {
-          return `<label class="check-inline wb-check-slot"><input type="checkbox" class="cp-hf" data-key="${escapeHTML(p.key)}" data-type="boolean" ${curVal ? "checked" : ""} /> ${escapeHTML(p.label)}</label>`;
+          return `<label class="switch-inline wb-check-slot"><span class="memory-switch"><input type="checkbox" role="switch" class="cp-hf" data-key="${escapeHTML(p.key)}" data-type="boolean" ${curVal ? "checked" : ""} /><span aria-hidden="true"></span></span>${escapeHTML(p.label)}</label>`;
         }
         if (p.type === "enum") {
           const opts = Object.entries(p.choices || {})
@@ -1137,7 +1131,7 @@ window.renderCanonicalProfileEditor = async function renderCanonicalProfileEdito
         <button type="button" id="cp-yaml-diff" aria-pressed="${yamlMode === "diff"}">仅看相对基线 Diff</button>
         <button type="button" id="cp-yaml-full" aria-pressed="${yamlMode === "full"}">完整纯方法 YAML</button>
       </div>
-      ${yamlMode === "full" ? '<button type="button" class="btn-sm" id="cp-yaml-apply">&uarr; 应用完整 YAML 到能力开关</button>' : '<span class="wb-muted-sm">切换至「完整纯方法 YAML」可反向编辑</span>'}
+      ${yamlMode === "full" ? '<button type="button" id="cp-yaml-apply">&uarr; 应用完整 YAML 到能力开关</button>' : '<span class="wb-muted-sm">切换至「完整纯方法 YAML」可反向编辑</span>'}
     </div>
     <textarea id="cp-yaml-text" class="wb-textarea" rows="14" spellcheck="false" ${yamlMode === "diff" ? "readonly" : ""}>${escapeHTML(text || "")}</textarea>`;
     yamlView.querySelector("#cp-yaml-diff").onclick = () => { yamlMode = "diff"; renderYamlView(); };
@@ -1232,7 +1226,7 @@ window.mountSweepControls = function mountSweepControls(slot, { selectedProfileI
   slot.innerHTML = `<details class="runtime-fold" id="launch-sweep-fold">
     <summary>1D 参数扫描变体（可选 · 基于单个方案自动展开对比套件）</summary>
     <div class="form-row">
-      <label class="check-inline wb-check-slot"><input type="checkbox" id="sw-enable" /> 启用 1D 参数扫描</label>
+      <label class="switch-inline wb-check-slot"><span class="memory-switch"><input type="checkbox" role="switch" id="sw-enable" /><span aria-hidden="true"></span></span>启用 1D 参数扫描</label>
       <label>参数键名
         <select id="sw-key">
           <option value="cutoff">cutoff（检索深度 Top K）</option>
@@ -1246,7 +1240,7 @@ window.mountSweepControls = function mountSweepControls(slot, { selectedProfileI
       </label>
     </div>
     <div class="wb-action-bar">
-      <button type="button" class="btn-sm" id="sw-preview-btn">校验并预览变体</button>
+      <button type="button" id="sw-preview-btn">校验并预览变体</button>
       <span id="sw-status" class="wb-status-inline" role="status"></span>
     </div>
     <div id="sw-preview-list"></div>
@@ -1366,10 +1360,10 @@ window.mountEnvironmentOpsPanels = async function mountEnvironmentOpsPanels(envG
       <div class="form-row">
         <label>保留最近天数（keep_days）<input type="number" id="ops-keep-days" value="7" min="1" max="365" /></label>
       </div>
-      <label class="check-inline wb-check-block"><input type="checkbox" id="ops-skip-backend" checked /> 仅清理磁盘重型中间产物（跳过在线后端连接）</label>
+      <label class="switch-inline wb-check-block"><span class="memory-switch"><input type="checkbox" role="switch" id="ops-skip-backend" checked /><span aria-hidden="true"></span></span>仅清理磁盘重型中间产物（跳过在线后端连接）</label>
       <div class="wb-action-bar">
-        <button type="button" class="btn-sm" id="ops-prune-dry">预览可清理空间（Dry-Run）</button>
-        <button type="button" class="btn-sm danger-btn" id="ops-prune-apply">执行清理（Apply）</button>
+        <button type="button" id="ops-prune-dry">预览可清理空间（Dry-Run）</button>
+        <button type="button" class="danger-btn" id="ops-prune-apply">执行清理（Apply）</button>
         <span id="ops-prune-status" class="wb-status-inline" role="status"></span>
       </div>
       <pre id="ops-prune-out" class="wb-pre" hidden></pre>
@@ -1381,7 +1375,7 @@ window.mountEnvironmentOpsPanels = async function mountEnvironmentOpsPanels(envG
         <span class="badge ${ap.enabled ? "succeeded" : ""}" id="ops-alert-badge">${ap.enabled ? "已启用" : "未启用"}</span>
       </div>
       <form id="ops-alert-form">
-        <label class="check-inline wb-check-block"><input type="checkbox" id="ops-alert-enabled" ${ap.enabled ? "checked" : ""} /> 启用每日例行回归 Webhook 推送</label>
+        <label class="switch-inline wb-check-block"><span class="memory-switch"><input type="checkbox" role="switch" id="ops-alert-enabled" ${ap.enabled ? "checked" : ""} /><span aria-hidden="true"></span></span>启用每日例行回归 Webhook 推送</label>
         <div class="form-row">
           <label>Webhook URL（HTTP/HTTPS）<input type="url" id="ops-alert-url" value="${escapeHTML(ap.webhook_url || "")}" placeholder="https://hooks.example.com/..." /></label>
         </div>
@@ -1389,9 +1383,9 @@ window.mountEnvironmentOpsPanels = async function mountEnvironmentOpsPanels(envG
           <label>均分退化阈值（pp）<input type="number" id="ops-alert-drop" step="0.1" min="0.1" max="50" value="${ap.max_score_drop_pct ?? 3.0}" /></label>
           <label>检索 P95 退化阈值（%）<input type="number" id="ops-alert-p95" step="1" min="5" max="200" value="${ap.max_retrieval_p95_increase_pct ?? 25.0}" /></label>
         </div>
-        <label class="check-inline wb-check-block"><input type="checkbox" id="ops-alert-judge" ${ap.notify_on_judge_change !== false ? "checked" : ""} /> Judge 模型变更时触发提醒</label>
+        <label class="switch-inline wb-check-block"><span class="memory-switch"><input type="checkbox" role="switch" id="ops-alert-judge" ${ap.notify_on_judge_change !== false ? "checked" : ""} /><span aria-hidden="true"></span></span>Judge 模型变更时触发提醒</label>
         <div class="wb-action-bar">
-          <button type="submit" class="btn-sm primary">保存告警策略</button>
+          <button type="submit" class="primary">保存告警策略</button>
           <span id="ops-alert-status" class="wb-status-inline" role="status"></span>
         </div>
       </form>

@@ -1691,15 +1691,28 @@ label small,
 .link-btn {
   border: 0;
   background: transparent;
-  padding: 0;
+  padding: 3px 6px;
+  margin: -3px -6px;
   min-height: 0;
+  border-radius: 5px;
   font-size: inherit;
-  font-weight: 540;
+  font-weight: 560;
   color: var(--accent);
   cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
 }
-.link-btn:hover { text-decoration: underline; background: transparent; }
-.link-btn.danger-link { color: var(--fail-ink); }
+.link-btn:hover {
+  background: var(--soft);
+  color: var(--accent-hover);
+  text-decoration: none;
+}
+.link-btn.danger-link {
+  color: var(--fail-ink);
+}
+.link-btn.danger-link:hover {
+  background: var(--fail-bg);
+  color: var(--fail-ink);
+}
 a.quick-chip {
   display: inline-flex;
   align-items: center;
@@ -1717,14 +1730,15 @@ a.quick-chip {
 
 /* Phase 64+: Orthogonal Profile Workbench (#/launch, unified #/configs & #/environments ops) */
 .check-inline,
-.radio-inline {
+.radio-inline,
+.switch-inline {
   display: inline-flex;
   flex-direction: row;
   align-items: center;
   gap: 8px;
-  font-size: 0.85rem;
-  font-weight: 520;
-  color: var(--ink);
+  font-size: 0.84rem;
+  font-weight: 540;
+  color: var(--ink-2);
   cursor: pointer;
   user-select: none;
   margin: 0;
@@ -1810,7 +1824,8 @@ a.quick-chip {
 #profiles-diff-slot {
   scroll-margin-top: 72px;
 }
-.wb-muted-sm {
+.wb-muted-sm,
+.wb-level-hint {
   font-size: 0.8rem;
   color: var(--muted);
 }
@@ -1871,10 +1886,6 @@ a.quick-chip {
   margin: 18px 0 14px;
   padding-top: 16px;
   border-top: 1px solid var(--line);
-}
-.wb-level-hint {
-  font-size: 0.8rem;
-  color: var(--muted);
 }
 .form-row {
   display: grid;
