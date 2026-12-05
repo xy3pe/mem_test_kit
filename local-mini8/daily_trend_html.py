@@ -49,13 +49,28 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
     date_count = int(trend.get("date_count") or 0)
     report_count = int(trend.get("report_count") or 0)
 
-    selection_keys = sorted(
-        {
-            str(r.get("selection_key") or "default")
-            for r in (primary_rows + archived_rows)
-            if isinstance(r, Mapping)
-        }
-    ) or ["default"]
+    raw_keys = {
+        str(r.get("selection_key") or "default")
+        for r in (primary_rows + archived_rows)
+        if isinstance(r, Mapping)
+    }
+
+    def _selection_key_priority(sk: str) -> tuple[int, int, str]:
+        low = sk.lower()
+        is_smoke_key = any(tok in low for tok in ("smoke", "mini", "console-one", "one-"))
+        # Prefer formal daily 422 / daily pools first, then higher question count, then alphabetical.
+        if low == "daily-v1-422":
+            tier = 0
+        elif low.startswith("daily") and not is_smoke_key:
+            tier = 1
+        elif not is_smoke_key:
+            tier = 2
+        else:
+            tier = 3
+        has_primary = 0 if any(str(r.get("selection_key") or "default") == sk for r in primary_rows) else 1
+        return (tier, has_primary, sk)
+
+    selection_keys = sorted(raw_keys, key=_selection_key_priority) or ["default"]
 
     payload = {
         "generated_at": generated_at,
@@ -102,7 +117,7 @@ html.is-embed{{
   --shadow-sm:none;
 }}
 html.is-embed body{{background:transparent;overflow-x:hidden}}
-html.is-embed .topbar,html.is-embed header.page-head,html.is-embed footer{{display:none!important}}
+html.is-embed .topbar,html.is-embed header.page-head,html.is-embed footer,html.is-embed .embed-hide{{display:none!important}}
 html.is-embed main{{max-width:none;margin:0;padding:0 0 8px}}
 html.is-embed .toolbar{{margin:0 0 14px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:11px 14px}}
 html.is-embed .cards{{margin:0 0 16px}}
@@ -143,9 +158,14 @@ tbody tr:hover td.col-sticky-r{{background:var(--surface-hover)}}
     <button type="button" class="chip" data-metric="add_effective_turn">写入均摊 (ms/turn)</button>
     <button type="button" class="chip" data-metric="user_e2e_p50">用户 E2E P50 (s)</button>
   </div>
-  <label style="margin-left:auto;font-size:13px;color:var(--muted);display:inline-flex;align-items:center;gap:6px;cursor:pointer">
-    <input type="checkbox" id="show-incomplete"> 图表包含未完成（8h 兜底）记录
-  </label>
+  <div style="margin-left:auto;display:inline-flex;align-items:center;gap:14px;flex-wrap:wrap">
+    <label id="auto-scale-wrap" style="font-size:13px;color:var(--muted);display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+      <input type="checkbox" id="auto-scale-y" checked> Y 轴自适应缩放
+    </label>
+    <label style="font-size:13px;color:var(--muted);display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+      <input type="checkbox" id="show-incomplete"> 图表包含未完成（8h 兜底）记录
+    </label>
+  </div>
 </div>
 
 <div class="cards" id="kpi-cards"></div>
@@ -158,6 +178,7 @@ tbody tr:hover td.col-sticky-r{{background:var(--surface-hover)}}
   <div class="tooltip" id="chart-tip">将鼠标悬停在数据点上查看详情，点击图例可显示/隐藏曲线。</div>
 </div>
 
+<div class="embed-hide">
 <h2>2. 主趋势明细（最新在前）</h2>
 <div class="scroll">
   <table>
@@ -203,6 +224,7 @@ tbody tr:hover td.col-sticky-r{{background:var(--surface-hover)}}
     </table>
   </div>
 </details>
+</div>
 
 <footer>
   <a href="daily-trend.json" target="_blank" rel="noopener noreferrer">趋势数据 (JSON)</a> · <a href="daily-trend.md" target="_blank" rel="noopener noreferrer">Markdown 版本</a> · <a href="./" target="_blank" rel="noopener noreferrer">全部报告目录</a>
@@ -215,6 +237,8 @@ tbody tr:hover td.col-sticky-r{{background:var(--surface-hover)}}
   var COLORS = ['#c2410c','#0f766e','#b45309','#3f3f46','#7c3aed','#0369a1','#71717a'];
   var selEl = document.getElementById('sel-filter');
   var incEl = document.getElementById('show-incomplete');
+  var autoYEl = document.getElementById('auto-scale-y');
+  var autoYWrap = document.getElementById('auto-scale-wrap');
   var metricTabs = document.getElementById('metric-tabs');
   var chartHeading = document.getElementById('chart-heading');
   var activeMetric = 'score';
@@ -237,6 +261,20 @@ tbody tr:hover td.col-sticky-r{{background:var(--surface-hover)}}
   function fmtPct(v, signed){{ if (typeof v !== 'number' || !isFinite(v)) return '—'; return (signed && v > 0 ? '+' : '') + v.toFixed(2) + '%'; }}
   function fmtNum(v, d){{ if (typeof v !== 'number' || !isFinite(v)) return '—'; return d ? v.toFixed(d) : Math.round(v).toLocaleString(); }}
   function fmtBatch(v){{ return String(v == null ? '' : v).replace(/^(\\d{{4}}-\\d{{2}}-\\d{{2}})_(\\d{{2}})-(\\d{{2}})-(\\d{{2}})$/, '$1 $2:$3:$4'); }}
+  function fmtXAxis(v){{
+    var s = String(v == null ? '' : v);
+    var m = /^\\d{{4}}-(\\d{{2}}-\\d{{2}})_(\\d{{2}})-(\\d{{2}})-\\d{{2}}$/.exec(s);
+    if (m) return m[1] + ' ' + m[2] + ':' + m[3];
+    var d = /^\\d{{4}}-(\\d{{2}}-\\d{{2}})$/.exec(s);
+    return d ? d[1] : s;
+  }}
+  function runDirNameOf(r){{
+    var rd = String(r.run_dir || '').trim();
+    if (rd) return rd.indexOf('/') !== -1 ? rd.split('/').pop() : rd;
+    var rh = String(r.report_html || '').trim();
+    var parts = rh.split('/').filter(Boolean);
+    return parts.length >= 2 ? parts[parts.length - 2] : '';
+  }}
   function deltaBadge(v){{
     if (typeof v !== 'number' || !isFinite(v)) return '<span class="badge flat">—</span>';
     var cls = v > 1e-6 ? 'up' : (v < -1e-6 ? 'down' : 'flat');
@@ -309,17 +347,22 @@ tbody tr:hover td.col-sticky-r{{background:var(--surface-hover)}}
     var cfg = METRICS[activeMetric] || METRICS.score;
     chartHeading.textContent = cfg.title;
     var valOf = function(r){{ var v = r[cfg.field]; return (typeof v === 'number' && isFinite(v)) ? v : null; }};
-    var chartRows = inc ? prim.concat(arch.filter(function(r){{ return valOf(r) != null; }})) : prim;
+    var chartRows = inc
+      ? prim.concat(arch.filter(function(r){{ return !r.is_custom_branch && !r.is_smoke && !r.is_complete && valOf(r) != null; }}))
+      : prim;
     chartRows = chartRows.slice().sort(function(a,b){{ return rowKey(a).localeCompare(rowKey(b)); }});
 
     // KPI cards
     var latestBySeries = {{}};
+    var prevBySeries = {{}};
     prim.forEach(function(r){{
       var k = (r.subject_name || r.subject_id) + ' (' + r.config_group + ')';
+      if (latestBySeries[k]) prevBySeries[k] = latestBySeries[k];
       latestBySeries[k] = r;
     }});
     var cardsHtml = Object.keys(latestBySeries).map(function(k){{
       var r = latestBySeries[k];
+      var prev = prevBySeries[k];
       var pct = typeof r.overall_mean_score_percent === 'number' && isFinite(r.overall_mean_score_percent) ? r.overall_mean_score_percent : null;
       var barW = pct == null ? 0 : Math.max(0, Math.min(100, pct));
       var barCls = pct == null ? 'lo' : (pct >= 75 ? 'hi' : (pct >= 45 ? 'mid' : 'lo'));
@@ -328,6 +371,15 @@ tbody tr:hover td.col-sticky-r{{background:var(--surface-hover)}}
       if (rh) cardActs.push('<a href="' + esc(rh) + '" target="_blank" rel="noopener noreferrer">查看报告 ↗</a>');
       var dd = safeRelHref(r.date_dir || r.batch_id || '');
       if (dd) cardActs.push('<a href="' + esc(dd + '/daily-summary.html') + '" target="_blank" rel="noopener noreferrer">当日汇总 ↗</a>');
+      if (prev) {{
+        var prevDate = safeRelHref(prev.date_dir || prev.batch_id || '');
+        var prevRun = safeRelHref(runDirNameOf(prev));
+        var curRun = safeRelHref(runDirNameOf(r));
+        if (prevDate && prevRun && dd && curRun) {{
+          var diffHref = '/daily-diffs/' + encodeURIComponent(prevDate) + '/' + encodeURIComponent(prevRun) + '/' + encodeURIComponent(dd) + '/' + encodeURIComponent(curRun);
+          cardActs.push('<a href="' + esc(diffHref) + '" target="_blank" rel="noopener noreferrer" title="与上期主干 ' + esc(prev.run_date || prevDate) + ' 逐题对比">对比上期 Diff ↗</a>');
+        }}
+      }}
       return '<div class="card"><div class="label">' + esc(k) + '</div>'
         + '<div class="val val-accent">' + esc(fmtPct(pct)) + '</div>'
         + '<div style="margin:2px 0 8px"><span class="score-track" style="width:100%"><span class="score-fill ' + barCls + '" style="width:' + barW.toFixed(1) + '%"></span></span></div>'
@@ -383,19 +435,36 @@ tbody tr:hover td.col-sticky-r{{background:var(--surface-hover)}}
         var i = dates.indexOf(d);
         return dates.length === 1 ? padL + plotW / 2 : padL + (plotW * i) / (dates.length - 1);
       }};
+      if (autoYWrap) autoYWrap.style.display = cfg.fixed100 ? 'inline-flex' : 'none';
+      var minY = 0;
       var maxY = 100;
-      if (!cfg.fixed100) {{
-        var obsMax = 0;
-        seriesNames.forEach(function(name){{
-          if (hiddenSeries[name]) return;
-          seriesMap[name].forEach(function(r){{
-            var v = valOf(r);
-            if (v != null && v > obsMax) obsMax = v;
-          }});
+      var obsMin = Infinity, obsMax = -Infinity;
+      seriesNames.forEach(function(name){{
+        if (hiddenSeries[name]) return;
+        seriesMap[name].forEach(function(r){{
+          var v = valOf(r);
+          if (v != null) {{
+            if (v < obsMin) obsMin = v;
+            if (v > obsMax) obsMax = v;
+          }}
         }});
-        maxY = obsMax > 0 ? obsMax * 1.15 : 100;
+      }});
+      if (cfg.fixed100) {{
+        if (autoYEl && autoYEl.checked && isFinite(obsMin) && isFinite(obsMax)) {{
+          var span = Math.max(6, obsMax - obsMin);
+          var pad = Math.max(3, span * 0.25);
+          minY = Math.max(0, Math.floor((obsMin - pad) / 5) * 5);
+          maxY = Math.min(100, Math.ceil((obsMax + pad) / 5) * 5);
+          if (maxY - minY < 10) {{
+            minY = Math.max(0, minY - 5);
+            maxY = Math.min(100, maxY + 5);
+          }}
+        }}
+      }} else {{
+        maxY = (isFinite(obsMax) && obsMax > 0) ? obsMax * 1.15 : 100;
       }}
-      var yOf = function(v){{ return padT + plotH * (1 - Math.max(0, Math.min(maxY, v)) / maxY); }};
+      var ySpan = Math.max(1e-6, maxY - minY);
+      var yOf = function(v){{ return padT + plotH * (1 - Math.max(0, Math.min(ySpan, v - minY)) / ySpan); }};
       var defs = [];
       seriesNames.forEach(function(name, idx){{
         var col = COLORS[idx % COLORS.length];
@@ -403,16 +472,17 @@ tbody tr:hover td.col-sticky-r{{background:var(--surface-hover)}}
       }});
       var parts = ['<defs>' + defs.join('') + '</defs>'];
       [0, 0.25, 0.5, 0.75, 1.0].forEach(function(ratio){{
-        var gv = maxY * ratio;
+        var gv = minY + ySpan * ratio;
         var y = yOf(gv);
         var tickTxt = cfg.fixed100 ? Math.round(gv) + '%' : (gv >= 100 ? Math.round(gv) : gv.toFixed(1)) + cfg.unit;
         parts.push('<line x1="' + padL + '" y1="' + y + '" x2="' + (W - padR) + '" y2="' + y + '" stroke="var(--line)" stroke-width="1" stroke-dasharray="' + (ratio === 0 ? '' : '3,3') + '"/>');
         parts.push('<text x="' + (padL - 8) + '" y="' + (y + 4) + '" text-anchor="end" fill="var(--muted)" font-size="11">' + esc(tickTxt) + '</text>');
       }});
-      var step = Math.max(1, Math.ceil(dates.length / 8));
+      var maxTicks = useBatchAxis ? 6 : 8;
+      var step = Math.max(1, Math.ceil(dates.length / maxTicks));
       dates.forEach(function(d, idx){{
         if (idx % step === 0 || idx === dates.length - 1) {{
-          parts.push('<text x="' + xOf(d) + '" y="' + (H - 14) + '" text-anchor="middle" fill="var(--muted)" font-size="11">' + esc(d) + '</text>');
+          parts.push('<text x="' + xOf(d) + '" y="' + (H - 14) + '" text-anchor="middle" fill="var(--muted)" font-size="11">' + esc(fmtXAxis(d)) + '</text>');
         }}
       }});
       seriesNames.forEach(function(name, idx){{
@@ -423,7 +493,7 @@ tbody tr:hover td.col-sticky-r{{background:var(--surface-hover)}}
         if (pts.length > 1) {{
           var firstX = xOf(xKeyOf(pts[0])).toFixed(1);
           var lastX = xOf(xKeyOf(pts[pts.length - 1])).toFixed(1);
-          var baseY = yOf(0).toFixed(1);
+          var baseY = yOf(minY).toFixed(1);
           parts.push('<path d="' + dAttr + ' L' + lastX + ',' + baseY + ' L' + firstX + ',' + baseY + ' Z" fill="url(#grad-' + idx + ')"/>');
         }}
         parts.push('<path d="' + dAttr + '" fill="none" stroke="' + col + '" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>');
@@ -464,9 +534,12 @@ tbody tr:hover td.col-sticky-r{{background:var(--surface-hover)}}
             + '<div class="pop-row"><span>LLM Token</span><strong>' + esc(c.getAttribute('data-tokens')) + '</strong></div>';
           pop.style.display = 'block';
           var rect = wrap.getBoundingClientRect();
+          var popW = pop.offsetWidth || 250;
+          var popH = pop.offsetHeight || 170;
           var x = ev.clientX - rect.left + 14;
           var y = ev.clientY - rect.top - 12;
-          if (x + 250 > rect.width) x = Math.max(12, ev.clientX - rect.left - 250);
+          if (x + popW > rect.width - 8) x = Math.max(8, ev.clientX - rect.left - popW - 14);
+          if (y + popH > rect.height - 8) y = Math.max(8, ev.clientY - rect.top - popH - 12);
           if (y < 8) y = 8;
           pop.style.left = x + 'px';
           pop.style.top = y + 'px';
@@ -528,6 +601,7 @@ tbody tr:hover td.col-sticky-r{{background:var(--surface-hover)}}
 
   selEl.addEventListener('change', render);
   incEl.addEventListener('change', render);
+  if (autoYEl) autoYEl.addEventListener('change', render);
   if (metricTabs) {{
     metricTabs.addEventListener('click', function(ev){{
       var btn = ev.target.closest('button[data-metric]');

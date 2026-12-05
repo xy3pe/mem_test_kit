@@ -3,9 +3,11 @@
 import json
 import os
 import re
+import socket
 from dataclasses import asdict
 from functools import lru_cache
 from time import perf_counter
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -34,12 +36,61 @@ def _build_dir(folder):
     return folder / "run/artifacts/canonical/history-builds"
 
 
-@lru_cache(maxsize=256)
-def _store_metadata(path, mtime_ns, size):
-    # Keep only the locator and menu fields, never a full conversation in this cache.
+_HEAD_HISTORY_RE = re.compile(r'"history_id"\s*:\s*("(?:\\.|[^"\\])*")')
+_HEAD_SAMPLE_RE = re.compile(r'"sample_id"\s*:\s*(-?\d+)')
+
+
+def _fast_extract_store_metadata(path):
+    """Extract (history_id, sample_id, allocation) from head/tail slices without parsing multi-MB persisted_units."""
+    size = path.stat().st_size
+    if size <= 65536:
+        build = tasks.read_json(path)
+        allocation = build.get("allocation")
+        return build["history_id"], build["sample_id"], allocation_from_mapping(allocation) if allocation else None
+    with path.open("rb") as handle:
+        head = handle.read(4096).decode("utf-8", errors="ignore")
+        tail_len = min(size, 32768)
+        handle.seek(size - tail_len)
+        tail = handle.read(tail_len).decode("utf-8", errors="ignore")
+    hm = _HEAD_HISTORY_RE.search(head)
+    sm = _HEAD_SAMPLE_RE.search(head)
+    alloc_idx = tail.rfind('"allocation"')
+    if hm and sm and alloc_idx != -1:
+        brace_idx = tail.find("{", alloc_idx)
+        null_idx = tail.find("null", alloc_idx)
+        if null_idx != -1 and (brace_idx == -1 or null_idx < brace_idx):
+            return json.loads(hm.group(1)), int(sm.group(1)), None
+        if brace_idx != -1:
+            try:
+                allocation, _ = json.JSONDecoder().raw_decode(tail, brace_idx)
+                if isinstance(allocation, dict):
+                    return json.loads(hm.group(1)), int(sm.group(1)), allocation_from_mapping(allocation)
+            except ValueError:
+                pass
     build = tasks.read_json(path)
     allocation = build.get("allocation")
     return build["history_id"], build["sample_id"], allocation_from_mapping(allocation) if allocation else None
+
+
+@lru_cache(maxsize=2048)
+def _store_metadata(path, mtime_ns, size):
+    # Keep only the locator and menu fields, never a full conversation in this cache.
+    return _fast_extract_store_metadata(path)
+
+
+def _tcp_listening(uri: str) -> bool:
+    if not uri:
+        return False
+    parsed = urlsplit(uri)
+    host = parsed.hostname or "127.0.0.1"
+    port = parsed.port
+    if not port:
+        return False
+    try:
+        with socket.create_connection((host, port), timeout=0.08):
+            return True
+    except OSError:
+        return False
 
 
 def _metadata(path):
@@ -83,7 +134,20 @@ def task_read(folder, store, operation, payload):
     backend = BackendViews(allocation, layer)
     scope = asdict(allocation.scope)
     if operation == "backends":
-        return backend.describe()
+        info = backend.describe()
+        redis_uri = getattr(getattr(allocation, "redis", None), "url_identity", "")
+        es_uri = getattr(getattr(allocation, "elasticsearch", None), "endpoint_identity", "")
+        milvus_uri = getattr(getattr(allocation, "milvus", None), "uri_identity", "")
+        if info.get("redis") and redis_uri and not _tcp_listening(redis_uri):
+            info["redis"] = False
+            info["ephemeral_recycled"] = True
+        if info.get("elasticsearch") and es_uri and not _tcp_listening(es_uri):
+            info["elasticsearch"] = False
+            info["ephemeral_recycled"] = True
+        if info.get("milvus") and milvus_uri and not _tcp_listening(milvus_uri):
+            info["milvus"] = False
+            info["ephemeral_recycled"] = True
+        return info
     if operation in {"redis", "elasticsearch", "milvus"}:
         if fields.pop("scope", None) not in (None, scope["org"] + "/" + scope["user"]):
             raise ValueError("所选范围与任务存储不一致")

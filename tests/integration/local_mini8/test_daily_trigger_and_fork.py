@@ -669,6 +669,183 @@ class ConsoleDailyTriggerAndForkTests(unittest.TestCase):
         self.assertEqual(sched_after["last_status"], "skipped_busy")
         self.assertEqual(sched_after["last_triggered_date"], "2026-12-05")
 
+    def test_routine_configs_unified_lifecycle_suite_materialization_and_competitor_links(self):
+        # 1) Seed default routine configs once (4 enabled targets from daily_suite.yml)
+        seeded = tasks.ensure_default_routine_configs(self.tasks_dir, self.bench, ROOT, allow_local_sut=True)
+        self.assertEqual(len(seeded), 4)
+        seeded_tids = [t["routine_target_id"] for t in seeded]
+        self.assertEqual(
+            seeded_tids,
+            [
+                "agent_memory__baseline_top50",
+                "agent_memory__infer_false_keyword_top50",
+                "resurface__default_top50",
+                "mnemotree__default_top50",
+            ],
+        )
+
+        # 2) Trigger defaults & schedule reflect routine configs from console-tasks
+        st, _, raw = self._req("GET", "/api/daily/trigger-defaults")
+        self.assertEqual(st, 200)
+        td = json.loads(raw)
+        self.assertTrue(td["routine_managed"])
+        self.assertEqual([t["id"] for t in td["available_targets"]], seeded_tids)
+        self.assertTrue(all(t.get("task_id") for t in td["available_targets"]))
+
+        # 3) Create a custom routine config via POST /api/tasks (the exact "新建配置" flow)
+        custom_cfg = {
+            **tasks.DEFAULT,
+            "name": "Agent Memory · 自定义例行",
+            "sample": "mini",
+            "cutoff": 20,
+            "workers": 4,
+            "infer": True,
+            "classifier": "llm",
+            "cache_scope": "shared",
+            "backend_mode": "ephemeral-docker",
+            "environment": tasks.environments.default_environment("agent_memory", self.bench),
+            "daily_routine": True,
+        }
+        st, _, raw = self._req("POST", "/api/tasks", custom_cfg)
+        self.assertEqual(st, 201, raw)
+        created = json.loads(raw)
+        self.assertTrue(created["daily_routine"])
+        self.assertEqual(created["status"], "draft")
+        custom_tid = created["routine_target_id"]
+
+        # Schedule and trigger-defaults now include the newly created routine config
+        st, _, raw = self._req("GET", "/api/daily/trigger-defaults")
+        self.assertEqual(st, 200)
+        self.assertIn(custom_tid, [t["id"] for t in json.loads(raw)["available_targets"]])
+
+        # 4) Toggle routine off -> stays as editable draft, removed from routine targets
+        st, _, raw = self._req("POST", f"/api/tasks/{created['id']}/routine", {"enabled": False})
+        self.assertEqual(st, 200, raw)
+        self.assertFalse(json.loads(raw)["daily_routine"])
+        st, _, raw = self._req("GET", "/api/daily/trigger-defaults")
+        self.assertNotIn(custom_tid, [t["id"] for t in json.loads(raw)["available_targets"]])
+
+        # Toggle back on -> re-appears
+        st, _, raw = self._req("POST", f"/api/tasks/{created['id']}/routine", {"enabled": True})
+        self.assertEqual(st, 200, raw)
+        self.assertTrue(json.loads(raw)["daily_routine"])
+
+        # 5) Materialize frozen suite.json from routine configs (verifying custom params + 0755 perms)
+        avail = daily_trigger.available_daily_targets(ROOT, task_root=self.tasks_dir)
+        by_id = {item["id"]: item for item in avail}
+        batch_dir = self.reports_dir / "2026-12-06_00-00-00"
+        suite_path = daily_trigger._materialize_routine_suite(
+            batch_dir,
+            ROOT,
+            [by_id[custom_tid], by_id["resurface__default_top50"]],
+        )
+        self.assertTrue(suite_path.is_file())
+        self.assertEqual(batch_dir.stat().st_mode & 0o777, 0o755)
+        frozen_suite = json.loads(suite_path.read_text(encoding="utf-8"))
+        t_by_id = {t["id"]: t for t in frozen_suite["targets"]}
+        self.assertEqual(t_by_id[custom_tid]["primary_cutoff"], 20)
+        self.assertEqual(t_by_id[custom_tid]["workers"], 4)
+        self.assertEqual(t_by_id[custom_tid]["system_params"]["infer"], True)
+        self.assertEqual(t_by_id[custom_tid]["system_params"]["classifier"], "llm")
+        self.assertEqual(t_by_id["resurface__default_top50"]["config_group"], "resurface_default_top50")
+
+        # 6) Competitor bridged task symlink points to actual `<subject>__<config_group>` dir
+        tids = daily_trigger._register_daily_console_tasks(
+            self.tasks_dir,
+            self.reports_dir,
+            self.bench,
+            ROOT,
+            batch_id="2026-12-06_00-00-00",
+            selected_ids=["resurface__default_top50"],
+            sampling_preset="daily_422",
+            sut_info={"repo_url": "", "repo_label": "openJiuwen/agent-memory", "ref": "mem2.0", "commit": self.revision, "short_commit": self.revision[:12]},
+            is_custom_source=False,
+            triggered_by="daily-schedule",
+            trigger_source="daily_schedule",
+            log_path=self.bench / "logs" / "routine.log",
+            started_at="2026-12-06T00:00:00+08:00",
+            selected_target_specs={"resurface__default_top50": by_id["resurface__default_top50"]},
+        )
+        self.assertEqual(len(tids), 1)
+        reg_folder = self.tasks_dir / tids[0]
+        self.assertEqual(
+            (reg_folder / "run").resolve(strict=False),
+            (batch_dir / "resurface__resurface_default_top50").resolve(),
+        )
+        linked = daily_trigger._linked_console_tasks_map(self.tasks_dir)
+        self.assertEqual(
+            linked[("2026-12-06_00-00-00", "resurface__resurface_default_top50")]["task_id"],
+            tids[0],
+        )
+
+        # 7) Delete draft routine config -> removed cleanly and NOT re-seeded on next ensure_default_routine_configs
+        st, _, raw = self._req("POST", f"/api/tasks/{created['id']}/delete", {})
+        self.assertEqual(st, 200, raw)
+        self.assertTrue(json.loads(raw)["deleted"])
+        remaining = tasks.ensure_default_routine_configs(self.tasks_dir, self.bench, ROOT, allow_local_sut=True)
+        self.assertEqual(len(remaining), 4)
+        self.assertNotIn(created["id"], [t["id"] for t in remaining])
+
+    def test_daily_trend_excludes_smoke_prioritizes_422_and_embed_features(self):
+        from daily_runner import build_daily_trend
+        from daily_trend_html import render_daily_trend_html
+
+        rep_root = self.root / "trend-reports"
+        rep_root.mkdir()
+        # 1) Smoke 8-question run on official mem2.0 (must NOT enter primary_rows)
+        smoke_dir = rep_root / "2026-12-03_10-00-00" / "agent_memory__smoke_8"
+        _write_minimal_eval_report(
+            smoke_dir,
+            run_date="2026-12-03",
+            selection_key="mini8-smoke-8",
+            config_group="baseline_top50",
+            score=99.0,
+            is_official_main=True,
+        )
+        # 2) Two official 422-question runs across two dates (patch planned/succeeded to 422)
+        for dt, run_date, score in (
+            ("2026-12-03_00-00-00", "2026-12-03", 72.5),
+            ("2026-12-04_00-00-00", "2026-12-04", 74.0),
+        ):
+            d = rep_root / dt / "agent_memory__baseline_top50"
+            _write_minimal_eval_report(
+                d,
+                run_date=run_date,
+                selection_key="daily-v1-422-sha",
+                config_group="baseline_top50",
+                score=score,
+                is_official_main=True,
+            )
+            rp = d / "daily_eval_report.json"
+            doc = json.loads(rp.read_text(encoding="utf-8"))
+            acc = doc["3_question_results_and_accuracy"]["overall_accuracy"]
+            acc["planned_questions"] = 422
+            acc["succeeded_questions"] = 422
+            rp.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+
+        # 3) Custom-branch archived run (must NOT leak into official primary or incomplete toggle)
+        custom_dir = rep_root / "2026-12-04_00-00-00" / "agent_memory__fork_exp"
+        _write_minimal_eval_report(
+            custom_dir,
+            run_date="2026-12-04",
+            selection_key="daily-v1-422-sha",
+            config_group="fork_exp",
+            score=50.0,
+            is_official_main=False,
+        )
+
+        trend = build_daily_trend(rep_root)
+        primary_keys = [r["selection_key"] for r in trend["primary_rows"]]
+        self.assertEqual(len(primary_keys), 2)
+        self.assertTrue(all("daily-v1-422" in k for k in primary_keys))
+        self.assertTrue(all("smoke" not in str(r.get("run_dir", "")) for r in trend["primary_rows"]))
+
+        html = render_daily_trend_html(trend)
+        self.assertIn("auto-scale-y", html)
+        self.assertIn("embed-hide", html)
+        self.assertIn("对比上期 Diff", html)
+        self.assertIn("!r.is_custom_branch && !r.is_smoke", html)
+
 
 if __name__ == "__main__":
     unittest.main()

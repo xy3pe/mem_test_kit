@@ -98,10 +98,14 @@ function startLiveClockTicker() {
   }
 }
 const taskFilter = { q: "", s: "", kind: "all" };
+const configLibFilter = { q: "", status: "all" };
 const expandedSuites = new Set();
 const expandedArchived = new Set();
+const suiteLogState = new Map();
 let suiteExpandInitialized = false;
-let pendingSuitePrefill = null;
+let activeFormDirtyCheck = null;
+let lastHash = location.hash;
+let skipGuardOnce = false;
 const fmtBatchTime = (v) =>
   String(v || "").replace(
     /^(\d{4}-\d{2}-\d{2})_(\d{2})-(\d{2})-(\d{2})$/,
@@ -147,8 +151,21 @@ async function api(path, data) {
           body: JSON.stringify(data),
         },
   );
-  const obj = await response.json();
-  if (!response.ok) throw Error(obj.error || `请求失败（${response.status}）`);
+  const rawText = await response.text();
+  let obj = null;
+  if (rawText) {
+    try {
+      obj = JSON.parse(rawText);
+    } catch {
+      obj = null;
+    }
+  }
+  if (!response.ok) {
+    throw Error(obj?.error || `服务响应异常（HTTP ${response.status}）`);
+  }
+  if (obj === null) {
+    throw Error("服务返回了非 JSON 内容，请稍后刷新重试");
+  }
   return obj;
 }
 function notify(msg) {
@@ -189,7 +206,7 @@ async function listPage(gen, query) {
   const liveStatus = dailyRunsResp?.active || null;
   const batchIdSet = new Set(dailyRuns.map((r) => r.batch_id));
   const standaloneTasks = items.filter(
-    (t) => !(t.daily_batch_id && batchIdSet.has(t.daily_batch_id)),
+    (t) => !(t.daily_batch_id && batchIdSet.has(t.daily_batch_id)) && !t.daily_routine,
   );
 
   // Collect all selectable Diff report keys across standalone tasks and daily/suite target reports.
@@ -229,20 +246,8 @@ async function listPage(gen, query) {
   const defaultRef = liveStatus?.default_ref || schedStatus?.default_ref || "mem2.0";
   const defaultDeadline = liveStatus?.default_deadline_at || schedStatus?.default_deadline_at || "08:00";
 
-  const prefill = pendingSuitePrefill;
-  pendingSuitePrefill = null;
   const params = new URLSearchParams(query || "");
-  const openTriggerInitially = Boolean(prefill || params.get("trigger") === "1");
-  const openSchedInitially = params.get("schedule") === "1";
-
-  const prefillTargetSet = prefill?.targets?.length
-    ? new Set(prefill.targets)
-    : new Set(availTargets.filter((t) => t.enabled).map((t) => t.id));
-  const prefillRepo = prefill?.sut_repo || defaultRepo;
-  const prefillRef = prefill?.sut_ref || defaultRef;
-  const prefillPreset = prefill?.sampling_preset || "daily_422";
-  const prefillDeadline = prefill?.deadline_at ?? defaultDeadline;
-  const prefillMode = prefill?.sut_mr || /^(?:mr#|pr#|!)/i.test(prefillRef) ? "mr" : "branch";
+  const openSchedInitially = params.get("schedule") === "1" || params.get("trigger") === "1";
 
   const sched = schedStatus || {
     enabled: false,
@@ -287,8 +292,9 @@ async function listPage(gen, query) {
       <div class="daily-trigger-grid">
         <div>
           <div class="rowhead daily-subhead">
-            <strong>每日评测目标</strong>
+            <strong>每日评测目标（来自配置管理）</strong>
             <div class="quick-chips">
+              <a class="quick-chip" href="#/configs">管理例行配置 →</a>
               <button type="button" class="quick-chip" data-sched-preset="enabled">全部启用</button>
               <button type="button" class="quick-chip" data-sched-preset="agent">仅 Agent Memory</button>
               <button type="button" class="quick-chip" data-sched-preset="baseline">仅 baseline_top50</button>
@@ -299,7 +305,7 @@ async function listPage(gen, query) {
               .map(
                 (t) => `<label class="daily-target-item">
                   <input type="checkbox" name="sched_target" value="${escapeHTML(t.id)}"${schedSelectedSet.has(t.id) ? " checked" : ""}>
-                  <div><span>${escapeHTML(t.subject_name)} · <code>${escapeHTML(t.config_group)}</code></span><small>${escapeHTML(t.description || t.id)}</small></div>
+                  <div><span>${escapeHTML(t.name || `${t.subject_name} · ${t.config_group}`)}${t.task_id ? ` <a class="inline-edit-link" href="#/config/${escapeHTML(t.task_id)}">编辑 ↗</a>` : ""}</span><small>${escapeHTML(t.description || t.id)}</small></div>
                 </label>`,
               )
               .join("")}
@@ -326,9 +332,13 @@ async function listPage(gen, query) {
               <label id="sched-repo-wrap">代码仓库 URL
                 <input type="text" name="sched_sut_repo" value="${escapeHTML(sched.sut_repo || defaultRepo)}" placeholder="${escapeHTML(defaultRepo)}">
               </label>
-              <label><span id="sched-ref-label">分支 / Commit</span>
-                <input type="text" name="sched_sut_ref" value="${escapeHTML(sched.sut_ref || defaultRef)}" placeholder="如 mem2.0、feat/my-branch 或 !559">
-              </label>
+              <div class="sched-ref-row">
+                <label><span id="sched-ref-label">分支 / Commit</span>
+                  <input type="text" name="sched_sut_ref" value="${escapeHTML(sched.sut_ref || defaultRef)}" placeholder="如 mem2.0、feat/my-branch 或 !559">
+                </label>
+                <button type="button" id="sched-resolve-btn">校验分支</button>
+              </div>
+              <p class="sut-resolve-result" id="sched-resolve-result" aria-live="polite"></p>
             </div>
           </div>
           <div class="daily-schedule-times">
@@ -351,7 +361,7 @@ async function listPage(gen, query) {
         </div>
       </div>
       <div class="daily-trigger-foot">
-        <span class="help">仅官方 mem2.0 + 正式日评题池的结果会纳入「日评趋势」主曲线；Fork / MR 与 8 题冒烟自动归入本页「分支套件」。</span>
+        <span class="help">仅官方 mem2.0 + 正式日评题池的结果会纳入「日评趋势」主曲线；自定义分支或 8 题冒烟仅记录在本页，不影响主趋势。</span>
         <div class="actions">
           <span class="formerror" id="daily-schedule-err"></span>
           <button type="button" id="daily-schedule-run-now"${liveStatus?.active ? " disabled" : ""}>按此配置立即运行</button>
@@ -361,89 +371,9 @@ async function listPage(gen, query) {
     </form>
   </section>`;
 
-  const triggerPanelHtml = `<section class="daily-trigger-panel" id="daily-trigger-panel"${openTriggerInitially ? "" : " hidden"}>
-    <div class="rowhead">
-      <h2>触发例行 / 分支套件评测</h2>
-      <button type="button" id="daily-trigger-close">收起</button>
-    </div>
-    <form id="daily-trigger-form">
-      <div class="daily-trigger-grid">
-        <div>
-          <div class="rowhead daily-subhead">
-            <strong>选择测试目标</strong>
-            <div class="quick-chips">
-              <button type="button" class="quick-chip" data-target-preset="enabled">全部启用</button>
-              <button type="button" class="quick-chip" data-target-preset="agent">仅 Agent Memory</button>
-              <button type="button" class="quick-chip" data-target-preset="baseline">仅 baseline_top50</button>
-            </div>
-          </div>
-          <div class="daily-target-list">
-            ${availTargets
-              .map(
-                (t) => `<label class="daily-target-item">
-                  <input type="checkbox" name="daily_target" value="${escapeHTML(t.id)}"${prefillTargetSet.has(t.id) ? " checked" : ""}>
-                  <div><span>${escapeHTML(t.subject_name)} · <code>${escapeHTML(t.config_group)}</code></span><small>${escapeHTML(t.description || t.id)}</small></div>
-                </label>`,
-              )
-              .join("")}
-          </div>
-        </div>
-        <div>
-          <div class="sut-source-head">
-            <strong>Agent Memory 代码来源</strong>
-            <div class="sut-mode-tabs" role="group" aria-label="例行代码来源模式">
-              <button type="button" data-daily-sut-mode="branch" aria-pressed="${prefillMode !== "mr"}">官方 / Fork 分支</button>
-              <button type="button" data-daily-sut-mode="mr" aria-pressed="${prefillMode === "mr"}">MR 号 / 链接</button>
-            </div>
-          </div>
-          <div id="daily-remote-fields">
-            <div class="quick-chips" id="daily-recent-chips">
-              <button type="button" class="quick-chip" data-recent-repo="${escapeHTML(defaultRepo)}" data-recent-ref="${escapeHTML(defaultRef)}">官方 mem2.0</button>
-              ${recentSources
-                .map(
-                  (s) => `<button type="button" class="quick-chip" data-recent-repo="${escapeHTML(s.repo_url)}" data-recent-ref="${escapeHTML(s.ref)}">${escapeHTML(s.repo_label)}${s.ref ? ` @ ${escapeHTML(s.ref)}` : ""}</button>`,
-                )
-                .join("")}
-            </div>
-            <div class="daily-remote-stack">
-              <label id="daily-repo-wrap">代码仓库 URL（官方或 Fork 仓，支持粘贴 /tree 或 /pull 链接）
-                <input type="text" name="sut_repo" value="${escapeHTML(prefillRepo)}" placeholder="${escapeHTML(defaultRepo)}">
-              </label>
-              <div class="daily-ref-row">
-                <label><span id="daily-ref-label">分支 / Commit</span>
-                  <input type="text" name="sut_ref" value="${escapeHTML(prefillRef)}" placeholder="如 mem2.0、feat/my-branch 或 commit SHA">
-                </label>
-                <button type="button" id="daily-resolve-btn">校验分支</button>
-              </div>
-              <p class="sut-resolve-result" id="daily-resolve-result" aria-live="polite"></p>
-            </div>
-          </div>
-          <div class="daily-trigger-options">
-            <label>采样档位
-              <select name="sampling_preset">
-                ${samplingPresets.map((p) => opt(p.id, p.label, prefillPreset)).join("")}
-              </select>
-            </label>
-            <label>截止时间（上海，留空不限时）
-              <input type="text" name="deadline_at" value="${escapeHTML(prefillDeadline)}" placeholder="08:00">
-            </label>
-          </div>
-        </div>
-      </div>
-      <div class="daily-trigger-foot">
-        <span class="help">自定义 Fork / 个人分支 / MR 与 8 题冒烟自动与官方 mem2.0 主趋势隔离，可在本页展开后与任意基线配对 Diff。</span>
-        <div class="actions">
-          <span class="formerror" id="daily-trigger-err"></span>
-          <button type="submit" class="primary" id="daily-launch-btn"${liveStatus?.active ? " disabled" : ""}>启动例行 / 套件</button>
-        </div>
-      </div>
-    </form>
-  </section>`;
-
   const schedBtnLabel = sched.enabled
     ? `<i class="sched-dot on" aria-hidden="true"></i>每日定时 · ${escapeHTML(sched.trigger_at || "00:00")}`
     : `<i class="sched-dot" aria-hidden="true"></i>每日定时 · 未开启`;
-  const triggerBtnLabel = liveStatus?.active ? "例行运行中" : "▶ 触发例行 / 套件";
 
   const totalExecCount = dailyRuns.length + standaloneTasks.length;
   const runningExecCount =
@@ -456,19 +386,16 @@ async function listPage(gen, query) {
   main.innerHTML =
     header(
       "任务管理",
-      "统一管理每日例行、分支套件、单次实验与跨报告配对 Diff。",
+      "统一管理每日例行、单次评测与跨报告配对 Diff。",
       `<button type="button" id="daily-schedule-toggle">${schedBtnLabel}</button>` +
-        `<button type="button" id="daily-trigger-toggle">${triggerBtnLabel}</button>` +
-        btn("#/config", "+ 新建单任务", true),
+        btn("#/config", "+ 新建任务", true),
     ) +
     schedulePanelHtml +
-    triggerPanelHtml +
     `<div class="metrics">${metric("执行记录", totalExecCount)}${metric("运行中", runningExecCount)}${metric("已完成", completedExecCount)}${metric("可对比报告", availableDiffKeys.size)}</div>
      <section class="panel"><div class="tasks-panel-head">
        <div class="kind-pills" role="group" aria-label="按类型筛选">
          <button type="button" data-kind="all" aria-pressed="${taskFilter.kind === "all"}">全部</button>
          <button type="button" data-kind="daily_routine" aria-pressed="${taskFilter.kind === "daily_routine"}">每日例行</button>
-         <button type="button" data-kind="custom_suite" aria-pressed="${taskFilter.kind === "custom_suite"}">分支套件</button>
          <button type="button" data-kind="single" aria-pressed="${taskFilter.kind === "single"}">单任务</button>
        </div>
        <div class="toolbar">
@@ -493,17 +420,8 @@ async function listPage(gen, query) {
   const schedRepoWrap = main.querySelector("#sched-repo-wrap");
   const schedRecentChips = main.querySelector("#sched-recent-chips");
   const schedRefLabel = main.querySelector("#sched-ref-label");
-  const triggerToggle = main.querySelector("#daily-trigger-toggle");
-  const triggerPanel = main.querySelector("#daily-trigger-panel");
-  const triggerClose = main.querySelector("#daily-trigger-close");
-  const triggerForm = main.querySelector("#daily-trigger-form");
-  const triggerErr = main.querySelector("#daily-trigger-err");
-  const launchBtn = main.querySelector("#daily-launch-btn");
-  const resolveBtn = main.querySelector("#daily-resolve-btn");
-  const resolveMsg = main.querySelector("#daily-resolve-result");
-  const dailyRepoWrap = main.querySelector("#daily-repo-wrap");
-  const dailyRecentChips = main.querySelector("#daily-recent-chips");
-  const dailyRefLabel = main.querySelector("#daily-ref-label");
+  const schedResolveBtn = main.querySelector("#sched-resolve-btn");
+  const schedResolveMsg = main.querySelector("#sched-resolve-result");
 
   // Wire daily schedule panel
   let schedSutMode = sched.sut_mode === "mr" ? "mr" : "branch";
@@ -522,21 +440,54 @@ async function listPage(gen, query) {
       schedRefLabel.textContent = "MR 号或链接";
       schedForm.elements.sched_sut_ref.placeholder = "如 !559、MR#559 或直接粘贴 MR 网页链接";
       if (schedForm.elements.sched_sut_ref.value === defaultRef) schedForm.elements.sched_sut_ref.value = "";
+      if (schedResolveBtn) schedResolveBtn.textContent = "校验 MR";
     } else {
       schedRefLabel.textContent = "分支 / Commit";
       schedForm.elements.sched_sut_ref.placeholder = "如 mem2.0、feat/my-branch 或 commit SHA";
       if (!schedForm.elements.sched_sut_repo.value) schedForm.elements.sched_sut_repo.value = defaultRepo;
       if (!schedForm.elements.sched_sut_ref.value) schedForm.elements.sched_sut_ref.value = defaultRef;
+      if (schedResolveBtn) schedResolveBtn.textContent = "校验分支";
     }
   }
   schedForm.querySelectorAll("[data-sched-sut-mode]").forEach((b) => {
     b.onclick = () => syncSchedSutMode(b.dataset.schedSutMode);
   });
   syncSchedSutMode(schedSutMode);
+  if (schedResolveBtn) {
+    schedResolveBtn.onclick = async () => {
+      schedResolveBtn.disabled = true;
+      schedResolveMsg.className = "sut-resolve-result";
+      schedResolveMsg.textContent = "正在通过 git ls-remote 校验…";
+      try {
+        const refText = schedForm.elements.sched_sut_ref.value.trim();
+        const repoText =
+          schedSutMode === "mr" && /^https?:\/\//i.test(refText)
+            ? ""
+            : schedForm.elements.sched_sut_repo.value.trim();
+        const res = await api("/api/daily/resolve-ref", {
+          repo_url: repoText,
+          ref: refText,
+        });
+        if (res.repo_url) schedForm.elements.sched_sut_repo.value = res.repo_url;
+        if (res.ref) schedForm.elements.sched_sut_ref.value = res.ref;
+        if (schedSutMode === "mr" && res.repo_url && res.repo_url.toLowerCase() !== defaultRepo.toLowerCase()) {
+          syncSchedSutMode("mr");
+        }
+        if (res.is_official_main && res.commit && settings) {
+          settings.revision = res.commit;
+        }
+        schedResolveMsg.className = "sut-resolve-result ok";
+        schedResolveMsg.innerHTML = `校验通过：<code>${escapeHTML(res.short_commit)}</code> · ${escapeHTML(res.repo_label)} @ <code>${escapeHTML(res.ref)}</code>`;
+      } catch (err) {
+        schedResolveMsg.className = "sut-resolve-result err";
+        schedResolveMsg.textContent = `校验失败：${err.message}`;
+      } finally {
+        schedResolveBtn.disabled = false;
+      }
+    };
+  }
   schedToggle.onclick = () => {
-    const opening = schedPanel.hidden;
-    schedPanel.hidden = !opening;
-    if (opening) triggerPanel.hidden = true;
+    schedPanel.hidden = !schedPanel.hidden;
   };
   schedClose.onclick = () => { schedPanel.hidden = true; };
   schedForm.querySelectorAll("[data-sched-preset]").forEach((b) => {
@@ -628,125 +579,6 @@ async function listPage(gen, query) {
     }
   };
 
-  // Wire manual suite trigger panel
-  let dailySutMode = prefillMode;
-  function syncDailySutMode(next) {
-    dailySutMode = next === "mr" ? "mr" : "branch";
-    triggerForm.querySelectorAll("[data-daily-sut-mode]").forEach((b) =>
-      b.setAttribute("aria-pressed", String(b.dataset.dailySutMode === dailySutMode)),
-    );
-    const mrHasCustomRepo =
-      dailySutMode === "mr" &&
-      Boolean(triggerForm.elements.sut_repo.value.trim()) &&
-      triggerForm.elements.sut_repo.value.trim().toLowerCase() !== defaultRepo.toLowerCase();
-    dailyRepoWrap.hidden = dailySutMode === "mr" && !mrHasCustomRepo;
-    dailyRecentChips.hidden = dailySutMode === "mr";
-    if (dailySutMode === "mr") {
-      dailyRefLabel.textContent = "MR 号或链接";
-      triggerForm.elements.sut_ref.placeholder = "如 !559、MR#559 或直接粘贴 MR 网页链接";
-      if (triggerForm.elements.sut_ref.value === defaultRef) triggerForm.elements.sut_ref.value = "";
-      resolveBtn.textContent = "校验 MR";
-    } else {
-      dailyRefLabel.textContent = "分支 / Commit";
-      triggerForm.elements.sut_ref.placeholder = "如 mem2.0、feat/my-branch 或 commit SHA";
-      if (!triggerForm.elements.sut_repo.value) triggerForm.elements.sut_repo.value = defaultRepo;
-      if (!triggerForm.elements.sut_ref.value) triggerForm.elements.sut_ref.value = defaultRef;
-      resolveBtn.textContent = "校验分支";
-    }
-    resolveMsg.className = "sut-resolve-result";
-    resolveMsg.textContent = "";
-  }
-  triggerForm.querySelectorAll("[data-daily-sut-mode]").forEach((b) => {
-    b.onclick = () => syncDailySutMode(b.dataset.dailySutMode);
-  });
-  syncDailySutMode(dailySutMode);
-  triggerToggle.onclick = () => {
-    const opening = triggerPanel.hidden;
-    triggerPanel.hidden = !opening;
-    if (opening) schedPanel.hidden = true;
-  };
-  triggerClose.onclick = () => { triggerPanel.hidden = true; };
-  triggerForm.querySelectorAll("[data-target-preset]").forEach((b) => {
-    b.onclick = () => {
-      const mode = b.dataset.targetPreset;
-      triggerForm.querySelectorAll('input[name="daily_target"]').forEach((box) => {
-        const meta = availTargets.find((t) => t.id === box.value);
-        if (mode === "enabled") box.checked = Boolean(meta?.enabled);
-        else if (mode === "agent") box.checked = meta?.subject_type === "agent_memory" && Boolean(meta?.enabled);
-        else if (mode === "baseline") box.checked = box.value === "agent_memory__baseline_top50";
-      });
-    };
-  });
-  triggerForm.querySelectorAll("[data-recent-repo]").forEach((b) => {
-    b.onclick = () => {
-      triggerForm.elements.sut_repo.value = b.dataset.recentRepo || "";
-      triggerForm.elements.sut_ref.value = b.dataset.recentRef || "";
-      resolveMsg.className = "sut-resolve-result";
-      resolveMsg.textContent = "";
-    };
-  });
-  resolveBtn.onclick = async () => {
-    resolveBtn.disabled = true;
-    resolveMsg.className = "sut-resolve-result";
-    resolveMsg.textContent = "正在通过 git ls-remote 校验分支…";
-    try {
-      const refText = triggerForm.elements.sut_ref.value.trim();
-      const repoText =
-        dailySutMode === "mr" && /^https?:\/\//i.test(refText)
-          ? ""
-          : triggerForm.elements.sut_repo.value.trim();
-      const res = await api("/api/daily/resolve-ref", { repo_url: repoText, ref: refText });
-      if (res.repo_url) triggerForm.elements.sut_repo.value = res.repo_url;
-      if (res.ref) triggerForm.elements.sut_ref.value = res.ref;
-      if (dailySutMode === "mr" && res.repo_url && res.repo_url.toLowerCase() !== defaultRepo.toLowerCase()) {
-        syncDailySutMode("mr");
-      }
-      resolveMsg.className = "sut-resolve-result ok";
-      const trackBadge = res.is_official_main
-        ? '<span class="branch-pill official">正式 mem2.0 主趋势</span>'
-        : '<span class="branch-pill">分支套件 · 与主趋势隔离</span>';
-      resolveMsg.innerHTML = `校验通过：<code>${escapeHTML(res.short_commit)}</code> · ${escapeHTML(res.repo_label)} @ <code>${escapeHTML(res.ref)}</code> ${trackBadge}`;
-    } catch (err) {
-      resolveMsg.className = "sut-resolve-result err";
-      resolveMsg.textContent = `校验失败：${err.message}`;
-    } finally {
-      resolveBtn.disabled = false;
-    }
-  };
-  triggerForm.onsubmit = async (ev) => {
-    ev.preventDefault();
-    triggerErr.textContent = "";
-    const targets = [...triggerForm.querySelectorAll('input[name="daily_target"]:checked')].map((x) => x.value);
-    if (!targets.length) { triggerErr.textContent = "请至少选择一个测试目标"; return; }
-    let sutRepo = "";
-    let sutRef = "";
-    if (dailySutMode === "mr") {
-      sutRef = triggerForm.elements.sut_ref.value.trim();
-      if (!sutRef) { triggerErr.textContent = "请填写 MR 号（如 !559）或粘贴 MR 网页链接"; return; }
-      sutRepo = /^https?:\/\//i.test(sutRef) ? "" : triggerForm.elements.sut_repo.value.trim();
-    } else {
-      sutRepo = triggerForm.elements.sut_repo.value.trim();
-      sutRef = triggerForm.elements.sut_ref.value.trim();
-    }
-    launchBtn.disabled = true;
-    try {
-      const started = await api("/api/daily/runs", {
-        targets,
-        sut_repo: sutRepo,
-        sut_ref: sutRef,
-        sampling_preset: triggerForm.elements.sampling_preset.value,
-        deadline_at: triggerForm.elements.deadline_at.value.trim(),
-      });
-      if (started?.batch_id) expandedSuites.add(started.batch_id);
-      triggerPanel.hidden = true;
-      notify("已启动例行 / 套件评测");
-      route();
-    } catch (err) {
-      triggerErr.textContent = err.message;
-      launchBtn.disabled = false;
-    }
-  };
-
   function syncSelection() {
     const keys = [...selectedReports];
     for (const box of rows.querySelectorAll("[data-compare]")) {
@@ -781,6 +613,12 @@ async function listPage(gen, query) {
     } else if (sub.status === "running") {
       actions.push(`<a href="#/suite/${encodeURIComponent(sub.batch_id)}">进度详情</a>`);
     }
+    if (sub.console_task_id) {
+      actions.push(`<a href="#/task/${escapeHTML(sub.console_task_id)}">查看配置</a>`);
+    }
+    if (sub.routine_config_id) {
+      actions.push(`<a href="#/config/${escapeHTML(sub.routine_config_id)}">${sub.console_task_id ? "编辑配置" : "查看配置"}</a>`);
+    }
     if (sub.console_task_id && sub.subject_id === "agent_memory") {
       actions.push(storageLink(sub.console_task_id));
     }
@@ -790,20 +628,34 @@ async function listPage(gen, query) {
     const subMeta = [];
     if (sub.commit) subMeta.push(`commit ${sub.commit}`);
     if (sub.cutoff) subMeta.push(`Top ${sub.cutoff}`);
+    if (sub.cache?.llm) subMeta.push(`LLM缓存 ${sub.cache.llm.hit_rate_percent}%`);
     if (sub.is_smoke) subMeta.push("冒烟集");
     if (isArchived) subMeta.push(sub.run_name);
     const progHtml = renderProgressCell(sub.succeeded, sub.planned, sub.status);
+    const titleHref = sub.console_task_id
+      ? `#/task/${escapeHTML(sub.console_task_id)}`
+      : (sub.routine_config_id ? `#/config/${escapeHTML(sub.routine_config_id)}` : "");
+    let subDurHtml = "—";
+    if (sub.started_at && sub.finished_at) {
+      const sMs = Date.parse(sub.started_at);
+      const eMs = Date.parse(sub.finished_at);
+      if (Number.isFinite(sMs) && Number.isFinite(eMs) && eMs >= sMs) {
+        subDurHtml = escapeHTML(formatClockDuration((eMs - sMs) / 1000));
+      }
+    } else if (sub.is_running && sub.started_at && Number.isFinite(Date.parse(sub.started_at))) {
+      subDurHtml = `<span data-live-since="${Date.parse(sub.started_at)}" data-live-fmt="clock">${escapeHTML(formatClockDuration((Date.now() - Date.parse(sub.started_at)) / 1000))}</span>`;
+    }
     return `<tr class="tree-child-row${isArchived ? " is-archived" : ""}">
       <td><div class="tree-child-entry">
         <label class="compare-choice"><input type="checkbox" data-compare="${escapeHTML(diffKey)}" aria-label="选择报告 ${escapeHTML(titleLabel)}"></label>
         <div>
-          ${sub.has_html ? `<a href="${escapeHTML(sub.html_url)}" target="_blank" rel="noopener noreferrer">${escapeHTML(titleLabel)}</a>` : `<strong>${escapeHTML(titleLabel)}</strong>`}
+          ${titleHref ? `<a href="${titleHref}">${escapeHTML(titleLabel)}</a>` : (sub.has_html ? `<a href="${escapeHTML(sub.html_url)}" target="_blank" rel="noopener noreferrer">${escapeHTML(titleLabel)}</a>` : `<strong>${escapeHTML(titleLabel)}</strong>`)}
           ${subMeta.length ? `<small class="mono">${escapeHTML(subMeta.join(" · "))}</small>` : ""}
         </div>
       </div></td>
       <td class="col-fit">${badge(sub)}</td>
       <td class="col-fit mono">${sub.started_at ? time(sub.started_at) : "—"}</td>
-      <td class="col-fit num">${sub.cache?.llm ? `<small>LLM ${sub.cache.llm.hit_rate_percent}%</small>` : "—"}</td>
+      <td class="col-fit num">${subDurHtml}</td>
       <td class="col-fit">${progHtml}</td>
       <td class="col-fit col-center">${percent(sub.score)}</td>
       <td class="col-fit col-actions"><div class="task-links">${actions.join("") || '<span class="muted">—</span>'}</div></td>
@@ -815,7 +667,7 @@ async function listPage(gen, query) {
     const kindBadge =
       b.kind === "daily_routine"
         ? '<span class="source-tag scheduled">每日例行</span>'
-        : '<span class="source-tag suite">分支套件</span>';
+        : '<span class="source-tag suite">手动例行</span>';
     const src = b.sut_source || {};
     const srcLabel = b.is_official_main
       ? `mem2.0${src.short_commit ? ` · ${src.short_commit}` : ""}`
@@ -823,7 +675,7 @@ async function listPage(gen, query) {
     const suiteTitle =
       b.kind === "daily_routine"
         ? `${fmtBatchTime(b.batch_id)} 每日例行`
-        : `${src.repo_label || "分支套件"}${src.ref ? ` @ ${src.ref}` : ""} · ${fmtBatchTime(b.batch_id)}`;
+        : `${src.repo_label || "手动例行"}${src.ref ? ` @ ${src.ref}` : ""} · ${fmtBatchTime(b.batch_id)}`;
     const subParts = [srcLabel, b.is_smoke ? "8 题冒烟" : "422 题正式集"];
     if (b.triggered_by) subParts.push(`触发 ${b.triggered_by}`);
 
@@ -844,6 +696,7 @@ async function listPage(gen, query) {
       suiteActions.push(`<a href="${escapeHTML(b.summary_url)}" target="_blank" rel="noopener noreferrer">汇总对比 ↗</a>`);
     }
     suiteActions.push(`<a href="#/suite/${encodeURIComponent(b.batch_id)}">详情</a>`);
+    suiteActions.push(`<a href="#/configs">管理配置</a>`);
     if (b.active && b.can_stop) {
       suiteActions.push(`<button type="button" class="btn-sm danger-btn" data-stop-suite="${escapeHTML(b.batch_id)}">优雅停止</button>`);
     }
@@ -946,13 +799,24 @@ async function listPage(gen, query) {
     </tr>`;
   }
 
+  function parseBatchOrIsoMs(val) {
+    if (!val) return 0;
+    const s = String(val).trim();
+    const bm = /^(\d{4}-\d{2}-\d{2})(?:_(\d{2})-(\d{2})-(\d{2}))?$/.exec(s);
+    if (bm) {
+      const iso = bm[2] ? `${bm[1]}T${bm[2]}:${bm[3]}:${bm[4]}+08:00` : `${bm[1]}T00:00:00+08:00`;
+      const ms = Date.parse(iso);
+      return Number.isFinite(ms) ? ms : 0;
+    }
+    const ms = Date.parse(s);
+    return Number.isFinite(ms) ? ms : 0;
+  }
+
   function renderRows() {
     const q = taskFilter.q.trim().toLowerCase();
     const combined = [];
     for (const b of dailyRuns) {
       if (taskFilter.kind === "single") continue;
-      if (taskFilter.kind === "daily_routine" && b.kind !== "daily_routine") continue;
-      if (taskFilter.kind === "custom_suite" && b.kind !== "custom_suite") continue;
       if (taskFilter.s && b.status !== taskFilter.s) continue;
       if (q) {
         const hay = [
@@ -967,20 +831,20 @@ async function listPage(gen, query) {
           .toLowerCase();
         if (!hay.includes(q)) continue;
       }
-      const sortKey = b.active ? "9999" : (b.started_at || b.batch_id || "");
-      combined.push({ type: "suite", sortKey, data: b });
+      const sortMs = b.active ? Number.MAX_SAFE_INTEGER : parseBatchOrIsoMs(b.started_at || b.batch_id);
+      combined.push({ type: "suite", sortMs, data: b });
     }
     for (const t of standaloneTasks) {
-      if (taskFilter.kind === "daily_routine" || taskFilter.kind === "custom_suite") continue;
+      if (taskFilter.kind === "daily_routine") continue;
       if (taskFilter.s && t.status !== taskFilter.s) continue;
       if (q) {
         const hay = `${t.id} ${t.config.name} ${t.config.model} ${t.config.sut_source?.ref || ""}`.toLowerCase();
         if (!hay.includes(q)) continue;
       }
-      const sortKey = t.status === "running" ? "9998" : (t.started || t.created || "");
-      combined.push({ type: "single", sortKey, data: t });
+      const sortMs = t.status === "running" ? Number.MAX_SAFE_INTEGER - 1 : parseBatchOrIsoMs(t.started || t.created);
+      combined.push({ type: "single", sortMs, data: t });
     }
-    combined.sort((a, b) => String(b.sortKey).localeCompare(String(a.sortKey)));
+    combined.sort((a, b) => b.sortMs - a.sortMs);
 
     const bodyHtml = combined
       .map((entry) => (entry.type === "suite" ? renderSuiteRows(entry.data) : renderStandaloneRow(entry.data)))
@@ -1020,6 +884,7 @@ async function listPage(gen, query) {
     }
     const stopSuiteBtn = ev.target.closest("[data-stop-suite]");
     if (stopSuiteBtn) {
+      if (!window.confirm("确认优雅停止当前运行中的每日例行评测？停止后将产出阶段报告并回收临时容器。")) return;
       stopSuiteBtn.disabled = true;
       try {
         await api("/api/daily/runs/stop", {});
@@ -1054,11 +919,16 @@ async function listPage(gen, query) {
 
   if (runningExecCount > 0) {
     function refresh() {
-      const formOpen = !schedPanel.hidden || !triggerPanel.hidden;
-      if (document.activeElement === search || formOpen) {
+      const formOpen = !schedPanel.hidden;
+      const focused = document.activeElement;
+      const editingInput =
+        focused &&
+        main.contains(focused) &&
+        focused.matches("input, select, textarea");
+      if (editingInput || formOpen) {
         timer = setTimeout(refresh, 5000);
       } else {
-        route();
+        route({ preserveScroll: window.scrollY });
       }
     }
     timer = setTimeout(refresh, 5000);
@@ -1072,12 +942,13 @@ async function suiteDetailPage(batchId, gen) {
   const isRoutine = b.kind === "daily_routine";
   const titleText = isRoutine
     ? `${fmtBatchTime(b.batch_id)} 每日例行`
-    : `${src.repo_label || "分支套件"}${src.ref ? ` @ ${src.ref}` : ""} · ${fmtBatchTime(b.batch_id)}`;
-  const subText = `${isRoutine ? "官方 mem2.0 正式每日例行" : "分支套件 / 冒烟运行"} · ${b.is_smoke ? "8 题快速冒烟" : "422 题正式日评"} · ${b.total_targets} 个目标`;
+    : `${src.repo_label || "手动例行"}${src.ref ? ` @ ${src.ref}` : ""} · ${fmtBatchTime(b.batch_id)}`;
+  const subText = `${isRoutine ? "官方 mem2.0 正式每日例行" : "手动例行 / 冒烟运行"} · ${b.is_smoke ? "8 题快速冒烟" : "422 题正式日评"} · ${b.total_targets} 个目标`;
 
   const actionsHtml =
     (b.has_summary ? `<a class="btn primary" href="${escapeHTML(b.summary_url)}" target="_blank" rel="noopener noreferrer">当日汇总对比 ↗</a>` : "") +
-    '<button type="button" id="suite-retrigger">复用此参数重新触发</button>' +
+    btn("#/configs", "管理例行配置") +
+    btn("#/tasks?schedule=1", "每日定时设置") +
     (b.active && b.can_stop ? '<button type="button" id="suite-stop" class="danger-btn">优雅停止</button>' : "");
 
   const nowMs = Date.now();
@@ -1110,6 +981,8 @@ async function suiteDetailPage(batchId, gen) {
       if (t.has_html) links.push(`<a href="${escapeHTML(t.html_url)}" target="_blank" rel="noopener noreferrer">HTML ↗</a>`);
       if (t.json_url) links.push(`<a href="${escapeHTML(t.json_url)}" target="_blank" rel="noopener noreferrer">JSON</a>`);
       if (t.md_url) links.push(`<a href="${escapeHTML(t.md_url)}" target="_blank" rel="noopener noreferrer">MD</a>`);
+      if (t.console_task_id) links.push(`<a href="#/task/${escapeHTML(t.console_task_id)}">查看配置</a>`);
+      if (t.routine_config_id) links.push(`<a href="#/config/${escapeHTML(t.routine_config_id)}">${t.console_task_id ? "编辑配置" : "查看配置"}</a>`);
       if (t.prev_official_baseline?.diff_url) {
         links.push(`<a href="${escapeHTML(t.prev_official_baseline.diff_url)}" target="_blank" rel="noopener noreferrer" title="对比上期正式主干 ${escapeHTML(t.prev_official_baseline.batch_id)}">对比上期主干 ↗</a>`);
       }
@@ -1139,8 +1012,9 @@ async function suiteDetailPage(batchId, gen) {
         .join("")}</tbody></table></div></details></section>`
     : "";
 
+  const savedLogState = suiteLogState.get(batchId) || { open: true, scrollTop: 0, pinnedBottom: true };
   const logSection = b.log_tail
-    ? `<section class="panel"><details class="daily-live-log" open><summary>运行日志尾部（最新 40 行）</summary><pre>${escapeHTML(b.log_tail)}</pre></details></section>`
+    ? `<section class="panel"><details class="daily-live-log"${savedLogState.open ? " open" : ""}><summary>运行日志尾部（最新 40 行）</summary><pre>${escapeHTML(b.log_tail)}</pre></details></section>`
     : "";
 
   main.innerHTML =
@@ -1161,23 +1035,10 @@ async function suiteDetailPage(batchId, gen) {
      ${archivedSection}
      ${logSection}`;
 
-  const retriggerBtn = main.querySelector("#suite-retrigger");
-  if (retriggerBtn) {
-    retriggerBtn.onclick = () => {
-      pendingSuitePrefill = {
-        targets: (b.targets || []).map((t) => t.target_id).filter(Boolean),
-        sut_repo: src.repo_url || "",
-        sut_ref: src.ref || "",
-        sut_mr: src.sut_mr || "",
-        sampling_preset: b.is_smoke ? "smoke_8" : "daily_422",
-        deadline_at: b.deadline_at || "08:00",
-      };
-      location.hash = "/tasks?trigger=1";
-    };
-  }
   const stopBtn = main.querySelector("#suite-stop");
   if (stopBtn) {
     stopBtn.onclick = async () => {
+      if (!window.confirm("确认优雅停止当前运行中的每日例行评测？停止后将产出阶段报告并回收临时容器。")) return;
       stopBtn.disabled = true;
       try {
         await api("/api/daily/runs/stop", {});
@@ -1189,8 +1050,28 @@ async function suiteDetailPage(batchId, gen) {
       }
     };
   }
+  const logDetails = main.querySelector(".daily-live-log");
+  const logPre = logDetails?.querySelector("pre");
+  if (logPre) {
+    if (savedLogState.pinnedBottom) logPre.scrollTop = logPre.scrollHeight;
+    else logPre.scrollTop = savedLogState.scrollTop;
+  }
   startLiveClockTicker();
-  if (b.active) timer = setTimeout(() => route(), 4000);
+  if (b.active) {
+    timer = setTimeout(() => {
+      if (logDetails) {
+        const pinnedBottom = logPre
+          ? logPre.scrollHeight - logPre.scrollTop - logPre.clientHeight < 24
+          : true;
+        suiteLogState.set(batchId, {
+          open: logDetails.open,
+          scrollTop: logPre ? logPre.scrollTop : 0,
+          pinnedBottom,
+        });
+      }
+      route({ preserveScroll: window.scrollY });
+    }, 4000);
+  }
 }
 const field = (key, label, value, type = "text", attrs = "") =>
   `<label>${label}<input name="${key}" type="${type}" value="${escapeHTML(value)}" required ${attrs}></label>`;
@@ -1342,7 +1223,7 @@ async function environmentPage() {
   refresh.onclick = loadCache;
   await loadCache();
 }
-function subjectTabs(initial, container, show) {
+function subjectTabs(initial, container, show, canSwitch = null) {
   const tabs = document.createElement("div");
   tabs.className = "subject-tabs";
   tabs.setAttribute("role", "tablist");
@@ -1351,7 +1232,12 @@ function subjectTabs(initial, container, show) {
   panel.setAttribute("role", "tabpanel");
   panel.id = "subject-page";
   container.append(tabs, panel);
+  let currentId = null;
   function select(id) {
+    if (currentId !== null && id !== currentId && canSwitch && !canSwitch(currentId, id)) {
+      return;
+    }
+    currentId = id;
     for (const b of tabs.children) {
       const on = b.dataset.subject === id;
       b.setAttribute("aria-selected", String(on));
@@ -1386,36 +1272,218 @@ function subjectTabs(initial, container, show) {
   select(initial);
 }
 async function configLibrary(gen) {
-  const items = await api("/api/tasks");
+  const [items, dailyRunsResp, freshDefaults] = await Promise.all([
+    api("/api/tasks"),
+    api("/api/daily/runs").catch(() => ({ runs: [] })),
+    api("/api/defaults").catch(() => null),
+  ]);
   if (gen !== generation) return;
+  if (freshDefaults) settings = freshDefaults;
   main.innerHTML = header(
     "配置管理",
-    "编辑待启动的草稿，或复用已运行任务的配置。",
+    "管理每日例行固定配置（每天定时按此运行，不再重复堆积）、草稿与自定义实验配置。",
   );
+  const latestByRoutine = new Map();
+  for (const batch of dailyRunsResp?.runs || []) {
+    for (const target of batch.targets || []) {
+      const keys = [
+        target.routine_config_id,
+        target.target_id,
+        target.group_key,
+      ].filter(Boolean);
+      for (const k of keys) {
+        if (!latestByRoutine.has(k)) {
+          latestByRoutine.set(k, { ...target, batch_id: batch.batch_id });
+        }
+      }
+    }
+  }
+  const formatSutRef = (t) => {
+    const src = t.sut_source_resolved || t.config?.sut_source;
+    if (!src || (!src.repo_url && !src.ref && !src.repo_label)) return "官方 mem2.0";
+    const repoTxt = src.repo_label || (String(src.repo_url || "").includes("openJiuwen/agent-memory") ? "官方仓" : String(src.repo_url || "").replace(/^https?:\/\/[^/]+\//i, "").replace(/\.git$/i, ""));
+    const refTxt = src.ref || "mem2.0";
+    return repoTxt ? `${repoTxt} @ ${refTxt}` : refTxt;
+  };
+  // Exclude historical auto-registered daily run executions; those belong in #/tasks.
+  const configItems = items.filter((t) => !t.daily_batch_id);
   subjectTabs("agent_memory", main, (subject, panel) => {
-    const rows = items
-      .filter((t) => subjectOf(t.config) === subject)
-      .map((t) => {
-        const cfg = t.config;
-        const isDraft = t.status === "draft";
-        const targetHref = isDraft ? `#/config/${t.id}` : `#/task/${t.id}`;
-        const actionsHtml = isDraft
-          ? `<div class="task-links"><a href="#/config/${t.id}">编辑草稿</a></div>`
-          : `<div class="task-links"><a href="#/task/${t.id}">查看配置</a><a href="#/copy/${t.id}">复制为新任务</a></div>`;
-        return `<tr><td><a href="${targetHref}"><strong>${escapeHTML(cfg.name)}</strong></a>${sourceTag(t)}<small>${time(t.created)}</small></td><td class="col-fit">${escapeHTML(cfg.model)}</td><td class="col-fit">${t.planned} 题 · Top ${cfg.cutoff}</td><td class="col-fit">${badge(t)}</td><td class="col-fit col-actions">${actionsHtml}</td></tr>`;
-      })
-      .join("");
+    const subjectItems = configItems.filter((t) => subjectOf(t.config) === subject);
     panel.innerHTML =
       subjectVersion(subject) +
-      `<section class="panel"><div class="rowhead"><h2>任务配置</h2>${btn("#/config?subject=" + subject, "+ 新建配置", true)}</div>${rows ? `<div class="tablewrap"><table><thead><tr><th>配置名称</th><th class="col-fit">LLM 模型</th><th class="col-fit">评测范围</th><th class="col-fit">任务状态</th><th class="col-fit col-actions">操作</th></tr></thead><tbody>${rows}</tbody></table></div>` : empty("暂无任务配置")}</section>`;
+      `<div class="config-toolbar">
+        <div class="kind-pills" role="group" aria-label="按配置状态筛选">
+          <button type="button" data-cfg-status="all" aria-pressed="${configLibFilter.status === "all"}">全部</button>
+          <button type="button" data-cfg-status="routine" aria-pressed="${configLibFilter.status === "routine"}">每日例行</button>
+          <button type="button" data-cfg-status="draft" aria-pressed="${configLibFilter.status === "draft"}">草稿</button>
+          <button type="button" data-cfg-status="ran" aria-pressed="${configLibFilter.status === "ran"}">已运行</button>
+        </div>
+        <div class="toolbar">
+          <input type="search" id="cfg-lib-search" aria-label="搜索配置" placeholder="搜索配置名称、模型或分支/MR" value="${escapeHTML(configLibFilter.q)}">
+        </div>
+      </div>
+      <div id="cfg-lib-tables"></div>`;
+
+    const tablesHost = panel.querySelector("#cfg-lib-tables");
+    const searchEl = panel.querySelector("#cfg-lib-search");
+
+    function renderTables() {
+      const q = (configLibFilter.q || "").trim().toLowerCase();
+      const st = configLibFilter.status || "all";
+      const matchQuery = (t) => {
+        if (!q) return true;
+        const cfg = t.config || {};
+        const hay = [
+          cfg.name,
+          cfg.model,
+          t.id,
+          t.routine_config_group,
+          subject === "agent_memory" ? formatSutRef(t) : "",
+        ]
+          .filter(Boolean)
+          .join(" ")
+          .toLowerCase();
+        return hay.includes(q);
+      };
+      const allRoutine = subjectItems.filter((t) => t.status === "draft" && t.daily_routine && matchQuery(t));
+      const allOther = subjectItems.filter((t) => {
+        if (t.status === "draft" && t.daily_routine) return false;
+        if (!matchQuery(t)) return false;
+        if (st === "draft") return t.status === "draft";
+        if (st === "ran") return t.status !== "draft";
+        return true;
+      });
+      const showRoutine = st === "all" || st === "routine";
+      const showOther = st === "all" || st === "draft" || st === "ran";
+
+      const routineRows = allRoutine
+        .map((t) => {
+          const cfg = t.config;
+          const summary = subject === "agent_memory"
+            ? `${cfg.infer ? "infer=on" : "infer=off"} · ${cfg.classifier} · ${cfg.workers}w`
+            : `Top ${cfg.cutoff}`;
+          const latest =
+            latestByRoutine.get(t.id) ||
+            latestByRoutine.get(t.routine_target_id) ||
+            latestByRoutine.get(`${subject}__${t.routine_config_group}`);
+          const latestHtml = latest
+            ? `<div class="latest-run-cell">${badge(latest)} <strong>${percent(latest.score)}</strong><small><a href="#/suite/${encodeURIComponent(latest.batch_id)}">${escapeHTML(fmtBatchTime(latest.batch_id))}</a>${latest.has_html ? ` · <a href="${escapeHTML(latest.html_url)}" target="_blank" rel="noopener noreferrer">报告 ↗</a>` : ""}</small></div>`
+            : '<span class="muted">尚未运行</span>';
+          const srcCell = subject === "agent_memory"
+            ? `<td class="col-fit mono"><small>${escapeHTML(formatSutRef(t))}</small></td>`
+            : "";
+          return `<tr data-cfg-id="${t.id}">
+            <td><a href="#/config/${t.id}?from=configs"><strong>${escapeHTML(cfg.name)}</strong></a><span class="source-tag scheduled">每日例行</span><small>${escapeHTML(summary)} · ${escapeHTML(cfg.cache_scope || "shared_ro")}</small></td>
+            ${srcCell}
+            <td class="col-fit">${escapeHTML(cfg.model)}</td>
+            <td class="col-fit">${t.planned} 题 · Top ${cfg.cutoff}</td>
+            <td class="col-fit">${latestHtml}</td>
+            <td class="col-fit"><span class="memory-switch"><input type="checkbox" role="switch" data-routine-toggle="${t.id}" checked aria-label="启用每日例行"><span aria-hidden="true"></span></span></td>
+            <td class="col-fit col-actions"><div class="task-links"><a href="#/config/${t.id}?from=configs">编辑配置</a><a href="#/copy/${t.id}?from=configs">复制</a><button type="button" class="link-btn danger-link" data-delete-cfg="${t.id}" data-cfg-name="${escapeHTML(cfg.name)}">删除</button></div></td>
+          </tr>`;
+        })
+        .join("");
+
+      const otherRows = allOther
+        .map((t) => {
+          const cfg = t.config;
+          const isDraft = t.status === "draft";
+          const targetHref = isDraft ? `#/config/${t.id}?from=configs` : `#/task/${t.id}`;
+          const actionsHtml = isDraft
+            ? `<div class="task-links"><a href="#/config/${t.id}?from=configs">编辑草稿</a><button type="button" class="link-btn" data-routine-enable="${t.id}">加入例行</button><button type="button" class="link-btn danger-link" data-delete-cfg="${t.id}" data-cfg-name="${escapeHTML(cfg.name)}">删除</button></div>`
+            : `<div class="task-links"><a href="#/task/${t.id}">查看配置</a><a href="#/copy/${t.id}?from=configs">复制为新任务</a></div>`;
+          const srcCell = subject === "agent_memory"
+            ? `<td class="col-fit mono"><small>${escapeHTML(formatSutRef(t))}</small></td>`
+            : "";
+          return `<tr data-cfg-id="${t.id}"><td><a href="${targetHref}"><strong>${escapeHTML(cfg.name)}</strong></a><small>${time(t.created)}</small></td>${srcCell}<td class="col-fit">${escapeHTML(cfg.model)}</td><td class="col-fit">${t.planned} 题 · Top ${cfg.cutoff}</td><td class="col-fit">${badge(t)}</td><td class="col-fit col-actions">${actionsHtml}</td></tr>`;
+        })
+        .join("");
+
+      const srcHead = subject === "agent_memory" ? '<th class="col-fit">代码来源</th>' : "";
+      let html = "";
+      if (showRoutine) {
+        html += `<section class="panel"><div class="rowhead"><h2>每日例行配置</h2>${btn("#/config?subject=" + subject + "&routine=1&from=configs", "+ 新建例行配置", true)}</div>${routineRows ? `<div class="tablewrap"><table><thead><tr><th>例行配置名称</th>${srcHead}<th class="col-fit">LLM 模型</th><th class="col-fit">评测范围</th><th class="col-fit">最近运行</th><th class="col-fit">每日启用</th><th class="col-fit col-actions">操作</th></tr></thead><tbody>${routineRows}</tbody></table></div>` : empty(q ? "没有匹配的每日例行配置" : "当前对象暂无每日例行配置，可点击右上角新建，或将下方草稿加入例行。")}</section>`;
+      }
+      if (showOther) {
+        html += `<section class="panel"><div class="rowhead"><h2>草稿与手动实验配置</h2>${btn("#/config?subject=" + subject + "&from=configs", "+ 新建配置")}</div>${otherRows ? `<div class="tablewrap"><table><thead><tr><th>配置名称</th>${srcHead}<th class="col-fit">LLM 模型</th><th class="col-fit">评测范围</th><th class="col-fit">任务状态</th><th class="col-fit col-actions">操作</th></tr></thead><tbody>${otherRows}</tbody></table></div>` : empty(q ? "没有匹配的草稿或手动实验配置" : "暂无草稿或手动实验配置")}</section>`;
+      }
+      tablesHost.innerHTML = html;
+
+      tablesHost.querySelectorAll("[data-routine-toggle]").forEach((inp) => {
+        inp.onchange = async () => {
+          const cid = inp.dataset.routineToggle;
+          inp.disabled = true;
+          try {
+            await api(`/api/tasks/${cid}/routine`, { enabled: inp.checked });
+            notify(inp.checked ? "已加入每日例行" : "已移出每日例行（保留为草稿）");
+            await configLibrary(gen);
+          } catch (err) {
+            inp.checked = !inp.checked;
+            notify(err.message);
+          } finally {
+            inp.disabled = false;
+          }
+        };
+      });
+      tablesHost.querySelectorAll("[data-routine-enable]").forEach((b) => {
+        b.onclick = async () => {
+          const cid = b.dataset.routineEnable;
+          b.disabled = true;
+          try {
+            await api(`/api/tasks/${cid}/routine`, { enabled: true });
+            notify("已加入每日例行");
+            await configLibrary(gen);
+          } catch (err) {
+            notify(err.message);
+            b.disabled = false;
+          }
+        };
+      });
+      tablesHost.querySelectorAll("[data-delete-cfg]").forEach((b) => {
+        b.onclick = async () => {
+          const cid = b.dataset.deleteCfg;
+          const cname = b.dataset.cfgName || cid;
+          if (!window.confirm(`确认删除配置「${cname}」？已生成的历史例行报告不会被删除。`)) return;
+          b.disabled = true;
+          try {
+            await api(`/api/tasks/${cid}/delete`, {});
+            notify(`已删除配置「${cname}」`);
+            await configLibrary(gen);
+          } catch (err) {
+            notify(err.message);
+            b.disabled = false;
+          }
+        };
+      });
+    }
+
+    panel.querySelectorAll("[data-cfg-status]").forEach((b) => {
+      b.onclick = () => {
+        configLibFilter.status = b.dataset.cfgStatus;
+        panel.querySelectorAll("[data-cfg-status]").forEach((x) =>
+          x.setAttribute("aria-pressed", String(x === b)),
+        );
+        renderTables();
+      };
+    });
+    searchEl.oninput = () => {
+      configLibFilter.q = searchEl.value;
+      renderTables();
+    };
+    renderTables();
   });
 }
 
-async function configPage(id, copy, gen, requestedSubject) {
-  const [task, newCache] = await Promise.all([
+async function configPage(id, copy, gen, requestedSubject, requestedRoutine = false, fromConfigs = false) {
+  const [task, newCache, freshDefaults, schedMeta] = await Promise.all([
     id ? api(`/api/tasks/${id}`) : null,
     api("/api/cache-defaults"),
+    api("/api/defaults").catch(() => null),
+    api("/api/daily/schedule").catch(() => null),
   ]);
+  if (gen !== generation) return;
+  if (freshDefaults) settings = freshDefaults;
+  const recentSources = schedMeta?.recent_sources || [];
   const sdkYaml = task?.config.sdk_profile
     ? (await api("/api/memory-profile/convert", {profile: task.config.sdk_profile})).yaml
     : null;
@@ -1429,9 +1497,24 @@ async function configPage(id, copy, gen, requestedSubject) {
     : Object.hasOwn(settings.subjects, requestedSubject)
       ? requestedSubject
       : "agent_memory";
+  const initialRoutine = copy ? Boolean(requestedRoutine) : Boolean(task ? task.daily_routine : requestedRoutine);
   const forms = new Map();
+  let formDirty = false;
+  activeFormDirtyCheck = () => formDirty;
   main.replaceChildren();
+  const canSwitchSubject = (_fromId, _toId) => {
+    if (task && !copy) {
+      return window.confirm(
+        formDirty
+          ? "当前正在编辑已有草稿且有未保存修改，切换测试对象将脱离原草稿并以新任务打开，确认切换吗？"
+          : "当前正在编辑已有草稿，切换测试对象将脱离原草稿并以新任务打开，确认切换吗？",
+      );
+    }
+    return true;
+  };
+  let activeSubjectPanel = null;
   subjectTabs(initial, main, (subject, panel) => {
+    activeSubjectPanel = panel;
     if (!forms.has(subject)) {
       const source =
         task && subject === initial
@@ -1446,93 +1529,135 @@ async function configPage(id, copy, gen, requestedSubject) {
       forms.set(subject, buildForm(cfg));
     }
     panel.replaceChildren(forms.get(subject));
-  });
-  function buildForm(cfg) {
+  }, canSwitchSubject);
+  function buildForm(cfg, overrideTaskId, overrideRoutine) {
     let taskId =
-      task && !copy && subjectOf(task.config) === cfg.subject_id ? id : null;
+      overrideTaskId !== undefined
+        ? overrideTaskId
+        : (task && !copy && subjectOf(task.config) === cfg.subject_id ? id : null);
+    const isRoutineInitially =
+      overrideRoutine !== undefined
+        ? Boolean(overrideRoutine)
+        : (cfg.subject_id === initial ? initialRoutine : Boolean(requestedRoutine));
     const agent = cfg.subject_id === "agent_memory";
     const meta = settings.subjects[cfg.subject_id];
+    const OFFICIAL_REPO = "https://gitcode.com/openJiuwen/agent-memory.git";
+    const backHref = fromConfigs || isRoutineInitially ? "#/configs" : "#/tasks";
+    const backLabel = fromConfigs || isRoutineInitially ? "返回配置管理" : "返回任务列表";
+    const cacheScopeVal = cfg.cache_scope || "shared_ro";
+    const backendModeVal = cfg.backend_mode || "external";
+    const recentChipsHtml = agent
+      ? `<div class="quick-chips" id="cfg-recent-chips">
+          <button type="button" class="quick-chip" data-cfg-recent-repo="${escapeHTML(OFFICIAL_REPO)}" data-cfg-recent-ref="mem2.0">官方 mem2.0</button>
+          ${recentSources
+            .map(
+              (s) => `<button type="button" class="quick-chip" data-cfg-recent-repo="${escapeHTML(s.repo_url)}" data-cfg-recent-ref="${escapeHTML(s.ref)}">${escapeHTML(s.repo_label)}${s.ref ? ` @ ${escapeHTML(s.ref)}` : ""}</button>`,
+            )
+            .join("")}
+        </div>`
+      : "";
+    const presetBarHtml = agent
+      ? `<div class="preset-bar" aria-label="一键套用配置模板">
+          <span class="preset-label">快捷模板：</span>
+          <button type="button" class="quick-chip" data-apply-preset="daily_baseline">同日评 baseline_top50（422 题 · infer=on）</button>
+          <button type="button" class="quick-chip" data-apply-preset="daily_infer_false">同日评 infer_false（422 题 · keyword）</button>
+          <button type="button" class="quick-chip" data-apply-preset="smoke_8">8 题快速冒烟（Top 50）</button>
+        </div>`
+      : "";
     const form = document.createElement("form");
     form.id = "config-form";
     form.innerHTML = `${subjectVersion(cfg.subject_id)}
-    <header class="config-head"><h1>${taskId ? "配置任务" : "新建任务"}</h1>
-      <div class="task-identity">
-        ${field("name", "任务名称", cfg.name, "text", 'maxlength="120"')}
-        ${agent ? field("workers", "并行 Worker 数", cfg.workers, "number", 'min="1" max="40"') : ""}
+    <header class="config-head">
+      <div class="config-head-main">
+        <h1>${taskId ? (isRoutineInitially ? "编辑每日例行配置" : "配置任务") : (isRoutineInitially ? "新建每日例行配置" : "新建任务")}</h1>
+        <div class="task-identity">
+          ${field("name", "任务名称", cfg.name, "text", 'maxlength="120"')}
+          ${agent ? field("workers", "并行 Worker 数", cfg.workers, "number", 'min="1" max="40"') : ""}
+          <label class="routine-toggle-field"><span>加入每日例行</span><span class="memory-switch"><input type="checkbox" role="switch" name="daily_routine"${isRoutineInitially ? " checked" : ""}><span aria-hidden="true"></span></span></label>
+        </div>
+        <div class="actions">${btn(backHref, backLabel)}<button type="submit" value="save" id="cfg-save-btn">${isRoutineInitially ? "保存例行配置" : "保存草稿"}</button><button type="submit" value="start" class="primary" id="cfg-start-btn">${isRoutineInitially ? "保存并单跑一次" : "启动评测"}</button></div>
       </div>
-      <div class="actions">${btn("#/tasks", "返回列表")}<button type="submit" value="save">保存草稿</button><button type="submit" class="primary" value="start">启动评测</button></div>
+      <p role="alert" class="formerror"></p>
     </header>
-    <p role="alert" class="formerror"></p>
+    ${presetBarHtml}
     <div class="setup-panels">
-      <section class="panel" id="sample-editor"></section>
-      <section class="panel basic-config"><h2>基本配置</h2>
+      <div class="setup-left-stack">
+        <section class="panel" id="sample-editor"></section>
         ${
           agent
-            ? `<div class="sut-source-box" id="sut-source-box">
+            ? `<section class="panel sut-source-panel"><div class="sut-source-box" id="sut-source-box">
           <div class="sut-source-head">
-            <strong>代码来源（启动时自动拉取所选分支 / MR 最新代码）</strong>
+            <strong>代码来源（启动时自动拉取所选分支 / MR）</strong>
             <div class="sut-mode-tabs" role="group" aria-label="代码来源模式">
               <button type="button" data-sut-mode="branch" aria-pressed="true">官方 / Fork 分支</button>
               <button type="button" data-sut-mode="mr" aria-pressed="false">MR 号 / 链接</button>
             </div>
           </div>
+          ${recentChipsHtml}
           <div class="sut-source-fields" id="sut-source-fields">
-            <label id="sut-repo-wrap">代码仓库 URL<input type="text" name="sut_repo_url" value="${escapeHTML(cfg.sut_source?.repo_url || "https://gitcode.com/openJiuwen/agent-memory.git")}" placeholder="https://gitcode.com/openJiuwen/agent-memory.git"></label>
+            <label id="sut-repo-wrap">代码仓库 URL<input type="text" name="sut_repo_url" value="${escapeHTML(cfg.sut_source?.repo_url || OFFICIAL_REPO)}" placeholder="${escapeHTML(OFFICIAL_REPO)}"></label>
             <label id="sut-ref-wrap"><span id="sut-ref-label">分支 / Commit</span><input type="text" name="sut_ref" value="${escapeHTML(cfg.sut_source?.ref || "mem2.0")}" placeholder="如 mem2.0、feat/my-branch 或 commit SHA"></label>
             <button type="button" id="sut-resolve-btn">校验分支</button>
           </div>
           <p class="sut-resolve-result" id="sut-resolve-result" aria-live="polite"></p>
-        </div>`
+        </div></section>`
             : ""
         }
-        ${environmentFields(cfg)}
+      </div>
+      <section class="panel basic-config"><h2>模型与运行配置</h2>
         <div class="model-settings">
           ${field("endpoint", "LLM API 地址", cfg.endpoint, "url")}
           ${field("model", "模型名称", cfg.model)}
           <label>API Key<input type="password" name="key" autocomplete="off" placeholder="${settings.key_available ? "已配置本机凭据" : "启动时填写，仅用于本次执行"}"></label>
           ${field("max_tokens", "最大输出 Token", cfg.max_tokens, "number", 'min="1" max="131072"')}
         </div>
-        <div class="storage-title"><strong>缓存策略</strong><span>推荐「复用日评共享缓存（只读）」：直接命中当日抽取与向量缓存，且绝不污染日评共享库。</span></div>
-        <div class="cache-settings">${Object.entries(cacheLabels)
-          .map(
-            ([key, label]) =>
-              `<label>${label}${cacheSwitch(key, cfg.cache[key], label)}</label>`,
-          )
-          .join("")}<label>缓存目录<select name="cache_scope">${opt("isolated", "任务独立缓存（默认隔离）", cfg.cache_scope || "isolated")}${opt("shared_ro", "复用日评共享缓存（只读，推荐）", cfg.cache_scope || "isolated")}${opt("shared", "复用日评共享缓存（读写）", cfg.cache_scope || "isolated")}</select></label></div>
-        ${
-          agent
-            ? `<div class="storage-title"><strong>存储后端</strong><span>支持连接本机外部服务，或按任务自动拉起并销毁隔离容器。</span></div>
-        <div class="storage-mode-row">
-          <label>启动模式<select name="backend_mode">${opt("external", "外部后端（连接本机端口）", cfg.backend_mode || "external")}${opt("ephemeral-docker", "按任务自动起删容器（ephemeral-docker）", cfg.backend_mode || "external")}</select></label>
-          <small id="backend-mode-note"></small>
-        </div>
-        <div class="storage-settings" id="storage-ports">
-          ${field("redis_port", "Redis 端口", cfg.redis_port, "number", 'min="1" max="65535"')}
-          ${field("es_port", "Elasticsearch 端口", cfg.es_port, "number", 'min="1" max="65535"')}
-          ${field("milvus_port", "Milvus 端口", cfg.milvus_port, "number", 'min="1" max="65535"')}
-        </div>`
-            : '<div class="storage-title"><strong>存储后端</strong><span>SQLite · 每个任务独立存储</span></div>'
-        }
+        <details class="advanced-config" id="advanced-config">
+          <summary><span class="adv-title">高级运行配置（执行环境 / 缓存 / 存储后端）</span><small id="adv-summary"></small></summary>
+          <div class="adv-body">
+            ${environmentFields(cfg)}
+            <div class="storage-title"><strong>缓存策略</strong><span>推荐「复用日评共享缓存（只读）」：直接命中当日抽取与向量缓存，且绝不污染日评共享库。</span></div>
+            <div class="cache-settings">${Object.entries(cacheLabels)
+              .map(
+                ([key, label]) =>
+                  `<label>${label}${cacheSwitch(key, cfg.cache[key], label)}</label>`,
+              )
+              .join("")}<label>缓存目录<select name="cache_scope">${opt("shared_ro", "复用日评共享缓存（只读，推荐）", cacheScopeVal)}${opt("isolated", "任务独立缓存（完全隔离）", cacheScopeVal)}${opt("shared", "复用日评共享缓存（读写）", cacheScopeVal)}</select></label></div>
+            ${
+              agent
+                ? `<div class="storage-title"><strong>存储后端</strong><span>支持连接本机外部服务，或按任务自动拉起并销毁隔离容器。</span></div>
+            <div class="storage-mode-row">
+              <label>启动模式<select name="backend_mode">${opt("external", "外部后端（连接本机端口）", backendModeVal)}${opt("ephemeral-docker", "按任务自动起删容器（ephemeral-docker）", backendModeVal)}</select></label>
+              <small id="backend-mode-note"></small>
+            </div>
+            <div class="storage-settings" id="storage-ports">
+              ${field("redis_port", "Redis 端口", cfg.redis_port, "number", 'min="1" max="65535"')}
+              ${field("es_port", "Elasticsearch 端口", cfg.es_port, "number", 'min="1" max="65535"')}
+              ${field("milvus_port", "Milvus 端口", cfg.milvus_port, "number", 'min="1" max="65535"')}
+            </div>`
+                : '<div class="storage-title"><strong>存储后端</strong><span>SQLite · 每个任务独立存储</span></div>'
+            }
+          </div>
+        </details>
       </section>
     </div>
     ${
       agent
-        ? `<div class="sdk-mode"><label>Agent Memory 配置方式 <select id="memory-mode"><option value="daily">日评参数 · JSON</option><option value="sdk">插件流程画布 · SDK YAML</option></select></label></div>
-    <fieldset id="daily-fields"><section class="panel memory-text-panel" aria-labelledby="memory-text-title">
+        ? `<div class="sdk-mode"><label>Agent Memory 配置方式 <select id="memory-mode"><option value="daily">日评参数 · 图形 / JSON（推荐）</option><option value="sdk">插件流程画布 · SDK YAML</option></select></label></div>
+    <fieldset id="daily-fields"><section class="panel" id="memory-editor"></section>
+    <details class="panel text-config-fold"><summary>Agent Memory 纯文本配置（JSON，按需展开）</summary><div class="memory-text-panel" aria-labelledby="memory-text-title">
       <div class="rowhead"><h2 id="memory-text-title"><label for="memory-text">Agent Memory 纯文本配置</label></h2>
         <div class="actions"><button type="button" data-memory-action="export">↑ 图形转文本</button><button type="button" data-memory-action="apply">↓ 文本转图形</button></div>
       </div><p class="help" id="memory-text-help">使用 JSON 编辑。修改 defaults 中的默认值会生成覆盖项，删除 overrides 中的参数可恢复默认值。</p>
       <textarea id="memory-text" rows="7" spellcheck="false" autocapitalize="off" aria-describedby="memory-text-help memory-text-status"></textarea>
       <p id="memory-text-status" role="status" aria-live="polite"></p>
-    </section><section class="panel" id="memory-editor"></section>
+    </div></details>
     <section class="panel kv-panel"><div class="rowhead"><h2>自定义参数</h2><button type="button" id="add-kv">+ 添加参数</button></div><p class="help">参数键相对于 memory_api，值支持数值、布尔值和枚举。</p><datalist id="known-parameters"></datalist><div id="kv"></div></section></fieldset>
-    <fieldset id="sdk-fields" hidden disabled><section class="panel"><div class="rowhead"><h2>评测接入方式</h2><label><select id="memory-access" aria-label="评测接入方式"><option value="sdk">SDK 进程内调用</option><option value="mcp">MCP 独立服务</option></select></label></div><p id="memory-access-path" class="muted" role="status"></p></section><section class="panel" id="sdk-editor"></section><section class="panel memory-text-panel"><div class="rowhead"><h2><label for="sdk-text">Agent Memory 纯文本配置</label></h2><div class="actions"><button type="button" id="sdk-export">↓ 画布转 YAML</button><button type="button" id="sdk-apply">↑ YAML 转画布</button></div></div>
-    <textarea id="sdk-text" rows="8" spellcheck="false" aria-describedby="sdk-status"></textarea><p id="sdk-status" role="status"></p></section>
-    <section class="panel"><h2>本次评测</h2><div class="native-fields">
+    <fieldset id="sdk-fields" hidden disabled><section class="panel"><h2>本次评测</h2><div class="native-fields">
     ${field("sdk-cutoff","检索深度 Top K",cfg.cutoff,"number",'min="1" max="200"')}
     <label>Embedding API Key<input type="password" name="embedding-key" autocomplete="off" placeholder="可选，仅用于本次启动"></label>
     <label>精排 API Key<input type="password" name="reranker-key" autocomplete="off" placeholder="可选，仅用于本次启动"></label>
-    </div></section></fieldset>`
+    </div></section><section class="panel"><div class="rowhead"><h2>评测接入方式</h2><label><select id="memory-access" aria-label="评测接入方式"><option value="sdk">SDK 进程内调用</option><option value="mcp">MCP 独立服务</option></select></label></div><p id="memory-access-path" class="muted" role="status"></p></section><section class="panel" id="sdk-editor"></section><details class="panel text-config-fold"><summary>SDK YAML 纯文本配置（按需展开）</summary><div class="memory-text-panel"><div class="rowhead"><h2><label for="sdk-text">Agent Memory 纯文本配置</label></h2><div class="actions"><button type="button" id="sdk-export">↓ 画布转 YAML</button><button type="button" id="sdk-apply">↑ YAML 转画布</button></div></div>
+    <textarea id="sdk-text" rows="8" spellcheck="false" aria-describedby="sdk-status"></textarea><p id="sdk-status" role="status"></p></div></details></fieldset>`
         : `<section class="panel"><h2>${escapeHTML(meta.label)} 配置</h2><div class="native-fields">
     ${field("cutoff", "检索深度 Top K", cfg.cutoff, "number", 'min="1" max="200"')}
     ${Object.entries(meta.fields)
@@ -1550,9 +1675,33 @@ async function configPage(id, copy, gen, requestedSubject) {
       .join("")}</div></section>`
     }`;
     const collectMemory = agent ? mountMemoryModes(form, settings, cfg, sdkYaml, task && cfg.subject_id === initial ? id : null, copy) : null;
+    const advSummary = form.querySelector("#adv-summary");
+    function updateAdvSummary() {
+      if (!advSummary) return;
+      const scopeMap = { shared_ro: "共享只读缓存", isolated: "任务独立缓存", shared: "共享读写缓存" };
+      const scopeTxt = scopeMap[form.elements.cache_scope?.value] || "共享只读缓存";
+      const machineTxt = form.elements.machine?.value || "";
+      const parts = [scopeTxt];
+      if (agent) {
+        const bm = form.elements.backend_mode?.value || "external";
+        parts.push(bm === "ephemeral-docker" ? "ephemeral-docker" : `外部后端(${form.elements.redis_port?.value || cfg.redis_port})`);
+      } else {
+        parts.push("SQLite");
+      }
+      if (machineTxt) parts.push(machineTxt);
+      advSummary.textContent = parts.join(" · ");
+    }
+    form.addEventListener("input", () => {
+      formDirty = true;
+      updateAdvSummary();
+    });
+    form.addEventListener("change", () => {
+      formDirty = true;
+      updateAdvSummary();
+    });
+
     let sutMode = "branch";
     if (agent) {
-      const OFFICIAL_REPO = "https://gitcode.com/openJiuwen/agent-memory.git";
       const sutBox = form.querySelector("#sut-source-box");
       const sutFields = form.querySelector("#sut-source-fields");
       const sutRepoWrap = form.querySelector("#sut-repo-wrap");
@@ -1561,11 +1710,9 @@ async function configPage(id, copy, gen, requestedSubject) {
       const sutRefInput = form.querySelector('input[name="sut_ref"]');
       const sutResolveBtn = form.querySelector("#sut-resolve-btn");
       const sutResolveMsg = form.querySelector("#sut-resolve-result");
-      const initRepo = cfg.sut_source?.repo_url || "";
+      const recentChipsBox = form.querySelector("#cfg-recent-chips");
       const initRef = cfg.sut_source?.ref || "";
-      const isOfficialInitRepo =
-        !initRepo || initRepo.toLowerCase() === OFFICIAL_REPO.toLowerCase();
-      if (initRef && isOfficialInitRepo && /^(?:mr#|pr#|!|refs\/(?:merge-requests|pull)\/)/i.test(initRef)) {
+      if (initRef && /^(?:mr#|pr#|!|refs\/(?:merge-requests|pull)\/)/i.test(initRef)) {
         sutMode = "mr";
       } else {
         sutMode = "branch";
@@ -1581,6 +1728,7 @@ async function configPage(id, copy, gen, requestedSubject) {
           sutRepoInput.value.trim().toLowerCase() !== OFFICIAL_REPO.toLowerCase();
         sutFields.classList.toggle("mr-only", sutMode === "mr" && !mrHasCustomRepo);
         sutRepoWrap.hidden = sutMode === "mr" && !mrHasCustomRepo;
+        if (recentChipsBox) recentChipsBox.hidden = sutMode === "mr";
         if (sutMode === "mr") {
           sutRefLabel.textContent = "MR 号或链接";
           sutRefInput.placeholder = "如 !559、MR#559 或直接粘贴 MR 网页链接";
@@ -1596,6 +1744,13 @@ async function configPage(id, copy, gen, requestedSubject) {
       }
       sutBox.querySelectorAll("[data-sut-mode]").forEach((b) => {
         b.onclick = () => syncSutMode(b.dataset.sutMode);
+      });
+      sutBox.querySelectorAll("[data-cfg-recent-repo]").forEach((b) => {
+        b.onclick = () => {
+          sutRepoInput.value = b.dataset.cfgRecentRepo || OFFICIAL_REPO;
+          sutRefInput.value = b.dataset.cfgRecentRef || "mem2.0";
+          formDirty = true;
+        };
       });
       sutResolveBtn.onclick = async () => {
         sutResolveBtn.disabled = true;
@@ -1613,8 +1768,13 @@ async function configPage(id, copy, gen, requestedSubject) {
           });
           if (res.repo_url) sutRepoInput.value = res.repo_url;
           if (res.ref) sutRefInput.value = res.ref;
-          if (sutMode === "mr" && res.repo_url && res.repo_url.toLowerCase() !== "https://gitcode.com/openjiuwen/agent-memory.git") {
+          if (sutMode === "mr" && res.repo_url && res.repo_url.toLowerCase() !== OFFICIAL_REPO.toLowerCase()) {
             syncSutMode("mr");
+          }
+          if (res.is_official_main && res.commit) {
+            settings.revision = res.commit;
+            const verCode = form.querySelector(".subject-version code");
+            if (verCode) verCode.textContent = res.commit;
           }
           sutResolveMsg.className = "sut-resolve-result ok";
           sutResolveMsg.innerHTML = `校验通过：<code>${escapeHTML(res.short_commit)}</code> · ${escapeHTML(res.repo_label)} @ <code>${escapeHTML(res.ref)}</code>`;
@@ -1637,15 +1797,83 @@ async function configPage(id, copy, gen, requestedSubject) {
         modeNote.textContent = ephem
           ? "启动时按所选检索后端镜像自动拉起独立容器并分配随机端口，任务结束后自动清理容器与卷（记忆快照与日志仍保留于存储浏览器）。"
           : "连接 127.0.0.1 上已启动的 Redis / Elasticsearch / Milvus 端口。";
+        updateAdvSummary();
       }
       modeSel.onchange = syncBackendMode;
       syncBackendMode();
+
+      form.querySelectorAll("[data-apply-preset]").forEach((btnPreset) => {
+        btnPreset.onclick = () => {
+          const presetKey = btnPreset.dataset.applyPreset;
+          const v2Backend = Object.keys(settings.environments?.backends || {}).find((k) =>
+            k.includes(":v2"),
+          );
+          const nextCfg = structuredClone(cfg);
+          nextCfg.name = form.elements.name.value.trim() || cfg.name;
+          nextCfg.endpoint = form.elements.endpoint.value.trim() || cfg.endpoint;
+          nextCfg.model = form.elements.model.value.trim() || cfg.model;
+          nextCfg.sut_source = {
+            repo_url: sutRepoInput.value.trim() || OFFICIAL_REPO,
+            ref: sutRefInput.value.trim() || "mem2.0",
+          };
+          nextCfg.environment = {
+            machine: form.elements.machine?.value || cfg.environment.machine,
+            python_env: form.elements.python_env?.value || cfg.environment.python_env,
+            backend_image: v2Backend || form.elements.backend_image?.value || cfg.environment.backend_image,
+          };
+          nextCfg.cache = {
+            llm: Boolean(form.elements.cache_llm?.checked),
+            embedding: Boolean(form.elements.cache_embedding?.checked),
+          };
+          nextCfg.cache_scope = "shared_ro";
+          nextCfg.backend_mode = "ephemeral-docker";
+          nextCfg.sdk_profile = null;
+          nextCfg.access_mode = "sdk";
+          nextCfg.overrides = {};
+          nextCfg.max_tokens = 65536;
+          nextCfg.cutoff = 50;
+          nextCfg.rewrite = false;
+          if (presetKey === "daily_baseline") {
+            nextCfg.sample = "extended";
+            nextCfg.workers = 5;
+            nextCfg.infer = true;
+            nextCfg.classifier = "llm";
+          } else if (presetKey === "daily_infer_false") {
+            nextCfg.sample = "extended";
+            nextCfg.workers = 5;
+            nextCfg.infer = false;
+            nextCfg.classifier = "keyword";
+          } else if (presetKey === "smoke_8") {
+            nextCfg.sample = "mini";
+            nextCfg.workers = 4;
+            nextCfg.infer = true;
+            nextCfg.classifier = "llm";
+          }
+          const wantRoutineNow = Boolean(form.elements.daily_routine?.checked);
+          const rebuilt = buildForm(nextCfg, taskId, wantRoutineNow);
+          forms.set("agent_memory", rebuilt);
+          if (activeSubjectPanel) activeSubjectPanel.replaceChildren(rebuilt);
+          formDirty = true;
+          notify(`已套用模板「${btnPreset.textContent.trim()}」`);
+        };
+      });
     }
+    updateAdvSummary();
     const collectSample = mountSampleEditor(
       form.querySelector("#sample-editor"),
       settings,
       cfg.sample,
     );
+    const routineInput = form.querySelector('input[name="daily_routine"]');
+    const saveBtn = form.querySelector("#cfg-save-btn");
+    const startBtn = form.querySelector("#cfg-start-btn");
+    if (routineInput && saveBtn && startBtn) {
+      routineInput.onchange = () => {
+        const on = routineInput.checked;
+        saveBtn.textContent = on ? "保存例行配置" : "保存草稿";
+        startBtn.textContent = on ? "保存并单跑一次" : "启动评测";
+      };
+    }
     form.onsubmit = async (ev) => {
       ev.preventDefault();
       const action = ev.submitter?.value || "save";
@@ -1704,27 +1932,37 @@ async function configPage(id, copy, gen, requestedSubject) {
         notify(err.message);
         return;
       }
+      const wantRoutine = raw.has("daily_routine");
+      const savePayload = { ...config, daily_routine: wantRoutine };
       const buttons = [...main.querySelectorAll("button:not(:disabled)")];
       buttons.forEach((b) => (b.disabled = true));
       try {
         const saved = await api(
           taskId ? `/api/tasks/${taskId}/save` : "/api/tasks",
-          config,
+          savePayload,
         );
         taskId = saved.id;
         collectMemory?.saveView(taskId);
         if (action === "start") {
-          await api(`/api/tasks/${taskId}/start`, {
+          let runTaskId = taskId;
+          if (wantRoutine) {
+            // Keep the routine template permanently editable; clone a one-off task for manual run.
+            const clone = await api("/api/tasks", { ...config, daily_routine: false });
+            runTaskId = clone.id;
+          }
+          await api(`/api/tasks/${runTaskId}/start`, {
             config,
             key: String(raw.get("key") || ""),
             service_keys: {embedding: raw.get("embedding-key") || "", reranker: raw.get("reranker-key") || ""},
           });
           form.elements.key.value = "";
-          notify("评测已启动");
-          location.hash = `/task/${taskId}`;
+          formDirty = false;
+          notify(wantRoutine ? "例行配置已保存，已启动单次评测" : "评测已启动");
+          location.hash = `/task/${runTaskId}`;
         } else {
-          notify("草稿已保存");
-          location.hash = "/tasks";
+          formDirty = false;
+          notify(wantRoutine ? "每日例行配置已保存" : "草稿已保存");
+          location.hash = wantRoutine || fromConfigs ? "/configs" : "/tasks";
         }
       } catch (err) {
         msg.textContent = err.message;
@@ -1763,6 +2001,16 @@ async function detail(id, gen) {
     t.status === "running" &&
     (t.daily_batch_id === activeBatchId ||
       String(t.detail || "").includes(activeBatchId));
+  const matchedRoutineTarget = (dailyActive?.available_targets || []).find(
+    (item) =>
+      (t.routine_config_id && item.task_id === t.routine_config_id) ||
+      (t.daily_target_id && item.id === t.daily_target_id) ||
+      (t.daily_run_dir && item.output_dir === t.daily_run_dir),
+  );
+  const routineConfigId = t.routine_config_id || matchedRoutineTarget?.task_id || "";
+  const routineEditBtn = routineConfigId
+    ? btn(`#/config/${routineConfigId}`, "编辑例行配置")
+    : "";
   const detailLiveDuration =
     t.status === "running" && t.started && Number.isFinite(Date.parse(t.started))
       ? `<div class="metric"><span>执行耗时</span><strong data-live-since="${Date.parse(t.started)}">${escapeHTML(duration(t))}</strong></div>`
@@ -1774,13 +2022,13 @@ async function detail(id, gen) {
       btn(
         t.status === "draft" ? `#/config/${id}` : `#/copy/${id}`,
         t.status === "draft" ? "编辑并启动" : "复制配置",
-      ) + (t.status === "running" ? '<button type="button" id="stop-task" class="danger-btn">停止任务</button>' : "") + dailyDiffBtn + reportBtn + storageBtn,
+      ) + routineEditBtn + (t.status === "running" ? '<button type="button" id="stop-task" class="danger-btn">停止任务</button>' : "") + dailyDiffBtn + reportBtn + storageBtn,
       "任务详情",
     ) +
     `<div class="metrics">${metric("任务状态", statusLabels[t.status])}${metric("执行成功率", percent(countRate(t)))}${metric("评测均分", percent(t.score))}${detailLiveDuration}</div>` +
     (showLiveDaily ? renderDailyLiveBar(dailyActive) : "") +
     `<section class="panel"><div class="rowhead"><h2>本次执行</h2>${badge(t)}</div><dl class="meta">
-       <dt>任务 ID</dt><dd><code>${id}</code></dd><dt>触发来源</dt><dd>${escapeHTML(sourceLabel(t))}${t.daily_batch_id ? ` · <code>${escapeHTML(t.daily_batch_id)}</code>` : ""}</dd>${t.created_by ? `<dt>创建人</dt><dd>${escapeHTML(t.created_by)}</dd>` : ""}<dt>开始 / 结束</dt><dd>${time(t.started)} / ${time(t.ended)}</dd><dt>完成题数</dt><dd>${t.completed ?? "—"} / ${t.planned}</dd>
+       <dt>任务 ID</dt><dd><code>${id}</code></dd><dt>触发来源</dt><dd>${escapeHTML(sourceLabel(t))}${t.daily_batch_id ? ` · <a href="#/suite/${encodeURIComponent(t.daily_batch_id)}"><code>${escapeHTML(t.daily_batch_id)}</code></a>` : ""}</dd>${t.created_by ? `<dt>创建人</dt><dd>${escapeHTML(t.created_by)}</dd>` : ""}<dt>开始 / 结束</dt><dd>${time(t.started)} / ${time(t.ended)}</dd><dt>完成题数</dt><dd>${t.completed ?? "—"} / ${t.planned}</dd>
        ${env ? `<dt>配置环境</dt><dd>${escapeHTML(env.machine)} · ${escapeHTML(settings.environments.python_envs[env.python_env]?.name ?? env.python_env)} · ${escapeHTML(env.backend_image)}</dd>` : ""}
        ${agent && resolvedSrc ? `<dt>代码来源</dt><dd><code>${escapeHTML(resolvedSrc.repo_label || resolvedSrc.repo_url || "官方仓")}</code>${resolvedSrc.ref ? ` @ <code>${escapeHTML(resolvedSrc.ref)}</code>` : ""}${resolvedSrc.short_commit ? ` · <code>${escapeHTML(resolvedSrc.short_commit)}</code>` : ""}${resolvedSrc.deps_warning ? `<br><small class="formerror">${escapeHTML(resolvedSrc.deps_warning)}</small>` : ""}</dd>` : ""}
        ${agent ? `<dt>记忆引擎</dt><dd>${escapeHTML(settings.memory_engines[cfg.engine].label)}</dd>` : ""}
@@ -1828,6 +2076,7 @@ async function detail(id, gen) {
   const stopBtn = main.querySelector("#stop-task");
   if (stopBtn) {
     stopBtn.onclick = async () => {
+      if (!window.confirm("确认停止当前运行中的任务？停止后已分配的临时容器会被清理。")) return;
       stopBtn.disabled = true;
       try {
         await api(`/api/tasks/${id}/stop`, {});
@@ -1842,6 +2091,7 @@ async function detail(id, gen) {
   const dailyStopBtn = main.querySelector("#daily-stop-btn");
   if (dailyStopBtn) {
     dailyStopBtn.onclick = async () => {
+      if (!window.confirm("确认优雅停止当前运行中的每日例行评测？停止后将产出阶段报告并回收临时容器。")) return;
       dailyStopBtn.disabled = true;
       try {
         await api("/api/daily/runs/stop", {});
@@ -1854,7 +2104,9 @@ async function detail(id, gen) {
     };
   }
   startLiveClockTicker();
-  if (t.status === "running" || t.status === "queued") timer = setTimeout(() => route(), 4000);
+  if (t.status === "running" || t.status === "queued") {
+    timer = setTimeout(() => route({ preserveScroll: window.scrollY }), 4000);
+  }
 }
 async function storagePage(gen, query) {
   const catalog = await api("/api/explorer");
@@ -2016,25 +2268,6 @@ async function dailyPage(gen, query) {
   const initialTab =
     params.get("tab") === "archive" || !catalog.has_trend ? "archive" : "trend";
   const latestLabel = fmtBatchTime(latestDate);
-  const latestHtmlRuns = (latestDay?.runs || []).filter((r) => r.has_html);
-  const latestChips = latestHtmlRuns
-    .map((r) => {
-      const rUrl = `/daily-reports/${encodeURIComponent(r.date)}/${encodeURIComponent(r.run_name)}/daily_eval_report.html`;
-      const cfgTag = r.config_group ? ` (${r.config_group})` : "";
-      const scoreTxt = r.score != null ? ` · ${percent(r.score)}` : "";
-      return `<a class="daily-report-chip" href="${rUrl}" target="_blank" rel="noopener noreferrer"><span>${escapeHTML(r.subject_name + cfgTag)}</span><strong>${escapeHTML(scoreTxt)}</strong><em>↗</em></a>`;
-    })
-    .join("");
-  const latestSummaryChip = latestDay?.has_summary
-    ? `<a class="daily-report-chip daily-report-chip-summary" href="/daily-reports/${encodeURIComponent(latestDate)}/daily-summary.html" target="_blank" rel="noopener noreferrer"><span>当日汇总对比</span><em>↗</em></a>`
-    : "";
-  const latestBarHtml =
-    latestChips || latestSummaryChip
-      ? `<section class="daily-latest-bar" aria-label="最新正式日评直达">
-           <div class="daily-latest-meta"><strong>最新正式日评</strong><code>${escapeHTML(latestLabel)}</code></div>
-           <div class="daily-latest-links">${latestSummaryChip}${latestChips}</div>
-         </section>`
-      : "";
 
   const subTitle = days.length
     ? `仅展示官方主干 mem2.0 正式每日例行 · ${days.length} 个正式批次 · ${totalRuns} 份报告 · 最新 ${latestLabel}`
@@ -2054,12 +2287,11 @@ async function dailyPage(gen, query) {
          </div>
        </div>
      </div>
-     ${latestBarHtml}
      <div id="daily-pane-trend"${initialTab === "trend" ? "" : " hidden"}>
        ${
          catalog.has_trend && days.length
            ? `<iframe id="daily-trend-frame" class="daily-trend-frame" title="官方主干跨天趋势看板" src="/daily-reports/daily-trend.html?embed=1"></iframe>`
-           : empty("尚未生成官方主干跨天趋势看板", btn("#/tasks?trigger=1", "前往任务管理触发正式例行"))
+           : empty("尚未生成官方主干跨天趋势看板", btn("#/tasks?schedule=1", "前往任务管理设置每日定时"))
        }
      </div>
      <div id="daily-pane-archive"${initialTab === "archive" ? "" : " hidden"}>
@@ -2122,7 +2354,7 @@ async function dailyPage(gen, query) {
   }
   function renderBatches() {
     if (!days.length) {
-      batchesEl.innerHTML = empty("尚无官方主干正式日评", btn("#/tasks?trigger=1", "前往任务管理触发正式例行"));
+      batchesEl.innerHTML = empty("尚无官方主干正式日评", btn("#/tasks?schedule=1", "前往任务管理设置每日定时"));
       syncDailyDiff();
       return;
     }
@@ -2204,9 +2436,11 @@ async function dailyPage(gen, query) {
   renderBatches();
 }
 
-async function route() {
+async function route(opts = {}) {
   clearTimeout(timer);
   clearInterval(clockTimer);
+  activeFormDirtyCheck = null;
+  lastHash = location.hash;
   if (dailyResizeListener) {
     window.removeEventListener("message", dailyResizeListener);
     dailyResizeListener = null;
@@ -2239,16 +2473,23 @@ async function route() {
     else if (page === "storage") await storagePage(gen, query);
     else if (page === "environments") await environmentPage();
     else if (page === "configs") await configLibrary(gen);
-    else if (page === "config" || page === "copy")
+    else if (page === "config" || page === "copy") {
+      const sp = new URLSearchParams(query);
       await configPage(
         id,
         page === "copy",
         gen,
-        new URLSearchParams(query).get("subject"),
+        sp.get("subject"),
+        sp.get("routine") === "1" || sp.get("routine") === "true",
+        sp.get("from") === "configs",
       );
+    }
     else if (page === "suite" && id) await suiteDetailPage(decodeURIComponent(id), gen);
     else if (page === "task" && id) await detail(id, gen);
     else await listPage(gen, query);
+    if (gen === generation && opts.preserveScroll != null) {
+      window.scrollTo(0, opts.preserveScroll);
+    }
   } catch (err) {
     if (gen === generation)
       main.innerHTML = empty(err.message, btn("#/tasks", "返回任务列表"));
@@ -2256,7 +2497,25 @@ async function route() {
     if (gen === generation) main.setAttribute("aria-busy", "false");
   }
 }
+window.addEventListener("beforeunload", (ev) => {
+  if (activeFormDirtyCheck?.()) {
+    ev.preventDefault();
+    ev.returnValue = "";
+  }
+});
 window.addEventListener("hashchange", () => {
+  if (skipGuardOnce) {
+    skipGuardOnce = false;
+    return;
+  }
+  if (activeFormDirtyCheck?.() && location.hash !== lastHash) {
+    if (!window.confirm("当前配置有未保存的修改，确认离开吗？")) {
+      skipGuardOnce = true;
+      location.hash = lastHash;
+      return;
+    }
+  }
+  lastHash = location.hash;
   window.scrollTo(0, 0);
   route();
 });

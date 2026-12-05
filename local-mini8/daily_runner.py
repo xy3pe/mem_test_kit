@@ -687,12 +687,25 @@ def build_daily_trend(reports_root: Path) -> dict[str, Any]:
             item["run_dir"],
         )
     )
-    # Separate primary daily trend rows (latest complete run per date/subject/config/selection)
-    # from superseded same-day reruns and incomplete/failed attempts.
+    # Separate primary daily trend rows (latest complete official non-smoke run per date/subject/config/selection)
+    # from superseded same-day reruns, smoke runs, and incomplete/failed attempts.
+    def _is_smoke_row(r: dict[str, Any]) -> bool:
+        skey = str(r.get("selection_key") or "").strip().lower()
+        rdir = str(r.get("run_dir") or "").strip().lower()
+        planned_q = r.get("planned_questions")
+        if rdir.endswith(("__smoke", "-smoke", "__mini8", "-mini8")):
+            return True
+        if skey and any(tok in skey for tok in ("smoke", "mini", "console-one", "one-")):
+            return True
+        if isinstance(planned_q, int) and 0 < planned_q <= 16:
+            return True
+        return False
+
     latest_complete_idx_by_day_group: dict[tuple[str, str, str, str], int] = {}
     for idx, row in enumerate(rows):
         row.pop("_sort_ts", None)
-        if row["is_complete"] and not row.get("is_custom_branch"):
+        row["is_smoke"] = _is_smoke_row(row)
+        if row["is_complete"] and not row.get("is_custom_branch") and not row["is_smoke"]:
             day_key = (
                 row["run_date"],
                 row["subject_id"],
@@ -727,6 +740,8 @@ def build_daily_trend(reports_root: Path) -> dict[str, Any]:
             if row.get("is_custom_branch"):
                 label = row.get("sut_ref") or row.get("repository") or "自定义分支"
                 row["archive_reason"] = f"自定义分支/Fork（{label}）"
+            elif row.get("is_smoke"):
+                row["archive_reason"] = "冒烟/迷你集（不纳入主趋势）"
             else:
                 row["archive_reason"] = (
                     "已被同日更新运行替代" if row["is_complete"] else "未完成/失败"
