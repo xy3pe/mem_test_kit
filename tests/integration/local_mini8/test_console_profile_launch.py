@@ -193,6 +193,37 @@ class ConsoleProfileHttpAndSuiteTests(unittest.TestCase):
         self.assertEqual(code, 400)
         self.assertIn("禁止", err["error"])
 
+    def test_system_profile_daily_routine_drives_trigger_defaults(self):
+        # Creating a daily_routine=True SystemProfile immediately surfaces in /api/daily/trigger-defaults
+        code, created = self._req("POST", "/api/system-profiles", {
+            "id": "custom_layered_routine",
+            "name": "Agent Memory · 分层例行",
+            "subject_id": "agent_memory",
+            "cutoff": 50,
+            "daily_routine": True,
+            "routine_config_group": "layered_routine",
+            "routine_target_id": "agent_memory__layered_routine",
+            "method": {
+                "base_preset": "l0_l1_layered",
+                "feature_packs": ["write_infer", "hybrid_recall", "layered_index"],
+                "overrides": {},
+            },
+        })
+        self.assertEqual(code, 201)
+        code, td = self._req("GET", "/api/daily/trigger-defaults")
+        self.assertEqual(code, 200)
+        tids = [t["id"] for t in td["available_targets"]]
+        self.assertIn("agent_memory__layered_routine", tids)
+
+        # Toggling daily_routine=False removes it from /api/daily/trigger-defaults
+        code, updated = self._req("POST", f"/api/system-profiles/{created['id']}", {
+            **created,
+            "daily_routine": False,
+        })
+        self.assertEqual(code, 200)
+        code, td2 = self._req("GET", "/api/daily/trigger-defaults")
+        self.assertNotIn("agent_memory__layered_routine", [t["id"] for t in td2["available_targets"]])
+
 
 if __name__ == "__main__":
     unittest.main()

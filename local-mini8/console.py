@@ -394,6 +394,14 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/system-profiles":
                 if post:
                     saved = profiles.save_system_profile(root, body, kit=KIT, created_by=remote_user)
+                    if saved.get("daily_routine"):
+                        daily_trigger.sync_schedule_routine_targets(
+                            _daily_reports_root(self.server),
+                            self.server.bench,
+                            KIT,
+                            root,
+                            added_target_id=saved.get("routine_target_id"),
+                        )
                     return self.respond(201, saved)
                 qp = dict(parse_qsl(url.query))
                 subj_filter = str(qp.get("subject_id") or "").strip() or None
@@ -403,9 +411,47 @@ class Handler(BaseHTTPRequestHandler):
             if match:
                 sp_id, action = match.groups()
                 if delete or (post and action == "delete"):
-                    return self.respond(200, profiles.delete_system_profile(root, sp_id, kit=KIT))
+                    prev_sp = profiles.get_system_profile(root, sp_id, kit=KIT)
+                    res = profiles.delete_system_profile(root, sp_id, kit=KIT)
+                    removed_tid = prev_sp.get("routine_target_id") or sp_id
+                    for leg in tasks.list_routine_configs(root):
+                        if leg.get("routine_target_id") == removed_tid:
+                            tasks.set_daily_routine(tasks.task_dir(root, leg["id"]), False)
+                    daily_trigger.sync_schedule_routine_targets(
+                        _daily_reports_root(self.server),
+                        self.server.bench,
+                        KIT,
+                        root,
+                        removed_target_id=removed_tid,
+                    )
+                    return self.respond(200, res)
                 if post and action is None:
-                    return self.respond(200, profiles.save_system_profile(root, body, profile_id=sp_id, kit=KIT, created_by=remote_user))
+                    prev_tid = ""
+                    try:
+                        prev_tid = str(profiles.get_system_profile(root, sp_id, kit=KIT).get("routine_target_id") or "")
+                    except FileNotFoundError:
+                        pass
+                    saved = profiles.save_system_profile(root, body, profile_id=sp_id, kit=KIT, created_by=remote_user)
+                    if saved.get("daily_routine"):
+                        daily_trigger.sync_schedule_routine_targets(
+                            _daily_reports_root(self.server),
+                            self.server.bench,
+                            KIT,
+                            root,
+                            added_target_id=saved.get("routine_target_id"),
+                        )
+                    elif prev_tid:
+                        for leg in tasks.list_routine_configs(root):
+                            if leg.get("routine_target_id") == prev_tid:
+                                tasks.set_daily_routine(tasks.task_dir(root, leg["id"]), False)
+                        daily_trigger.sync_schedule_routine_targets(
+                            _daily_reports_root(self.server),
+                            self.server.bench,
+                            KIT,
+                            root,
+                            removed_target_id=prev_tid,
+                        )
+                    return self.respond(200, saved)
                 if not post and not delete and action is None:
                     return self.respond(200, profiles.get_system_profile(root, sp_id, kit=KIT))
             if post and path == "/api/eval-sets/preview":

@@ -289,15 +289,67 @@ def _describe_console_routine_target(cfg: Mapping[str, Any], planned: int) -> st
 
 
 def routine_suite_targets(task_root: Path | None, kit: Path) -> list[dict[str, Any]]:
-    """Return enabled daily targets built from editable console routine configs."""
+    """Return enabled daily targets built from SystemProfiles (primary) and legacy routine drafts."""
     if task_root is None:
         return []
-    routines = daily_console.list_routine_configs(task_root)
-    if not routines:
-        return []
+    root = Path(task_root)
     subjects = daily_console.subject_catalog()
     out: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
+
+    # 1. Primary source: SystemProfiles marked daily_routine=True (if system-profiles dir exists)
+    sp_dir = root / "system-profiles"
+    if sp_dir.is_dir():
+        sys_routines = profiles.list_system_profiles(root, kit=kit, routine_only=True)
+        mod_list = profiles.list_model_profiles(root, kit=kit)
+        default_mp = next((m for m in mod_list if m.get("is_default")), mod_list[0] if mod_list else None)
+        for sp in sys_routines:
+            subject_id = str(sp.get("subject_id") or "agent_memory")
+            subject_label = str((subjects.get(subject_id) or {}).get("label") or subject_id)
+            config_group = str(sp.get("routine_config_group") or sp["id"])
+            tid = str(sp.get("routine_target_id") or f"{subject_id}__{config_group}")
+            if tid in seen_ids:
+                continue
+            seen_ids.add(tid)
+            cutoff = int(sp.get("cutoff") or 50)
+            cfg = (
+                profiles.compile_profile_to_console_config(
+                    sp,
+                    default_mp,
+                    sample="extended",
+                    runtime={"cache_scope": "shared", "backend_mode": "ephemeral-docker", "workers": 32},
+                )
+                if default_mp is not None
+                else None
+            )
+            planned = sample_count("extended")
+            meta = profiles.profile_metadata_for_target(sp, default_mp) if default_mp is not None else None
+            out.append(
+                {
+                    "id": tid,
+                    "profile_id": str(sp["id"]),
+                    "enabled": True,
+                    "subject_id": subject_id,
+                    "subject_name": subject_label,
+                    "subject_type": "agent_memory" if subject_id == "agent_memory" else "competitor",
+                    "config_group": config_group,
+                    "output_dir": f"{subject_id}__{config_group}",
+                    "name": str(sp.get("name") or f"{subject_label} · {config_group}"),
+                    "description": _describe_console_routine_target(cfg, planned) if cfg else str(sp.get("description") or ""),
+                    "cutoffs": list(sp.get("cutoffs") or [cutoff]),
+                    "primary_cutoff": cutoff,
+                    "sample": "extended",
+                    "planned": planned,
+                    "config": cfg,
+                    "model_profile": default_mp,
+                    "profile_metadata": meta,
+                    "from_console_config": True,
+                    "from_system_profile": True,
+                }
+            )
+
+    # 2. Merge any non-shadowed legacy daily_routine task drafts
+    routines = daily_console.list_routine_configs(root)
     for task in routines:
         cfg = task.get("config") if isinstance(task.get("config"), dict) else {}
         subject_id = str(cfg.get("subject_id") or "agent_memory")
@@ -305,8 +357,7 @@ def routine_suite_targets(task_root: Path | None, kit: Path) -> list[dict[str, A
         config_group = str(task.get("routine_config_group") or f"routine_{task['id'][:8]}")
         tid = str(task.get("routine_target_id") or f"{subject_id}__{config_group}")
         if tid in seen_ids:
-            config_group = f"{config_group}_{task['id'][:6]}"
-            tid = f"{subject_id}__{config_group}"
+            continue
         seen_ids.add(tid)
         cutoff = int(cfg.get("cutoff") or 50)
         planned = int(task.get("planned") or 0)
@@ -342,7 +393,7 @@ def available_daily_targets(kit: Path, task_root: Path | None = None) -> list[di
 
 
 def _public_target_item(item: Mapping[str, Any]) -> dict[str, Any]:
-    return {k: v for k, v in item.items() if k != "config"}
+    return {k: v for k, v in item.items() if k not in {"config", "model_profile", "profile_metadata"}}
 
 
 def get_trigger_defaults(

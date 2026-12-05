@@ -389,7 +389,7 @@ async function listPage(gen, query) {
       "任务管理",
       "统一管理每日例行、单次评测与跨报告配对 Diff。",
       `<button type="button" id="daily-schedule-toggle">${schedBtnLabel}</button>` +
-        btn("#/config", "+ 新建任务", true),
+        btn("#/launch", "+ 发起评测", true),
     ) +
     schedulePanelHtml +
     `<div class="metrics">${metric("执行记录", totalExecCount)}${metric("运行中", runningExecCount)}${metric("已完成", completedExecCount)}${metric("可对比报告", availableDiffKeys.size)}</div>
@@ -2522,16 +2522,17 @@ async function route(opts = {}) {
   const [path, query] = location.hash.replace(/^#\/?/, "").split("?");
   const [page = "tasks", id] = path.split("/");
   if (page === "reports") history.replaceState(null, "", "#/tasks");
-  const active = ["configs", "config", "copy"].includes(page)
+  const active = ["configs", "profiles", "config", "copy"].includes(page)
         ? "config"
-        : ["launch", "profiles", "environments", "storage", "daily"].includes(page)
+        : ["environments", "storage", "daily"].includes(page)
           ? page
           : "tasks";
   document.querySelectorAll("[data-nav]").forEach((a) => {
     if (a.dataset.nav === active) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   });
-  document.title = `${{ tasks: "任务管理", launch: "发起评测", profiles: "方案库", config: "配置管理", environments: "环境管理", storage: "存储浏览器", daily: "日评趋势" }[active]} · Agent Memory`;
+  const titleMap = { tasks: "任务管理", config: "配置管理", environments: "环境管理", storage: "存储浏览器", daily: "日评趋势" };
+  document.title = `${page === "launch" ? "发起评测" : titleMap[active]} · Agent Memory`;
   main.setAttribute("aria-busy", "true");
   try {
     if (!settings) {
@@ -2543,7 +2544,7 @@ async function route(opts = {}) {
     }
     if (gen !== generation) return;
     if (page === "launch" && typeof launchPage === "function") await launchPage(gen, query);
-    else if (page === "profiles" && typeof profilesPage === "function") await profilesPage(gen, query);
+    else if ((page === "configs" || page === "profiles") && typeof profilesPage === "function") await profilesPage(gen, query);
     else if (page === "daily") await dailyPage(gen, query);
     else if (page === "storage") await storagePage(gen, query);
     else if (page === "environments") await environmentPage(gen);
