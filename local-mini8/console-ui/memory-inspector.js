@@ -2115,7 +2115,7 @@
         renderQuestionsRight();
       } else if (activeTab === "records") {
         renderRecordsMiddleShell();
-        if (fellBackToAll && !recordData) {
+        if (fellBackToAll && (!recordData || recordQuery)) {
           loadRecords(0, { preserveRight: true });
         } else {
           renderRecordListItems();

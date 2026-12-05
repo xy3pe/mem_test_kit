@@ -2539,7 +2539,8 @@ async function route(opts = {}) {
     activeInspectorCleanup = null;
   }
   const gen = ++generation;
-  const [path, query] = location.hash.replace(/^#\/?/, "").split("?");
+  const [path, rawQuery = ""] = location.hash.replace(/^#\/?/, "").split("?");
+  const query = rawQuery.split("#")[0];
   const [page = "tasks", id] = path.split("/");
   main.classList.toggle("is-inspector-page", page === "storage");
   document.body.classList.toggle("is-inspector-page", page === "storage");
