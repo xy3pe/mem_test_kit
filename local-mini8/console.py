@@ -276,7 +276,8 @@ STATIC = {"/": ("index.html", "text/html"), "/console.css": ("console.css", "tex
           "/plugin-canvas.js": ("plugin-canvas.js", "text/javascript"),
           "/plugin-canvas.css": ("plugin-canvas.css", "text/css"),
           "/sample-editor.js": ("sample-editor.js", "text/javascript"),
-          "/memory-editor.js": ("memory-editor.js", "text/javascript")}
+          "/memory-editor.js": ("memory-editor.js", "text/javascript"),
+          "/memory-inspector.js": ("memory-inspector.js", "text/javascript")}
 STATIC.update({"/explorer": ("explorer/index.html", "text/html"),
                "/explorer/app.js": ("explorer/app.js", "text/javascript"),
                "/explorer/style.css": ("explorer/style.css", "text/css")})
@@ -727,19 +728,21 @@ class Handler(BaseHTTPRequestHandler):
                 daily_dir = _safe_daily_child(d_root, d_date, d_run)
                 if not (daily_dir / "daily_eval_report.json").is_file():
                     raise FileNotFoundError("日评报告不存在")
+                daily_task_id = explorer.resolve_report_task(root, date=d_date, run_name=d_run) or ""
+                cur_mem_task_id = task_id if (task.get("config") or {}).get("subject_id", "agent_memory") == "agent_memory" else ""
                 if task_is_base:
                     diff_doc = diff_runs(folder / "run", daily_dir)
                     pair_tasks = [
-                        {"role": "基线任务", "id": task_id, "name": task["config"]["name"], "report_href": f"/reports/{task_id}/daily_eval_report.html"},
-                        {"role": "对照日评", "id": f"{d_date}/{d_run}", "name": diff_doc["head"]["label"], "report_href": f"/daily-reports/{d_date}/{d_run}/daily_eval_report.html"},
+                        {"role": "基线任务", "id": task_id, "task_id": cur_mem_task_id, "name": task["config"]["name"], "report_href": f"/reports/{task_id}/daily_eval_report.html"},
+                        {"role": "对照日评", "id": f"{d_date}/{d_run}", "task_id": daily_task_id, "name": diff_doc["head"]["label"], "report_href": f"/daily-reports/{d_date}/{d_run}/daily_eval_report.html"},
                     ]
                     back_href, back_label = "/#/tasks", "任务管理"
                     export_href = f"/task-vs-daily-diff/{task_id}/{d_date}/{d_run}/task-base"
                 else:
                     diff_doc = diff_runs(daily_dir, folder / "run")
                     pair_tasks = [
-                        {"role": "正式日评基线", "id": f"{d_date}/{d_run}", "name": diff_doc["base"]["label"], "report_href": f"/daily-reports/{d_date}/{d_run}/daily_eval_report.html"},
-                        {"role": "当前任务", "id": task_id, "name": task["config"]["name"], "report_href": f"/reports/{task_id}/daily_eval_report.html"},
+                        {"role": "正式日评基线", "id": f"{d_date}/{d_run}", "task_id": daily_task_id, "name": diff_doc["base"]["label"], "report_href": f"/daily-reports/{d_date}/{d_run}/daily_eval_report.html"},
+                        {"role": "当前任务", "id": task_id, "task_id": cur_mem_task_id, "name": task["config"]["name"], "report_href": f"/reports/{task_id}/daily_eval_report.html"},
                     ]
                     back_href, back_label = f"/#/task/{task_id}", "任务详情"
                     export_href = f"/task-vs-daily-diff/{task_id}/{d_date}/{d_run}"
@@ -765,7 +768,7 @@ class Handler(BaseHTTPRequestHandler):
                     task = tasks.read_task(folder)
                     if not task["has_report"]:
                         raise FileNotFoundError("任务尚未生成报告")
-                    pair.append((role, ident, task["config"]["name"], folder / "run"))
+                    pair.append((role, ident, task["config"]["name"], folder / "run", (task.get("config") or {}).get("subject_id", "agent_memory") == "agent_memory"))
                 diff_doc = diff_runs(pair[0][3], pair[1][3])
                 if ext == "json":
                     return self.respond(200, json.dumps(sanitize_json_value(diff_doc), ensure_ascii=False, indent=2, allow_nan=False).encode(), "application/json", report=True)
@@ -774,8 +777,8 @@ class Handler(BaseHTTPRequestHandler):
                 html = render_daily_diff_html(
                     diff_doc,
                     console_tasks=[
-                        {"role": role, "id": ident, "name": name, "report_href": f"/reports/{ident}/daily_eval_report.html"}
-                        for role, ident, name, _ in pair
+                        {"role": role, "id": ident, "task_id": ident if is_am else "", "name": name, "report_href": f"/reports/{ident}/daily_eval_report.html"}
+                        for role, ident, name, _, is_am in pair
                     ],
                     back_href="/#/tasks",
                     back_label="任务管理",
@@ -800,11 +803,13 @@ class Handler(BaseHTTPRequestHandler):
                     return self.respond(200, json.dumps(sanitize_json_value(diff_doc), ensure_ascii=False, indent=2, allow_nan=False).encode(), "application/json", report=True)
                 if ext == "md":
                     return self.respond(200, render_daily_diff_markdown(diff_doc).encode(), "text/plain", report=True)
+                tid_a = explorer.resolve_report_task(root, date=d_a, run_name=r_a) or ""
+                tid_b = explorer.resolve_report_task(root, date=d_b, run_name=r_b) or ""
                 html = render_daily_diff_html(
                     diff_doc,
                     console_tasks=[
-                        {"role": "基线日评", "id": f"{d_a}/{r_a}", "name": diff_doc["base"]["label"], "report_href": f"/daily-reports/{d_a}/{r_a}/daily_eval_report.html"},
-                        {"role": "对照日评", "id": f"{d_b}/{r_b}", "name": diff_doc["head"]["label"], "report_href": f"/daily-reports/{d_b}/{r_b}/daily_eval_report.html"},
+                        {"role": "基线日评", "id": f"{d_a}/{r_a}", "task_id": tid_a, "name": diff_doc["base"]["label"], "report_href": f"/daily-reports/{d_a}/{r_a}/daily_eval_report.html"},
+                        {"role": "对照日评", "id": f"{d_b}/{r_b}", "task_id": tid_b, "name": diff_doc["head"]["label"], "report_href": f"/daily-reports/{d_b}/{r_b}/daily_eval_report.html"},
                     ],
                     back_href="/#/daily",
                     back_label="日评趋势",
@@ -1010,9 +1015,17 @@ class Handler(BaseHTTPRequestHandler):
         mcp = getattr(self.server, "explorer_mcp", "")
         if path == "/api/explorer" and body is None:
             return self.respond(200, {"tasks": explorer.task_catalog(root), "mcp": bool(mcp)})
+        if path == "/api/explorer/resolve-report" and body is None:
+            date_val = str(params.get("date") or "").strip()
+            run_val = str(params.get("run") or "").strip()
+            return self.respond(200, {"task_id": explorer.resolve_report_task(root, date=date_val, run_name=run_val)})
         match = re.fullmatch(r"/api/explorer/([0-9a-f]{32})/stores", path)
         if match and body is None:
-            return self.respond(200, explorer.store_catalog(tasks.task_dir(root, match[1])))
+            wanted_history = params.get("history")
+            return self.respond(200, explorer.store_catalog(tasks.task_dir(root, match[1]), history=wanted_history))
+        match = re.fullmatch(r"/api/explorer/([0-9a-f]{32})/questions", path)
+        if match and body is None:
+            return self.respond(200, explorer.task_questions_catalog(tasks.task_dir(root, match[1])))
         match = re.fullmatch(r"/api/explorer/(mcp|[0-9a-f]{32}/(?:[0-9a-f]{64}|logs-only))/([a-z]+)", path)
         if not match or (match[2] == "logs") != (body is None):
             return self.respond(404, {"error": "未知的浏览器接口"})

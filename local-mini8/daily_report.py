@@ -3136,9 +3136,16 @@ def _render_question_detail_body_html(
         if is_failed
         else ""
     )
+    mem_slot_html = (
+        f'<div class="q-mem-links" data-qid="{escape(str(q.get("query_id") or ""))}" '
+        f'data-hid="{escape(str(q.get("history_id") or ""))}" hidden></div>'
+        if q.get("history_id")
+        else ""
+    )
     return (
         f'<div class="diag-body">'
         f"{perf_strip_html}"
+        f"{mem_slot_html}"
         f"{reason_html}"
         f'<div class="kv-grid">{"".join(kv_rows)}</div>'
         f"{gold_html}{ctx_html}"
@@ -3752,8 +3759,9 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
         "</div></div>"
     )
     safe_run_slug = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(s1.get("run_id") or "report")).strip("_") or "report"
+    subject_type_slug = str(s1.get("subject_type") or s1.get("subject_id") or "agent_memory")
     sec3_q = (
-        f'{sec3_toolbar_html}<div class="scroll"><table id="q-detail-table" class="wide-table" data-view="overview" data-run-id="{escape(safe_run_slug)}">'
+        f'{sec3_toolbar_html}<div class="scroll"><table id="q-detail-table" class="wide-table" data-view="overview" data-run-id="{escape(safe_run_slug)}" data-subject-type="{escape(subject_type_slug)}">'
         f"<thead><tr>{q_thead}</tr></thead>"
         f"<tbody>{''.join(q_tbody_parts)}</tbody>"
         f"</table></div>{pager_html}"
@@ -4382,6 +4390,52 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
       }});
       if (qids.length) window.open('/#/launch?query_ids=' + encodeURIComponent(qids.join(',')), '_blank', 'noopener,noreferrer');
     }});
+  }}
+  if ((location.protocol === 'http:' || location.protocol === 'https:') && table.getAttribute('data-subject-type') === 'agent_memory') {{
+    var attachMemoryLinks = function(taskId) {{
+      if (!taskId) return;
+      var slots = table.querySelectorAll('.q-mem-links[data-hid]');
+      var histCounts = {{}};
+      slots.forEach(function(s) {{
+        var h = s.getAttribute('data-hid') || '';
+        if (h) histCounts[h] = (histCounts[h] || 0) + 1;
+      }});
+      slots.forEach(function(slot) {{
+        var hid = slot.getAttribute('data-hid') || '';
+        var qid = slot.getAttribute('data-qid') || '';
+        if (!hid) return;
+        var a = document.createElement('a');
+        a.className = 'chip';
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.href = '/#/storage?task=' + encodeURIComponent(taskId) + '&history=' + encodeURIComponent(hid) + (qid ? '&query=' + encodeURIComponent(qid) : '');
+        a.textContent = '查看该样本记忆 ↗';
+        a.style.textDecoration = 'none';
+        var note = document.createElement('span');
+        note.style.marginLeft = '8px';
+        note.style.fontSize = '0.78rem';
+        note.style.color = 'var(--muted, #71717a)';
+        var cnt = histCounts[hid] || 1;
+        note.textContent = cnt > 1 ? ('对话样本 ' + hid + '（共 ' + cnt + ' 题共用同一记忆库）') : ('对话样本 ' + hid + '（独立记忆库 · 1 对 1）');
+        slot.innerHTML = '';
+        slot.style.margin = '6px 0';
+        slot.appendChild(a);
+        slot.appendChild(note);
+        slot.hidden = false;
+      }});
+    }};
+    var directMatch = /^\/reports\/([0-9a-f]{{32}})(?:\/|$)/.exec(location.pathname);
+    if (directMatch) {{
+      attachMemoryLinks(directMatch[1]);
+    }} else {{
+      var dailyMatch = /^\/daily-reports\/([^/]+)\/([^/]+)\/daily_eval_report\.html$/.exec(location.pathname);
+      if (dailyMatch && typeof fetch === 'function') {{
+        fetch('/api/explorer/resolve-report?date=' + encodeURIComponent(dailyMatch[1]) + '&run=' + encodeURIComponent(dailyMatch[2]))
+          .then(function(r) {{ return r.ok ? r.json() : null; }})
+          .then(function(d) {{ if (d && d.task_id) attachMemoryLinks(d.task_id); }})
+          .catch(function() {{}});
+      }}
+    }}
   }}
   var tb = document.getElementById('q-toolbar');
   if (tb) {{

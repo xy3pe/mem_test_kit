@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
-  <title>存储浏览器 · Agent Memory</title>
+  <title>记忆检视 · Agent Memory</title>
   <link rel="stylesheet" href="/explorer/style.css">
   <script type="module" src="/explorer/app.js"></script>
 </head>
@@ -30,21 +30,60 @@
       </div>
     </form>
 
-    <nav class="tabs" aria-label="浏览视图">
-      <button type="button" id="tab-records" aria-controls="records" aria-pressed="true">记忆记录</button>
-      <button type="button" id="tab-search" aria-controls="search" aria-pressed="false">检索轨迹</button>
-      <button type="button" id="tab-redis" aria-controls="backend" aria-pressed="false" hidden>Redis</button>
-      <button type="button" id="tab-elasticsearch" aria-controls="backend" aria-pressed="false" hidden>Elasticsearch</button>
-      <button type="button" id="tab-milvus" aria-controls="backend" aria-pressed="false" hidden>Milvus</button>
-      <button type="button" id="tab-logs" aria-controls="logs" aria-pressed="false">日志</button>
+    <div id="mode-bar" class="mode-bar" hidden>
+      <span id="mode-pill" class="mode-pill"></span>
+      <span id="mode-desc" class="mode-desc"></span>
+    </div>
+
+    <nav class="tabs" aria-label="检视视图">
+      <div class="tab-group" id="tab-group-offline">
+        <span class="tab-group-label" id="tab-group-offline-label">离线检视</span>
+        <button type="button" id="tab-questions" aria-controls="questions" aria-pressed="false" hidden>关联题目 <span id="tab-questions-count" class="tab-count" hidden></span></button>
+        <button type="button" id="tab-records" aria-controls="records" aria-pressed="true"><span id="tab-records-label">记忆快照</span> <span id="tab-records-count" class="tab-count" hidden></span></button>
+        <button type="button" id="tab-logs" aria-controls="logs" aria-pressed="false">执行日志</button>
+      </div>
+      <span class="tabs-sep" id="tabs-sep" aria-hidden="true"></span>
+      <div class="tab-group" id="tab-group-live">
+        <span class="tab-group-label" id="tab-group-live-label">底层诊断</span>
+        <button type="button" id="tab-search" aria-controls="search" aria-pressed="false">ES 全文试查</button>
+        <button type="button" id="tab-redis" aria-controls="backend" aria-pressed="false" hidden>Redis</button>
+        <button type="button" id="tab-elasticsearch" aria-controls="backend" aria-pressed="false" hidden>Elasticsearch</button>
+        <button type="button" id="tab-milvus" aria-controls="backend" aria-pressed="false" hidden>Milvus</button>
+      </div>
     </nav>
     <p id="explorer-notice" class="explorer-notice" hidden></p>
     <p id="status" class="status muted" role="status" aria-live="polite"></p>
 
     <div id="workspace" class="workspace">
-      <section id="records" class="panel results" aria-labelledby="records-title">
+      <section id="questions" class="panel results" aria-labelledby="questions-title" hidden>
         <div class="panel-heading">
-          <div><h2 id="records-title">记忆记录</h2><p id="count" class="muted">正在读取快照…</p></div>
+          <div>
+            <h2 id="questions-title">关联题目</h2>
+            <p id="questions-summary" class="muted">正在读取该样本关联题目…</p>
+          </div>
+          <div class="q-filters" id="questions-filter-pills" role="group" aria-label="题目筛选">
+            <button type="button" data-qfilter="all" aria-pressed="true">全部</button>
+            <button type="button" data-qfilter="failed" aria-pressed="false">仅错题</button>
+          </div>
+        </div>
+        <div class="inline-search-bar">
+          <input type="search" id="questions-search" aria-label="搜索题目" placeholder="搜索 query_id、题干或错因…">
+        </div>
+        <div id="questions-list" class="question-list"></div>
+        <p class="empty" id="questions-empty" hidden>当前对话样本暂无已落盘的关联评测题目。</p>
+      </section>
+
+      <section id="records" class="panel results" aria-labelledby="records-title">
+        <div id="verify-banner" class="verify-banner" hidden>
+          <div class="verify-banner-top">
+            <button type="button" id="verify-back" class="verify-back-btn">← 返回关联题目</button>
+            <div class="verify-context" id="verify-context"></div>
+            <button type="button" id="verify-close" class="verify-close-btn" title="关闭核查条">退出核查</button>
+          </div>
+          <div class="verify-chips" id="verify-chips" hidden></div>
+        </div>
+        <div class="panel-heading">
+          <div><h2 id="records-title">记忆快照</h2><p id="count" class="muted">正在读取快照…</p></div>
           <label class="filter">层级
             <select id="tier">
               <option value="">全部层级</option>
@@ -57,13 +96,18 @@
             </select>
           </label>
         </div>
+        <form id="record-search-form" class="inline-search-bar" hidden>
+          <input type="search" id="record-query" maxlength="500" aria-label="离线搜索记忆快照" placeholder="离线搜索 L0 / L1 / 全文 / 标签 / 时间 / unit_id…">
+          <button type="submit" class="primary">搜索</button>
+          <button type="button" id="record-query-clear" hidden>清空</button>
+        </form>
         <div class="table-wrap">
-          <table>
-            <thead><tr><th>内容</th><th>层级</th><th>生命周期</th></tr></thead>
+          <table class="records-table">
+            <thead><tr><th>记忆内容</th><th class="col-tag">层级</th><th class="col-tag">状态</th></tr></thead>
             <tbody id="record-rows"></tbody>
           </table>
         </div>
-        <p class="empty" id="records-empty" hidden>当前范围和层级下没有记忆记录。</p>
+        <p class="empty" id="records-empty" hidden>当前范围与筛选条件下没有记忆记录。</p>
         <div class="pager">
           <span id="page-range" class="muted"></span>
           <div>
@@ -74,14 +118,14 @@
       </section>
 
       <section id="search" class="panel results" aria-labelledby="search-title" hidden>
-        <div class="panel-heading"><div><h2 id="search-title">检索轨迹</h2>
-          <p id="search-help" class="muted">调用活动 MemoryAPI，查看各检索阶段的候选数与耗时。</p></div></div>
+        <div class="panel-heading"><div><h2 id="search-title">ES 全文试查</h2>
+          <p id="search-help" class="muted">仅对当前任务的 Elasticsearch L2 全文索引做诊断试查，不等同于完整多路混合检索。</p></div></div>
         <form id="search-form" class="search-form">
           <label>查询 <input name="query" required maxlength="4000" placeholder="输入要检索的内容"></label>
           <div class="search-options">
             <label>Top K <input name="top-k" type="number" value="5" min="1" max="50" required></label>
             <label id="pipeline-option">检索管线 <input name="pipeline" maxlength="128" placeholder="服务默认管线"></label>
-            <button class="primary" type="submit">检索</button>
+            <button class="primary" type="submit">试查</button>
           </div>
         </form>
         <div id="search-output" hidden>
@@ -96,10 +140,12 @@
 
       <section class="panel detail" aria-labelledby="detail-title">
         <div class="panel-heading"><div><h2 id="detail-title">记忆详情</h2>
-          <p id="detail-subtitle" class="muted">选择左侧记忆查看详情。</p></div></div>
+          <p id="detail-subtitle" class="muted">点击左侧题目召回项或记忆快照，在此查看对应落库记忆的完整内容。</p></div></div>
+        <div id="detail-origin" class="detail-origin" hidden></div>
         <div id="detail-body" hidden></div>
       </section>
     </div>
+
     <section id="backend" class="workspace" aria-labelledby="backend-title" hidden>
       <div class="panel">
         <div class="panel-heading">
@@ -135,9 +181,10 @@
         <div id="backend-detail" hidden><pre tabindex="0" aria-label="存储记录内容"></pre></div>
       </div>
     </section>
+
     <section id="logs" class="panel" aria-labelledby="logs-title" hidden>
       <div class="panel-heading">
-        <div><h2 id="logs-title">日志</h2>
+        <div><h2 id="logs-title">执行日志</h2>
           <p id="log-range" class="muted">当前日志文件的输出。</p></div>
         <div class="log-controls">
           <button id="log-earlier" type="button" disabled>加载更早日志</button>
@@ -146,7 +193,7 @@
       </div>
       <pre id="log-output" tabindex="0" aria-label="日志输出"></pre>
     </section>
-    <noscript>请启用 JavaScript 以浏览记忆记录。</noscript>
+    <noscript>请启用 JavaScript 以检视记忆记录。</noscript>
   </main>
 </body>
 </html>

@@ -199,9 +199,10 @@ const backendModeLabels = {
 const selectedReports = new Set();
 const selectedDailyDiff = new Set();
 let dailyResizeListener = null;
+let activeInspectorCleanup = null;
 const reportUrl = (id) => `/reports/${id}/daily_eval_report.html`;
 const reportLink = (id) => `<a href="${reportUrl(id)}" target="_blank" rel="noopener">查看报告 ↗</a>`;
-const storageLink = (id) => `<a href="#/storage?task=${id}">浏览存储</a>`;
+const storageLink = (id) => `<a href="#/storage?task=${id}">记忆检视</a>`;
 const hasStorage = (task) => subjectOf(task.config) === "agent_memory" && task.status !== "draft";
 
 async function listPage(gen, query) {
@@ -397,12 +398,17 @@ async function listPage(gen, query) {
        <div class="toolbar">
          <input type="search" aria-label="搜索任务或批次" placeholder="搜索批次、名称、分支或模型" value="${escapeHTML(taskFilter.q)}">
          <select id="filter-status" aria-label="筛选状态">${opt("", "全部状态", taskFilter.s)}${Object.entries(statusLabels).map(([k, v]) => opt(k, v, taskFilter.s)).join("")}</select>
-         <span class="compare-count" aria-live="polite"></span><button type="button" id="compare" disabled title="仅支持 2 个单任务并排对比">报告对比 ↗</button><button type="button" id="compare-diff" class="primary" disabled title="勾选任意 2 份报告（单任务或例行子报告）发起同题配对 Diff">配对 Diff ↗</button>
+         <div class="compare-bar" id="compare-bar" hidden>
+           <span class="compare-count" aria-live="polite"></span>
+           <button type="button" id="compare-clear" class="btn-sm">清空</button>
+           <button type="button" id="compare-diff" class="primary" disabled title="勾选任意 2 份报告（单任务或例行子报告）发起同题配对 Diff">配对 Diff ↗</button>
+         </div>
        </div>
      </div><div id="rows"></div></section>`;
 
   const rows = main.querySelector("#rows");
-  const compare = main.querySelector("#compare");
+  const compareBar = main.querySelector("#compare-bar");
+  const compareClear = main.querySelector("#compare-clear");
   const compareDiff = main.querySelector("#compare-diff");
   const search = main.querySelector('input[type="search"]');
   const statusSel = main.querySelector("#filter-status");
@@ -586,10 +592,10 @@ async function listPage(gen, query) {
         ? "该项尚无报告"
         : "勾选任意 2 份报告发起同题配对 Diff（先选为基线）";
     }
-    const bothTasks = keys.length === 2 && keys.every((k) => k.startsWith("task:"));
-    compare.disabled = !bothTasks;
+    compareBar.hidden = keys.length === 0;
     compareDiff.disabled = keys.length !== 2;
-    main.querySelector(".compare-count").textContent = `已选 ${keys.length}/2 · 先选为基线`;
+    main.querySelector(".compare-count").textContent =
+      keys.length === 1 ? "已选 1/2（先选为基线，再选 1 份）" : `已选 ${keys.length}/2 · 可发起对比`;
   }
 
   function renderProgressCell(done, planned, status) {
@@ -615,7 +621,7 @@ async function listPage(gen, query) {
       actions.push(`<a href="#/task/${escapeHTML(sub.console_task_id)}">查看配置</a>`);
     }
     if (sub.console_task_id && sub.subject_id === "agent_memory") {
-      actions.push(`<a href="#/storage?task=${escapeHTML(sub.console_task_id)}">存储</a>`);
+      actions.push(`<a href="#/storage?task=${escapeHTML(sub.console_task_id)}">记忆</a>`);
     }
     const titleLabel = sub.config_group
       ? `${sub.subject_name} · ${sub.config_group}`
@@ -898,11 +904,9 @@ async function listPage(gen, query) {
     else selectedReports.delete(key);
     syncSelection();
   };
-  compare.onclick = () => {
-    const keys = [...selectedReports];
-    if (keys.length === 2 && keys.every((k) => k.startsWith("task:"))) {
-      window.open(`/comparisons/${keys[0].slice(5)}/${keys[1].slice(5)}`, "_blank", "noopener");
-    }
+  compareClear.onclick = () => {
+    selectedReports.clear();
+    syncSelection();
   };
   compareDiff.onclick = () => {
     const keys = [...selectedReports];
@@ -2055,7 +2059,7 @@ async function detail(id, gen) {
   const reportBtn = t.has_report
     ? `<a class="btn" href="${reportUrl(id)}" target="_blank" rel="noopener">查看报告 ↗</a>`
     : "";
-  const storageBtn = hasStorage(t) ? btn(`#/storage?task=${id}`, "浏览存储") : "";
+  const storageBtn = hasStorage(t) ? btn(`#/storage?task=${id}`, "记忆检视") : "";
   const activeBatchId = dailyActive?.batch_id || "";
   const showLiveDaily =
     Boolean(dailyActive?.active && activeBatchId) &&
@@ -2171,61 +2175,23 @@ async function detail(id, gen) {
   }
 }
 async function storagePage(gen, query) {
-  const catalog = await api("/api/explorer");
-  if (gen !== generation) return;
-  const sources = catalog.tasks.map(t => [t.id, `${t.name} · #${t.id.slice(0, 8)}`]);
-  if (catalog.mcp) sources.push(["mcp", "本机 MCP 运行时"]);
-  const params = new URLSearchParams(query);
-  const initial = params.get("task") || sources[0]?.[0];
-  if (initial && !sources.some(([id]) => id === initial)) {
-    main.innerHTML = header("存储浏览器", "指定任务没有可浏览的存储。", btn("#/tasks", "返回任务管理"));
+  if (typeof window.mountMemoryInspector !== "function") {
+    main.innerHTML = empty("记忆检视模块加载失败", "请刷新页面后重试。");
     return;
   }
-  main.innerHTML = header("存储浏览器", "查看任务的记忆快照、检索结果与底层存储。") +
-    (sources.length ? `<div class="explorer-controls"><label>任务 ID / 数据来源<select id="explorer-task">${sources.map(([id, label]) => opt(id, label, initial)).join("")}</select></label>
-       <label>记忆范围<select id="explorer-store"></select></label></div><div id="explorer-view"></div>` :
-      empty("尚无可浏览的任务", "启动 Agent Memory 任务后，这里会显示任务日志和已生成的存储。"));
-  if (!sources.length) return;
-  const task = main.querySelector("#explorer-task"), store = main.querySelector("#explorer-store");
-  const view = main.querySelector("#explorer-view");
-  function frame() {
-    const args = new URLSearchParams({task:task.value});
-    if (task.value !== "mcp") args.set("store", store.value || "logs-only");
-    history.replaceState(null, "", "#/storage?" + args);
-    const iframe = document.createElement("iframe");
-    iframe.title = "记忆与存储浏览器";
-    iframe.className = "explorer-frame";
-    iframe.src = "/explorer?" + args;
-    view.replaceChildren(iframe);
-  }
-  async function loadStores(wanted) {
-    const source = task.value;
-    store.replaceChildren();
-    store.disabled = true;
-    store.parentElement.hidden = source === "mcp";
-    view.textContent = "正在读取存储范围…";
-    try {
-      const stores = source === "mcp" ? [] : await api(`/api/explorer/${source}/stores`);
-      if (gen !== generation || task.value !== source) return;
-      store.replaceChildren(
-        ...stores.map((s) =>
-          new Option(
-            s.sample != null ? `${s.name}（样本 #${s.sample}）` : s.name,
-            s.id,
-          ),
-        ),
-      );
-      if (stores.some(s => s.id === wanted)) store.value = wanted;
-      if (!stores.length) store.add(new Option("尚无记忆快照", ""));
-      store.disabled = stores.length < 2;
-      frame();
-    } catch (err) {
-      if (gen === generation && task.value === source) view.textContent = err.message;
-    }
-  }
-  task.onchange = () => loadStores(null);
-  store.onchange = frame;
-  await loadStores(params.get("store"));
+  activeInspectorCleanup = await window.mountMemoryInspector({
+    main,
+    query,
+    api,
+    notify,
+    escapeHTML,
+    opt,
+    percent,
+    statusLabels,
+    empty,
+    btn,
+    isCurrent: () => gen === generation,
+  });
 }
 
 function formatClockDuration(secs) {
@@ -2515,9 +2481,14 @@ async function route(opts = {}) {
     window.removeEventListener("message", dailyResizeListener);
     dailyResizeListener = null;
   }
+  if (activeInspectorCleanup) {
+    try { activeInspectorCleanup(); } catch { /* ignore */ }
+    activeInspectorCleanup = null;
+  }
   const gen = ++generation;
   const [path, query] = location.hash.replace(/^#\/?/, "").split("?");
   const [page = "tasks", id] = path.split("/");
+  main.classList.toggle("is-inspector-page", page === "storage");
   if (page === "reports") history.replaceState(null, "", "#/tasks");
   const active = ["configs", "profiles", "config", "copy"].includes(page)
         ? "config"
@@ -2528,7 +2499,7 @@ async function route(opts = {}) {
     if (a.dataset.nav === active) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   });
-  const titleMap = { tasks: "任务管理", config: "配置管理", environments: "环境管理", storage: "存储浏览器", daily: "日评趋势" };
+  const titleMap = { tasks: "任务管理", config: "配置管理", environments: "环境管理", storage: "记忆检视", daily: "日评趋势" };
   document.title = `${page === "launch" ? "发起评测" : titleMap[active]} · Agent Memory`;
   main.setAttribute("aria-busy", "true");
   try {

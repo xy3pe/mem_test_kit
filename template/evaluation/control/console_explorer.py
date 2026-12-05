@@ -1,6 +1,7 @@
 """Bind the local Explorer to an evaluation task and its recorded storage allocation."""
 
 import json
+import mmap
 import os
 import re
 import socket
@@ -18,8 +19,22 @@ from ..sut.explorer_backends import BackendError, BackendViews
 
 
 HASH = re.compile(r"[a-f0-9]{64}")
-READS = {"list", "get", "search", "redis", "elasticsearch", "milvus", "backends"}
+READS = {"list", "get", "search", "questions", "redis", "elasticsearch", "milvus", "backends"}
+MCP_READS = READS - {"questions"}
 LOG_BYTES = 64 * 1024
+
+_DATASET_LABELS = {
+    "locomo": "LoCoMo",
+    "locomo_refined": "LoCoMo Refined",
+    "longmemeval": "LongMemEval",
+    "personamem": "PersonaMem",
+    "beam": "BEAM",
+    "halumem": "HaluMem",
+    "perltqa_zh": "PerLTQA 中文",
+    "timlmembench_zh": "TimlMemBench 中文",
+    "lifebench_zh": "LifeBench 中文",
+    "groupmembench": "GroupMemBench",
+}
 
 
 def task_catalog(root):
@@ -29,8 +44,52 @@ def task_catalog(root):
             continue
         task = tasks.read_json(path)
         if task["config"].get("subject_id", "agent_memory") == "agent_memory" and task["status"] != "draft":
-            rows.append({"id": task["id"], "name": task["config"]["name"], "created": task["created"]})
+            cfg = task.get("config") or {}
+            rows.append({
+                "id": task["id"],
+                "name": cfg["name"],
+                "created": task["created"],
+                "status": task.get("status", ""),
+                "backend_mode": cfg.get("backend_mode", "external"),
+                "ephemeral_backend_destroyed": bool(task.get("ephemeral_backend_destroyed")),
+                "has_report": bool(task.get("has_report")) or (path.parent / "run/daily_eval_report.json").is_file(),
+                "score": task.get("score"),
+            })
     return sorted(rows, key=lambda t: (t["created"], t["id"]), reverse=True)
+
+
+def resolve_report_task(root, *, date: str, run_name: str) -> str | None:
+    """Resolve a console task ID for a console-served daily report (/daily-reports/<date>/<run_name>/...)."""
+    if not date or not run_name:
+        return None
+    rel_suffix = f"{date}/{run_name}"
+    suffix = f"/{rel_suffix}"
+    candidates: list[tuple[str, str]] = []
+    for path in root.glob("*/task.json"):
+        if not tasks.ID.fullmatch(path.parent.name):
+            continue
+        try:
+            task = tasks.read_json(path)
+        except (OSError, ValueError):
+            continue
+        if (task.get("config") or {}).get("subject_id", "agent_memory") != "agent_memory":
+            continue
+        if task.get("status") == "draft":
+            continue
+        batch = str(task.get("daily_batch_id") or "")
+        run_dir = str(task.get("daily_run_dir") or "").replace("\\", "/").rstrip("/")
+        target_id = str(task.get("daily_target_id") or "")
+        matched = False
+        if run_dir == rel_suffix or run_dir.endswith(suffix):
+            matched = True
+        elif batch == date and (target_id == run_name or run_dir == run_name or run_dir.endswith("/" + run_name)):
+            matched = True
+        if matched:
+            candidates.append((str(task.get("created") or ""), str(task["id"])))
+    if not candidates:
+        return None
+    candidates.sort(reverse=True)
+    return candidates[0][1]
 
 
 def _build_dir(folder):
@@ -39,6 +98,26 @@ def _build_dir(folder):
 
 _HEAD_HISTORY_RE = re.compile(r'"history_id"\s*:\s*("(?:\\.|[^"\\])*")')
 _HEAD_SAMPLE_RE = re.compile(r'"sample_id"\s*:\s*(-?\d+)')
+_HEAD_SOURCE_RE = re.compile(r'"source_id"\s*:\s*("(?:\\.|[^"\\])*")')
+_THINKING_RE = re.compile(r"<mem_thinking>\s*([\s\S]*?)\s*</mem_thinking>", re.IGNORECASE)
+
+
+def _preview_text(text: str, limit: int = 120) -> str:
+    clean = " ".join(str(text or "").split())
+    if len(clean) <= limit:
+        return clean
+    return clean[: max(1, limit - 1)].rstrip() + "…"
+
+
+def _split_model_thinking(raw: str) -> tuple[str, str]:
+    text = str(raw or "")
+    if not text or "<mem_thinking>" not in text.lower():
+        return text, ""
+    thoughts = [m.group(1).strip() for m in _THINKING_RE.finditer(text) if m.group(1).strip()]
+    cleaned = _THINKING_RE.sub("", text).strip()
+    if not cleaned:
+        return text.strip(), ""
+    return cleaned, "\n\n".join(thoughts)
 
 
 def _fast_extract_store_metadata(path):
@@ -99,17 +178,290 @@ def _metadata(path):
     return _store_metadata(path, stat.st_mtime_ns, stat.st_size)
 
 
-def store_catalog(folder):
+def _count_bytes_in_mmap(
+    mm: mmap.mmap, needle: bytes, start: int, end: int, chunk_size: int = 1024 * 1024
+) -> int:
+    total = 0
+    overlap = len(needle) - 1
+    pos = start
+    while pos < end:
+        stop = min(end, pos + chunk_size)
+        view_end = min(end, stop + overlap)
+        total += mm[pos:view_end].count(needle)
+        pos = stop
+    return total
+
+
+@lru_cache(maxsize=1024)
+def _cached_store_unit_stats(path_str: str, mtime_ns: int, size: int) -> tuple[str, int]:
+    """Return (source_id, persisted_unit_count) via streaming mmap scan without full JSON parsing."""
+    del mtime_ns
+    path = Path(path_str)
+    if size <= 65536:
+        doc = tasks.read_json(path)
+        raw = doc.get("persisted_units")
+        unit_count = len(raw) if isinstance(raw, list) else 0
+        return str(doc.get("source_id") or ""), unit_count
+    with path.open("rb") as handle:
+        head = handle.read(4096).decode("utf-8", errors="ignore")
+        sm = _HEAD_SOURCE_RE.search(head)
+        source_id = json.loads(sm.group(1)) if sm else ""
+        with mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as mm:
+            if mm.find(b'\n  "persisted_units": []') != -1:
+                return str(source_id or ""), 0
+            s_idx = mm.find(b'\n  "persisted_units": [')
+            if s_idx != -1:
+                e_idx = mm.find(b"\n  ],", s_idx)
+                if e_idx == -1:
+                    e_idx = mm.find(b"\n  ]\n", s_idx)
+                if e_idx != -1:
+                    # In valid indent=2 JSON, raw newlines cannot appear inside string literals,
+                    # so "\n    {" inside persisted_units matches top-level unit objects 1:1.
+                    return str(source_id or ""), _count_bytes_in_mmap(mm, b"\n    {", s_idx, e_idx)
+    doc = tasks.read_json(path)
+    raw = doc.get("persisted_units")
+    unit_count = len(raw) if isinstance(raw, list) else 0
+    return str(doc.get("source_id") or ""), unit_count
+
+
+def _store_unit_stats(path: Path) -> tuple[str, int]:
+    stat = path.stat()
+    return _cached_store_unit_stats(str(path), stat.st_mtime_ns, stat.st_size)
+
+
+def _is_question_failed(row: dict) -> bool:
+    diag = row.get("diagnosis") if isinstance(row.get("diagnosis"), dict) else {}
+    code = str(diag.get("code") or "")
+    if code:
+        return code != "passed"
+    if row.get("status") not in (None, "succeeded", "ok", "passed"):
+        return True
+    if row.get("passed") is False:
+        return True
+    score = row.get("score")
+    if isinstance(score, (int, float)) and not isinstance(score, bool) and score < 1.0:
+        return True
+    return False
+
+
+def _format_index_range(indices: list[int]) -> str:
+    """Format sorted 1-based report indices concisely (e.g. '#1–#28', '#151', '#12–#14, #45')."""
+    if not indices:
+        return ""
+    uniq = sorted({int(i) for i in indices if isinstance(i, int) and i > 0})
+    if not uniq:
+        return ""
+    runs: list[tuple[int, int]] = []
+    start = prev = uniq[0]
+    for cur in uniq[1:]:
+        if cur == prev + 1:
+            prev = cur
+        else:
+            runs.append((start, prev))
+            start = prev = cur
+    runs.append((start, prev))
+    parts = [f"#{a}" if a == b else f"#{a}–#{b}" for a, b in runs[:4]]
+    if len(runs) > 4:
+        parts.append("…")
+    return ", ".join(parts)
+
+
+@lru_cache(maxsize=64)
+def _cached_report_questions_by_history(
+    report_path_str: str, mtime_ns: int, size: int
+) -> tuple[tuple[dict, ...], dict[str, tuple[dict, ...]]]:
+    del mtime_ns, size
+    doc = tasks.read_json(Path(report_path_str))
+    sec3 = doc.get("3_question_results_and_accuracy")
+    if not isinstance(sec3, dict):
+        return (), {}
+    raw_questions = sec3.get("questions")
+    if not isinstance(raw_questions, list):
+        return (), {}
+    has_primary_flag = any(
+        isinstance(q, dict) and q.get("is_primary_cutoff") is True
+        for q in raw_questions
+    )
+    all_primary: list[dict] = []
+    grouped: dict[str, list[dict]] = {}
+    pos = 0
+    for q in raw_questions:
+        if not isinstance(q, dict):
+            continue
+        if has_primary_flag and not q.get("is_primary_cutoff"):
+            continue
+        pos += 1
+        raw_idx = q.get("index")
+        q_idx = int(raw_idx) if isinstance(raw_idx, int) and not isinstance(raw_idx, bool) and raw_idx > 0 else pos
+        enriched = dict(q)
+        enriched["_report_index"] = q_idx
+        all_primary.append(enriched)
+        hid = str(q.get("history_id") or "")
+        if hid:
+            grouped.setdefault(hid, []).append(enriched)
+    all_primary.sort(key=lambda item: (item["_report_index"], str(item.get("query_id") or "")))
+    return tuple(all_primary), {
+        hid: tuple(sorted(items, key=lambda item: (item["_report_index"], str(item.get("query_id") or ""))))
+        for hid, items in grouped.items()
+    }
+
+
+def _report_questions_data(folder: Path) -> tuple[tuple[dict, ...], dict[str, tuple[dict, ...]]]:
+    report_path = folder / "run/daily_eval_report.json"
+    if not report_path.is_file():
+        return (), {}
+    try:
+        stat = report_path.stat()
+        return _cached_report_questions_by_history(
+            str(report_path), stat.st_mtime_ns, stat.st_size
+        )
+    except (OSError, ValueError, TypeError):
+        return (), {}
+
+
+def _report_questions_index(folder: Path) -> dict[str, tuple[dict, ...]]:
+    return _report_questions_data(folder)[1]
+
+
+def store_catalog(folder, *, history: str | None = None):
+    q_index = _report_questions_index(folder)
     stores = []
-    for path in _build_dir(folder).glob("*.json"):
+    build_dir = _build_dir(folder)
+    if not build_dir.is_dir():
+        return stores
+    for path in build_dir.glob("*.json"):
         if HASH.fullmatch(path.stem):
             try:
-                history, sample, allocation = _metadata(path)
+                hist_id, sample, allocation = _metadata(path)
             except (OSError, ValueError, KeyError, TypeError):
                 continue
-            if allocation:
-                stores.append({"id": path.stem, "name": history, "sample": sample})
+            if not allocation:
+                continue
+            if history is not None and hist_id != history:
+                continue
+            try:
+                source_id, unit_count = _store_unit_stats(path)
+            except (OSError, ValueError, TypeError):
+                source_id, unit_count = "", 0
+            q_rows = q_index.get(hist_id, ())
+            dataset = source_id or (str(q_rows[0].get("source_id") or "") if q_rows else "")
+            dataset_label = (
+                (str(q_rows[0].get("dataset_name") or "") if q_rows else "")
+                or _DATASET_LABELS.get(dataset, dataset)
+            )
+            q_count = len(q_rows)
+            f_count = sum(1 for q in q_rows if _is_question_failed(q))
+            rep_indices = [int(q["_report_index"]) for q in q_rows if q.get("_report_index")]
+            failed_indices = [int(q["_report_index"]) for q in q_rows if q.get("_report_index") and _is_question_failed(q)]
+            rep_q = next((q for q in q_rows if _is_question_failed(q)), q_rows[0] if q_rows else None)
+            rep_diag = rep_q.get("diagnosis") if isinstance(rep_q, dict) and isinstance(rep_q.get("diagnosis"), dict) else {}
+            stores.append({
+                "id": path.stem,
+                "name": hist_id,
+                "sample": sample,
+                "dataset": dataset,
+                "dataset_label": dataset_label,
+                "unit_count": unit_count,
+                "question_count": q_count,
+                "passed_count": q_count - f_count,
+                "failed_count": f_count,
+                "report_indices": rep_indices,
+                "report_index_range": _format_index_range(rep_indices),
+                "failed_indices": failed_indices,
+                "sample_question": _preview_text(rep_q.get("question") or "", 140) if rep_q else "",
+                "sample_query_id": str(rep_q.get("query_id") or "") if rep_q else "",
+                "sample_diagnosis": str(rep_diag.get("label") or "") if (rep_q and _is_question_failed(rep_q)) else "",
+            })
     return sorted(stores, key=lambda s: (s["sample"], s["name"]))
+
+
+def task_questions_catalog(folder: Path) -> dict:
+    """Return task-wide question index in exact report index order (#1..#N), joined with stores."""
+    stores = store_catalog(folder)
+    store_by_hist = {s["name"]: s for s in stores}
+    all_primary, _ = _report_questions_data(folder)
+    has_report = (folder / "run/daily_eval_report.json").is_file()
+    has_report_html = (folder / "run/daily_eval_report.html").is_file()
+
+    items: list[dict] = []
+    ds_agg: dict[str, dict] = {}
+    for s in stores:
+        ds_key = s["dataset"] or "unknown"
+        ds_label = s["dataset_label"] or ds_key
+        entry = ds_agg.setdefault(ds_key, {
+            "dataset": ds_key,
+            "dataset_label": ds_label,
+            "store_count": 0,
+            "failed_store_count": 0,
+            "question_count": 0,
+            "failed_count": 0,
+        })
+        entry["store_count"] += 1
+        if s["failed_count"] > 0:
+            entry["failed_store_count"] += 1
+
+    failed_total = 0
+    for q in all_primary:
+        hist_id = str(q.get("history_id") or "")
+        st = store_by_hist.get(hist_id)
+        failed = _is_question_failed(q)
+        if failed:
+            failed_total += 1
+        diag = q.get("diagnosis") if isinstance(q.get("diagnosis"), dict) else {}
+        ds_key = str(q.get("source_id") or (st["dataset"] if st else "") or "unknown")
+        ds_label = str(
+            q.get("dataset_name")
+            or (st["dataset_label"] if st else "")
+            or _DATASET_LABELS.get(ds_key, ds_key)
+        )
+        entry = ds_agg.setdefault(ds_key, {
+            "dataset": ds_key,
+            "dataset_label": ds_label,
+            "store_count": 0,
+            "failed_store_count": 0,
+            "question_count": 0,
+            "failed_count": 0,
+        })
+        entry["question_count"] += 1
+        if failed:
+            entry["failed_count"] += 1
+        items.append({
+            "index": int(q["_report_index"]),
+            "query_id": str(q.get("query_id") or ""),
+            "history_id": hist_id,
+            "store_id": st["id"] if st else "",
+            "has_snapshot": bool(st),
+            "sample": st["sample"] if st else None,
+            "dataset": ds_key,
+            "dataset_label": ds_label,
+            "question": _preview_text(q.get("question") or "", 200),
+            "passed": not failed,
+            "failed": failed,
+            "score": q.get("score"),
+            "diagnosis_code": str(diag.get("code") or ("passed" if not failed else "unknown")),
+            "diagnosis_label": str(diag.get("label") or ("通过" if not failed else "未通过")),
+            "diagnosis_reason": str(diag.get("reason") or ""),
+            "unit_count": st["unit_count"] if st else 0,
+            "report_index_range": st["report_index_range"] if st else f"#{int(q['_report_index'])}",
+        })
+
+    items.sort(key=lambda r: (r["index"], r["query_id"]))
+    datasets = sorted(
+        ds_agg.values(),
+        key=lambda d: (-d["failed_count"], -d["question_count"], -d["store_count"], d["dataset_label"]),
+    )
+    return {
+        "has_report": has_report,
+        "has_report_html": has_report_html,
+        "count": len(items),
+        "failed_count": failed_total,
+        "passed_count": len(items) - failed_total,
+        "store_count": len(stores),
+        "failed_store_count": sum(1 for s in stores if s["failed_count"] > 0),
+        "datasets": datasets,
+        "stores": stores,
+        "items": items,
+    }
 
 
 @lru_cache(maxsize=16)
@@ -147,23 +499,169 @@ def _trim_incomplete_utf8_tail(data: bytes) -> bytes:
     return data
 
 
+def _unit_search_blob(unit: dict) -> str:
+    parts: list[str] = []
+    for key in ("id", "tier", "lifecycle"):
+        val = unit.get(key)
+        if val:
+            parts.append(str(val))
+    layers = unit.get("layers")
+    if isinstance(layers, dict):
+        for lk in ("l0", "l1", "l2"):
+            lv = layers.get(lk)
+            if lv:
+                parts.append(str(lv))
+    segments = unit.get("segments")
+    if isinstance(segments, list):
+        for seg in segments:
+            if isinstance(seg, dict) and seg.get("content"):
+                parts.append(str(seg["content"]))
+    for key in ("tags", "temporal", "provenance", "source_ref", "user_metadata", "system_metadata"):
+        val = unit.get(key)
+        if val:
+            try:
+                parts.append(json.dumps(val, ensure_ascii=False))
+            except (TypeError, ValueError):
+                parts.append(str(val))
+    return "\n".join(parts).lower()
+
+
 def _record_list(units, payload):
     offset, limit = payload.get("offset", 0), payload.get("limit", 20)
     if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 20:
         raise ValueError("分页参数无效")
+    total_count = len(units)
+    raw_query = payload.get("query")
+    if raw_query is not None:
+        if not isinstance(raw_query, str):
+            raise ValueError("搜索关键词必须为字符串")
+        q_norm = raw_query.strip().lower()
+        if len(q_norm) > 500:
+            raise ValueError("搜索关键词过长")
+        if q_norm:
+            tokens = [tok for tok in q_norm.split() if tok]
+            matched = []
+            for unit in units:
+                blob = _unit_search_blob(unit)
+                if all(tok in blob for tok in tokens):
+                    matched.append(unit)
+            units = matched
+    tier_counts: dict[str, int] = {"": len(units)}
+    for unit in units:
+        tier = str(unit.get("tier") or "")
+        if tier:
+            tier_counts[tier] = tier_counts.get(tier, 0) + 1
     rule = payload.get("filters")
     if rule is not None:
         if not isinstance(rule, dict) or rule.get("field") != "tier" or rule.get("op") != "eq":
             raise ValueError("仅支持按记忆层级过滤")
         units = [u for u in units if u.get("tier") == rule.get("value")]
-    return {"count": len(units), "items": units[offset:offset + limit]}
+    return {
+        "count": len(units),
+        "total_count": total_count,
+        "tier_counts": tier_counts,
+        "items": units[offset:offset + limit],
+    }
+
+
+def _questions_response(folder: Path, history_id: str, units: list[dict]) -> dict:
+    report_path = folder / "run/daily_eval_report.json"
+    has_report = report_path.is_file()
+    q_rows = _report_questions_index(folder).get(history_id, ())
+    unit_ids = {str(u.get("id") or "") for u in units if u.get("id")}
+    items = []
+    failed_count = 0
+    for q in q_rows:
+        failed = _is_question_failed(q)
+        if failed:
+            failed_count += 1
+        diag = q.get("diagnosis") if isinstance(q.get("diagnosis"), dict) else {}
+        ev = q.get("evidence_check") if isinstance(q.get("evidence_check"), dict) else {}
+        raw_ctxs = q.get("retrieved_contexts") if isinstance(q.get("retrieved_contexts"), list) else []
+        ctxs = []
+        for ctx in raw_ctxs:
+            if not isinstance(ctx, dict):
+                continue
+            uid = str(ctx.get("unit_id") or "")
+            ctxs.append({
+                "rank": ctx.get("rank"),
+                "unit_id": uid,
+                "score": ctx.get("score"),
+                "timestamp": ctx.get("timestamp") or "",
+                "speaker": ctx.get("speaker") or "",
+                "content": ctx.get("content") or "",
+                "is_gold": bool(ctx.get("is_gold")),
+                "exists_in_snapshot": bool(uid and uid in unit_ids),
+            })
+        gold_items = []
+        for gi in ev.get("gold_items") or ():
+            if not isinstance(gi, dict):
+                continue
+            gold_items.append({
+                "kind": gi.get("kind") or "",
+                "event_id": gi.get("event_id") or "",
+                "session_id": gi.get("session_id") or "",
+                "timestamp": gi.get("timestamp") or "",
+                "speaker": gi.get("speaker") or "",
+                "text": gi.get("text") or "",
+                "persisted_in_store": gi.get("persisted_in_store"),
+                "retrieved_in_top_k": gi.get("retrieved_in_top_k"),
+                "retrieved_rank": gi.get("retrieved_rank"),
+            })
+        clean_answer, thinking = _split_model_thinking(q.get("model_answer") or "")
+        items.append({
+            "index": int(q.get("_report_index") or 0),
+            "query_id": str(q.get("query_id") or ""),
+            "source_id": str(q.get("source_id") or ""),
+            "dataset_name": str(q.get("dataset_name") or ""),
+            "canonical_family": str(q.get("canonical_family") or q.get("raw_family") or ""),
+            "top_k": q.get("top_k"),
+            "status": str(q.get("status") or ""),
+            "score": q.get("score"),
+            "passed": not failed,
+            "failed": failed,
+            "result_label": str(q.get("result_label") or ""),
+            "question": str(q.get("question") or ""),
+            "question_time": str(q.get("question_time") or ""),
+            "reference_answers": list(q.get("reference_answers") or ()),
+            "model_answer": clean_answer,
+            "model_thinking": thinking,
+            "judge_rationale": str(q.get("judge_rationale") or ""),
+            "error": str(q.get("error") or ""),
+            "diagnosis": {
+                "code": str(diag.get("code") or ("passed" if not failed else "unknown")),
+                "label": str(diag.get("label") or ("通过" if not failed else "未通过")),
+                "reason": str(diag.get("reason") or ""),
+            },
+            "evidence_check": {
+                "gold_total": ev.get("gold_total", 0),
+                "persisted_hits": ev.get("persisted_hits"),
+                "retrieved_hits": ev.get("retrieved_hits"),
+                "first_gold_rank": ev.get("first_gold_rank"),
+                "gold_items": gold_items,
+            },
+            "retrieved_contexts": ctxs,
+        })
+    dataset = items[0]["source_id"] if items else ""
+    dataset_label = items[0]["dataset_name"] if items else _DATASET_LABELS.get(dataset, dataset)
+    return {
+        "history_id": history_id,
+        "dataset": dataset,
+        "dataset_label": dataset_label,
+        "has_report": has_report,
+        "snapshot_unit_count": len(units),
+        "count": len(items),
+        "failed_count": failed_count,
+        "passed_count": len(items) - failed_count,
+        "items": items,
+    }
 
 
 def task_read(folder, store, operation, payload):
     if operation not in READS or not HASH.fullmatch(store):
         raise FileNotFoundError("未找到存储视图")
     path = _build_dir(folder) / (store + ".json")
-    _, _, allocation = _metadata(path)
+    history_id, _, allocation = _metadata(path)
     if allocation is None:
         raise FileNotFoundError("此历史尚无存储分配")
     if allocation.run_id != tasks.read_json(folder / "run/mini8-run.json")["run_id"]:
@@ -175,11 +673,13 @@ def task_read(folder, store, operation, payload):
     if operation == "backends":
         info = backend.describe()
         is_ephemeral = False
+        backend_mode = "external"
         try:
             t_doc = tasks.read_json(folder / "task.json")
+            backend_mode = str((t_doc.get("config") or {}).get("backend_mode") or "external")
             is_ephemeral = (
                 bool(t_doc.get("ephemeral_backend_destroyed"))
-                or (t_doc.get("config") or {}).get("backend_mode") == "ephemeral-docker"
+                or backend_mode == "ephemeral-docker"
             )
         except (OSError, ValueError):
             is_ephemeral = False
@@ -200,6 +700,12 @@ def task_read(folder, store, operation, payload):
             info["backends_offline"] = offline
             if is_ephemeral:
                 info["ephemeral_recycled"] = True
+        info["backend_mode"] = backend_mode
+        info["mode"] = (
+            "live"
+            if (info.get("redis") or info.get("elasticsearch") or info.get("milvus"))
+            else "snapshot"
+        )
         return info
     if operation in {"redis", "elasticsearch", "milvus"}:
         if fields.pop("scope", None) not in (None, scope["org"] + "/" + scope["user"]):
@@ -223,6 +729,8 @@ def task_read(folder, store, operation, payload):
     p_stat = path.stat()
     all_units = _cached_persisted_units(str(path), p_stat.st_mtime_ns, p_stat.st_size)
     units = [u for u in all_units if u.get("scope") == scope]
+    if operation == "questions":
+        return _questions_response(folder, history_id, units)
     if operation == "list":
         return _record_list(units, fields)
     for unit in units:
@@ -272,7 +780,7 @@ def log_page(folder, params):
 
 
 def mcp_read(base, operation, body, params, authorization):
-    if not base or operation not in READS | {"logs"}:
+    if not base or operation not in MCP_READS | {"logs"}:
         raise FileNotFoundError("未配置本机 MCP Explorer")
     headers = {"Authorization": authorization} if authorization else {}
     try:
