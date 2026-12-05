@@ -96,6 +96,26 @@ def _build_dir(folder):
 
 _HEAD_HISTORY_RE = re.compile(r'"history_id"\s*:\s*("(?:\\.|[^"\\])*")')
 _HEAD_SAMPLE_RE = re.compile(r'"sample_id"\s*:\s*(-?\d+)')
+_HEAD_SOURCE_RE = re.compile(r'"source_id"\s*:\s*("(?:\\.|[^"\\])*")')
+_THINKING_RE = re.compile(r"<mem_thinking>\s*([\s\S]*?)\s*</mem_thinking>", re.IGNORECASE)
+
+
+def _preview_text(text: str, limit: int = 120) -> str:
+    clean = " ".join(str(text or "").split())
+    if len(clean) <= limit:
+        return clean
+    return clean[: max(1, limit - 1)].rstrip() + "…"
+
+
+def _split_model_thinking(raw: str) -> tuple[str, str]:
+    text = str(raw or "")
+    if not text or "<mem_thinking>" not in text.lower():
+        return text, ""
+    thoughts = [m.group(1).strip() for m in _THINKING_RE.finditer(text) if m.group(1).strip()]
+    cleaned = _THINKING_RE.sub("", text).strip()
+    if not cleaned:
+        return text.strip(), ""
+    return cleaned, "\n\n".join(thoughts)
 
 
 def _fast_extract_store_metadata(path):
@@ -158,9 +178,30 @@ def _metadata(path):
 
 @lru_cache(maxsize=1024)
 def _cached_store_unit_stats(path_str: str, mtime_ns: int, size: int) -> tuple[str, int]:
-    """Return (source_id, persisted_unit_count) cached by file mtime+size without retaining unit payloads."""
-    del mtime_ns, size
-    doc = tasks.read_json(Path(path_str))
+    """Return (source_id, persisted_unit_count) without full JSON parsing on indented multi-MB snapshots."""
+    del mtime_ns
+    path = Path(path_str)
+    if size <= 65536:
+        doc = tasks.read_json(path)
+        raw = doc.get("persisted_units")
+        unit_count = len(raw) if isinstance(raw, list) else 0
+        return str(doc.get("source_id") or ""), unit_count
+    raw_bytes = path.read_bytes()
+    head = raw_bytes[:4096].decode("utf-8", errors="ignore")
+    sm = _HEAD_SOURCE_RE.search(head)
+    source_id = json.loads(sm.group(1)) if sm else ""
+    if raw_bytes.find(b'\n  "persisted_units": []') != -1:
+        return str(source_id or ""), 0
+    s_idx = raw_bytes.find(b'\n  "persisted_units": [')
+    if s_idx != -1:
+        e_idx = raw_bytes.find(b"\n  ],", s_idx)
+        if e_idx == -1:
+            e_idx = raw_bytes.find(b"\n  ]\n", s_idx)
+        if e_idx != -1:
+            # In valid indent=2 JSON, raw newlines cannot appear inside string literals,
+            # so "\n    {" inside persisted_units matches top-level unit objects 1:1.
+            return str(source_id or ""), raw_bytes.count(b"\n    {", s_idx, e_idx)
+    doc = json.loads(raw_bytes.decode("utf-8"))
     raw = doc.get("persisted_units")
     unit_count = len(raw) if isinstance(raw, list) else 0
     return str(doc.get("source_id") or ""), unit_count
@@ -256,6 +297,8 @@ def store_catalog(folder, *, history: str | None = None):
             )
             q_count = len(q_rows)
             f_count = sum(1 for q in q_rows if _is_question_failed(q))
+            rep_q = next((q for q in q_rows if _is_question_failed(q)), q_rows[0] if q_rows else None)
+            rep_diag = rep_q.get("diagnosis") if isinstance(rep_q, dict) and isinstance(rep_q.get("diagnosis"), dict) else {}
             stores.append({
                 "id": path.stem,
                 "name": hist_id,
@@ -266,8 +309,92 @@ def store_catalog(folder, *, history: str | None = None):
                 "question_count": q_count,
                 "passed_count": q_count - f_count,
                 "failed_count": f_count,
+                "sample_question": _preview_text(rep_q.get("question") or "", 140) if rep_q else "",
+                "sample_query_id": str(rep_q.get("query_id") or "") if rep_q else "",
+                "sample_diagnosis": str(rep_diag.get("label") or "") if (rep_q and _is_question_failed(rep_q)) else "",
             })
     return sorted(stores, key=lambda s: (s["sample"], s["name"]))
+
+
+def task_questions_catalog(folder: Path) -> dict:
+    """Return task-wide question index joined with persisted stores and dataset summaries."""
+    stores = store_catalog(folder)
+    store_by_hist = {s["name"]: s for s in stores}
+    q_index = _report_questions_index(folder)
+    has_report = (folder / "run/daily_eval_report.json").is_file()
+
+    items: list[dict] = []
+    ds_agg: dict[str, dict] = {}
+    for s in stores:
+        ds_key = s["dataset"] or "unknown"
+        ds_label = s["dataset_label"] or ds_key
+        entry = ds_agg.setdefault(ds_key, {
+            "dataset": ds_key,
+            "dataset_label": ds_label,
+            "store_count": 0,
+            "failed_store_count": 0,
+            "question_count": 0,
+            "failed_count": 0,
+        })
+        entry["store_count"] += 1
+        if s["failed_count"] > 0:
+            entry["failed_store_count"] += 1
+
+    failed_total = 0
+    for hist_id, q_rows in q_index.items():
+        st = store_by_hist.get(hist_id)
+        if not st:
+            continue
+        for q in q_rows:
+            failed = _is_question_failed(q)
+            if failed:
+                failed_total += 1
+            diag = q.get("diagnosis") if isinstance(q.get("diagnosis"), dict) else {}
+            ds_key = str(q.get("source_id") or st["dataset"] or "unknown")
+            ds_label = str(q.get("dataset_name") or st["dataset_label"] or _DATASET_LABELS.get(ds_key, ds_key))
+            entry = ds_agg.setdefault(ds_key, {
+                "dataset": ds_key,
+                "dataset_label": ds_label,
+                "store_count": 0,
+                "failed_store_count": 0,
+                "question_count": 0,
+                "failed_count": 0,
+            })
+            entry["question_count"] += 1
+            if failed:
+                entry["failed_count"] += 1
+            items.append({
+                "query_id": str(q.get("query_id") or ""),
+                "history_id": hist_id,
+                "store_id": st["id"],
+                "sample": st["sample"],
+                "dataset": ds_key,
+                "dataset_label": ds_label,
+                "question": _preview_text(q.get("question") or "", 200),
+                "passed": not failed,
+                "failed": failed,
+                "score": q.get("score"),
+                "diagnosis_code": str(diag.get("code") or ("passed" if not failed else "unknown")),
+                "diagnosis_label": str(diag.get("label") or ("通过" if not failed else "未通过")),
+                "unit_count": st["unit_count"],
+            })
+
+    items.sort(key=lambda r: (0 if r["failed"] else 1, r["dataset_label"], r["sample"], r["query_id"]))
+    datasets = sorted(
+        ds_agg.values(),
+        key=lambda d: (-d["failed_count"], -d["question_count"], -d["store_count"], d["dataset_label"]),
+    )
+    return {
+        "has_report": has_report,
+        "count": len(items),
+        "failed_count": failed_total,
+        "passed_count": len(items) - failed_total,
+        "store_count": len(stores),
+        "failed_store_count": sum(1 for s in stores if s["failed_count"] > 0),
+        "datasets": datasets,
+        "stores": stores,
+        "items": items,
+    }
 
 
 @lru_cache(maxsize=16)
@@ -414,6 +541,7 @@ def _questions_response(folder: Path, history_id: str, units: list[dict]) -> dic
                 "retrieved_in_top_k": gi.get("retrieved_in_top_k"),
                 "retrieved_rank": gi.get("retrieved_rank"),
             })
+        clean_answer, thinking = _split_model_thinking(q.get("model_answer") or "")
         items.append({
             "query_id": str(q.get("query_id") or ""),
             "source_id": str(q.get("source_id") or ""),
@@ -428,7 +556,8 @@ def _questions_response(folder: Path, history_id: str, units: list[dict]) -> dic
             "question": str(q.get("question") or ""),
             "question_time": str(q.get("question_time") or ""),
             "reference_answers": list(q.get("reference_answers") or ()),
-            "model_answer": str(q.get("model_answer") or ""),
+            "model_answer": clean_answer,
+            "model_thinking": thinking,
             "judge_rationale": str(q.get("judge_rationale") or ""),
             "error": str(q.get("error") or ""),
             "diagnosis": {
@@ -452,6 +581,7 @@ def _questions_response(folder: Path, history_id: str, units: list[dict]) -> dic
         "dataset": dataset,
         "dataset_label": dataset_label,
         "has_report": has_report,
+        "snapshot_unit_count": len(units),
         "count": len(items),
         "failed_count": failed_count,
         "passed_count": len(items) - failed_count,

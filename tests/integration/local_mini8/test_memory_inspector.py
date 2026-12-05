@@ -298,12 +298,28 @@ class MemoryInspectorIntegrationTests(unittest.TestCase):
         code, qres = req("POST", f"/api/explorer/{task_id}/{store_a}/questions", {"scope": scope_a})
         self.assertEqual(code, 200)
         self.assertEqual(qres["history_id"], "hist_alpha")
+        self.assertEqual(qres["snapshot_unit_count"], 2)
         self.assertEqual(qres["count"], 2)
         self.assertEqual(qres["failed_count"], 1)
         self.assertEqual([q["query_id"] for q in qres["items"]], ["q_alpha_fail", "q_alpha_pass"])
         ctxs = qres["items"][0]["retrieved_contexts"]
         self.assertTrue(ctxs[0]["exists_in_snapshot"])
         self.assertFalse(ctxs[1]["exists_in_snapshot"])
+
+        # 4b) Task-wide question index joins stores + datasets and sorts failed-first
+        code, qcat = req("GET", f"/api/explorer/{task_id}/questions")
+        self.assertEqual(code, 200)
+        self.assertTrue(qcat["has_report"])
+        self.assertEqual(qcat["count"], 3)
+        self.assertEqual(qcat["failed_count"], 1)
+        self.assertEqual(qcat["store_count"], 2)
+        self.assertEqual(qcat["items"][0]["query_id"], "q_alpha_fail")
+        self.assertEqual(qcat["items"][0]["store_id"], store_a)
+        self.assertEqual(qcat["items"][0]["unit_count"], 2)
+        self.assertTrue(qcat["items"][0]["failed"])
+        self.assertEqual(len(qcat["datasets"]), 2)
+        self.assertTrue(qcat["stores"][0]["sample_question"])
+        self.assertEqual(qcat["stores"][0]["sample_query_id"], "q_alpha_fail")
 
         # 5) Backends reports mode="snapshot" and ephemeral_recycled=True
         code, binfo = req("POST", f"/api/explorer/{task_id}/{store_a}/backends", {})
@@ -358,6 +374,70 @@ class MemoryInspectorIntegrationTests(unittest.TestCase):
         self.assertIn("查看样本记忆 ↗", online_diff_html)
         self.assertIn(f"/#/storage?task={tid_a}&amp;history=", online_diff_html)
         self.assertIn(f"/#/storage?task={tid_b}&amp;history=", online_diff_html)
+
+    def test_fast_unit_stats_large_indented_json_and_thinking_split(self):
+        # Verify byte-level counting on > 64 KiB indented snapshot files matches exact len(persisted_units)
+        large_path = self.root / "large_snapshot.json"
+        units = [
+            {
+                "id": f"u_{i}",
+                "tier": "semantic",
+                "layers": {"l0": f"summary {i} " + ("x" * 300), "l1": "nested {\"fake\": true}"},
+                "segments": [{"content": "line1\n    {not a real newline in json}"}],
+            }
+            for i in range(220)
+        ]
+        large_path.write_text(
+            json.dumps(
+                {
+                    "schema_version": 2,
+                    "history_id": "hist_large",
+                    "source_id": "longmemeval",
+                    "sample_id": 9,
+                    "persisted_units": units,
+                    "allocation": None,
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        self.assertGreater(large_path.stat().st_size, 65536)
+        src, cnt = console_explorer._store_unit_stats(large_path)
+        self.assertEqual(src, "longmemeval")
+        self.assertEqual(cnt, 220)
+
+        empty_large = self.root / "empty_large.json"
+        empty_large.write_text(
+            json.dumps(
+                {
+                    "schema_version": 2,
+                    "history_id": "hist_empty",
+                    "source_id": "halumem",
+                    "sample_id": 10,
+                    "key2ids": {"pad": "p" * 70000},
+                    "persisted_units": [],
+                    "allocation": None,
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        self.assertGreater(empty_large.stat().st_size, 65536)
+        src_e, cnt_e = console_explorer._store_unit_stats(empty_large)
+        self.assertEqual(src_e, "halumem")
+        self.assertEqual(cnt_e, 0)
+
+        ans, think = console_explorer._split_model_thinking(
+            "<mem_thinking>\nStep 1: check memory.\n</mem_thinking>\nFinal Answer."
+        )
+        self.assertEqual(ans, "Final Answer.")
+        self.assertEqual(think, "Step 1: check memory.")
+
+        only_think_ans, only_think = console_explorer._split_model_thinking("<mem_thinking>raw</mem_thinking>")
+        self.assertEqual(only_think_ans, "<mem_thinking>raw</mem_thinking>")
+        self.assertEqual(only_think, "")
 
 
 if __name__ == "__main__":

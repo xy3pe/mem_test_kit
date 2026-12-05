@@ -2190,68 +2190,272 @@ async function storagePage(gen, query) {
     main.innerHTML = header("记忆检视", "指定任务没有可检视的记忆快照。", btn("#/tasks", "返回任务管理"));
     return;
   }
+  const hasDeepTarget = Boolean(params.get("store") || params.get("history") || params.get("query") || params.get("unit"));
   main.innerHTML =
     header(
       "记忆检视",
-      "查看被测 Agent Memory 在评测时写入记忆库的记忆快照、关联错题，以及在线后端索引。",
+      "按评测题目或对话样本快速定位，查看被测 Agent Memory 落库的记忆快照、关联错题与在线后端索引。",
     ) +
     (sources.length
-      ? `<div class="explorer-controls">
+      ? `<div class="explorer-topbar">
            <label class="explorer-task-field">评测任务 / 数据来源
              <select id="explorer-task">${sources.map(([id, label]) => opt(id, label, initial)).join("")}</select>
            </label>
-           <label class="explorer-store-field">对话样本
-             <select id="explorer-store"></select>
-           </label>
-           <label class="explorer-search-field" id="explorer-search-wrap">样本过滤
-             <input type="search" id="explorer-store-filter" placeholder="筛选数据集 / history_id" />
-           </label>
-           <label class="switch-inline explorer-failed-toggle" id="explorer-failed-wrap">
-             <span class="memory-switch"><input type="checkbox" role="switch" id="explorer-failed-only" /><span aria-hidden="true"></span></span>
-             <span>仅看有错题</span>
-             <span id="explorer-failed-badge" class="explorer-failed-badge is-zero">0</span>
-           </label>
+           <div class="explorer-current-bar" id="explorer-current-bar" hidden>
+             <div class="explorer-current-meta" id="explorer-current-meta"></div>
+             <div class="explorer-current-actions">
+               <button type="button" id="explorer-prev-item" title="切换到上一项" disabled>← 上一项</button>
+               <button type="button" id="explorer-next-item" title="切换到下一项" disabled>下一项 →</button>
+               <button type="button" id="explorer-toggle-picker" aria-expanded="${String(!hasDeepTarget)}">切换题目 / 样本 ▾</button>
+             </div>
+           </div>
          </div>
+         <section class="explorer-picker" id="explorer-picker" hidden>
+           <div class="picker-toolbar">
+             <div class="picker-mode-tabs" id="picker-mode-tabs" role="tablist" aria-label="查找维度">
+               <button type="button" role="tab" data-picker-mode="questions" aria-selected="true">按题目找 <span class="tab-count" id="picker-q-count">0</span></button>
+               <button type="button" role="tab" data-picker-mode="stores" aria-selected="false">按对话样本 <span class="tab-count" id="picker-s-count">0</span></button>
+             </div>
+             <input type="search" id="explorer-picker-search" class="picker-search" placeholder="搜索题干关键词、query_id、错因或样本 history_id…" aria-label="搜索题目或样本" />
+             <label class="switch-inline explorer-failed-toggle" id="explorer-failed-wrap">
+               <span class="memory-switch"><input type="checkbox" role="switch" id="explorer-failed-only" /><span aria-hidden="true"></span></span>
+               <span>仅看错题</span>
+               <span id="explorer-failed-badge" class="explorer-failed-badge is-zero">0</span>
+             </label>
+           </div>
+           <div class="picker-datasets" id="picker-datasets" role="group" aria-label="按数据集筛选"></div>
+           <div class="picker-list" id="picker-list"></div>
+           <div class="picker-footer" id="picker-footer" hidden></div>
+         </section>
          <div id="explorer-view"></div>`
       : empty("尚无可检视的任务", "启动 Agent Memory 评测任务后，这里会显示离线记忆快照、关联题目与执行日志。"));
   if (!sources.length) return;
   const task = main.querySelector("#explorer-task");
-  const store = main.querySelector("#explorer-store");
-  const storeFilter = main.querySelector("#explorer-store-filter");
+  const currentBar = main.querySelector("#explorer-current-bar");
+  const currentMeta = main.querySelector("#explorer-current-meta");
+  const prevBtn = main.querySelector("#explorer-prev-item");
+  const nextBtn = main.querySelector("#explorer-next-item");
+  const togglePickerBtn = main.querySelector("#explorer-toggle-picker");
+  const pickerEl = main.querySelector("#explorer-picker");
+  const modeTabs = main.querySelector("#picker-mode-tabs");
+  const qCountBadge = main.querySelector("#picker-q-count");
+  const sCountBadge = main.querySelector("#picker-s-count");
+  const searchInput = main.querySelector("#explorer-picker-search");
   const failedOnly = main.querySelector("#explorer-failed-only");
   const failedBadge = main.querySelector("#explorer-failed-badge");
-  const searchWrap = main.querySelector("#explorer-search-wrap");
-  const failedWrap = main.querySelector("#explorer-failed-wrap");
+  const datasetsEl = main.querySelector("#picker-datasets");
+  const listEl = main.querySelector("#picker-list");
+  const footerEl = main.querySelector("#picker-footer");
   const view = main.querySelector("#explorer-view");
 
   let allStores = [];
-  let pendingQuery = params.get("query") || "";
-  let pendingUnit = params.get("unit") || "";
+  let allQuestions = [];
+  let allDatasets = [];
+  let pickerMode = "questions";
+  let selectedDataset = "";
+  let pickerOpen = !hasDeepTarget;
+  let visibleLimit = 80;
+  let activeStoreId = "";
+  let activeQueryId = params.get("query") || "";
+  let activeUnitId = params.get("unit") || "";
 
-  function formatStoreOption(s) {
-    const ds = s.dataset_label || s.dataset;
-    const prefix = ds ? `[${ds}] ` : "";
-    const sampleTxt = s.sample != null ? ` · 样本 #${s.sample}` : "";
-    const unitTxt = typeof s.unit_count === "number" ? ` · ${s.unit_count} 条记忆` : "";
-    let qTxt = "";
-    if (s.question_count > 0) {
-      qTxt =
-        s.failed_count > 0
-          ? ` · ${s.passed_count}/${s.question_count} 通过（${s.failed_count} 错）`
-          : ` · ${s.passed_count}/${s.question_count} 全部通过`;
+  function setPickerOpen(open) {
+    pickerOpen = open;
+    pickerEl.hidden = task.value === "mcp" || !open;
+    togglePickerBtn.setAttribute("aria-expanded", String(open));
+    togglePickerBtn.textContent = open ? "收起列表 ▴" : "切换题目 / 样本 ▾";
+  }
+
+  function diagClass(code, failed) {
+    if (!failed || code === "passed") return "badge succeeded";
+    if (code && (code.includes("write") || code.includes("extract") || code.includes("error"))) return "badge failed";
+    return "badge interrupted";
+  }
+
+  function filteredItems() {
+    const kw = (searchInput.value || "").trim().toLowerCase();
+    const onlyFailed = failedOnly.checked;
+    if (pickerMode === "questions") {
+      return allQuestions.filter((q) => {
+        if (selectedDataset && q.dataset !== selectedDataset) return false;
+        if (onlyFailed && !q.failed) return false;
+        if (kw) {
+          const hay = `${q.query_id} ${q.question} ${q.history_id} ${q.dataset} ${q.dataset_label} ${q.diagnosis_label}`.toLowerCase();
+          if (!hay.includes(kw)) return false;
+        }
+        return true;
+      });
     }
-    const warn = s.failed_count > 0 ? "⚠ " : "";
-    return `${warn}${prefix}${s.name}${sampleTxt}${unitTxt}${qTxt}`;
+    return allStores.filter((s) => {
+      if (selectedDataset && s.dataset !== selectedDataset) return false;
+      if (onlyFailed && !(s.failed_count > 0)) return false;
+      if (kw) {
+        const hay = `${s.name} ${s.dataset || ""} ${s.dataset_label || ""} #${s.sample ?? ""} ${s.sample_question || ""} ${s.sample_query_id || ""} ${s.sample_diagnosis || ""}`.toLowerCase();
+        if (!hay.includes(kw)) return false;
+      }
+      return true;
+    });
+  }
+
+  function updateCurrentBar() {
+    if (task.value === "mcp") {
+      currentBar.hidden = true;
+      return;
+    }
+    currentBar.hidden = false;
+    const st = allStores.find((s) => s.id === activeStoreId);
+    const curQ = activeQueryId
+      ? allQuestions.find((q) => q.query_id === activeQueryId && (!activeStoreId || q.store_id === activeStoreId))
+      : null;
+    if (!st) {
+      currentMeta.innerHTML = `<span class="muted">当前任务尚无已落盘的记忆快照（仅可查看执行日志）。</span>`;
+    } else {
+      const ds = st.dataset_label || st.dataset;
+      const qStatus =
+        st.question_count > 0
+          ? st.failed_count > 0
+            ? `<span class="badge failed">${st.failed_count} 错 / ${st.question_count} 题</span>`
+            : `<span class="badge succeeded">${st.passed_count}/${st.question_count} 通过</span>`
+          : "";
+      const preview = curQ
+        ? `<div class="explorer-current-q" title="${escapeHTML(curQ.question)}"><code>${escapeHTML(curQ.query_id)}</code> ${escapeHTML(curQ.question)}</div>`
+        : st.sample_question
+          ? `<div class="explorer-current-q" title="${escapeHTML(st.sample_question)}">${st.failed_count > 0 ? "代表错题：" : "关联题干："}${escapeHTML(st.sample_question)}</div>`
+          : "";
+      currentMeta.innerHTML =
+        `<div class="explorer-current-line">` +
+        (ds ? `<span class="badge">${escapeHTML(ds)}</span>` : "") +
+        `<strong>对话样本 <code>${escapeHTML(st.name)}</code></strong>` +
+        `<span class="muted">样本 #${st.sample} · ${st.unit_count} 条记忆</span>` +
+        qStatus +
+        `</div>${preview}`;
+    }
+    const items = filteredItems();
+    const idx =
+      pickerMode === "questions"
+        ? items.findIndex((q) => q.query_id === activeQueryId && q.store_id === activeStoreId)
+        : items.findIndex((s) => s.id === activeStoreId);
+    prevBtn.disabled = items.length < 2 || idx <= 0;
+    nextBtn.disabled = items.length < 2 || (idx >= 0 && idx >= items.length - 1);
+  }
+
+  function renderDatasets() {
+    if (!allDatasets.length) {
+      datasetsEl.replaceChildren();
+      datasetsEl.hidden = true;
+      return;
+    }
+    datasetsEl.hidden = false;
+    const isQ = pickerMode === "questions";
+    const totalCount = isQ ? allQuestions.length : allStores.length;
+    const totalFailed = isQ
+      ? allQuestions.filter((q) => q.failed).length
+      : allStores.filter((s) => s.failed_count > 0).length;
+    const pills = [
+      `<button type="button" class="picker-ds-pill" data-ds="" aria-pressed="${String(selectedDataset === "")}">全部 <span class="picker-ds-num">${totalCount}</span>${totalFailed ? ` <span class="picker-ds-err">${totalFailed} 错</span>` : ""}</button>`,
+    ];
+    for (const d of allDatasets) {
+      const cnt = isQ ? d.question_count : d.store_count;
+      const err = isQ ? d.failed_count : d.failed_store_count;
+      if (isQ && cnt === 0) continue;
+      pills.push(
+        `<button type="button" class="picker-ds-pill" data-ds="${escapeHTML(d.dataset)}" aria-pressed="${String(selectedDataset === d.dataset)}">${escapeHTML(d.dataset_label)} <span class="picker-ds-num">${cnt}</span>${err ? ` <span class="picker-ds-err">${err} 错</span>` : ""}</button>`,
+      );
+    }
+    datasetsEl.innerHTML = pills.join("");
+  }
+
+  function renderPicker() {
+    const isQ = pickerMode === "questions";
+    modeTabs.querySelectorAll("button[data-picker-mode]").forEach((b) => {
+      const m = b.dataset.pickerMode;
+      b.setAttribute("aria-selected", String(m === pickerMode));
+      if (m === "questions") b.disabled = allQuestions.length === 0;
+    });
+    const failedTotal = isQ
+      ? allQuestions.filter((q) => q.failed).length
+      : allStores.filter((s) => s.failed_count > 0).length;
+    const allTotal = isQ ? allQuestions.length : allStores.length;
+    failedBadge.textContent = `${failedTotal} / ${allTotal}`;
+    failedBadge.classList.toggle("is-zero", failedTotal === 0);
+    failedOnly.disabled = failedTotal === 0;
+    renderDatasets();
+
+    const items = filteredItems();
+    if (!items.length) {
+      listEl.innerHTML = `<div class="picker-empty">${allTotal ? "当前筛选条件下无匹配项，可清空关键词或取消「仅看错题」。" : "当前任务尚无已落盘的记忆快照。"}</div>`;
+      footerEl.hidden = true;
+      updateCurrentBar();
+      return;
+    }
+    const slice = items.slice(0, visibleLimit);
+    if (isQ) {
+      listEl.innerHTML = slice
+        .map((q) => {
+          const isActive = q.store_id === activeStoreId && q.query_id === activeQueryId;
+          const scoreTxt = q.score != null ? `${Math.round(Number(q.score) * 100)}%` : "";
+          return `<button type="button" class="picker-row${isActive ? " is-active" : ""}" data-pick-store="${escapeHTML(q.store_id)}" data-pick-query="${escapeHTML(q.query_id)}">
+            <div class="picker-row-top">
+              <div class="picker-row-tags">
+                <span class="badge ${q.passed ? "succeeded" : "failed"}">${q.passed ? "通过" : "未通过"}${scoreTxt ? ` ${scoreTxt}` : ""}</span>
+                ${q.failed && q.diagnosis_label ? `<span class="${diagClass(q.diagnosis_code, true)}">${escapeHTML(q.diagnosis_label)}</span>` : ""}
+                <span class="badge">${escapeHTML(q.dataset_label)}</span>
+                <code class="picker-qid">${escapeHTML(q.query_id)}</code>
+              </div>
+              <span class="picker-sample-chip" title="所属对话样本 ${escapeHTML(q.history_id)}">样本 ${escapeHTML(q.history_id)} · ${q.unit_count} 条记忆</span>
+            </div>
+            <div class="picker-row-q" title="${escapeHTML(q.question)}">${escapeHTML(q.question || "（无题干）")}</div>
+          </button>`;
+        })
+        .join("");
+    } else {
+      listEl.innerHTML = slice
+        .map((s) => {
+          const isActive = s.id === activeStoreId;
+          const qBadge =
+            s.question_count > 0
+              ? s.failed_count > 0
+                ? `<span class="badge failed">${s.failed_count} 错 / ${s.question_count} 题</span>`
+                : `<span class="badge succeeded">${s.passed_count}/${s.question_count} 通过</span>`
+              : `<span class="badge">无报告题目</span>`;
+          return `<button type="button" class="picker-row${isActive ? " is-active" : ""}" data-pick-store="${escapeHTML(s.id)}" data-pick-query="${escapeHTML(s.sample_query_id || "")}">
+            <div class="picker-row-top">
+              <div class="picker-row-tags">
+                ${qBadge}
+                ${s.sample_diagnosis ? `<span class="badge interrupted">${escapeHTML(s.sample_diagnosis)}</span>` : ""}
+                ${s.dataset_label ? `<span class="badge">${escapeHTML(s.dataset_label)}</span>` : ""}
+                <strong class="picker-hist">${escapeHTML(s.name)}</strong>
+                <span class="muted">样本 #${s.sample}</span>
+              </div>
+              <span class="picker-sample-chip">${s.unit_count} 条记忆</span>
+            </div>
+            ${s.sample_question ? `<div class="picker-row-q" title="${escapeHTML(s.sample_question)}">${s.failed_count > 0 ? "代表错题：" : "关联题干："}${escapeHTML(s.sample_question)}</div>` : ""}
+          </button>`;
+        })
+        .join("");
+    }
+    if (items.length > slice.length) {
+      footerEl.hidden = false;
+      footerEl.innerHTML = `<span class="muted">已显示 ${slice.length} / ${items.length} 条${isQ ? "（错题已置顶）" : ""}</span><button type="button" id="picker-load-more">展开更多（剩余 ${items.length - slice.length} 条）</button>`;
+      footerEl.querySelector("#picker-load-more").onclick = () => {
+        visibleLimit += 100;
+        renderPicker();
+      };
+    } else {
+      footerEl.hidden = false;
+      footerEl.innerHTML = `<span class="muted">共 ${items.length} ${isQ ? "道题（错题已置顶，点击任意题目直达其所属样本与记忆）" : "个对话样本"}</span>`;
+    }
+    updateCurrentBar();
   }
 
   function frame() {
     const args = new URLSearchParams({ task: task.value });
     if (task.value !== "mcp") {
-      args.set("store", store.value || "logs-only");
-      const curStore = allStores.find((s) => s.id === store.value);
+      args.set("store", activeStoreId || "logs-only");
+      const curStore = allStores.find((s) => s.id === activeStoreId);
       if (curStore?.name) args.set("history", curStore.name);
-      if (pendingQuery) args.set("query", pendingQuery);
-      if (pendingUnit) args.set("unit", pendingUnit);
+      if (activeQueryId) args.set("query", activeQueryId);
+      if (activeUnitId) args.set("unit", activeUnitId);
     }
     history.replaceState(null, "", "#/storage?" + args);
     const iframe = document.createElement("iframe");
@@ -2259,60 +2463,74 @@ async function storagePage(gen, query) {
     iframe.className = "explorer-frame";
     iframe.src = "/explorer?" + args;
     view.replaceChildren(iframe);
+    updateCurrentBar();
   }
 
-  function rebuildStoreOptions(preferredId) {
-    const kw = (storeFilter.value || "").trim().toLowerCase();
-    const onlyFailed = failedOnly.checked;
-    let visible = allStores.filter((s) => {
-      if (onlyFailed && !(s.failed_count > 0)) return false;
-      if (kw) {
-        const hay = `${s.name} ${s.dataset || ""} ${s.dataset_label || ""} #${s.sample ?? ""}`.toLowerCase();
-        if (!hay.includes(kw)) return false;
-      }
-      return true;
-    });
-    if (preferredId && !visible.some((s) => s.id === preferredId)) {
-      const exact = allStores.find((s) => s.id === preferredId);
-      if (exact) visible = [exact, ...visible];
-    }
-    store.replaceChildren(...visible.map((s) => new Option(formatStoreOption(s), s.id)));
-    if (preferredId && visible.some((s) => s.id === preferredId)) {
-      store.value = preferredId;
-    } else if (!visible.length) {
-      store.add(new Option(allStores.length ? "当前筛选下无匹配样本" : "尚无记忆快照", ""));
-    }
-    store.disabled = visible.length < 2;
+  function selectTarget(storeId, queryId, unitId = "") {
+    activeStoreId = storeId || "";
+    activeQueryId = queryId || "";
+    activeUnitId = unitId || "";
+    renderPicker();
+    frame();
   }
 
-  async function loadStores(wantedStore, wantedHistory) {
+  async function loadTaskCatalog(wantedStore, wantedHistory, wantedQuery, wantedUnit) {
     const source = task.value;
     const isMcpMode = source === "mcp";
     allStores = [];
-    store.replaceChildren();
-    store.disabled = true;
-    store.parentElement.hidden = isMcpMode;
-    searchWrap.hidden = isMcpMode;
-    failedWrap.hidden = isMcpMode;
-    storeFilter.value = "";
+    allQuestions = [];
+    allDatasets = [];
+    selectedDataset = "";
+    visibleLimit = 80;
+    searchInput.value = "";
     failedOnly.checked = false;
-    view.textContent = "正在读取任务记忆样本…";
+    activeStoreId = "";
+    activeQueryId = wantedQuery || "";
+    activeUnitId = wantedUnit || "";
+    currentBar.hidden = isMcpMode;
+    pickerEl.hidden = true;
+    view.textContent = isMcpMode ? "正在连接本机 MCP 运行时…" : "正在加载任务题目与记忆样本索引…";
+    if (isMcpMode) {
+      frame();
+      return;
+    }
     try {
-      const stores = isMcpMode ? [] : await api(`/api/explorer/${source}/stores`);
+      const data = await api(`/api/explorer/${source}/questions`);
       if (gen !== generation || task.value !== source) return;
-      allStores = stores || [];
-      const failedSamples = allStores.filter((s) => s.failed_count > 0).length;
-      failedBadge.textContent = `${failedSamples} / ${allStores.length}`;
-      failedBadge.classList.toggle("is-zero", failedSamples === 0);
-      failedOnly.disabled = failedSamples === 0;
-      let targetId = "";
-      if (wantedStore && allStores.some((s) => s.id === wantedStore)) {
-        targetId = wantedStore;
-      } else if (wantedHistory) {
-        const byHist = allStores.find((s) => s.name === wantedHistory);
-        if (byHist) targetId = byHist.id;
+      allStores = data.stores || [];
+      allQuestions = data.items || [];
+      allDatasets = data.datasets || [];
+      qCountBadge.textContent = String(allQuestions.length);
+      sCountBadge.textContent = String(allStores.length);
+      pickerMode = allQuestions.length > 0 ? "questions" : "stores";
+
+      let targetStore = "";
+      let targetQuery = wantedQuery || "";
+      if (targetQuery) {
+        const matchedQ = allQuestions.find((q) => q.query_id === targetQuery);
+        if (matchedQ) targetStore = matchedQ.store_id;
       }
-      rebuildStoreOptions(targetId);
+      if (!targetStore && wantedStore && allStores.some((s) => s.id === wantedStore)) {
+        targetStore = wantedStore;
+      } else if (!targetStore && wantedHistory) {
+        const byHist = allStores.find((s) => s.name === wantedHistory);
+        if (byHist) targetStore = byHist.id;
+      }
+      if (!targetStore) {
+        if (allQuestions.length > 0) {
+          targetStore = allQuestions[0].store_id;
+          targetQuery = allQuestions[0].query_id;
+        } else if (allStores.length > 0) {
+          targetStore = allStores[0].id;
+        }
+      } else if (!targetQuery) {
+        const firstQ = allQuestions.find((q) => q.store_id === targetStore);
+        if (firstQ) targetQuery = firstQ.query_id;
+      }
+      activeStoreId = targetStore;
+      activeQueryId = targetQuery;
+      setPickerOpen(pickerOpen && allStores.length > 0);
+      renderPicker();
       frame();
     } catch (err) {
       if (gen === generation && task.value === source) view.textContent = err.message;
@@ -2320,34 +2538,54 @@ async function storagePage(gen, query) {
   }
 
   task.onchange = () => {
-    pendingQuery = "";
-    pendingUnit = "";
-    loadStores(null, null);
+    pickerOpen = true;
+    loadTaskCatalog(null, null, "", "");
   };
-  store.onchange = () => {
-    pendingQuery = "";
-    pendingUnit = "";
-    frame();
+  togglePickerBtn.onclick = () => setPickerOpen(!pickerOpen);
+  modeTabs.onclick = (ev) => {
+    const btn = ev.target.closest("button[data-picker-mode]");
+    if (!btn || btn.disabled) return;
+    pickerMode = btn.dataset.pickerMode;
+    visibleLimit = 80;
+    renderPicker();
   };
-  storeFilter.oninput = () => {
-    const prev = store.value;
-    rebuildStoreOptions(prev);
-    if (store.value !== prev) {
-      pendingQuery = "";
-      pendingUnit = "";
-      frame();
-    }
+  datasetsEl.onclick = (ev) => {
+    const pill = ev.target.closest("button[data-ds]");
+    if (!pill) return;
+    selectedDataset = pill.dataset.ds || "";
+    visibleLimit = 80;
+    renderPicker();
+  };
+  searchInput.oninput = () => {
+    visibleLimit = 80;
+    renderPicker();
   };
   failedOnly.onchange = () => {
-    const prev = store.value;
-    rebuildStoreOptions(null);
-    if (store.value !== prev) {
-      pendingQuery = "";
-      pendingUnit = "";
-      frame();
-    }
+    visibleLimit = 80;
+    renderPicker();
   };
-  await loadStores(params.get("store"), params.get("history"));
+  listEl.onclick = (ev) => {
+    const row = ev.target.closest("button[data-pick-store]");
+    if (!row) return;
+    selectTarget(row.dataset.pickStore, row.dataset.pickQuery, "");
+  };
+  function stepSelection(delta) {
+    const items = filteredItems();
+    if (!items.length) return;
+    const curIdx =
+      pickerMode === "questions"
+        ? items.findIndex((q) => q.query_id === activeQueryId && q.store_id === activeStoreId)
+        : items.findIndex((s) => s.id === activeStoreId);
+    const nextIdx = curIdx < 0 ? 0 : Math.min(items.length - 1, Math.max(0, curIdx + delta));
+    const target = items[nextIdx];
+    if (!target) return;
+    if (pickerMode === "questions") selectTarget(target.store_id, target.query_id, "");
+    else selectTarget(target.id, target.sample_query_id || "", "");
+  }
+  prevBtn.onclick = () => stepSelection(-1);
+  nextBtn.onclick = () => stepSelection(1);
+
+  await loadTaskCatalog(params.get("store"), params.get("history"), params.get("query"), params.get("unit"));
 }
 
 function formatClockDuration(secs) {

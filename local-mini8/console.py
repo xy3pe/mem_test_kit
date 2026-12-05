@@ -1022,6 +1022,9 @@ class Handler(BaseHTTPRequestHandler):
         if match and body is None:
             wanted_history = params.get("history")
             return self.respond(200, explorer.store_catalog(tasks.task_dir(root, match[1]), history=wanted_history))
+        match = re.fullmatch(r"/api/explorer/([0-9a-f]{32})/questions", path)
+        if match and body is None:
+            return self.respond(200, explorer.task_questions_catalog(tasks.task_dir(root, match[1])))
         match = re.fullmatch(r"/api/explorer/(mcp|[0-9a-f]{32}/(?:[0-9a-f]{64}|logs-only))/([a-z]+)", path)
         if not match or (match[2] == "logs") != (body is None):
             return self.respond(404, {"error": "未知的浏览器接口"})

@@ -256,6 +256,11 @@ async function loadQuestions() {
       qCountEl.textContent = data.failed_count > 0 ? data.failed_count + " 错 / " + data.count : String(data.count);
       qCountEl.hidden = false;
     }
+    const recCountEl = byId("tab-records-count");
+    if (recCountEl && typeof data.snapshot_unit_count === "number") {
+      recCountEl.textContent = String(data.snapshot_unit_count);
+      recCountEl.hidden = false;
+    }
     if (!openQuestionId && data.items?.length) {
       const firstFailed = data.items.find((q) => q.failed);
       openQuestionId = (firstFailed || data.items[0]).query_id;
@@ -379,6 +384,15 @@ function renderQuestions() {
       if (q.error) addKv("运行报错", q.error);
       body.append(dl);
 
+      if (q.model_thinking) {
+        const thinkEl = node("details", "", "q-thinking");
+        thinkEl.append(
+          node("summary", "查看作答思考过程（" + q.model_thinking.length + " 字）"),
+          node("pre", q.model_thinking),
+        );
+        body.append(thinkEl);
+      }
+
       const actions = node("div", "", "q-body-actions");
       const verifyBtn = node("button", "核查是否落库（搜记忆快照）→", "primary");
       verifyBtn.type = "button";
@@ -390,7 +404,10 @@ function renderQuestions() {
       body.append(node("div", "召回记忆列表（共 " + ctxs.length + " 条 · 点击 unit_id 在右侧查看落库记忆详情）", "q-retrieved-head"));
       if (ctxs.length) {
         const list = node("ul", "", "q-retrieved-list");
-        for (const ctx of ctxs) {
+        const initialCap = 6;
+        let autoLoadTarget = null;
+        const hiddenItems = [];
+        ctxs.forEach((ctx, idx) => {
           const li = node("li", "", "q-retrieved-item" + (ctx.is_gold ? " is-gold" : ""));
           const top = node("div", "", "q-retrieved-top");
           const tags = node("div", "", "q-retrieved-tags");
@@ -411,13 +428,32 @@ function renderQuestions() {
             } else {
               uBtn.title = "点击在右侧查看该条落库记忆完整详情";
               uBtn.addEventListener("click", () => loadRecord(ctx.unit_id, li));
+              if (!autoLoadTarget || (ctx.is_gold && !autoLoadTarget.isGold)) {
+                autoLoadTarget = { unitId: ctx.unit_id, li, isGold: Boolean(ctx.is_gold) };
+              }
             }
             top.append(uBtn);
           }
           li.append(top, node("div", ctx.content || "（无内容预览）", "q-retrieved-snippet"));
+          if (idx >= initialCap && !ctx.is_gold) {
+            li.hidden = true;
+            hiddenItems.push(li);
+          }
           list.append(li);
-        }
+        });
         body.append(list);
+        if (hiddenItems.length) {
+          const moreBtn = node("button", "展开其余 " + hiddenItems.length + " 条召回记忆 ▾", "q-more-btn");
+          moreBtn.type = "button";
+          moreBtn.addEventListener("click", () => {
+            hiddenItems.forEach((el) => { el.hidden = false; });
+            moreBtn.remove();
+          });
+          body.append(moreBtn);
+        }
+        if (autoLoadTarget && byId("detail-body").hidden) {
+          loadRecord(autoLoadTarget.unitId, autoLoadTarget.li);
+        }
       } else {
         body.append(node("p", "本题无召回记录。", "muted"));
       }
@@ -430,7 +466,10 @@ function renderQuestions() {
   }
   if (deepScrollTarget) {
     deepHandled = true;
-    deepScrollTarget.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    const targetTop = deepScrollTarget.getBoundingClientRect().top + window.scrollY;
+    if (targetTop > 260) {
+      window.scrollTo({ top: Math.max(0, targetTop - 16), behavior: "smooth" });
+    }
   }
 }
 
