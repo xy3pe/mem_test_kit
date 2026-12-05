@@ -224,19 +224,24 @@
         <div id="mi-mcp-host" class="mi-mcp-host" hidden></div>
 
         <div id="mi-body" class="mi-body">
-          <aside class="mi-rail" aria-label="对话样本列表">
+          <aside class="mi-rail" aria-label="对话样本与全部题目导航">
             <div class="mi-rail-head">
               <div class="mi-rail-title-row">
-                <strong>对话样本 <span id="mi-rail-total" class="mi-count-chip">0</span></strong>
-                <label class="switch-inline mi-rail-switch" title="仅显示包含错题的对话样本">
-                  <span class="memory-switch"><input type="checkbox" role="switch" id="mi-rail-failed-only" /><span aria-hidden="true"></span></span>
-                  <span>仅错题</span>
-                  <span id="mi-rail-failed-badge" class="explorer-failed-badge is-zero">0</span>
-                </label>
+                <div class="mi-seg-pills mi-rail-mode" id="mi-rail-mode" role="tablist" aria-label="导航维度">
+                  <button type="button" role="tab" data-rail-mode="stores" aria-selected="true">对话样本 <span id="mi-rail-total">0</span></button>
+                  <button type="button" role="tab" data-rail-mode="questions" aria-selected="false">全部题目 <span id="mi-rail-q-total">0</span></button>
+                </div>
               </div>
               <div class="mi-rail-filters">
-                <input type="search" id="mi-rail-search" placeholder="搜数据集 / ID / 题干…" aria-label="筛选对话样本" />
-                <select id="mi-rail-dataset" aria-label="按数据集筛选"><option value="">全部数据集</option></select>
+                <input type="search" id="mi-rail-search" placeholder="跨全任务搜题干 / query_id / 样本…" aria-label="筛选对话样本或题目" />
+                <div class="mi-rail-subrow">
+                  <select id="mi-rail-dataset" aria-label="按数据集筛选"><option value="">全部数据集</option></select>
+                  <label class="switch-inline mi-rail-switch" title="仅显示错题或含错题的样本">
+                    <span class="memory-switch"><input type="checkbox" role="switch" id="mi-rail-failed-only" /><span aria-hidden="true"></span></span>
+                    <span>仅错题</span>
+                    <span id="mi-rail-failed-badge" class="explorer-failed-badge is-zero">0</span>
+                  </label>
+                </div>
               </div>
             </div>
             <div id="mi-rail-list" class="mi-rail-list"></div>
@@ -281,7 +286,9 @@
     const modePill = main.querySelector("#mi-mode-pill");
     const mcpHost = main.querySelector("#mi-mcp-host");
     const bodyEl = main.querySelector("#mi-body");
+    const railModeEl = main.querySelector("#mi-rail-mode");
     const railTotal = main.querySelector("#mi-rail-total");
+    const railQTotal = main.querySelector("#mi-rail-q-total");
     const railFailedOnly = main.querySelector("#mi-rail-failed-only");
     const railFailedBadge = main.querySelector("#mi-rail-failed-badge");
     const railSearch = main.querySelector("#mi-rail-search");
@@ -304,7 +311,9 @@
     // State
     let allStores = [];
     let allQuestionsIndex = [];
+    let storeQuestionsBlob = new Map();
     let allDatasets = [];
+    let railMode = "stores"; // stores | questions
     let railPage = 0;
 
     let activeStoreId = "";
@@ -392,7 +401,23 @@
         if (onlyFailed && !(s.failed_count > 0)) return false;
         if (ds && s.dataset !== ds) return false;
         if (kw) {
-          const hay = `${s.name} ${s.dataset || ""} ${s.dataset_label || ""} #${s.sample ?? ""} ${s.sample_question || ""} ${s.sample_query_id || ""} ${s.sample_diagnosis || ""}`.toLowerCase();
+          const extra = storeQuestionsBlob.get(s.id) || "";
+          const hay = `${s.name} ${s.dataset || ""} ${s.dataset_label || ""} #${s.sample ?? ""} ${s.sample_question || ""} ${s.sample_query_id || ""} ${s.sample_diagnosis || ""} ${extra}`.toLowerCase();
+          if (!hay.includes(kw)) return false;
+        }
+        return true;
+      });
+    }
+
+    function filteredAllQuestions() {
+      const kw = (railSearch.value || "").trim().toLowerCase();
+      const ds = railDataset.value || "";
+      const onlyFailed = railFailedOnly.checked;
+      return allQuestionsIndex.filter((q) => {
+        if (onlyFailed && !q.failed) return false;
+        if (ds && q.dataset !== ds) return false;
+        if (kw) {
+          const hay = `${q.query_id} ${q.question} ${q.history_id} ${q.dataset} ${q.dataset_label} ${q.diagnosis_label}`.toLowerCase();
           if (!hay.includes(kw)) return false;
         }
         return true;
@@ -400,56 +425,89 @@
     }
 
     function renderRail() {
-      const stores = filteredStores();
       railTotal.textContent = String(allStores.length);
-      const failedCount = allStores.filter((s) => s.failed_count > 0).length;
+      railQTotal.textContent = String(allQuestionsIndex.length);
+      railModeEl.querySelectorAll("[data-rail-mode]").forEach((b) => {
+        b.setAttribute("aria-selected", String(b.dataset.railMode === railMode));
+        if (b.dataset.railMode === "questions") b.disabled = allQuestionsIndex.length === 0;
+      });
+
+      const isQ = railMode === "questions" && allQuestionsIndex.length > 0;
+      const failedCount = isQ
+        ? allQuestionsIndex.filter((q) => q.failed).length
+        : allStores.filter((s) => s.failed_count > 0).length;
       railFailedBadge.textContent = `${failedCount}`;
       railFailedBadge.classList.toggle("is-zero", failedCount === 0);
       railFailedOnly.disabled = failedCount === 0;
 
-      if (!stores.length) {
-        railList.innerHTML = `<div class="mi-empty-rail">${allStores.length ? "当前筛选条件下无匹配样本，可清空关键词或关闭「仅错题」。" : "该任务尚无已落盘的记忆快照。"}</div>`;
+      const items = isQ ? filteredAllQuestions() : filteredStores();
+      if (!items.length) {
+        railList.innerHTML = `<div class="mi-empty-rail">${(isQ ? allQuestionsIndex.length : allStores.length) ? "当前筛选条件下无匹配项，可清空关键词或关闭「仅错题」。" : "该任务尚无已落盘的记忆快照。"}</div>`;
         railPager.hidden = true;
         return;
       }
-      const totalPages = Math.max(1, Math.ceil(stores.length / SAMPLE_PAGE_SIZE));
+      const totalPages = Math.max(1, Math.ceil(items.length / SAMPLE_PAGE_SIZE));
       if (railPage >= totalPages) railPage = totalPages - 1;
       if (railPage < 0) railPage = 0;
       const start = railPage * SAMPLE_PAGE_SIZE;
-      const slice = stores.slice(start, start + SAMPLE_PAGE_SIZE);
+      const slice = items.slice(start, start + SAMPLE_PAGE_SIZE);
 
-      railList.innerHTML = slice
-        .map((s) => {
-          const active = s.id === activeStoreId;
-          const dsLabel = s.dataset_label || s.dataset || "未分类";
-          const statusPill =
-            s.question_count > 0
-              ? s.failed_count > 0
-                ? `<span class="mi-pill-fail">${s.failed_count} 错</span>`
-                : `<span class="mi-pill-pass">全过</span>`
-              : `<span class="mi-pill-muted">无题</span>`;
-          const preview = s.sample_question
-            ? `<div class="mi-sample-q" title="${escapeHTML(s.sample_question)}">${escapeHTML(s.sample_question)}</div>`
-            : "";
-          return `<button type="button" class="mi-sample-item${active ? " is-active" : ""}" data-store-id="${escapeHTML(s.id)}">
-            <div class="mi-sample-row1">
-              <span class="mi-sample-ds">${escapeHTML(dsLabel)}</span>
-              <span class="mi-sample-num">#${s.sample}</span>
-              ${statusPill}
-            </div>
-            <div class="mi-sample-row2">
-              <code class="mi-sample-id" title="${escapeHTML(s.name)}">${escapeHTML(s.name)}</code>
-              <span class="mi-sample-stat">${s.unit_count} 记忆${s.question_count ? ` · ${s.question_count} 题` : ""}</span>
-            </div>
-            ${preview}
-          </button>`;
-        })
-        .join("");
+      if (isQ) {
+        railList.innerHTML = slice
+          .map((q) => {
+            const active = q.store_id === activeStoreId && q.query_id === activeQueryId;
+            const scoreTxt = q.score != null ? `${Math.round(Number(q.score) * 100)}%` : "";
+            const statusPill = q.passed
+              ? `<span class="mi-pill-pass">通过${scoreTxt ? ` ${scoreTxt}` : ""}</span>`
+              : `<span class="mi-pill-fail">错${scoreTxt ? ` ${scoreTxt}` : ""}</span>`;
+            return `<button type="button" class="mi-sample-item${active ? " is-active" : ""}" data-store-id="${escapeHTML(q.store_id)}" data-query-id="${escapeHTML(q.query_id)}">
+              <div class="mi-sample-row1">
+                <span class="mi-sample-ds">${escapeHTML(q.dataset_label || q.dataset)}</span>
+                <span class="mi-sample-num">#${q.sample}</span>
+                ${statusPill}
+              </div>
+              <div class="mi-sample-q-2" title="${escapeHTML(q.question)}">${escapeHTML(q.question || "（无题干）")}</div>
+              <div class="mi-sample-row2">
+                <code class="mi-sample-id" title="${escapeHTML(q.query_id)}">${escapeHTML(q.query_id)}</code>
+                <span class="mi-sample-stat">${escapeHTML(q.history_id)}</span>
+              </div>
+            </button>`;
+          })
+          .join("");
+      } else {
+        railList.innerHTML = slice
+          .map((s) => {
+            const active = s.id === activeStoreId;
+            const dsLabel = s.dataset_label || s.dataset || "未分类";
+            const statusPill =
+              s.question_count > 0
+                ? s.failed_count > 0
+                  ? `<span class="mi-pill-fail">${s.failed_count} 错</span>`
+                  : `<span class="mi-pill-pass">全过</span>`
+                : `<span class="mi-pill-muted">无题</span>`;
+            const preview = s.sample_question
+              ? `<div class="mi-sample-q" title="${escapeHTML(s.sample_question)}">${escapeHTML(s.sample_question)}</div>`
+              : "";
+            return `<button type="button" class="mi-sample-item${active ? " is-active" : ""}" data-store-id="${escapeHTML(s.id)}">
+              <div class="mi-sample-row1">
+                <span class="mi-sample-ds">${escapeHTML(dsLabel)}</span>
+                <span class="mi-sample-num">#${s.sample}</span>
+                ${statusPill}
+              </div>
+              <div class="mi-sample-row2">
+                <code class="mi-sample-id" title="${escapeHTML(s.name)}">${escapeHTML(s.name)}</code>
+                <span class="mi-sample-stat">${s.unit_count} 记忆${s.question_count ? ` · ${s.question_count} 题` : ""}</span>
+              </div>
+              ${preview}
+            </button>`;
+          })
+          .join("");
+      }
 
       const end = start + slice.length;
-      railPager.hidden = stores.length <= SAMPLE_PAGE_SIZE;
+      railPager.hidden = items.length <= SAMPLE_PAGE_SIZE;
       railPager.innerHTML =
-        `<span class="muted">${start + 1}–${end} / ${stores.length}</span>` +
+        `<span class="muted">${start + 1}–${end} / ${items.length}</span>` +
         `<div class="mi-pager-btns">` +
         `<button type="button" data-rail-page="${railPage - 1}" ${railPage === 0 ? "disabled" : ""} aria-label="上一页">‹</button>` +
         `<span>${railPage + 1}/${totalPages}</span>` +
@@ -534,7 +592,8 @@
 
       if (activeTab === "questions") {
         if (!optsTab.keepRightUnit) rightUnitContext = null;
-        renderQuestionsMiddle();
+        renderQuestionsMiddleShell();
+        renderQuestionsListItems();
         renderQuestionsRight();
       } else if (activeTab === "records") {
         renderRecordsMiddleShell();
@@ -561,7 +620,7 @@
       });
     }
 
-    function renderQuestionsMiddle() {
+    function renderQuestionsMiddleShell() {
       const data = sampleQuestions;
       listCol.replaceChildren();
 
@@ -569,18 +628,21 @@
       const meta = el("div", "", "mi-col-head-row");
       const titleWrap = el("div");
       titleWrap.append(
-        el("strong", "关联题目"),
+        el("strong", "本样本题目"),
         el("span", data ? ` · ${data.count} 题（${data.failed_count} 错）` : "", "muted"),
       );
       const filterPills = el("div", "", "mi-seg-pills");
+      filterPills.id = "mi-q-filter-pills";
       for (const [k, label] of [["all", "全部"], ["failed", "仅错题"]]) {
         const b = el("button", label);
         b.type = "button";
+        b.dataset.qf = k;
         b.setAttribute("aria-pressed", String(qFilter === k));
         b.onclick = () => {
           qFilter = k;
           qPage = 0;
-          renderQuestionsMiddle();
+          filterPills.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.qf === qFilter)));
+          renderQuestionsListItems();
           renderQuestionsRight();
         };
         filterPills.append(b);
@@ -588,27 +650,43 @@
       meta.append(titleWrap, filterPills);
       const searchBox = el("input", "", "mi-col-search");
       searchBox.type = "search";
-      searchBox.placeholder = "搜 query_id、题干或错因…";
+      searchBox.id = "mi-q-search";
+      searchBox.placeholder = data?.count ? `在当前样本的 ${data.count} 道题内搜索…` : "在当前样本题目内搜索…";
       searchBox.value = qSearch;
       searchBox.oninput = () => {
         qSearch = searchBox.value;
         qPage = 0;
-        renderQuestionsMiddle();
+        const prevQid = activeQueryId;
+        renderQuestionsListItems();
+        if (activeQueryId !== prevQid) renderQuestionsRight();
       };
       head.append(meta, searchBox);
-      listCol.append(head);
 
       const listBody = el("div", "", "mi-col-scroll");
+      listBody.id = "mi-q-list";
+      const pager = el("div", "", "mi-pager");
+      pager.id = "mi-q-pager";
+      pager.hidden = true;
+      listCol.append(head, listBody, pager);
+    }
+
+    function renderQuestionsListItems() {
+      const data = sampleQuestions;
+      const listBody = listCol.querySelector("#mi-q-list");
+      const pager = listCol.querySelector("#mi-q-pager");
+      if (!listBody || !pager) return;
+      listBody.replaceChildren();
+
       if (!data || !data.items?.length) {
         listBody.append(el("div", data?.has_report ? "该样本在评测报告中无关联题目。" : "任务尚未生成评测报告，暂无关联题目。", "mi-empty-col"));
-        listCol.append(listBody);
+        pager.hidden = true;
         return;
       }
 
       const visible = filteredSampleQuestions();
       if (!visible.length) {
-        listBody.append(el("div", qFilter === "failed" ? "该样本所有题目均已通过，无错题。" : "当前筛选下无匹配题目。", "mi-empty-col"));
-        listCol.append(listBody);
+        listBody.append(el("div", qFilter === "failed" ? "该样本所有题目均已通过，无错题。" : "本样本内无匹配题目（如需跨全任务查找请用左侧搜索框）。", "mi-empty-col"));
+        pager.hidden = true;
         return;
       }
 
@@ -646,28 +724,27 @@
           activeQueryId = q.query_id;
           rightUnitContext = null;
           syncUrl();
-          renderQuestionsMiddle();
+          renderQuestionsListItems();
           renderQuestionsRight();
+          if (railMode === "questions") renderRail();
         };
         listBody.append(row);
       }
-      listCol.append(listBody);
 
-      if (visible.length > QUESTION_PAGE_SIZE) {
-        const pager = el("div", "", "mi-pager");
-        pager.append(el("span", `${start + 1}–${start + slice.length} / ${visible.length}`, "muted"));
+      pager.hidden = visible.length <= QUESTION_PAGE_SIZE;
+      if (!pager.hidden) {
+        pager.replaceChildren(el("span", `${start + 1}–${start + slice.length} / ${visible.length}`, "muted"));
         const btns = el("div", "", "mi-pager-btns");
         const pBtn = el("button", "‹");
         pBtn.type = "button";
         pBtn.disabled = qPage === 0;
-        pBtn.onclick = () => { qPage -= 1; renderQuestionsMiddle(); };
+        pBtn.onclick = () => { qPage -= 1; listBody.scrollTop = 0; renderQuestionsListItems(); };
         const nBtn = el("button", "›");
         nBtn.type = "button";
         nBtn.disabled = qPage + 1 >= totalPages;
-        nBtn.onclick = () => { qPage += 1; renderQuestionsMiddle(); };
+        nBtn.onclick = () => { qPage += 1; listBody.scrollTop = 0; renderQuestionsListItems(); };
         btns.append(pBtn, el("span", `${qPage + 1}/${totalPages}`), nBtn);
         pager.append(btns);
-        listCol.append(pager);
       }
     }
 
@@ -1623,6 +1700,11 @@
           return (a.sample ?? 0) - (b.sample ?? 0);
         });
         allQuestionsIndex = data.items || [];
+        storeQuestionsBlob = new Map();
+        for (const q of allQuestionsIndex) {
+          const prev = storeQuestionsBlob.get(q.store_id) || "";
+          storeQuestionsBlob.set(q.store_id, `${prev} ${q.query_id} ${q.question} ${q.diagnosis_label}`);
+        }
         allDatasets = data.datasets || [];
 
         railDataset.innerHTML = `<option value="">全部数据集 (${allStores.length})</option>` +
@@ -1675,11 +1757,33 @@
     railSearch.oninput = () => { railPage = 0; renderRail(); };
     railDataset.onchange = () => { railPage = 0; renderRail(); };
     railFailedOnly.onchange = () => { railPage = 0; renderRail(); };
+    railModeEl.onclick = (ev) => {
+      const b = ev.target.closest("[data-rail-mode]");
+      if (!b || b.disabled) return;
+      railMode = b.dataset.railMode;
+      railPage = 0;
+      railList.scrollTop = 0;
+      renderRail();
+    };
     railList.onclick = (ev) => {
       const btnItem = ev.target.closest("[data-store-id]");
       if (!btnItem) return;
       const sid = btnItem.dataset.storeId;
-      if (sid && sid !== activeStoreId) selectStore(sid);
+      const qid = btnItem.dataset.queryId || "";
+      if (sid && sid !== activeStoreId) {
+        selectStore(sid, { wantedQuery: qid });
+      } else if (qid) {
+        activeQueryId = qid;
+        rightUnitContext = null;
+        if (activeTab !== "questions") {
+          switchTab("questions");
+        } else {
+          renderQuestionsListItems();
+          renderQuestionsRight();
+        }
+        renderRail();
+        syncUrl();
+      }
     };
     railPager.onclick = (ev) => {
       const b = ev.target.closest("[data-rail-page]");
