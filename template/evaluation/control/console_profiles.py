@@ -1178,3 +1178,74 @@ def profile_metadata_for_target(
         "embedding_model": str(roles["embedding"]["model"]),
         "reranker_model": str(roles["reranker"]["model"]) if roles.get("reranker", {}).get("enabled") else "",
     }
+
+
+def preview_1d_sweep(
+    system_profile: Mapping[str, Any],
+    param_key: str,
+    values: list[Any],
+    *,
+    max_variants: int = 8,
+) -> list[dict[str, Any]]:
+    """Expand a 1D safe scalar/enum parameter sweep into concrete, fully validated SystemProfiles."""
+    key = str(param_key or "").strip()
+    if not key:
+        raise ValueError("请指定要扫描的参数键名（param_key）")
+    if not isinstance(values, list) or len(values) < 2:
+        raise ValueError("参数扫描至少需要 2 个候选值")
+    if len(values) > max_variants:
+        raise ValueError(f"单次 1D 变体扫描最多支持 {max_variants} 个候选值")
+    if key in FORBIDDEN_SYSTEM_METHOD_KEYS:
+        raise ValueError(f"禁止扫描非方法参数: {key}")
+
+    subject = str(system_profile["subject_id"])
+    variants: list[dict[str, Any]] = []
+    seen_fps: set[str] = set()
+    for idx, val in enumerate(values):
+        clone = deepcopy(dict(system_profile))
+        val_slug = _normalize_slug(str(val), f"v{idx}")
+        clone["id"] = _normalize_slug(f"{system_profile['id']}__{key.split('.')[-1]}_{val_slug}", f"sw_{idx}")
+        clone["name"] = f"{system_profile['name']} [{key.split('.')[-1]}={val}]"
+        clone["daily_routine"] = False
+        clone["routine_config_group"] = ""
+        clone["routine_target_id"] = ""
+
+        if key == "cutoff":
+            clone["cutoff"] = val
+            clone["cutoffs"] = [val]
+        elif subject == "agent_memory":
+            method = deepcopy(dict(clone["method"]))
+            if key in ("engine", "access_mode"):
+                method[key] = val
+            elif "base_preset" in method or "feature_packs" in method:
+                ov = dict(method.get("overrides") or {})
+                ov[key] = val
+                method["overrides"] = ov
+            elif key in ("infer", "classifier", "rewrite"):
+                method[key] = val
+            else:
+                ov = dict(method.get("overrides") or {})
+                ov[key] = val
+                method["overrides"] = ov
+            clone["method"] = method
+        else:
+            sp = dict((clone["method"] or {}).get("system_params") or {})
+            if key not in sp:
+                raise ValueError(f"竞品 {subject} 不支持扫描参数: {key}")
+            sp[key] = val
+            clone["method"] = {"system_params": sp}
+
+        validated = validate_system_profile(clone, profile_id=clone["id"])
+        validated["revision"] = int(system_profile.get("revision") or 1)
+        duplicate = validated["config_fingerprint"] in seen_fps
+        seen_fps.add(validated["config_fingerprint"])
+        variants.append({
+            "index": idx,
+            "param_key": key,
+            "value": val,
+            "label": validated["name"],
+            "config_fingerprint": validated["config_fingerprint"],
+            "duplicate": duplicate,
+            "profile": validated,
+        })
+    return variants

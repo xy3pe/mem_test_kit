@@ -3502,6 +3502,7 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
         )
         + '<button type="button" class="chip ghost" data-bulk="collapse">全部收起</button>'
         + '<button type="button" class="chip ghost" id="q-export-csv" title="导出当前筛选结果的全量耗时与 Token 字段 CSV">导出 CSV</button>'
+        + '<button type="button" class="chip ghost" id="q-reeval-targeted" hidden title="带着当前筛选出的题目 ID 跳转控制台发起定向复测">用当前筛选题发起定向复测 →</button>'
         + "</span>"
     )
     search_html = '<input id="q-search" class="filter-input" type="search" placeholder="搜索题目 ID 或题干…" aria-label="搜索题目">'
@@ -4368,11 +4369,25 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
   }}
   var expBtn = document.getElementById('q-export-csv');
   if (expBtn) expBtn.addEventListener('click', exportCsv);
+  var reevalBtn = document.getElementById('q-reeval-targeted');
+  if (reevalBtn && (location.protocol === 'http:' || location.protocol === 'https:')) {{
+    reevalBtn.hidden = false;
+    reevalBtn.addEventListener('click', function() {{
+      var qids = [];
+      table.querySelectorAll('tr.q-row').forEach(function(r) {{
+        if (!r.hidden && qids.length < 100) {{
+          var qid = r.getAttribute('data-qid') || (r.querySelector('code') && r.querySelector('code').textContent) || '';
+          if (qid) qids.push(qid.trim());
+        }}
+      }});
+      if (qids.length) window.open('/#/launch?query_ids=' + encodeURIComponent(qids.join(',')), '_blank', 'noopener,noreferrer');
+    }});
+  }}
   var tb = document.getElementById('q-toolbar');
   if (tb) {{
     tb.addEventListener('click', function(e) {{
       var chip = e.target.closest('button.chip');
-      if (!chip || chip.id === 'q-export-csv') return;
+      if (!chip || chip.id === 'q-export-csv' || chip.id === 'q-reeval-targeted') return;
       var bulk = chip.getAttribute('data-bulk');
       if (bulk) {{
         var open = bulk === 'expand';

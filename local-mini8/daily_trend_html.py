@@ -524,27 +524,44 @@ tbody tr:hover td.col-sticky-r{{background:var(--surface-hover)}}
         }}
         parts.push('<path d="' + dAttr + '" fill="none" stroke="' + col + '" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>');
         var prevCommit = null;
+        var prevCfgFp = null;
+        var prevModel = null;
+        var prevJudge = null;
         pts.forEach(function(r){{
           var xk = xKeyOf(r);
           var mVal = valOf(r);
           var cx = xOf(xk), cy = yOf(mVal);
-          if (r.commit && prevCommit && r.commit !== prevCommit) {{
-            var shortSha = String(r.commit).slice(0, 7);
-            var ck = xk + '|' + shortSha;
+          var changeTags = [];
+          if (r.commit && prevCommit && r.commit !== prevCommit) changeTags.push(String(r.commit).slice(0, 7));
+          if (r.config_fingerprint && prevCfgFp && r.config_fingerprint !== prevCfgFp) changeTags.push('配置:' + String(r.config_fingerprint).slice(0, 6));
+          if (r.sut_model && prevModel && r.sut_model !== prevModel) changeTags.push('模型:' + String(r.sut_model).slice(0, 12));
+          if (r.judge_model && prevJudge && r.judge_model !== prevJudge) changeTags.push('Judge:' + String(r.judge_model).slice(0, 10));
+          if (changeTags.length) {{
+            var tagTxt = changeTags.join(' · ');
+            var ck = xk + '|' + tagTxt;
             if (!commitShownAtX[ck]) {{
               var stack = commitShownAtX[xk] || 0;
               commitShownAtX[ck] = true;
               commitShownAtX[xk] = stack + 1;
-              parts.push('<line x1="' + cx + '" y1="' + padT + '" x2="' + cx + '" y2="' + (H - padB) + '" stroke="' + col + '" stroke-dasharray="3,3" opacity="0.45"/>');
+              var isJudgeChg = !!(r.judge_model && prevJudge && r.judge_model !== prevJudge);
+              var anchorCol = isJudgeChg ? '#b45309' : col;
+              parts.push('<line x1="' + cx + '" y1="' + padT + '" x2="' + cx + '" y2="' + (H - padB) + '" stroke="' + anchorCol + '" stroke-dasharray="3,3" opacity="0.5"/>');
               if (stack < 2) {{
-                parts.push('<text x="' + cx + '" y="' + (padT - 8 - stack * 11) + '" text-anchor="middle" fill="' + col + '" font-size="10" font-family="ui-monospace,monospace">' + esc(shortSha) + '</text>');
+                parts.push('<text x="' + cx + '" y="' + (padT - 8 - stack * 11) + '" text-anchor="middle" fill="' + anchorCol + '" font-size="10" font-family="ui-monospace,monospace">' + esc(tagTxt) + '</text>');
               }}
             }}
           }}
           if (r.commit) prevCommit = r.commit;
+          if (r.config_fingerprint) prevCfgFp = r.config_fingerprint;
+          if (r.sut_model) prevModel = r.sut_model;
+          if (r.judge_model) prevJudge = r.judge_model;
           var batchLabel = fmtBatch(r.date_dir || r.batch_id || r.run_date);
           var mDisp = fmtMetric(mVal, cfg);
-          var info = name + ' | ' + batchLabel + ' | ' + cfg.label + ' ' + mDisp + ' | Commit ' + (r.commit || '—') + ' | 完成 ' + fmtDone(r);
+          var info = name + ' | ' + batchLabel + ' | ' + cfg.label + ' ' + mDisp + ' | Commit ' + (r.commit || '—')
+            + (r.config_fingerprint ? ' | 配置 ' + String(r.config_fingerprint).slice(0, 8) : '')
+            + (r.sut_model ? ' | 模型 ' + r.sut_model : '')
+            + (r.judge_model && r.judge_model !== r.sut_model ? ' | Judge ' + r.judge_model : '')
+            + ' | 完成 ' + fmtDone(r);
           var href = safeRelHref(r.report_html);
           parts.push(
             '<circle cx="' + cx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="4.8" fill="' + col + '" stroke="var(--surface)" stroke-width="2" style="cursor:pointer"'

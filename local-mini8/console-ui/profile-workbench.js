@@ -1021,3 +1021,98 @@ window.renderCanonicalProfileEditor = async function renderCanonicalProfileEdito
   };
   renderActiveLevel();
 };
+
+/* Phase 66: 1D Safe Variant Sweep Controls in #/launch */
+let _activeSweepState = null;
+
+window.mountSweepControls = function mountSweepControls(slot, { selectedProfileIds }) {
+  if (!slot) return;
+  _activeSweepState = null;
+  slot.innerHTML = `<details class="runtime-fold" id="launch-sweep-fold">
+    <summary>1D 参数扫描变体（可选 · 基于单个方案展开为对比套件）</summary>
+    <div class="form-row" style="margin-top:8px">
+      <label><input type="checkbox" id="sw-enable" /> 启用 1D 参数扫描</label>
+      <label>参数键名
+        <select id="sw-key">
+          <option value="cutoff">cutoff（检索深度 Top K）</option>
+          <option value="fuser.default.target">fuser.default.target（融合算法）</option>
+          <option value="fuser.default.params.fusion_rrf_k">fuser.default.params.fusion_rrf_k（RRF k）</option>
+          <option value="evolver.default.params.dedup_medium_similarity">evolver.default.params.dedup_medium_similarity</option>
+        </select>
+      </label>
+      <label>候选值（逗号分隔，2–8 个）
+        <input type="text" id="sw-values" placeholder="如 10, 20, 50" />
+      </label>
+    </div>
+    <div class="actions">
+      <button type="button" id="sw-preview-btn">校验并预览变体</button>
+      <span id="sw-status" class="help" role="status"></span>
+    </div>
+    <div id="sw-preview-list"></div>
+  </details>`;
+
+  const enChk = slot.querySelector("#sw-enable");
+  const keySel = slot.querySelector("#sw-key");
+  const valsInp = slot.querySelector("#sw-values");
+  const stEl = slot.querySelector("#sw-status");
+  const listEl = slot.querySelector("#sw-preview-list");
+
+  function parseSweepValues(raw, key) {
+    return raw.split(",").map((s) => s.trim()).filter(Boolean).map((tok) => {
+      if (tok === "true") return true;
+      if (tok === "false") return false;
+      if (key === "cutoff" || key.endsWith("_k")) {
+        const n = Number(tok);
+        if (Number.isInteger(n)) return n;
+      }
+      if (/^-?\d+(\.\d+)?$/.test(tok)) return Number(tok);
+      return tok;
+    });
+  }
+
+  function syncState() {
+    if (!enChk.checked) {
+      _activeSweepState = null;
+      return;
+    }
+    const key = keySel.value;
+    const vals = parseSweepValues(valsInp.value, key);
+    _activeSweepState = vals.length >= 2 ? { param_key: key, values: vals } : null;
+  }
+
+  enChk.onchange = syncState;
+  keySel.onchange = syncState;
+  valsInp.oninput = syncState;
+
+  slot.querySelector("#sw-preview-btn").onclick = async () => {
+    stEl.textContent = "";
+    listEl.innerHTML = "";
+    const pids = selectedProfileIds();
+    if (pids.length !== 1) {
+      stEl.textContent = "请先在上方恰好勾选 1 个基准记忆方案。";
+      return;
+    }
+    const key = keySel.value;
+    const vals = parseSweepValues(valsInp.value, key);
+    try {
+      const res = await api("/api/launch/sweep-preview", {
+        profile_id: pids[0],
+        param_key: key,
+        values: vals,
+      });
+      enChk.checked = true;
+      _activeSweepState = { param_key: key, values: vals };
+      stEl.textContent = `校验通过：将展开为 ${res.variants.length} 个具体变体方案并行/串行对比。`;
+      listEl.innerHTML = `<div class="tablewrap" style="margin-top:8px"><table>
+        <thead><tr><th>#</th><th>变体名称</th><th>参数值</th><th>方法指纹</th></tr></thead>
+        <tbody>${res.variants.map((v) => `<tr><td>${v.index + 1}</td><td>${escapeHTML(v.label)}</td><td><code>${escapeHTML(JSON.stringify(v.value))}</code></td><td><code>${escapeHTML(shortFp(v.config_fingerprint))}</code>${v.duplicate ? ' <span class="badge">等效重复</span>' : ""}</td></tr>`).join("")}</tbody>
+      </table></div>`;
+    } catch (e) {
+      stEl.textContent = `校验失败：${e.message}`;
+    }
+  };
+};
+
+window.collectSweepPayload = function collectSweepPayload() {
+  return _activeSweepState;
+};

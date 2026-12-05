@@ -1,7 +1,12 @@
 """Translate the console selection into the daily runner's sampling contract."""
 
 from functools import lru_cache
+import json
+import os
 from pathlib import Path
+import re
+from tempfile import NamedTemporaryFile
+from uuid import uuid4
 
 import yaml
 
@@ -10,6 +15,9 @@ from ..contracts.specs import canonical_sha256
 
 
 KIT = Path(__file__).resolve().parents[3]
+_QID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,160}$")
+_EVAL_SET_ID_RE = re.compile(r"^[a-f0-9]{16,32}$")
+MAX_TARGETED_QUERIES = 500
 PRESETS = {
     "one": ("中文单题 · TimlMemBench", "template/evaluation/configs/multi_dataset_sampling.console-one.yml"),
     "mini": ("四数据集 · Mini 8", "local-mini8/sampling.yml"),
@@ -33,9 +41,36 @@ def catalog(kit=KIT):
     return presets
 
 
+def validate_query_ids(raw_ids):
+    if not isinstance(raw_ids, list) or not raw_ids:
+        raise ValueError("定向题单至少需要提供 1 个题目 ID（query_ids）")
+    cleaned = []
+    seen = set()
+    for item in raw_ids:
+        if not isinstance(item, str) or not _QID_RE.fullmatch(item.strip()):
+            raise ValueError(f"无效的题目 ID: {item!r}")
+        qid = item.strip()
+        if qid not in seen:
+            seen.add(qid)
+            cleaned.append(qid)
+    if len(cleaned) > MAX_TARGETED_QUERIES:
+        raise ValueError(f"单次定向题单最多支持 {MAX_TARGETED_QUERIES} 道题")
+    return cleaned
+
+
 def validate_sample(sample):
     if type(sample) is str and sample in PRESETS:
         return sample
+    if isinstance(sample, dict) and sample.get("kind") == "targeted":
+        qids = validate_query_ids(sample.get("query_ids"))
+        label = str(sample.get("label") or "").strip()[:120]
+        source_run = str(sample.get("source_run") or "").strip()[:160]
+        out = {"kind": "targeted", "query_ids": qids}
+        if label:
+            out["label"] = label
+        if source_run:
+            out["source_run"] = source_run
+        return out
     if not isinstance(sample, dict) or set(sample) != {"view", "quotas"} or sample["view"] not in ("dataset", "dimension"):
         raise ValueError("请选择有效的数据集或测试维度")
     quotas = sample["quotas"]
@@ -52,12 +87,29 @@ def validate_sample(sample):
 
 
 def sample_count(sample):
-    return catalog()[sample]["count"] if isinstance(sample, str) else count_quotas(sample["quotas"])
+    if isinstance(sample, str):
+        return catalog()[sample]["count"]
+    if isinstance(sample, dict) and sample.get("kind") == "targeted":
+        return len(sample["query_ids"])
+    return count_quotas(sample["quotas"])
 
 
 def sampling_contract(kit, sample):
     """Return the original preset path or a task-specific document to freeze."""
     sample = validate_sample(sample)
+    if isinstance(sample, dict) and sample.get("kind") == "targeted":
+        qids = sample["query_ids"]
+        full = yaml.safe_load((kit / PRESETS["full"][1]).read_text(encoding="utf-8"))["sampling"]
+        digest = canonical_sha256({"targeted_query_ids": qids})
+        return None, {
+            "sampling": {
+                "selection_key": "targeted-" + digest[:16],
+                "selection_kind": "targeted",
+                "is_smoke": True,
+                "targeted_query_ids": qids,
+                "sources": full["sources"],
+            }
+        }
     if isinstance(sample, dict):
         quotas = sample["quotas"]
         preset = next((key for key, value in catalog(kit).items() if quotas == value["quotas"]), None)
@@ -75,3 +127,90 @@ def sampling_contract(kit, sample):
             return None, {"sampling": {"selection_key": "console-subset-" + digest[:20], "sources": sources}}
         sample = preset
     return kit / PRESETS[sample][1], None
+
+
+def preview_targeted_queries(kit: Path, query_ids: list[str], *, bench: Path | None = None) -> dict:
+    """Resolve targeted query_ids against the daily-v1 catalog to report unique history count."""
+    qids = validate_query_ids(query_ids)
+    candidates = []
+    if bench is not None:
+        candidates.append(Path(bench) / "datasets/daily-v1/daily-v1-query-details.jsonl")
+    candidates.append(Path(kit) / "datasets/daily-v1/daily-v1-query-details.jsonl")
+    details_path = next((p for p in candidates if p.is_file()), None)
+    if details_path is None:
+        return {
+            "catalog_available": False,
+            "query_count": len(qids),
+            "history_count": len(qids),
+            "by_dataset": {},
+            "matched_ids": qids,
+            "missing_ids": [],
+        }
+    wanted = set(qids)
+    matched: dict[str, tuple[str, str]] = {}
+    with details_path.open("r", encoding="utf-8") as fh:
+        for line in fh:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            qid = str(row.get("query_id") or "")
+            if qid in wanted and qid not in matched:
+                src = str(row.get("source_id") or "unknown")
+                hid = str(row.get("history_id") or qid)
+                matched[qid] = (src, hid)
+                if len(matched) == len(wanted):
+                    break
+    by_dataset: dict[str, int] = {}
+    histories: set[tuple[str, str]] = set()
+    for qid in qids:
+        if qid in matched:
+            src, hid = matched[qid]
+            by_dataset[src] = by_dataset.get(src, 0) + 1
+            histories.add((src, hid))
+    matched_ids = [qid for qid in qids if qid in matched]
+    missing_ids = [qid for qid in qids if qid not in matched]
+    return {
+        "catalog_available": True,
+        "query_count": len(matched_ids),
+        "history_count": len(histories),
+        "by_dataset": by_dataset,
+        "matched_ids": matched_ids,
+        "missing_ids": missing_ids,
+    }
+
+
+def save_eval_set(root: Path, query_ids: list[str], *, label: str = "", source_run: str = "") -> dict:
+    qids = validate_query_ids(query_ids)
+    es_id = uuid4().hex[:24]
+    es_dir = Path(root) / "eval-sets"
+    es_dir.mkdir(parents=True, exist_ok=True)
+    doc = {
+        "id": es_id,
+        "kind": "targeted",
+        "label": str(label or f"定向复测 ({len(qids)} 题)").strip()[:120],
+        "source_run": str(source_run or "").strip()[:160],
+        "query_ids": qids,
+        "query_count": len(qids),
+    }
+    target = es_dir / f"{es_id}.json"
+    with NamedTemporaryFile("w", dir=es_dir, delete=False, encoding="utf-8") as handle:
+        json.dump(doc, handle, ensure_ascii=False, indent=2)
+        handle.flush()
+        os.fsync(handle.fileno())
+        tmp = handle.name
+    os.replace(tmp, target)
+    return doc
+
+
+def get_eval_set(root: Path, eval_set_id: str) -> dict:
+    eid = str(eval_set_id or "").strip()
+    if not _EVAL_SET_ID_RE.fullmatch(eid):
+        raise ValueError("无效的定向题单 ID")
+    target = Path(root) / "eval-sets" / f"{eid}.json"
+    if not target.is_file():
+        raise FileNotFoundError("定向题单不存在")
+    return json.loads(target.read_text(encoding="utf-8"))

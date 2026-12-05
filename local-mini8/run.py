@@ -193,6 +193,26 @@ def freeze_selection(
         src: registry.create(src).materialize(req)
         for src, req in parse_sampling_config(cfg).items()
     }
+    targeted_qids = cfg.get("sampling", {}).get("targeted_query_ids")
+    if isinstance(targeted_qids, list) and targeted_qids:
+        from dataclasses import replace
+
+        wanted = {str(q).strip() for q in targeted_qids if str(q).strip()}
+        filtered_selections = {}
+        for src, bundle in selections.items():
+            kept_queries = tuple(q for q in bundle.queries if q.query_id in wanted)
+            if not kept_queries:
+                continue
+            needed_hids = {q.history_id for q in kept_queries}
+            kept_histories = tuple(h for h in bundle.histories if h.history_id in needed_hids)
+            filtered_selections[src] = replace(
+                bundle,
+                histories=kept_histories,
+                queries=kept_queries,
+            )
+        if not filtered_selections:
+            raise SystemExit("Targeted query_ids matched zero queries in canonical pool.")
+        selections = filtered_selections
     if not selections:
         raise SystemExit("Sampling config selected zero sources.")
     if "beam" in selections:
@@ -222,6 +242,10 @@ def freeze_selection(
         "raw_inputs": raw,
         "sources": sources,
     }
+    if cfg.get("sampling", {}).get("selection_kind") == "targeted":
+        manifest["selection_kind"] = "targeted"
+        manifest["is_smoke"] = True
+        manifest["targeted_query_ids"] = list(targeted_qids or [])
     write_immutable(manifest_path, manifest)
     return manifest
 

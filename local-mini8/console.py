@@ -20,6 +20,7 @@ from evaluation.control import daily_console as tasks
 from evaluation.control import canonical_method_profile as canonical_profile
 from evaluation.control import console_explorer as explorer
 from evaluation.control import console_profiles as profiles
+from evaluation.control import console_sampling as sampling
 from evaluation.control import daily_trigger
 from evaluation.control import sut_source
 from evaluation.sut.explorer_backends import BackendError, local_url
@@ -380,12 +381,47 @@ class Handler(BaseHTTPRequestHandler):
                     return self.respond(200, profiles.save_system_profile(root, body, profile_id=sp_id, kit=KIT, created_by=remote_user))
                 if not post and not delete and action is None:
                     return self.respond(200, profiles.get_system_profile(root, sp_id, kit=KIT))
+            if post and path == "/api/eval-sets/preview":
+                qids = body.get("query_ids")
+                return self.respond(200, sampling.preview_targeted_queries(KIT, qids, bench=self.server.bench))
+            if post and path == "/api/eval-sets":
+                created_es = sampling.save_eval_set(
+                    root,
+                    body.get("query_ids"),
+                    label=str(body.get("label") or ""),
+                    source_run=str(body.get("source_run") or ""),
+                )
+                return self.respond(201, created_es)
+            match = re.fullmatch(r"/api/eval-sets/([a-f0-9]{16,32})", path)
+            if not post and not delete and match:
+                return self.respond(200, sampling.get_eval_set(root, match[1]))
+            if post and path == "/api/launch/sweep-preview":
+                base_pid = str(body.get("profile_id") or "").strip()
+                if not base_pid:
+                    raise ValueError("请选择一个基准记忆方案（profile_id）")
+                base_prof = profiles.get_system_profile(root, base_pid, kit=KIT)
+                variants = profiles.preview_1d_sweep(
+                    base_prof,
+                    str(body.get("param_key") or ""),
+                    body.get("values"),
+                )
+                return self.respond(200, {"base_profile_id": base_pid, "variants": variants})
             if post and path == "/api/launch":
                 raw_pids = body.get("profile_ids")
                 if not isinstance(raw_pids, list) or not raw_pids or not all(isinstance(x, str) and x.strip() for x in raw_pids):
                     raise ValueError("请选择至少一个记忆方案（profile_ids）")
                 pid_list = list(dict.fromkeys(x.strip() for x in raw_pids))
                 sys_profs = [profiles.get_system_profile(root, pid, kit=KIT) for pid in pid_list]
+                sweep_spec = body.get("sweep")
+                if isinstance(sweep_spec, dict) and sweep_spec.get("param_key"):
+                    if len(sys_profs) != 1:
+                        raise ValueError("1D 参数扫描仅支持基于单个基准记忆方案展开")
+                    variants = profiles.preview_1d_sweep(
+                        sys_profs[0],
+                        str(sweep_spec.get("param_key") or ""),
+                        sweep_spec.get("values"),
+                    )
+                    sys_profs = [v["profile"] for v in variants]
                 mp_id = str(body.get("model_profile_id") or "default").strip()
                 mod_prof = profiles.get_model_profile(root, mp_id, kit=KIT)
                 sample_spec = body.get("sample", "mini")
