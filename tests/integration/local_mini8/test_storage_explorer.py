@@ -50,9 +50,16 @@ class ExplorerTests(unittest.TestCase):
 
     def test_catalog_snapshot_details_and_isolation(self):
         (self.builds / ("0" * 64 + ".json")).write_text('{"sample_id": 2, "history_id": "other"}')
-        self.assertEqual(explorer.store_catalog(self.folder), [{"id": self.store, "name": "h", "sample": 1}])
+        catalog = explorer.store_catalog(self.folder)
+        self.assertEqual(len(catalog), 1)
+        self.assertEqual({k: catalog[0][k] for k in ("id", "name", "sample", "unit_count")},
+                         {"id": self.store, "name": "h", "sample": 1, "unit_count": 2})
         body = {"scope": asdict(self.scope)}
-        self.assertEqual(self.read("list", **body), {"count": 1, "items": [self.unit]})
+        listed = self.read("list", **body)
+        self.assertEqual(listed["count"], 1)
+        self.assertEqual(listed["total_count"], 1)
+        self.assertEqual(listed["items"], [self.unit])
+        self.assertEqual(listed["tier_counts"], {"": 1, "episodic": 1})
         self.assertEqual(self.read("list", **body, offset=1)["items"], [])
         self.assertEqual(self.read("list", **body, filters={"field": "tier", "op": "eq", "value": "core"})["count"], 0)
         self.assertEqual(self.read("get", **body, unit_id="u1"), self.unit)
