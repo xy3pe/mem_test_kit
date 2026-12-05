@@ -2255,7 +2255,8 @@ async function storagePage(gen, query) {
   let pickerMode = "questions";
   let selectedDataset = "";
   let pickerOpen = !hasDeepTarget;
-  let visibleLimit = 80;
+  const PICKER_PAGE_SIZE = 25;
+  let pickerPage = 0;
   let activeStoreId = "";
   let activeQueryId = params.get("query") || "";
   let activeUnitId = params.get("unit") || "";
@@ -2389,7 +2390,11 @@ async function storagePage(gen, query) {
       updateCurrentBar();
       return;
     }
-    const slice = items.slice(0, visibleLimit);
+    const totalPages = Math.max(1, Math.ceil(items.length / PICKER_PAGE_SIZE));
+    if (pickerPage >= totalPages) pickerPage = totalPages - 1;
+    if (pickerPage < 0) pickerPage = 0;
+    const startIdx = pickerPage * PICKER_PAGE_SIZE;
+    const slice = items.slice(startIdx, startIdx + PICKER_PAGE_SIZE);
     if (isQ) {
       listEl.innerHTML = slice
         .map((q) => {
@@ -2435,17 +2440,29 @@ async function storagePage(gen, query) {
         })
         .join("");
     }
-    if (items.length > slice.length) {
-      footerEl.hidden = false;
-      footerEl.innerHTML = `<span class="muted">已显示 ${slice.length} / ${items.length} 条${isQ ? "（错题已置顶）" : ""}</span><button type="button" id="picker-load-more">展开更多（剩余 ${items.length - slice.length} 条）</button>`;
-      footerEl.querySelector("#picker-load-more").onclick = () => {
-        visibleLimit += 100;
+    const endIdx = startIdx + slice.length;
+    footerEl.hidden = false;
+    footerEl.innerHTML =
+      `<span class="muted">第 ${startIdx + 1}–${endIdx} / 共 ${items.length} ${isQ ? "道题（错题已置顶）" : "个对话样本"}</span>` +
+      `<div class="picker-pager">` +
+      `<button type="button" id="picker-prev-page" ${pickerPage === 0 ? "disabled" : ""}>上一页</button>` +
+      `<span class="picker-page-num">第 ${pickerPage + 1} / ${totalPages} 页</span>` +
+      `<button type="button" id="picker-next-page" ${pickerPage + 1 >= totalPages ? "disabled" : ""}>下一页</button>` +
+      `</div>`;
+    footerEl.querySelector("#picker-prev-page").onclick = () => {
+      if (pickerPage > 0) {
+        pickerPage -= 1;
+        listEl.scrollTop = 0;
         renderPicker();
-      };
-    } else {
-      footerEl.hidden = false;
-      footerEl.innerHTML = `<span class="muted">共 ${items.length} ${isQ ? "道题（错题已置顶，点击任意题目直达其所属样本与记忆）" : "个对话样本"}</span>`;
-    }
+      }
+    };
+    footerEl.querySelector("#picker-next-page").onclick = () => {
+      if (pickerPage + 1 < totalPages) {
+        pickerPage += 1;
+        listEl.scrollTop = 0;
+        renderPicker();
+      }
+    };
     updateCurrentBar();
   }
 
@@ -2482,7 +2499,7 @@ async function storagePage(gen, query) {
     allQuestions = [];
     allDatasets = [];
     selectedDataset = "";
-    visibleLimit = 80;
+    pickerPage = 0;
     searchInput.value = "";
     failedOnly.checked = false;
     activeStoreId = "";
@@ -2543,6 +2560,12 @@ async function storagePage(gen, query) {
       activeStoreId = targetStore;
       activeQueryId = targetQuery;
       activeUnitId = targetUnit;
+      const initItems = filteredItems();
+      const initIdx =
+        pickerMode === "questions"
+          ? initItems.findIndex((q) => q.query_id === activeQueryId && q.store_id === activeStoreId)
+          : initItems.findIndex((s) => s.id === activeStoreId);
+      pickerPage = initIdx >= 0 ? Math.floor(initIdx / PICKER_PAGE_SIZE) : 0;
       if (deepMissed) {
         pickerOpen = true;
         notify(`未在当前任务中找到指定历史快照（${wantedHistory || wantedQuery || wantedStore}），已切换至可用样本`);
@@ -2564,22 +2587,26 @@ async function storagePage(gen, query) {
     const btn = ev.target.closest("button[data-picker-mode]");
     if (!btn || btn.disabled) return;
     pickerMode = btn.dataset.pickerMode;
-    visibleLimit = 80;
+    pickerPage = 0;
+    listEl.scrollTop = 0;
     renderPicker();
   };
   datasetsEl.onclick = (ev) => {
     const pill = ev.target.closest("button[data-ds]");
     if (!pill) return;
     selectedDataset = pill.dataset.ds || "";
-    visibleLimit = 80;
+    pickerPage = 0;
+    listEl.scrollTop = 0;
     renderPicker();
   };
   searchInput.oninput = () => {
-    visibleLimit = 80;
+    pickerPage = 0;
+    listEl.scrollTop = 0;
     renderPicker();
   };
   failedOnly.onchange = () => {
-    visibleLimit = 80;
+    pickerPage = 0;
+    listEl.scrollTop = 0;
     renderPicker();
   };
   listEl.onclick = (ev) => {
@@ -2597,6 +2624,7 @@ async function storagePage(gen, query) {
     const nextIdx = curIdx < 0 ? 0 : Math.min(items.length - 1, Math.max(0, curIdx + delta));
     const target = items[nextIdx];
     if (!target) return;
+    pickerPage = Math.floor(nextIdx / PICKER_PAGE_SIZE);
     if (pickerMode === "questions") selectTarget(target.store_id, target.query_id, "");
     else selectTarget(target.id, target.sample_query_id || "", "");
   }

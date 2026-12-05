@@ -440,6 +440,24 @@ function diagBadgeClass(code, failed) {
   return "badge warn";
 }
 
+function formatShortTime(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  const m = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/.exec(s);
+  if (m) return m[1] + " " + m[2];
+  return s;
+}
+
+function shortId(id) {
+  const s = String(id || "");
+  return s.length > 12 ? s.slice(0, 8) + "…" : s;
+}
+
+function tierFullLabel(tier) {
+  const found = tierLabels.find(([v]) => v === tier);
+  return found ? found[1] : (tier || "未分级");
+}
+
 function renderQuestions() {
   const host = byId("questions-list");
   const emptyEl = byId("questions-empty");
@@ -505,17 +523,70 @@ function renderQuestions() {
 
     if (isOpen) {
       const body = node("div", "", "q-card-body");
-      const dl = node("dl", "", "q-detail-kv");
-      const addKv = (k, v) => {
-        if (!v) return;
-        dl.append(node("dt", k), node("dd", v));
-      };
-      addKv("标准答案", (q.reference_answers || []).join(" / "));
-      addKv("模型作答", q.model_answer);
-      addKv("错因诊断", q.diagnosis?.reason || q.diagnosis?.label);
-      addKv("判分理由", q.judge_rationale);
-      if (q.error) addKv("运行报错", q.error);
-      body.append(dl);
+
+      // 1) Side-by-side Answer Comparison (Reference vs Model Answer)
+      const cmp = node("div", "", "q-compare-grid");
+      const refCard = node("div", "", "q-ans-box is-ref");
+      refCard.append(
+        node("div", "标准答案", "q-ans-label"),
+        node("div", (q.reference_answers || []).filter(Boolean).join(" / ") || "（无标准答案）", "q-ans-text"),
+      );
+      const modelCard = node("div", "", "q-ans-box " + (q.passed ? "is-pass" : "is-fail"));
+      modelCard.append(
+        node("div", "模型作答", "q-ans-label"),
+        node("div", q.model_answer || "（无作答文本）", "q-ans-text"),
+      );
+      cmp.append(refCard, modelCard);
+      body.append(cmp);
+
+      // 2) Diagnosis & Judge Rationale Callout
+      const diagReason = q.diagnosis?.reason || q.diagnosis?.label || "";
+      if (diagReason || q.judge_rationale || q.error) {
+        const diagBox = node("div", "", "q-diag-box " + (q.passed ? "is-pass" : (q.diagnosis?.code?.includes("write") || q.diagnosis?.code?.includes("extract") || q.diagnosis?.code?.includes("error") ? "is-fail" : "is-warn")));
+        if (diagReason) {
+          const r1 = node("div", "", "q-diag-row");
+          r1.append(node("span", "错因诊断", "q-diag-k"), node("span", diagReason, "q-diag-v"));
+          diagBox.append(r1);
+        }
+        if (q.judge_rationale) {
+          const r2 = node("div", "", "q-diag-row");
+          r2.append(node("span", "判分理由", "q-diag-k"), node("span", q.judge_rationale, "q-diag-v"));
+          diagBox.append(r2);
+        }
+        if (q.error) {
+          const r3 = node("div", "", "q-diag-row");
+          r3.append(node("span", "运行报错", "q-diag-k"), node("span", q.error, "q-diag-v"));
+          diagBox.append(r3);
+        }
+        body.append(diagBox);
+      }
+
+      // 3) Gold evidence check (if available)
+      const goldItems = q.evidence_check?.gold_items || [];
+      if (goldItems.length) {
+        const evWrap = node("div", "", "q-gold-wrap");
+        evWrap.append(node("div", "标准证据核对（" + goldItems.length + " 条）", "q-section-label"));
+        const evList = node("ul", "", "q-gold-list");
+        for (const gi of goldItems) {
+          const li = node("li", "", "q-gold-item");
+          const top = node("div", "", "q-gold-top");
+          if (gi.persisted_in_store === true) top.append(node("span", "已落库", "badge pass"));
+          else if (gi.persisted_in_store === false) top.append(node("span", "未落库", "badge fail"));
+          if (gi.retrieved_in_top_k === true) {
+            top.append(node("span", "已召回" + (gi.retrieved_rank ? " #" + gi.retrieved_rank : ""), "badge pass"));
+          } else if (gi.retrieved_in_top_k === false) {
+            top.append(node("span", "未召回", "badge warn"));
+          }
+          if (gi.speaker) top.append(node("span", gi.speaker, "badge"));
+          if (gi.timestamp) top.append(node("span", formatShortTime(gi.timestamp), "muted"));
+          if (gi.event_id || gi.session_id) top.append(node("code", gi.event_id || gi.session_id));
+          li.append(top);
+          if (gi.text) li.append(node("div", gi.text, "q-gold-text"));
+          evList.append(li);
+        }
+        evWrap.append(evList);
+        body.append(evWrap);
+      }
 
       if (q.model_thinking) {
         const thinkEl = node("details", "", "q-thinking");
@@ -534,33 +605,40 @@ function renderQuestions() {
       body.append(actions);
 
       const ctxs = q.retrieved_contexts || [];
-      body.append(node("div", "召回记忆列表（共 " + ctxs.length + " 条 · 点击 unit_id 在右侧查看落库记忆详情）", "q-retrieved-head"));
+      body.append(node("div", "召回记忆（共 " + ctxs.length + " 条 · 点击任意卡片在右侧查看落库记忆详情）", "q-section-label"));
       if (ctxs.length) {
         const list = node("ul", "", "q-retrieved-list");
         const initialCap = 6;
         let autoLoadTarget = null;
         const hiddenItems = [];
         ctxs.forEach((ctx, idx) => {
-          const li = node("li", "", "q-retrieved-item" + (ctx.is_gold ? " is-gold" : ""));
+          const canOpen = Boolean(ctx.unit_id && ctx.exists_in_snapshot);
+          const li = node("li", "", "q-retrieved-item" + (ctx.is_gold ? " is-gold" : "") + (canOpen ? " is-clickable" : ""));
           const top = node("div", "", "q-retrieved-top");
           const tags = node("div", "", "q-retrieved-tags");
           tags.append(node("span", "#" + (ctx.rank ?? "—"), "badge"));
-          if (typeof ctx.score === "number") {
-            tags.append(node("span", "score " + ctx.score.toFixed(3), "muted"));
-          }
           if (ctx.is_gold) tags.append(node("span", "标准证据命中", "badge pass"));
-          if (ctx.timestamp) tags.append(node("span", ctx.timestamp, "muted"));
+          if (ctx.speaker) tags.append(node("span", ctx.speaker, "badge"));
+          if (typeof ctx.score === "number") {
+            tags.append(node("span", "相关度 " + ctx.score.toFixed(3), "muted"));
+          }
+          if (ctx.timestamp) tags.append(node("span", formatShortTime(ctx.timestamp), "muted"));
           top.append(tags);
 
           if (ctx.unit_id) {
-            const uBtn = node("button", ctx.unit_id, "q-unit-btn");
+            const uBtn = node("button", canOpen ? "查看详情 · " + shortId(ctx.unit_id) : "不在快照 · " + shortId(ctx.unit_id), "q-unit-btn");
             uBtn.type = "button";
-            if (!ctx.exists_in_snapshot) {
+            if (!canOpen) {
               uBtn.disabled = true;
-              uBtn.title = "该 unit_id 不在当前持久化快照中";
+              uBtn.title = "unit_id: " + ctx.unit_id + "（不在当前持久化快照中）";
             } else {
-              uBtn.title = "点击在右侧查看该条落库记忆完整详情";
-              uBtn.addEventListener("click", () => loadRecord(ctx.unit_id, li));
+              uBtn.title = "点击查看落库记忆 " + ctx.unit_id;
+              const openIt = (ev) => {
+                ev?.stopPropagation();
+                loadRecord(ctx.unit_id, li);
+              };
+              uBtn.addEventListener("click", openIt);
+              li.addEventListener("click", openIt);
               if (!autoLoadTarget || (ctx.is_gold && !autoLoadTarget.isGold)) {
                 autoLoadTarget = { unitId: ctx.unit_id, li, isGold: Boolean(ctx.is_gold) };
               }
@@ -938,29 +1016,100 @@ async function loadRecord(id, row) {
   const subtitle = byId("detail-subtitle");
   const body = byId("detail-body");
   row?.classList.add("selected");
-  subtitle.textContent = "正在读取 " + id + "…";
+  subtitle.textContent = "正在读取 " + shortId(id) + "…";
   try {
     const record = await call("get", { scope, unit_id: id }, signal);
     if (signal.aborted) return;
     subtitle.textContent = record.id;
-    const raw = node("details");
+
+    // 1) Human-readable top badge bar (tier, lifecycle, time, tags)
+    const chipsBar = node("div", "", "detail-chips");
+    chipsBar.append(node("span", tierFullLabel(record.tier), "badge accent"));
+    const lcTxt = lifecycleShortMap[record.lifecycle] || record.lifecycle;
+    if (lcTxt) chipsBar.append(node("span", lcTxt, "badge " + (record.lifecycle === "active" ? "pass" : "")));
+    const temp = record.temporal && typeof record.temporal === "object" ? record.temporal : {};
+    const primaryTime = temp.event_time || temp.occurred_at || temp.created_at || temp.timestamp;
+    if (primaryTime) chipsBar.append(node("span", formatShortTime(primaryTime), "badge"));
+    if (Array.isArray(record.tags)) {
+      for (const tg of record.tags.slice(0, 8)) {
+        if (tg) chipsBar.append(node("span", "#" + String(tg), "badge"));
+      }
+    }
+    body.append(chipsBar);
+
+    // 2) Content first — L0 Summary, L1 Overview, Full text
+    const l0 = String(record.layers?.l0 || "").trim();
+    const l1 = String(record.layers?.l1 || "").trim();
+    const fullText = (record.segments || []).map((part) => part.content).filter(Boolean).join("\n").trim();
+
+    if (l0) {
+      const box = node("section", "", "detail-card is-highlight");
+      box.append(node("div", "L0 记忆摘要", "detail-card-label"), node("div", l0, "detail-card-text"));
+      body.append(box);
+    }
+    if (l1 && l1 !== l0) {
+      const box = node("section", "", "detail-card");
+      box.append(node("div", "L1 概览", "detail-card-label"), node("div", l1, "detail-card-text"));
+      body.append(box);
+    }
+    if (fullText) {
+      const box = node("section", "", "detail-card");
+      box.append(node("div", "完整记忆正文", "detail-card-label"), node("div", fullText, "detail-card-text is-body"));
+      body.append(box);
+    }
+    if (!l0 && !l1 && !fullText) {
+      body.append(node("p", "该条记忆记录没有可读正文内容。", "muted"));
+    }
+
+    // 3) Concise time & provenance metadata (skip empty fields)
+    const metaFields = {};
+    const timeLabels = {
+      event_time: "事件时间",
+      occurred_at: "发生时间",
+      created_at: "写入时间",
+      updated_at: "更新时间",
+      valid_from: "生效时间",
+      valid_until: "失效时间",
+    };
+    for (const [k, v] of Object.entries(temp)) {
+      if (v) metaFields[timeLabels[k] || k] = formatShortTime(v);
+    }
+    if (record.provenance && typeof record.provenance === "object") {
+      const provParts = Object.entries(record.provenance)
+        .filter(([, v]) => v !== null && v !== undefined && v !== "")
+        .map(([k, v]) => k + "=" + (typeof v === "object" ? JSON.stringify(v) : String(v)));
+      if (provParts.length) metaFields["溯源"] = provParts.join(" · ");
+    } else if (record.provenance) {
+      metaFields["溯源"] = String(record.provenance);
+    }
+    if (record.source_ref && (typeof record.source_ref !== "object" || Object.keys(record.source_ref).length)) {
+      metaFields["来源引用"] = printable(record.source_ref);
+    }
+    if (record.supersedes && (!Array.isArray(record.supersedes) || record.supersedes.length)) {
+      metaFields["替代记录"] = printable(record.supersedes);
+    }
+    if (Object.keys(metaFields).length) {
+      body.append(fieldGroup("时间与溯源", metaFields));
+    }
+
+    // 4) Collapsible technical fields (Scope, Metadata, Raw JSON)
+    const techFields = {};
+    if (record.scope) techFields["Scope 范围"] = record.scope;
+    if (record.user_metadata && Object.keys(record.user_metadata).length) techFields["用户元数据"] = record.user_metadata;
+    if (record.system_metadata && Object.keys(record.system_metadata).length) techFields["系统元数据"] = record.system_metadata;
+    if (Object.keys(techFields).length) {
+      const techDetails = node("details", "", "detail-tech");
+      techDetails.append(node("summary", "技术元数据与 Scope（按需展开）"));
+      const inner = fieldGroup("", techFields);
+      inner.querySelector("h3")?.remove();
+      techDetails.append(inner);
+      body.append(techDetails);
+    }
+
+    const raw = node("details", "", "detail-tech");
     raw.append(node("summary", "原始记录 JSON"), node("pre", JSON.stringify(record, null, 2)));
-    body.append(
-      fieldGroup("标识", {
-        "层级": record.tier, "生命周期": record.lifecycle, "范围": record.scope, "标签": record.tags,
-      }),
-      fieldGroup("内容", {
-        "L0 摘要": record.layers?.l0,
-        "L1 概览": record.layers?.l1,
-        "全文": record.segments?.map((part) => part.content).join("\n"),
-      }),
-      fieldGroup("时间与来源", {
-        ...record.temporal, "来源引用": record.source_ref,
-        "溯源": record.provenance, "替代记录": record.supersedes,
-      }),
-      fieldGroup("元数据", { "用户元数据": record.user_metadata, "系统元数据": record.system_metadata }),
-      raw,
-    );
+    body.append(raw);
+
     body.hidden = false;
     if (window.matchMedia("(max-width: 850px)").matches) {
       byId("detail-title").scrollIntoView({ block: "start" });
