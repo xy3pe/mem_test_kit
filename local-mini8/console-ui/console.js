@@ -2545,7 +2545,7 @@ async function route(opts = {}) {
   main.classList.toggle("is-inspector-page", page === "storage");
   document.body.classList.toggle("is-inspector-page", page === "storage");
   if (page === "reports") history.replaceState(null, "", "#/tasks");
-  const active = ["configs", "profiles", "config", "copy"].includes(page)
+  const active = ["configs", "profiles", "config", "copy", "profile-edit", "profile-new", "profile-copy", "profile-diff"].includes(page)
         ? "config"
         : ["environments", "storage", "daily"].includes(page)
           ? page
@@ -2566,7 +2566,9 @@ async function route(opts = {}) {
       }
     }
     if (gen !== generation) return;
-    if (page === "launch" && typeof launchPage === "function") await launchPage(gen, query);
+    if (page === "profile-diff") await profileDiffPage(gen, new URLSearchParams(query));
+    else if (["profile-new", "profile-edit", "profile-copy"].includes(page)) await profileEditorPage(gen, page, id, new URLSearchParams(query));
+    else if (page === "launch" && typeof launchPage === "function") await launchPage(gen, query);
     else if ((page === "configs" || page === "profiles") && typeof profilesPage === "function") await profilesPage(gen, query);
     else if (page === "daily") await dailyPage(gen, query);
     else if (page === "storage") await storagePage(gen, query);
@@ -2596,6 +2598,9 @@ async function route(opts = {}) {
     if (gen === generation) main.setAttribute("aria-busy", "false");
   }
 }
+window.addEventListener("storage", event => {
+  if (event.key === "mem2.profile.saved") document.getElementById("sp-refresh")?.click();
+});
 window.addEventListener("beforeunload", (ev) => {
   if (activeFormDirtyCheck?.()) {
     ev.preventDefault();

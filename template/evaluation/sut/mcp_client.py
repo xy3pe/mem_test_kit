@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from contextlib import AsyncExitStack, ExitStack, asynccontextmanager
 from datetime import timedelta
 from functools import partial
@@ -51,9 +52,19 @@ async def _session(url, token, timeout):
     from mcp import ClientSession
     from mcp.client.streamable_http import streamable_http_client
     async with AsyncExitStack() as stack:
-        http = await stack.enter_async_context(httpx.AsyncClient(
-            headers={"Authorization": f"Bearer {token}"}, timeout=timeout, trust_env=False))
-        read, write, _ = await stack.enter_async_context(streamable_http_client(url, http_client=http))
+        if url.startswith("stdio://"):
+            from mcp.client.stdio import StdioServerParameters, stdio_client
+            from urllib.parse import urlsplit
+            endpoint = urlsplit(url)
+            if endpoint.hostname != "127.0.0.1" or not endpoint.port:
+                raise ValueError("stdio 会话需要任务分配的本机服务")
+            child = StdioServerParameters(command=sys.executable, args=["-B", str(Path(__file__).with_name("mcp_stdio.py"))],
+                                          env={"MINI8_STDIO_PORT": str(endpoint.port), "MINI8_STDIO_SECRET": token})
+            read, write = await stack.enter_async_context(stdio_client(child))
+        else:
+            http = await stack.enter_async_context(httpx.AsyncClient(
+                headers={"Authorization": f"Bearer {token}"}, timeout=timeout, trust_env=False))
+            read, write, _ = await stack.enter_async_context(streamable_http_client(url, http_client=http))
         client = await stack.enter_async_context(ClientSession(read, write))
         info = await client.initialize()
         names, cursor = set(), None
@@ -73,7 +84,9 @@ class McpAdapter:
         self.env = env
         self.telemetry = telemetry
         self.audit = Path(env["LME_CLIENT_API_AUDIT_PATH"]).with_name("mcp-calls.jsonl")
-        self.classifier = json.loads((Path(env["MINI8_MCP_SERVICE_DIR"]) / "service.json").read_bytes())["classifier"]
+        info = json.loads((Path(env["MINI8_MCP_SERVICE_DIR"]) / "service.json").read_bytes())
+        self.classifier = info["classifier"]
+        self.component_configuration = info.get("component_configuration", {})
         self.timeout = float(env.get("CANONICAL_JOB_TIMEOUT_SECONDS", 43200))
         self.stack = ExitStack()
         self.seed_key = ""
@@ -148,8 +161,8 @@ class McpAdapter:
 
     def provenance(self):
         return {"sut_commit": self.env.get("SUT_COMMIT") or self.env.get("MINI8_SUT_REV"),
-                "adapter_contract_version": "mcp-streamable-http-v1", "access_mode": "mcp",
-                "private_boundaries": []}
+                "adapter_contract_version": ("mcp-stdio-v1" if self.env["MINI8_MCP_URL"].startswith("stdio://") else "mcp-streamable-http-v1"), "access_mode": "mcp",
+                "component_configuration": self.component_configuration, "private_boundaries": []}
 
 
 class _Unit(dict):

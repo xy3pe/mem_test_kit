@@ -10,6 +10,17 @@ const canvas = vm.createContext({});
 vm.runInContext(fs.readFileSync(path.resolve(__dirname, "../../../local-mini8/console-ui/plugin-canvas.js"), "utf8"), canvas);
 const edge = (source, dest) => ({source, dest});
 
+test("sidebars keep separate preferences, clamp to the current viewport and leave space for the graph", () => {
+  const width = (side, space, preferred) => canvas.canvasSidebarSize(side, space, preferred).width;
+  assert.equal(width("library", 1600), 160);
+  assert.equal(width("inspector", 1600), 325);
+  assert.equal(width("library", 1600, 310), 310);
+  assert.equal(width("inspector", 1600, 490), 490);
+  assert.equal(width("library", 1000, 10), 128);
+  assert.equal(width("inspector", 1000, 10), 210);
+  assert.ok(921 - width("library", 921, 3000) - width("inspector", 921, 3000) - 20 >= 300);
+});
+
 test("overview preserves each reachable node and folds shared dependencies and shortcuts", () => {
   const a = edge("engine", "writer"), b = edge("writer", "storage");
   const c = edge("engine", "storage"), d = edge("engine", "reader"), e = edge("reader", "storage");
@@ -67,19 +78,20 @@ test("wide terminal fans fit in two columns without card collisions or invented 
   assert.deepEqual(new Set(graph.primary),new Set(edges));
 });
 
-test("removing disconnected units preserves required plugins and restores any unit that is needed again", () => {
+test("only reachable or explicitly placed units appear on the canvas as dependencies change", () => {
   const nodes = ["engine","writer","schema","schemaVector","index","shared","builtin"].map(
     id => ({id, builtin:id === "builtin"}));
   const edges = [edge("engine","writer"), edge("writer","builtin"), edge("builtin","shared"),
     edge("schema","index")];
-  const dismissed = new Set(["schema","schemaVector","index"]);
-  const assemble = (links, removed = new Set(), hidden = dismissed) =>
-    canvas.canvasAssembly(nodes, links, removed, hidden, false);
-  const before = assemble(edges,new Set(),new Set());
-  assert.deepEqual(new Set(before.orphans), dismissed);
-  const cleaned = assemble(edges);
-  assert.deepEqual(new Set(cleaned.visible), new Set(["engine","writer","shared"]));
-  assert.deepEqual(Array.from(cleaned.missing), []);
+  const assemble = (links, removed = new Set(), placed = new Set()) =>
+    canvas.canvasAssembly(nodes, links, removed, placed, false);
+  const initial = assemble(edges);
+  assert.deepEqual(new Set(initial.visible), new Set(["engine","writer","shared"]));
+  assert.deepEqual(Array.from(initial.orphans), []);
+  assert.deepEqual(Array.from(initial.missing), []);
+  const staged = assemble(edges, new Set(), new Set(["schema"]));
+  assert.deepEqual(Array.from(staged.orphans), ["schema"]);
+  assert.ok(!staged.visible.has("index"));
   const restored = assemble([...edges,edge("writer","schema")]);
   assert.ok(restored.visible.has("schema") && restored.visible.has("index"));
   assert.ok(!restored.visible.has("schemaVector"));

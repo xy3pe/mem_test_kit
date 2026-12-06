@@ -14,6 +14,7 @@ from pathlib import Path
 
 def main():
     import uvicorn
+    from evaluation.sut.harness import component_configuration
     from deepseek_worker import DailyLLMCall, LocalTransport, embedding_adapter, llm_adapter
     from evaluation.model_access.common_call import ModelCallContext, model_call_boundary, model_audit_destination
     from evaluation.model_access.sut_integration import install_evaluation_targets
@@ -27,7 +28,9 @@ def main():
     from jiuwen_memory_entry.mcp_server import __main__ as native
 
     native._check_binding("127.0.0.1")
-    runtime_info = {"pid": os.getpid(), "access_mode": "mcp", "engine": type(native._SRV.api._engine).__name__,
+    runtime_info = {"pid": os.getpid(), "access_mode": "mcp", "transport": os.environ["MCP_TRANSPORT"],
+                    "component_configuration": component_configuration(native._SRV.api),
+                    "authentication": os.environ["JIUWEN_MEMORY_MCP_AUTH_MODE"], "engine": type(native._SRV.api._engine).__name__,
                     "classifier": type(getattr(native._SRV.api._engine, "_classifier", None)).__name__}
     (Path(os.environ["MINI8_MCP_SERVICE_DIR"]) / "service.json").write_text(json.dumps(runtime_info))
     invoke = native._invoke_blocking
@@ -54,6 +57,12 @@ def main():
     native._invoke_blocking = observed
     try:
         native._SRV.restore_dreaming()
+        if os.environ["MCP_TRANSPORT"] == "stdio":
+            import asyncio
+            from evaluation.sut.mcp_stdio import serve
+            with socket.socket(fileno=sock_fd) as listener:
+                asyncio.run(serve(native, listener, owner_fd, os.environ["AGENT_MEMORY_API_KEY"]))
+            return
         server = uvicorn.Server(uvicorn.Config(native.mcp.streamable_http_app(), log_level="warning", access_log=False))
         def watch_owner():
             os.read(owner_fd, 1)

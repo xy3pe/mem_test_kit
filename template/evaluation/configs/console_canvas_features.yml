@@ -1,0 +1,256 @@
+# Each entry has a native method path, a label, an inherited default and optional choices or bounds.
+components:
+  document: [文档存储与画像整理, 存储后端, engine]
+  hierarchy: [树形记忆, 写入与构建, evolver.default]
+  routing: [空间与归属路由, 写入与构建, engine]
+  lifecycle: [生命周期, 写入与构建, engine]
+  experience: [经验整理与技能, 写入与构建, evolver.default]
+  continuity: [任务接续, 写入与构建, engine]
+  privacy: [隐私规则, 写入与构建, engine]
+  domain: [检索数据面, 存储后端, retriever.default]
+  graph_store.default: [图存储, 存储后端, domain]
+  recaller.graph: [图关系召回器, 查询与检索, domain]
+  filesystem: [本地文件存储, 存储后端, engine]
+  video: [视频归一化, 写入与构建, engine]
+fields:
+  engine:
+    globals.evaluation_mcp_transport: [MCP 传输, streamable-http, [streamable-http, stdio]]
+    globals.evaluation_mcp_auth: [MCP 认证模式, required, [required, dev]]
+  llm.default:
+    globals.evaluation_llm_thinking: [构建模型思考模式, inherit, [inherit, enabled, disabled]]
+  evolver.default:
+    globals.schema_entity_resolution_enabled: [解析实体身份, true]
+    globals.schema_entity_merge_decision_enabled: [判定候选实体合并, true]
+    globals.use_property_merge: [合并实体属性内容, false]
+    evolver.default.params.schema_entity_recall_top_k: [实体候选数, 15, 1, 10000]
+    evolver.default.params.schema_entity_merge_max_retries: [合并判定重试数, 8, 0, 100]
+    evolver.default.params.schema_entity_fallback_limit: [实体回退扫描上限, 1000, 1, 100000]
+    evolver.default.params.schema_property_merge_top_k: [属性合并候选数, 5, 1, 10000]
+    evolver.default.params.schema_property_merge_fallback_limit: [属性回退扫描上限, 1000, 1, 100000]
+    evolver.default.params.conflict_consolidate_min_cluster_size: [冲突整理最小簇, 2, 2, 10000]
+    evolver.default.params.recent_originals_limit: [最近原文数, 10, 0, 10000]
+    evolver.default.params.related_memories_top_k: [关联记忆数, 10, 0, 10000]
+    evolver.default.params.dedup_extract: [抽取时去重, true]
+    evolver.default.params.layer_annotator: [分层标注器, '', ['', keyword, llm]]
+  dedup.default:
+    globals.dedup_scope_filter: [仅在相同作用域内去重, true]
+  extractor.default:
+    extractor.default.params.max_entities_per_conversation: [每段会话实体上限, 200, 1, 10000]
+    extractor.default.params.max_properties_per_entity: [每个实体属性上限, 15, 1, 10000]
+    extractor.default.params.schema_extract_max_tokens: [结构化抽取输出上限, 8192, 1, 262144]
+    extractor.default.params.extractor_language: [抽取提示词语言, cn, [cn, en]]
+  temporal:
+    retriever.default.params.schema_temporal_shrink_enabled: [裁剪实体属性, true]
+    retriever.default.params.schema_temporal_property_allocation_min_factor: [属性分配最小系数, 0.5, 0, 100]
+    retriever.default.params.schema_temporal_property_allocation_max_factor: [属性分配最大系数, 1.5, 0, 100]
+    retriever.default.params.schema_temporal_entity_rerank_max_chars: [实体精排文本上限, 4000, 1, 100000]
+    retriever.default.params.schema_temporal_lookup_batch_threshold: [属性批量查询阈值, 8, 1, 10000]
+    globals.evaluation_temporal_mode: [请求时间线模式, auto, [auto, history, range, latest, snapshot]]
+    globals.evaluation_include_undated: [无日期属性, auto, [auto, include, exclude]]
+  retriever.default:
+    retriever.default.params.selector_enabled: [筛选经验候选, false]
+  tokenizer.default:
+    tokenizer.default.params.tokenizer_jieba_mode: [jieba 分词模式, search, [search, default]]
+    tokenizer.default.params.tokenizer_jieba_hmm: [HMM 新词识别, true]
+  feature_extractor.default:
+    feature_extractor.default.target: [特征抽取实现, keyword, [keyword, hanlp, spacy]]
+    feature_extractor.default.params.feature_extractor_hanlp_fallback: [HanLP 不可用时回退分词, true]
+    feature_extractor.default.params.feature_extractor_spacy_fallback: [spaCy 不可用时回退分词, true]
+  reranker.default:
+    reranker.default.params.enable_resolve: [LLM 判断重排冲突, false]
+    reranker.default.params.reranker_bge_fp16: [BGE 半精度, true]
+    reranker.default.params.reranker_bge_normalize: [BGE 分数归一化, true]
+  embedder.default:
+    embedder.default.params.embedder_bge_m3_fp16: [BGE-M3 半精度, true]
+    embedder.default.params.embedder_bge_m3_normalize: [BGE-M3 向量归一化, true]
+  document:
+    globals.write_document: [Markdown 保存正文, false]
+    globals.watch_document: [监听文档变更, true]
+    globals.dreaming_standby: [后台周期任务备用接管, false]
+    globals.memory_consolidation.enabled: [周期整理画像, false]
+    globals.memory_consolidation.interval_seconds: [整理周期（秒）, 14400, 1, 31536000]
+    globals.memory_consolidation.llm: [画像合并模型实例, default, [default, extract, merge]]
+    globals.document_enabled: [检查文档模式与隐私兼容性, false]
+  routing:
+    globals.evaluation_route_coordinates: [自定义归属维度（逗号分隔）, '']
+    globals.policies.scope_require_space: [写入必须指定空间, false]
+    globals.policies.space_auto_create_fallback: [自动创建兜底空间, true]
+    pipeline.default.params.strict_routes: [严格匹配写入路线, false]
+  hierarchy:
+    globals.policies.hierarchy_enabled: [启用树形记忆, false]
+    globals.policies.hierarchy_auto_derive: [周期派生父节点, false]
+    hierarchy_composer.default.params.allow_cross_user: [允许跨用户建树, false]
+    globals.hierarchy_profiles.time.stage_options.time_span_merger.summary_mode: [时间段摘要方式, llm, [llm, structural]]
+    globals.hierarchy_profiles.time.stage_options.scene_segmenter.summary_mode: [场景摘要方式, llm, [llm, structural]]
+    globals.hierarchy_profiles.time.stage_options.event_builder.summary_mode: [事件摘要方式, llm, [llm, structural]]
+  lifecycle:
+    globals.policies.expired_active_target: [已到期记忆目标状态, forgotten, [forgotten, archived]]
+    globals.policies.superseded_target: [已被取代记忆目标状态, forgotten, [forgotten, archived]]
+  experience:
+    globals.evaluation_experience_workflow: [装配经验写入、整理和检索流程, false]
+    globals.experience.memory_class: [经验归属类别, experience]
+    globals.experience.default_space: [经验默认空间, own]
+    globals.experience.skill: [整理时生成技能, false]
+    globals.experience.skill_release: [技能发布方式, manual, [manual, auto]]
+    globals.experience.repro_unit: [经验复现计数维度, auto, [auto, user, trajectory]]
+    abstractor.skill.params.publish_files_only: [仅发布技能文件, false]
+  continuity:
+    continuity.default.params.mode: [接续模式, continuity, [continuity, role]]
+    continuity.default.params.single_writer: [单写入器注册表, false]
+    continuity.default.params.allow_ephemeral: [允许临时注册表, false]
+    continuity.default.params.embedder: [任务检索向量实例, '', ['', default]]
+    continuity.default.params.derivation_extractor: [接续记录抽取器, '', ['', default]]
+    continuity.default.params.relation_associator: [证据关系发现器, '', ['', evidence]]
+    continuity.default.params.conflict_resolver: [证据冲突解决器, '', ['', recency, verification, llm]]
+  privacy:
+    globals.privacy_enabled: [启用隐私保护, false]
+    privacy.default.params.use_builtin_rules: [同时使用内置隐私规则, true]
+    globals.evaluation_human_authenticator: [查看原文时验证本人, '', ['', passkey]]
+  domain:
+    shard_resolver.default.params.on_unknown: [未知分片处理方式, reject, [reject, default]]
+    globals.evaluation_shards: [分片名称（逗号分隔）, 'main,history']
+    globals.evaluation_retrieval_pipeline: [查询时选用的具名流程, '']
+    store_manager.default.params.domain_stores.default.preferred_retrieval_pipeline: [检索数据路径, recall_get_rank, [recall_get_rank, recall_and_get_rank, retrieve]]
+    store_manager.default.params.domain_stores.default.experience_partition: [经验分区, '', ['', experience, conversation]]
+  graph_store.default:
+    graph_store.default.target: [图后端, memory, [memory, kv, nano_graphrag]]
+    graph_store.default.params.create_root: [自动创建图存储目录, true]
+  recaller.graph:
+    recaller.graph.params.depth: [图关系遍历深度, 1, 1, 32]
+  filesystem:
+    fs_store.default.params.create_root: [自动创建本地文件目录, true]
+  video:
+    globals.evaluation_video_workflow: [装配视频转写、抽取和混合检索, false]
+    globals.evaluation_video_chunk_seconds: [音频分段时长（秒）, 600, 1, 7200]
+    globals.evaluation_video_clip_top_k: [视频片段召回数, 10, 1, 1000]
+    globals.evaluation_video_event_top_k: [视频事件召回数, 10, 1, 1000]
+  kv_store.default:
+    kv_store.default.params.relocate_on_update: [更新时允许迁移分片, false]
+    kv_store.default.params.fixed_path: [固定 SQLite 文件路径, false]
+    kv_store.default.params.auto_create_schema: [自动创建 SQL 表, true]
+    globals.evaluation_kv_verify_tls: [校验 SQL 服务证书, true]
+  vector_store.default:
+    vector_store.default.params.auto_create_schema: [自动创建 SQL 表, true]
+    vector_store.default.params.create_extension: [创建向量扩展, true]
+    vector_store.default.params.create_metadata_index: [创建元数据索引, true]
+    globals.evaluation_vector_verify_tls: [校验 SQL 服务证书, true]
+  fulltext_store.default:
+    fulltext_store.default.params.text_analyzer: [记忆全文分析器, standard]
+  fulltext_store.schema_entities:
+    fulltext_store.schema_entities.params.text_analyzer: [实体全文分析器, standard]
+  associator.default:
+    associator.default.params.associator_deep_discovery: [发现遗漏关联, true]
+# The index column becomes the key of a native mapping. Without an index the SUT receives a list.
+tables:
+  globals.evaluation_llm_role_settings:
+    owner: llm.default
+    label: 分角色冻结模型参数
+    index: name
+    columns:
+      name: [已装配的模型实例名, text]
+      llm_temperature: [温度, temperature]
+      llm_max_tokens: [输出 Token 上限, integer]
+      llm_thinking_enabled: [思考模式, boolean]
+  router.default.params.narrow_dims:
+    owner: routing
+    label: 按标签收窄适用类别
+    columns:
+      entity: [坐标维度, text]
+      tag_key: [标签键, text]
+      applies_to: [适用类别, strings]
+      question: [判定问题, text]
+  router.default.params.memory_classes:
+    owner: routing
+    label: 归属类别
+    columns:
+      name: [类别名称, text]
+      owner: [归属维度, text]
+      description: [判定说明, text]
+      space_template: [空间模板, text]
+      fallback: [兜底, boolean]
+      record_only: [仅记录标签, boolean]
+      cross_user: [跨用户, boolean]
+      sanitized: [已脱敏, boolean]
+      members: [成员来源, text]
+      no_fallback: [禁止回退, boolean]
+      tag_key: [标签键, text]
+  globals.experience.curated_spaces:
+    owner: experience
+    label: 按空间覆盖经验整理策略
+    columns:
+      space: [空间, text]
+      skill: [生成技能, boolean]
+      skill_release: [发布方式, [manual, auto]]
+      repro_unit: [复现计数, [auto, user, trajectory]]
+  continuity.default.params.relation_types:
+    owner: continuity
+    label: 自定义证据关系
+    index: name
+    columns:
+      name: [关系名, text]
+      display_name: [显示名称, text]
+      description: [关系说明, text]
+      direction: [方向, [forward, backward, both]]
+      symmetric: [对称, boolean]
+      transitive: [传递, boolean]
+  globals.continuity_connectors:
+    owner: continuity
+    label: 可信连接器
+    index: name
+    columns:
+      name: [连接器名, text]
+      enabled: [启用, boolean]
+      actor.org: [组织, text]
+      actor.user: [用户, text]
+      projects: [允许的项目, strings]
+  privacy.default.params.levels:
+    owner: privacy
+    label: 敏感级别
+    columns:
+      name: [级别, text]
+      label: [显示名称, text]
+      rank: [顺序, integer]
+      write: [写入策略, [allow, redact]]
+      reveal: [允许显示原文, boolean]
+  privacy.default.params.rules:
+    owner: privacy
+    label: 检测规则
+    columns:
+      name: [规则名, text]
+      category: [类别, text]
+      level: [敏感级别, text]
+      enabled: [启用, boolean]
+      keywords: [匹配词, strings]
+      patterns: [正则表达式, strings]
+  privacy.default.params.rule_overrides:
+    owner: privacy
+    label: 内置规则覆盖
+    index: name
+    columns:
+      name: [规则名称, text]
+      enabled: [启用, boolean]
+  engine.default.params.retrieval_pipelines:
+    owner: domain
+    label: 具名检索流程
+    index: name
+    columns:
+      name: [流程名称, text]
+      retriever: [检索器实例, text]
+      memory_types: [包含记忆类型, strings]
+      exclude_memory_types: [排除记忆类型, strings]
+  globals.importance_category_map:
+    owner: extractor.default
+    label: 重要度类别分数
+    index: category
+    scalar: score
+    columns:
+      category: [类别, text]
+      score: [分数（0 到 1）, probability]
+  evolver.default.params.dedup_decisions:
+    owner: evolver.default
+    label: 按抽取策略允许的去重结论
+    index: strategy
+    scalar: decisions
+    columns:
+      strategy: [策略名, text]
+      decisions: [允许结论, decisions]

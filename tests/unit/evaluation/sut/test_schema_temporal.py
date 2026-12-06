@@ -4,6 +4,12 @@ from template.evaluation.sut.schema_temporal import temporal_extensions
 
 
 class SchemaTemporalRoutingTests(unittest.TestCase):
+    def test_configured_request_mode_and_undated_policy_reach_context(self):
+        opts = {"evaluation_temporal_mode": "latest", "evaluation_include_undated": "exclude"}
+        self.assertEqual(temporal_extensions("A regular question", enabled=True, settings=opts),
+                         {"schema_temporal": {"mode": "latest", "include_undated": False}})
+        self.assertEqual(temporal_extensions("A regular question", enabled=False, settings=opts), {})
+
     def test_forced_temporal_keeps_undated_history_for_regular_question(self):
         self.assertEqual(
             temporal_extensions("What is Ada's favorite color?", enabled=True, force=True),

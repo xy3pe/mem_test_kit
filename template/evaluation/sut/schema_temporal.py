@@ -17,10 +17,26 @@ _TIME_QUESTION = re.compile(
 )
 
 
+def method_query_extensions(question, settings):
+    extensions = temporal_extensions(question, enabled=settings.get("schema_temporal_enabled") is True,
+                                     force=settings.get("schema_temporal_force_enabled") is True, settings=settings)
+    if name := settings.get("evaluation_retrieval_pipeline"):
+        extensions["retrieval_pipeline"] = name
+    return extensions
+
+
 def temporal_extensions(
     question: str, *, enabled: bool, force: bool = False,
+    settings: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    if enabled and force:
+    if not enabled:
+        return {}
+    settings = settings or {}
+    mode = settings.get("evaluation_temporal_mode", "auto")
+    undated = settings.get("evaluation_include_undated", "auto")
+    if mode not in ("auto", "history", "latest", "range", "snapshot") or undated not in ("auto", "include", "exclude"):
+        raise ValueError("无效的时序查询模式或无日期属性策略")
+    if force or mode != "auto":
         from jiuwen_memory.retrieval.schema_temporal import SchemaTimeExtractor
 
         window = SchemaTimeExtractor().extract(question)
@@ -34,10 +50,21 @@ def temporal_extensions(
                 value["event_from"] = window.start.isoformat()
             if window.end is not None:
                 value["event_to"] = window.end.isoformat()
-        return {"schema_temporal": value}
-    if enabled and _TIME_QUESTION.search(question):
-        return {"schema_temporal": {"mode": "history", "entity_limit": 200}}
-    return {}
+        if mode in ("history", "latest"):
+            value = {"mode": mode}
+        elif mode == "snapshot":
+            if not window.found or not (window.end or window.start):
+                raise ValueError("快照查询需要题目包含可解析的日期")
+            value = {"mode": mode, "event_at": (window.end or window.start).isoformat()}
+        elif mode == "range" and not window.found:
+            raise ValueError("范围查询需要题目包含可解析的日期范围")
+    elif _TIME_QUESTION.search(question):
+        value = {"mode": "history", "entity_limit": 200}
+    else:
+        return {}
+    if undated != "auto":
+        value["include_undated"] = undated == "include"
+    return {"schema_temporal": value}
 
 
 def ranked_provenance_units(result: Any) -> list[tuple[str, ...]]:

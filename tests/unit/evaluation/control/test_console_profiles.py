@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+import yaml
 
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / "template"))
@@ -58,6 +59,32 @@ def _sample_model_payload(**overrides):
 
 
 class ConsoleProfilesUnitTests(unittest.TestCase):
+    def test_canvas_model_reference_and_aligned_yaml_roundtrip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old = profiles.save_system_profile(root, {"name": "基线", "method": {"base_preset": "baseline_top50"}}, kit=ROOT)
+            profiles.save_model_profile(root, _sample_model_payload(id="alternate"), kit=ROOT)
+            new = profiles.save_system_profile(root, {
+                "name": "修改", "preferred_model_profile_id": "alternate",
+                "method": {**old["method"], "overrides": {"fuser.default.params.fusion_rrf_k": 12}},
+            }, kit=ROOT)
+            with self.assertRaisesRegex(ValueError, "正在被"):
+                profiles.delete_model_profile(root, "alternate", kit=ROOT)
+            with self.assertRaises(FileNotFoundError):
+                profiles.save_system_profile(root, {**new, "preferred_model_profile_id": "missing"}, kit=ROOT)
+            edit = {**new, "name": "已更新", "expected_updated": new["updated"]}
+            profiles.save_system_profile(root, edit, profile_id=new["id"], kit=ROOT)
+            with self.assertRaisesRegex(ValueError, "其他页面"):
+                profiles.save_system_profile(root, edit, profile_id=new["id"], kit=ROOT)
+            rows = profiles.diff_system_profiles(root, old["id"], new["id"], kit=ROOT)["yaml_rows"]
+            self.assertTrue(any(row["kind"] == "insert" and row["left"] is None for row in rows))
+            for side, plan in (("left", old), ("right", new)):
+                lines = [row[side] for row in rows if row[side] is not None]
+                self.assertEqual([n for n, _ in lines], list(range(1, len(lines) + 1)))
+                doc = yaml.safe_load("\n".join(line for _, line in lines))
+                self.assertEqual(doc["method"], plan["method"])
+                self.assertEqual(doc["preferred_model_profile_id"], plan["preferred_model_profile_id"])
+
     def test_model_profile_rejects_plaintext_api_key(self):
         bad = _sample_model_payload()
         bad["roles"]["construction_llm"]["api_key_env"] = "sk-secret123456"

@@ -16,7 +16,9 @@ from typing import Any, Mapping
 
 from . import canonical_method_profile as cmp_mod
 from . import console_sdk_profile as sdk
-from .memory_overrides import ENGINES, PARAMETERS, REFERENCE_REVISION
+from .memory_overrides import ENGINES, PARAMETERS
+
+REFERENCE_REVISION = "3527a4c951f26fc9b82e63124b11237c321c163d"
 
 _KEY_PATH_RE = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*){0,6}$")
 _VALID_PARAM_TYPES = frozenset({"boolean", "integer", "number", "enum", "text"})
@@ -26,7 +28,7 @@ _SCHEMA_CANDIDATES = ("config_schema.json", "docs/config_schema.json")
 
 def _bundled_parameters() -> dict[str, dict[str, Any]]:
     params: dict[str, dict[str, Any]] = {}
-    for k, spec in PARAMETERS.items():
+    for k, spec in (PARAMETERS | sdk.OPTIONAL).items():
         if not cmp_mod._is_forbidden_override_key(k):
             params[k] = dict(spec)
     for k, spec in sdk.SPECS.items():

@@ -1065,6 +1065,13 @@ def main(argv=None) -> int:
                              schema_sha256=resolved_memory_cfg["entity_schema_sha256"])
     memory_config = out / "mini8-memory.json"
     write_immutable(memory_config, resolved_memory_cfg)
+    from evaluation.control.canvas_features import split_launch_identity
+
+    method_params, method_memory, component_deployment = split_launch_identity(method_params, resolved_memory_cfg)
+    memory_digest = sha(memory_config)
+    if sdk_doc is None and method_memory != resolved_memory_cfg:
+        method_bytes = json.dumps(method_memory, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
+        memory_digest = hashlib.sha256(method_bytes.encode()).hexdigest()
 
     launcher_script = HERE / "launch.py"
     worker_script = HERE / "deepseek_worker.py"
@@ -1081,7 +1088,7 @@ def main(argv=None) -> int:
             "cache_transport": sha(HERE / "response_transport.py"),
             "kit": kit_rev,
             "sut": sut_rev,
-            "memory_config": sha(memory_config) if sdk_doc is None else canonical_sha256(method_params),
+            "memory_config": memory_digest if sdk_doc is None else canonical_sha256(method_params),
             "manifest": sha(manifest_path),
             "llm": {
                 "model": target.llm.model,
@@ -1112,6 +1119,8 @@ def main(argv=None) -> int:
     )
     if sdk_doc is not None:
         deployment = canonical_sha256([deployment, bindings, target.system_params["sdk_profile_digest"]])
+    if component_deployment:
+        deployment = canonical_sha256([deployment, component_deployment])
     run_date = args.run_date or datetime.now(SHANGHAI_TZ).strftime("%Y-%m-%d")
     if target.judge_llm is not None:
         os.environ["JUDGE_MODEL"] = target.judge_llm.model

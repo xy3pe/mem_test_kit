@@ -21,8 +21,7 @@
   --switch-on: #c2410c;
   --radius: 8px;
   --radius-sm: 6px;
-  --container: 1320px;
-  --gutter: clamp(16px, 2.5vw, 32px);
+  --gutter: clamp(10px, 1.15vw, 26px);
   --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
 }
 * {
@@ -122,14 +121,14 @@ textarea:focus {
   display: flex;
   align-items: stretch;
   gap: clamp(16px, 2.5vw, 32px);
-  padding: 0 max(var(--gutter), calc((100% - var(--container)) / 2 + var(--gutter)));
+  padding: 0 var(--gutter);
   border-bottom: 1px solid var(--line);
   background: rgba(255, 255, 255, 0.94);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
 }
 body.is-inspector-page .mast {
-  padding: 0 max(clamp(12px, 1.8vw, 24px), calc((100% - 1680px) / 2 + clamp(12px, 1.8vw, 24px)));
+  padding: 0 var(--gutter);
 }
 .brand {
   display: flex;
@@ -224,7 +223,6 @@ nav a[aria-current] .nav-ico {
 }
 main {
   width: 100%;
-  max-width: var(--container);
   margin: 0 auto;
   min-width: 0;
   padding: 24px var(--gutter) 44px;
@@ -1262,8 +1260,7 @@ label small,
 .cache-error:empty { display: none; }
 /* Native 3-column full-height Memory Inspector Workbench (no iframe) */
 main.is-inspector-page {
-  max-width: 1680px;
-  padding: 12px clamp(12px, 1.8vw, 24px) 14px;
+  padding: 12px var(--gutter) 14px;
 }
 .mi-workbench {
   display: flex;
@@ -3413,4 +3410,44 @@ tr.diff-changed td { background: #fffbeb; }
   .mp-rerank-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* Line pairs share a table row, so wrapped YAML stays aligned across both panes. */
+.yaml-comparison { min-width: 0; }
+.yaml-scroll { overflow: auto; max-height: 75vh; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.yaml-code { width: 100%; min-width: 610px; table-layout: fixed; border-collapse: collapse; }
+.yaml-code thead { position: sticky; top: 0; z-index: 1; background: var(--surface-2); }
+.yaml-code th { text-align: left; }
+.yaml-code td { border: 0; padding: 2px 6px; vertical-align: top; }
+.yaml-code .line-text, .yaml-code .line-number { font: 12px/1.55 var(--mono); }
+.yaml-code .line-text code { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; background: none; padding: 0; color: inherit; }
+.yaml-code .line-text span { display: inline-block; width: 1.25em; user-select: none; }
+.yaml-code .line-number { text-align: right; color: var(--muted); background: var(--surface-2); user-select: none; }
+.yaml-code .right.line-number, .yaml-code th + th { border-left: 1px solid var(--line-strong); }
+.yaml-code .diff-delete .left, .yaml-code .diff-replace .left { background: #fff0ed; color: #7e291d; }
+.yaml-code .diff-insert .right, .yaml-code .diff-replace .right { background: #e8f6eb; color: #195337; }
+.plan-errors { padding: 8px 12px; border: 1px solid var(--fail-border); background: var(--fail-bg); border-radius: var(--radius); margin-bottom: 8px; }
+.plan-errors button { color: var(--fail-ink); background: none; white-space: normal; border: none; text-align: left; }
+.profile-title { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin: 0 0 4px; }
+.profile-title h1 { margin: 0; overflow-wrap: anywhere; }
+.profile-title button { padding: 3px 8px; font-size: .81rem; }
+.profile-title input { flex: 0 1 28rem; min-width: 0; max-width: 100%; font-size: 1.05rem; }
+.plan-roles { display: grid; grid-template-columns: max-content minmax(0,1fr); gap: 4px 10px; font-size: .8rem; }
+.plan-roles dt { color: var(--muted); }
+.plan-roles dd { margin: 0; word-break: break-word; }
+.yaml-code col.num { width: 3.9em; }
+@media (max-width: 740px) {
+  .tasks-panel-head .actions { flex-wrap: wrap; }
+  main { padding-inline: var(--gutter); }
+}
+@media (min-width: 661px) and (max-width: 1000px) {
+  .mast { gap: 10px; }
+  .mast .brand span { display: none; }
+  .mast nav { min-width: 0; overflow-x: auto; }
+  .mast nav a { padding-inline: 8px; }
+  main { padding-inline: var(--gutter); }
+}
+@media (max-width: 660px) {
+  .mast nav { min-width: 0; overflow-x: auto; }
+  .tasks-panel-head, .tasks-panel-head .kind-pills { flex-wrap: wrap; }
 }

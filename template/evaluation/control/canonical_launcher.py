@@ -1145,6 +1145,13 @@ class CanonicalLauncher:
             )
         )
         env["LME_CLIENT_API_AUDIT_PATH"] = str(output_dir / "api_audit.jsonl")
+        storage_key = hashlib.sha256(env["ES_FULLTEXT_INDEX"].encode()).hexdigest()
+        component_root = self.experiment_root / "runtime" / "component-stores" / storage_key
+        component_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        env["MINI8_COMPONENT_STORE_ROOT"] = str(component_root)
+        if os.environ.get("MINI8_VIDEO_TEXT_MODEL"):
+            scope = json.loads((self.artifact_store.root / history_path).read_bytes())["runtime_scope"]
+            env.update(MINI8_MEDIA_ORG=scope["org"], MINI8_MEDIA_USER=scope["user"])
         timeout = float(os.getenv("CANONICAL_JOB_TIMEOUT_SECONDS", "43200"))
         with (output_dir / "worker.log").open("w", encoding="utf-8") as log:
             try:

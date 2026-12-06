@@ -1,5 +1,5 @@
 #config-form #sdk-editor { padding: 0; overflow: hidden; container-type: inline-size; --flow-height: clamp(560px,82vh,1280px); }
-#cp-canvas-host { padding: 0; overflow: hidden; container-type: inline-size; --flow-height: clamp(460px,64vh,860px); border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); margin-top: 10px; }
+#cp-canvas-host { padding: 0; overflow: hidden; container-type: inline-size; --flow-height: clamp(460px,calc(100dvh - 245px),1200px); border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); margin-top: 10px; }
 .flow-top, .flow-bar, .flow-tools, .flow-zoom, .flow-foot, .flow-inspector header {
   display: flex; align-items: center;
 }
@@ -17,10 +17,17 @@
 .flow-missing button { flex: none; }
 .flow-tools button[hidden] { display: none; }
 .flow-tools button, .flow-bar button, .flow-inspector button { padding: 4px 9px; font-size: .8rem; min-height: 28px; }
-.flow-shell { display: grid; grid-template-columns: 160px minmax(0,1fr); min-height: 400px; }
-.with-inspector .flow-shell { grid-template-columns: 160px minmax(0,1fr) clamp(235px,21%,325px); }
+.flow-shell { --flow-main-columns: var(--flow-library-width,160px) 10px minmax(0,1fr); display: grid; grid-template-columns: var(--flow-main-columns); min-height: 400px; }
+.with-inspector .flow-shell { grid-template-columns: var(--flow-main-columns) 10px var(--flow-inspector-width, clamp(235px,21%,325px)); }
+.flow-splitter { position: relative; cursor: col-resize; touch-action: none; user-select: none; background: var(--bg); }
+.flow-splitter::before, .flow-splitter::after { content: ""; position: absolute; left: 50%; transform: translateX(-50%); background: var(--line); }
+.flow-splitter::before { inset-block: 0; width: 1px; }
+.flow-splitter::after { top: calc(50% - 18px); width: 3px; height: 36px; border-radius: 3px; background: var(--muted); }
+.flow-splitter:is(:hover,:focus-visible,:active)::before, .flow-splitter:is(:hover,:focus-visible,:active)::after { background: var(--accent); }
+.flow-splitter[data-sidebar=inspector] { display: none; }
+.with-inspector .flow-splitter[data-sidebar=inspector] { display: block; }
 .flow-library, .flow-inspector { min-width: 0; padding: 12px; background: var(--bg); }
-.flow-library { border-right: 1px solid var(--line); height: 100%; overflow: auto; max-height: calc(var(--flow-height) + 75px); }
+.flow-library { height: 100%; overflow: auto; max-height: calc(var(--flow-height) + 75px); }
 .flow-library.can-return { outline: 2px dashed var(--accent-border); outline-offset: -3px; }
 .flow-library.can-return h3 { position: sticky; top: 0; z-index: 1; background: var(--soft); }
 .flow-library.can-return h3::after { content: "拖至此处移除"; display: block; padding: 3px 0; color: var(--accent); font-size: .78rem; }
@@ -86,7 +93,7 @@ button.flow-item { width: 100%; display: grid; grid-template-columns: 7px minmax
 .flow-card strong { font-size: .87rem; line-height: 19px; }
 .flow-card-stage { display: flex; align-items: center; gap: 5px; color: var(--unit); font-size: .65rem; }
 .flow-foot { justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 5px 11px; border-top: 1px solid var(--line); font-size: .73rem; }
-.flow-inspector { border-left: 1px solid var(--line); max-height: calc(var(--flow-height) + 75px); overflow: auto; }
+.flow-inspector { max-height: calc(var(--flow-height) + 75px); overflow: auto; }
 .flow-inspector[hidden] { display: none; }
 .flow-inspector header { justify-content: space-between; gap: 6px; margin-bottom: 10px; }
 .flow-inspector header small, .flow-field small { font-size: .73rem; color: var(--muted); }
@@ -112,11 +119,13 @@ button.flow-item { width: 100%; display: grid; grid-template-columns: 7px minmax
 .flow-wide .flow-port { height: 0; flex: 1; }
 .flow-wide .flow-inspector, .flow-wide .flow-library { max-height: 100%; }
 @container (max-width: 920px) {
-  .flow-shell, .with-inspector .flow-shell { grid-template-columns: 155px minmax(0,1fr); }
+  .flow-shell, .with-inspector .flow-shell { grid-template-columns: var(--flow-main-columns); }
+  .with-inspector .flow-splitter[data-sidebar=inspector] { display: none; }
   .flow-inspector { grid-column: 1/-1; border-top: 1px solid var(--line); max-height: 330px; }
   .flow-wide.with-inspector .flow-shell { grid-template-rows: minmax(180px,1fr) minmax(150px,32%); }
 }
 @container (max-width: 600px) {
+  .flow-splitter { display: none; }
   .flow-port { height: clamp(420px,72vh,780px); }
   .flow-key { flex-wrap: wrap; }
   .flow-shell, .with-inspector .flow-shell { display: flex; flex-direction: column; }
@@ -128,3 +137,11 @@ button.flow-item { width: 100%; display: grid; grid-template-columns: 7px minmax
   .flow-wide .flow-inspector { max-height: 30vh; }
   .flow-foot span:last-child { display: none; }
 }
+.flow-item[data-related] { grid-template-columns: minmax(0,1fr); cursor: pointer; touch-action: auto; }
+.plan-cutoffs { margin-bottom: 10px; }
+.plan-cutoffs label { margin-block: 8px; }
+.flow-records { display: grid; gap: .45rem; margin-block: .6rem; }
+.flow-records fieldset { min-width: 0; margin: 0; padding: .5rem; border: 1px solid var(--line, #ccc); border-radius: 5px; }
+.flow-records label { display: grid; grid-template-columns: minmax(5em, 1fr) minmax(0, 1.7fr); align-items: center; gap: .4rem; margin-bottom: .3rem; }
+.flow-records input, .flow-records select { min-width: 0; max-width: 100%; }
+.flow-records button, .flow-records input[type="checkbox"] { justify-self: start; }

@@ -129,15 +129,18 @@ def _build(config):
             return None
         return LayerAnnotatorProducer.build_named("default", config.ctx)
 
+    extras = {key: config.params[key] for key in ("dedup_extract", "recent_originals_limit", "related_memories_top_k")
+              if key in config.params}
+    index_builder = IndexBuilderProducer.dep(config, "index_builder", default=index_builder_default)
+    if str((config.get("policies") or {}).get("hierarchy.enabled", "false")).lower() == "true":
+        from jiuwen_memory.construction.hierarchy_assembly import optional_hierarchy_composer
+        extras["hierarchy_composer"] = optional_hierarchy_composer(
+            config, index_builder=index_builder, llm=LlmProducer.dep(config, "merge_llm", default="echo"))
     return EvaluationEvolver(
         extractor=ExtractorProducer.dep(config, default="keyword"),
         abstractor=AbstractorProducer.dep(config, default="concat"),
         associator=AssociatorProducer.dep(config, default="keyword"),
-        index_builder=IndexBuilderProducer.dep(
-            config,
-            "index_builder",
-            default=index_builder_default,
-        ),
+        index_builder=index_builder,
         storage=StoreManagerProducer.resolve(config),
         message_store=_resolve_message_store(config),
         dedup=DedupProducer.dep(config, default=dedup_default),
@@ -152,4 +155,5 @@ def _build(config):
         router=optional_router(config),
         dedup_medium_similarity=config.get("dedup_medium_similarity", 0.7),
         dedup_high_similarity=config.get("dedup_high_similarity", 0.9),
+        **extras,
     )
