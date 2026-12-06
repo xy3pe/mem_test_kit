@@ -294,6 +294,7 @@ ASSETS = Path(__file__).with_name("console-ui")
 STATIC = {"/": ("index.html", "text/html"), "/console.css": ("console.css", "text/css"),
           "/console.js": ("console.js", "text/javascript"),
           "/profile-workbench.js": ("profile-workbench.js", "text/javascript"),
+          "/profile-editor.js": ("profile-editor.js", "text/javascript"),
           "/plugin-canvas.js": ("plugin-canvas.js", "text/javascript"),
           "/plugin-canvas.css": ("plugin-canvas.css", "text/css"),
           "/sample-editor.js": ("sample-editor.js", "text/javascript"),
@@ -384,7 +385,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200, canonical_profile.catalog(extra_schema=loaded_schema))
             if post and path == "/api/canonical-profile/resolve":
                 loaded_schema = sut_schema.load_sut_schema(self.server.sut)
-                resolved = canonical_profile.resolve_canonical_method(body, extra_specs=loaded_schema.get("parameters"))
+                method = body
+                if "legacy_method" in body:
+                    if not isinstance(body["legacy_method"], dict):
+                        raise ValueError("历史方案的方法配置必须是对象")
+                    method = canonical_profile.migrate_legacy_method_to_canonical(body["legacy_method"])
+                resolved = canonical_profile.resolve_canonical_method(method, extra_specs=loaded_schema.get("parameters"))
                 try:
                     raw_cutoff = body.get("cutoff", 50)
                     cutoff_val = int(raw_cutoff) if str(raw_cutoff).isdigit() else 50
@@ -574,6 +580,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("请选择至少一个记忆方案（profile_ids）")
                 pid_list = list(dict.fromkeys(x.strip() for x in raw_pids))
                 sys_profs = [profiles.get_system_profile(root, pid, kit=KIT) for pid in pid_list]
+                preferred = sys_profs[0].get("preferred_model_profile_id") if len(sys_profs) == 1 else None
                 sweep_spec = body.get("sweep")
                 if isinstance(sweep_spec, dict) and sweep_spec.get("param_key"):
                     if len(sys_profs) != 1:
@@ -584,8 +591,9 @@ class Handler(BaseHTTPRequestHandler):
                         sweep_spec.get("values"),
                     )
                     sys_profs = [v["profile"] for v in variants]
-                mp_id = str(body.get("model_profile_id") or "default").strip()
-                mod_prof = profiles.get_model_profile(root, mp_id, kit=KIT)
+                mp_id = body.get("model_profile_id") or preferred
+                mod_prof = (profiles.get_model_profile(root, str(mp_id).strip(), kit=KIT) if mp_id
+                            else profiles.list_model_profiles(root, kit=KIT)[0])
                 sample_spec = body.get("sample", "mini")
                 sut_src_cfg = body.get("sut_source")
                 rt_cfg = body.get("runtime") if isinstance(body.get("runtime"), dict) else {}

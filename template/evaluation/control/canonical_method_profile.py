@@ -27,6 +27,7 @@ from .memory_overrides import (
     ENGINES,
     PARAMETERS,
     apply_engine,
+    ensure_secondary_scorer_instance,
     validate_engine,
 )
 
@@ -402,7 +403,7 @@ def _flatten_leaf_map(doc: Mapping[str, Any], prefix: str = "") -> dict[str, Any
     out: dict[str, Any] = {}
     for key, val in doc.items():
         path = f"{prefix}.{key}" if prefix else str(key)
-        if isinstance(val, Mapping):
+        if isinstance(val, Mapping) and path not in sdk.canvas_features.TABLES:
             out.update(_flatten_leaf_map(val, path))
         else:
             out[path] = val
@@ -421,10 +422,12 @@ def _validate_override_entry(key: Any, value: Any, extra_specs: Mapping[str, Map
     if _is_forbidden_override_key(key):
         raise ValueError(f"部署/模型地址/密钥字段禁止写入纯方法覆写: {key}")
     # Check against dynamic SUT schema (Phase 67) or bundled known parameter specs
-    spec = (extra_specs or {}).get(key) or PARAMETERS.get(key) or sdk.SPECS.get(key)
+    spec = (extra_specs or {}).get(key) or sdk.OPTIONAL.get(key) or PARAMETERS.get(key) or sdk.SPECS.get(key)
     if spec is not None:
         kind = spec.get("type")
-        if kind == "boolean":
+        if kind == "records":
+            sdk.canvas_features.validate_records(key, value)
+        elif kind == "boolean":
             if type(value) is not bool:
                 raise ValueError(f"{key} 必须是布尔值")
         elif kind == "integer":
@@ -511,6 +514,18 @@ def validate_canonical_method(
     # Cross-field dedup threshold ordering guard
     resolved_tmp = _apply_layers(expanded, clean_overrides)
     flat_tmp = _flatten_leaf_map(resolved_tmp)
+    if "globals.evaluation_shards" in clean_overrides:
+        sdk.canvas_features.shard_names(clean_overrides["globals.evaluation_shards"])
+    if any(flat_tmp.get(f"globals.evaluation_{n}_shard_mode") for n in ("vector_store", "fulltext_store", "graph_store", "entity_store")) and flat_tmp.get("kv_store.default.target") != "shard_routed":
+        raise ValueError("启用索引分片前，键值存储组件需要选择 shard_routed")
+    if flat_tmp.get("globals.memory_consolidation.enabled") and not flat_tmp.get("globals.write_document"):
+        raise ValueError("文档存储与画像整理 · 周期画像整理需要开启 Markdown 正文存储")
+    if flat_tmp.get("globals.privacy_enabled") and (flat_tmp.get("globals.write_document") or flat_tmp.get("globals.document_enabled")):
+        raise ValueError("隐私规则 · 此版本的隐私保护与文档存储或文档模式不能同时启用")
+    if flat_tmp.get("globals.evaluation_human_authenticator") and not flat_tmp.get("globals.privacy_enabled"):
+        raise ValueError("隐私规则 · 使用本人认证前需要开启隐私保护")
+    if flat_tmp.get("evolver.default.params.dedup_decisions") and flat_tmp.get("evolver.default.target") != "dynamic":
+        raise ValueError("演进器 · 自定义去重动作需要选择 dynamic 实现")
     med = flat_tmp.get("evolver.default.params.dedup_medium_similarity")
     high = flat_tmp.get("evolver.default.params.dedup_high_similarity")
     if isinstance(med, (int, float)) and isinstance(high, (int, float)) and float(med) > float(high):
@@ -572,7 +587,7 @@ def resolve_canonical_method(
             {
                 "engine": canonical["engine"],
                 "access_mode": canonical["access_mode"],
-                "resolved": resolved_tree,
+                "resolved": sdk.canvas_features.method_tree(resolved_tree),
             },
             sort_keys=True,
             ensure_ascii=False,
@@ -599,7 +614,7 @@ def method_fingerprint_payload(raw: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "engine": res["canonical"]["engine"],
         "access_mode": res["canonical"]["access_mode"],
-        "resolved": res["resolved"],
+        "resolved": sdk.canvas_features.method_tree(res["resolved"]),
     }
 
 
@@ -608,7 +623,7 @@ def to_sdk_canvas_projection(resolved_tree: Mapping[str, Any]) -> dict[str, Any]
     proj = deepcopy(sdk.EXAMPLE)
     flat_resolved = _flatten_leaf_map(resolved_tree)
     for path, val in flat_resolved.items():
-        if path in sdk.BASE and not _is_forbidden_override_key(path):
+        if (path in sdk.BASE or path in sdk.OPTIONAL) and not _is_forbidden_override_key(path):
             sdk.put(proj, path, val)
     # Keep schema_enabled / extractor / evolver coherent for SDK validator
     if proj["globals"]["schema_enabled"]:
@@ -713,7 +728,7 @@ def canonical_from_sdk_profile(
     if not isinstance(sdk_profile, Mapping):
         raise ValueError("sdk_profile 必须是对象映射")
     flat_all = _flatten_leaf_map(sdk_profile)
-    pure_keys = set(_flatten_leaf_map(BASE_METHOD_DEFAULTS))
+    pure_keys = set(_flatten_leaf_map(BASE_METHOD_DEFAULTS)) | set(sdk.OPTIONAL)
     if isinstance(extra_specs, Mapping):
         pure_keys.update(extra_specs.keys())
 
@@ -773,9 +788,9 @@ def to_console_fields(canonical_doc: Mapping[str, Any]) -> dict[str, Any]:
     # Determine whether advanced SDK features (schema_temporal, api_rerank, entity_recall, mcp) require SDK pipeline
     needs_sdk_pipeline = (
         canon["access_mode"] == "mcp"
-        or "schema_temporal" in canon["feature_packs"]
-        or "api_rerank" in canon["feature_packs"]
-        or "entity_recall" in canon["feature_packs"]
+        or flat.get("globals.schema_enabled")
+        or flat.get("globals.entity_enabled")
+        or (flat.get("globals.rerank_enabled") and flat.get("reranker.default.target") == "api")
     )
     known_overrides = {
         k: v
@@ -807,12 +822,17 @@ def compile_canonical_to_memory_api(
     canon = res["canonical"]
     resolved = res["resolved"]
     memory = deepcopy(dict(base_memory_api))
+    ensure_secondary_scorer_instance(memory)
 
     # Apply every leaf from the pure method tree onto memory_api (preserving base transport/stores!)
     for path, val in _flatten_leaf_map(resolved).items():
         if _is_forbidden_override_key(path):
             continue
         _set_dotted(memory, path, val)
+    memory["retriever"]["default"]["params"].setdefault("secondary_scorer", "default")
+    constructor_params = memory["constructor"]["default"].setdefault("params", {})
+    for dep, instance in sdk.EXAMPLE["constructor"]["default"]["params"].items():
+        constructor_params.setdefault(dep, instance)
 
     # Resolve schema_path relative to SUT checkout if schema_enabled
     ext_params = memory.get("extractor", {}).get("default", {}).get("params", {})
@@ -826,6 +846,8 @@ def compile_canonical_to_memory_api(
                 schema_sha256 = hashlib.sha256(schema_file.read_bytes()).hexdigest()
 
     apply_engine(memory, canon["engine"])
+    memory["engine"]["default"]["params"].update(resolved.get("engine", {}).get("default", {}).get("params", {}))
+    sdk.canvas_features.bind_native(memory, base_memory_api, canon["overrides"], sut)
     out: dict[str, Any] = {"memory_api": memory, "config_fingerprint": res["config_fingerprint"]}
     if schema_sha256:
         out["entity_schema_sha256"] = schema_sha256
@@ -909,7 +931,7 @@ def catalog(*, extra_schema: Mapping[str, Any] | None = None) -> dict[str, Any]:
         "base_presets": list(BASE_PRESETS.values()),
         "feature_packs": list(FEATURE_PACKS.values()),
         "high_freq_params": list(HIGH_FREQ_PARAMS),
-        "sdk_canvas": sdk.catalog(),
+        "sdk_canvas": sdk.catalog(method=True),
         **(
             {"sut_schema": dict(extra_schema)}
             if isinstance(extra_schema, Mapping) and extra_schema

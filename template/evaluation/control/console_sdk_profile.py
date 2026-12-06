@@ -11,7 +11,8 @@ from urllib.parse import urlsplit
 
 import yaml
 
-from .memory_overrides import PARAMETERS, apply_engine
+from . import canvas_features
+from .memory_overrides import PARAMETERS, apply_engine, ensure_secondary_scorer_instance
 
 EXAMPLE = yaml.safe_load((Path(__file__).resolve().parents[1] / "configs/console_sdk_profile.yml").read_text())
 SCHEMAS = ("entity_schema_locomo_person.json", "entity_schema_mab.json")
@@ -73,10 +74,10 @@ HELP = {
     "direct_property_rerank_enabled": "对直接召回的属性候选重新评分。", "entity_rerank_enabled": "对时序检索召回的实体重新评分。",
 }
 TARGETS = {
-    "llm": ["openai"], "embedder": ["openai"], "reranker": ["api", "overlap"],
-    "tokenizer": ["jieba", "whitespace"], "extractor": ["entity_schema", "llm"],
-    "evolver": ["schema_orchestrating", "orchestrating_evaluation"], "constructor": ["hybrid"],
-    "kv_store": ["redis"], "fulltext_store": ["elasticsearch"], "vector_store": ["milvus"],
+    "llm": ["openai"], "embedder": ["openai", "bge_m3"], "reranker": ["api", "overlap", "llm", "bge_reranker"],
+    "tokenizer": ["jieba", "whitespace"], "extractor": ["entity_schema", "llm", "agent_llm", "team_llm"],
+    "evolver": ["schema_orchestrating", "orchestrating_evaluation", "dynamic"], "constructor": ["hybrid"],
+    "kv_store": ["redis", "sqlite", "postgres", "shard_routed"], "fulltext_store": ["elasticsearch"], "vector_store": ["milvus", "pgvector", "opengauss"],
     "entity_store": ["elasticsearch"], "query_parser": ["simple"],
     "fuser": ["weighted_rrf", "rrf", "score_max", "BM25_scored_fuser"], "retriever": ["pipeline"],
 }
@@ -99,7 +100,7 @@ def flatten(doc, prefix=""):
         if not isinstance(key, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", key):
             raise ValueError("SDK 配置键无效")
         path = prefix + key
-        if isinstance(value, dict):
+        if isinstance(value, dict) and path not in canvas_features.TABLES:
             yield from flatten(value, path + ".")
         else:
             yield path, value
@@ -108,7 +109,7 @@ def flatten(doc, prefix=""):
 def put(doc, path, value):
     *parts, key = path.split(".")
     for part in parts:
-        doc = doc[part]
+        doc = doc.setdefault(part, {})
     doc[key] = value
 
 
@@ -153,9 +154,10 @@ def spec(path, default):
 
 
 SPECS = {p: spec(p, v) for p, v in BASE.items()}
+OPTIONAL = {path: field for path, field in (PARAMETERS | canvas_features.PARAMETERS).items() if path not in BASE}
 
 
-def catalog():
+def catalog(*, method=False):
     nodes, edges = {}, []
 
     def unit(ident, label, stage, **attrs):
@@ -241,6 +243,22 @@ def catalog():
     link("evolver.default", "embedder.default", "实体向量化", {"evolver.default.target": "schema_orchestrating"})
     link("temporal", "kv_store.default", "读取时序属性索引")
     link("constructor.default", "entity_store.default", "构建实体索引", {"globals.entity_enabled": True})
+    if method:
+        for ident, (label, stage, parent) in canvas_features.COMPONENTS.items():
+            if ident not in nodes:
+                unit(ident, label, stage, fixed=True, advanced=True)
+            link(parent, ident, label)
+        for ident, label, stage, parent in (
+            ("associator.default", "关联器", "写入与构建", "evolver.default"),
+            ("feature_extractor.default", "检索特征抽取器", "查询与检索", "query_parser.default"),
+            ("dedup.default", "去重器", "写入与构建", "evolver.default"),
+            ("secondary_scorer.default", "次级排序器", "查询与检索", "retriever.default"),
+        ):
+            if ident not in nodes:
+                unit(ident, label, stage)
+            nodes[ident].update(builtin=False, fixed=True, stage=stage)
+            if not any(e["source"] == parent and e["dest"] == ident for e in edges):
+                link(parent, ident, label)
     return {"example": EXAMPLE, "nodes": list(nodes.values()), "edges": edges,
             "yaml": yaml.safe_dump(EXAMPLE, allow_unicode=True, sort_keys=False)}
 
@@ -265,14 +283,17 @@ def valid_address(path, value):
 
 def validate(doc):
     values = dict(flatten(doc))
-    if values.keys() != BASE.keys():
-        keys = sorted(values.keys() ^ BASE.keys())
+    keys = sorted((BASE.keys() - values.keys()) | (values.keys() - BASE.keys() - OPTIONAL.keys()))
+    if keys:
         raise ValueError("SDK 配置字段缺失或未知：" + ", ".join(keys[:8]))
     for path, value in values.items():
-        f = SPECS[path]
+        f = SPECS.get(path) or OPTIONAL[path]
         if isinstance(value, str) and value == f["default"]:
             continue
         kind = f["type"]
+        if kind == "records":
+            canvas_features.validate_records(path, value)
+            continue
         if kind == "enum":
             valid = isinstance(value, str) and value in f["choices"]
         elif kind == "boolean":
@@ -285,6 +306,8 @@ def validate(doc):
             valid = valid_address(path, value)
         elif path in NAMES:
             valid = isinstance(value, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,31}", value)
+        elif path in canvas_features.PARAMETERS:
+            valid = isinstance(value, str) and len(value) <= 240 and "$" not in value and all(ord(c) >= 32 for c in value)
         else:
             valid = isinstance(value, str) and re.fullmatch(r"[\w./:+-]{1,160}", value)
         if not valid:
@@ -311,8 +334,11 @@ def convert(body):
                 raise ValueError("请使用普通 YAML 键值配置")
             node = yaml.compose(body["yaml"])
             def check(n, depth=0):
-                if depth > 8 or not isinstance(n, (yaml.MappingNode, yaml.ScalarNode)):
+                if depth > 12 or not isinstance(n, (yaml.MappingNode, yaml.SequenceNode, yaml.ScalarNode)):
                     raise ValueError("SDK 配置层级或类型无效")
+                if isinstance(n, yaml.SequenceNode):
+                    for item in n.value:
+                        check(item, depth + 1)
                 if isinstance(n, yaml.MappingNode):
                     keys = [k.value for k, _ in n.value if isinstance(k, yaml.ScalarNode)]
                     if len(set(keys)) != len(n.value):
@@ -388,12 +414,24 @@ def bind(doc, cfg, env):
 
 def method_fields(doc):
     return {p: v for p, v in flatten(doc) if p not in PORTS and p not in NAMES
+            and p.removeprefix("globals.") not in canvas_features.DEPLOYMENT_KEYS
             and not p.endswith(("_base_url", "_api_key", "_ssl_verify", "_timeout", "log_level"))}
 
 
 def assemble(base, doc, bindings, target, sut):
     """Bind the supplied public SDK document to the evaluation model transport and allocated stores."""
     memory = deepcopy(doc)
+    if "vector" in memory.get("recaller", {}):
+        instance = memory["recaller"]["vector"]
+        reference = base.get("recaller", {}).get("vector", {})
+        if isinstance(reference, str):
+            reference = {"target": reference}
+        instance.setdefault("target", reference.get("target", "vector"))
+        instance["params"] = {**reference.get("params", {}), **instance.get("params", {})}
+    retriever = memory["retriever"]["default"]["params"]
+    if retriever.get("secondary_rank_enabled") or "secondary_scorer" in memory:
+        ensure_secondary_scorer_instance(memory)
+        retriever.setdefault("secondary_scorer", "default")
     g = memory["globals"]
     schema = Path(sut) / "examples" / Path(memory["extractor"]["default"]["params"]["schema_path"]).name
     schema_bytes = schema.read_bytes()
@@ -413,7 +451,12 @@ def assemble(base, doc, bindings, target, sut):
     g.update({k: v for k, v in base["globals"].items() if any(k.startswith(r) for r in
               ("construction_llm_", "qa_llm_", "query_rewrite_llm_", "embedding_", "empty_output_"))})
     memory["llm"] = deepcopy(base["llm"])
-    memory["embedder"] = deepcopy(base["embedder"])
+    if "new_instance" in doc["llm"]["default"]:
+        memory["llm"]["default"]["new_instance"] = doc["llm"]["default"]["new_instance"]
+    if memory["embedder"]["default"]["target"] != "bge_m3":
+        memory["embedder"] = deepcopy(base["embedder"])
+        if "new_instance" in doc["embedder"]["default"]:
+            memory["embedder"]["default"]["new_instance"] = doc["embedder"]["default"]["new_instance"]
     memory["query_parser"]["default"]["params"]["llm"] = "rewrite"
     if target.system_params["classifier"] == "keyword":
         memory["classifier"] = {"default": {"target": "keyword"}}
@@ -428,4 +471,7 @@ def assemble(base, doc, bindings, target, sut):
     if not g["schema_enabled"] and memory["extractor"]["default"]["target"] == "llm":
         args.pop("schema_path", None)
     apply_engine(memory, target.system_params["engine"])
+    if doc.get("engine", {}).get("default", {}).get("params"):
+        memory["engine"]["default"]["params"].update(doc["engine"]["default"]["params"])
+    canvas_features.bind_native(memory, base, dict(flatten(doc)), sut)
     return {"memory_api": memory, "entity_schema_sha256": hashlib.sha256(schema_bytes).hexdigest()}

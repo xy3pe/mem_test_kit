@@ -30,7 +30,7 @@ from evaluation.scripts.canonical_job_worker import (
     query_result_path,
     ranked_provenance_units,
     snapshot_value,
-    temporal_extensions,
+    method_query_extensions,
 )
 from evaluation.sut.message_visibility import question_message_filter
 from failure_diagnosis import (
@@ -76,11 +76,9 @@ def query_job(args, *, harness_factory=EvalHarness) -> int:
     }
     config, memory_payload = _load_memory_config(args.memory_config)
     harness = harness_factory(config=config, artifact_dir=args.output_dir)
-    schema_enabled = (
-        memory_payload.get("globals", {}).get("schema_temporal_enabled") is True
-    )
-    extensions = temporal_extensions(query.question, enabled=schema_enabled,
-                                     force=memory_payload.get("globals", {}).get("schema_temporal_force_enabled") is True)
+    settings = memory_payload.get("globals", {})
+    schema_enabled = settings.get("schema_temporal_enabled") is True
+    extensions = method_query_extensions(query.question, settings)
     message_filter = question_message_filter(source_id, query.question_time)
     call_context = ModelCallContext.from_environment(
         query_id=query.query_id,

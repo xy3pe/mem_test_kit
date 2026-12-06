@@ -60,10 +60,16 @@ class TaskMemoryServices:
         security = {"default": {"target": "standard", "params": {"authenticator": {
             "target": "dev", "params": {"identities": {token: {"actor": actor, "role": "user"}}}}}}}
         config = {"memory_api": {**self.profile, "security": security}}
-        child_env = {**env, "MINI8_MCP_SERVICE_DIR": str(folder), "MCP_HOST": "127.0.0.1", "MCP_TRANSPORT": "streamable-http",
+        transport = self.profile["globals"].get("evaluation_mcp_transport", "streamable-http")
+        auth = self.profile["globals"].get("evaluation_mcp_auth", "required")
+        if transport not in ("streamable-http", "stdio") or auth not in ("required", "dev"):
+            raise ValueError("MCP 传输或认证方式无效")
+        child_env = {**env, "MINI8_MCP_SERVICE_DIR": str(folder), "MCP_HOST": "127.0.0.1", "MCP_TRANSPORT": transport,
                      "MINI8_MCP_ATTRIBUTION_KEY": attribution_key,
-                     "JIUWEN_MEMORY_MCP_AUTH_MODE": "required",
+                     "JIUWEN_MEMORY_MCP_AUTH_MODE": auth,
                      "PYTHONPATH": os.pathsep.join([env.get("PYTHONPATH", ""), self.dependencies])}
+        if transport == "stdio":
+            child_env["AGENT_MEMORY_API_KEY"] = token
         with socket.socket() as sock, tempfile.TemporaryFile() as config_fd, (folder / "service.log").open("ab") as log:
             sock.bind(("127.0.0.1", 0))
             host, port = sock.getsockname()
@@ -83,7 +89,7 @@ class TaskMemoryServices:
                 raise
             finally:
                 os.close(read_fd)
-        endpoint = f"http://{host}:{port}/mcp"
+        endpoint = f"stdio://{host}:{port}" if transport == "stdio" else f"http://{host}:{port}/mcp"
         connection = folder / "connection.json"
         service = _Service(proc, endpoint, token, attribution_key, connection, write_fd)
         try:

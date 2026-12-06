@@ -124,6 +124,14 @@ class ConsoleProfileHttpAndSuiteTests(unittest.TestCase):
         self.assertEqual(code, 201)
         self.assertEqual(res["mode"], "single")
         self.assertEqual(m_single.call_count, 1)
+        preferred_plan = {**sp_list["profiles"][0], "preferred_model_profile_id": "qwen_judge"}
+        code, _ = self._req("POST", f"/api/system-profiles/{first_id}", preferred_plan)
+        self.assertEqual(code, 200)
+        with mock.patch.object(daily_console, "launch_from_profile", return_value={"id": "a" * 32}) as launch:
+            for extra, expected in (({}, "qwen_judge"), ({"model_profile_id": "default"}, "default")):
+                code, _ = self._req("POST", "/api/launch", {"profile_ids": [first_id], "sample": "mini", **extra})
+                self.assertEqual(code, 201)
+                self.assertEqual(launch.call_args.kwargs["model_profile"]["id"], expected)
 
         # 4. Multi-profile /api/launch delegates to daily_trigger.launch_profile_suite
         with mock.patch.object(console.daily_trigger, "launch_profile_suite", return_value={"batch_id": "2026-12-05_15-00-00", "targets": [first_id, second_id]}) as m_suite:

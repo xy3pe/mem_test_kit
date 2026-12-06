@@ -862,6 +862,10 @@ def start(
     with lock_task(folder) as lock:
         task = read_json(folder / "task.json")
         cfg = config_from_json(expected_config, bench, allow_local_sut=allow_local_sut)
+        native = cfg.get("sdk_profile")
+        selected = dict(sdk.flatten(native)) if native else {}
+        selected.update((cfg.get("canonical_profile") or {}).get("overrides", {}))
+        sdk.canvas_features.check_environment(selected, os.environ)
         if task["status"] != "draft" or config_from_json(
             task["config"], bench, allow_local_sut=allow_local_sut
         ) != cfg:
@@ -1125,6 +1129,11 @@ def build_target_entry(
             }
     if isinstance(profile_metadata, dict) and profile_metadata:
         template_target["profile_metadata"] = dict(profile_metadata)
+    thinking = (cfg.get("canonical_profile") or {}).get("overrides", {}).get("globals.evaluation_llm_thinking", "inherit")
+    if thinking != "inherit":
+        template_target["llm"]["thinking_enabled"] = thinking == "enabled"
+        if thinking == "disabled":
+            template_target["llm"]["reasoning_effort"] = ""
     return template_target
 
 

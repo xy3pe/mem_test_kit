@@ -73,7 +73,7 @@ from evaluation.model_access.task_protocols import DEFAULT_TASK_PROTOCOL_RESOLVE
 from evaluation.sut.backend_clients import open_memory_store_backends
 from evaluation.sut.factory import build_memory_sut
 from evaluation.sut.observer import snapshot_value
-from evaluation.sut.schema_temporal import ranked_provenance_units, temporal_extensions
+from evaluation.sut.schema_temporal import method_query_extensions, ranked_provenance_units
 from evaluation.sut.message_visibility import question_message_filter
 
 
@@ -1067,11 +1067,9 @@ def _query_job(args: argparse.Namespace) -> int:
         for key, values in build_payload["key_sessions"].items()
     }
     config, memory_payload = _load_memory_config(args.memory_config)
-    schema_enabled = memory_payload.get("globals", {}).get("schema_temporal_enabled") is True
-    extensions = temporal_extensions(
-        query.question, enabled=schema_enabled,
-        force=memory_payload.get("globals", {}).get("schema_temporal_force_enabled") is True,
-    )
+    settings = memory_payload.get("globals", {})
+    schema_enabled = settings.get("schema_temporal_enabled") is True
+    extensions = method_query_extensions(query.question, settings)
     call_context = ModelCallContext.from_environment(
         query_id=query.query_id, metadata={"history_id": history.history_id}
     )

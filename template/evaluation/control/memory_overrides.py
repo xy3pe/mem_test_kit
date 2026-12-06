@@ -232,12 +232,22 @@ def active_overrides(config: dict) -> dict:
     return active
 
 
+def ensure_secondary_scorer_instance(memory_api: dict) -> None:
+    scorers = memory_api.setdefault("secondary_scorer", {})
+    instance = scorers.setdefault("default", {})
+    if isinstance(instance, str):
+        # A target-only shorthand must be expanded before attaching parameters.
+        scorers["default"] = instance = {"target": instance}
+    instance.setdefault("target", "default")
+    instance.setdefault("params", {})
+
+
 def apply_overrides(memory_api: dict, values: dict) -> None:
     values = validate_overrides(values)
     if any(key.startswith(S) for key in values):
         # The pipeline without an explicit reference builds an anonymous scorer.
         memory_api["retriever"]["default"]["params"]["secondary_scorer"] = "default"
-        memory_api.setdefault("secondary_scorer", {}).setdefault("default", {"target": "default", "params": {}})
+        ensure_secondary_scorer_instance(memory_api)
     if values.get(FUSION) == "BM25_scored_fuser":
         memory_api["fuser"]["default"]["params"]["tokenizer"] = "default"
     for key, value in values.items():

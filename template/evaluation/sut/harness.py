@@ -42,6 +42,28 @@ class SearchExecution:
     observation: Mapping[str, Any]
 
 
+def component_configuration(api):
+    """Read only allowlisted scalar settings from the actual constructed operators."""
+    engine = getattr(api, "_engine", None)
+    evolver = getattr(engine, "_evolver", None)
+    retriever = getattr(engine, "_retriever", None)
+    parser = getattr(retriever, "_parser", None)
+    tokenizer = getattr(parser, "_tokenizer", None)
+    values = {}
+    for key, obj, attr in (
+        ("secondary_rank_enabled", retriever, "_secondary_rank_enabled"),
+        ("sanitize_strip_code", parser, "_strip_code_fences"),
+        ("importance_category_prompt_enabled", getattr(evolver, "_extractor", None), "_importance_category_prompt_enabled"),
+        ("dedup_tier_filter", getattr(evolver, "_dedup", None), "_tier_filter"),
+        ("recent_originals_limit", evolver, "_recent_originals_limit"),
+        ("tokenizer_jieba_mode", tokenizer, "_mode"), ("tokenizer_jieba_hmm", tokenizer, "_hmm"),
+    ):
+        value = getattr(obj, attr, None)
+        if type(value) in (bool, int, str):
+            values[key] = value
+    return values
+
+
 class SUTAdapter:
     """Wrap public MemoryAPI calls while centralizing locked-SUT private hooks."""
 
@@ -422,6 +444,7 @@ class SUTAdapter:
     def provenance(self) -> Mapping[str, Any]:
         return {
             "sut_commit": os.getenv("SUT_COMMIT", ""),
+            "component_configuration": component_configuration(self._api),
             "adapter_contract_version": ADAPTER_CONTRACT_VERSION,
             "private_boundaries": list(PRIVATE_BOUNDARIES),
         }

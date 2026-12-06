@@ -23,6 +23,7 @@
 - `cache_defaults` 定义本控制台首次使用时两类缓存的默认开关，环境页的修改保存在任务根目录。
 - `console_engines.yml` 定义 Agent Memory 对话任务可选择的引擎、初始值及其对具名评测组件的依赖。
 - `console_sdk_profile.yml` 是完整 SDK 配置树及 YAML 编辑的公开模板。凭据使用各自角色的引用。
+- `console_canvas_features.yml` 描述组件的稀疏方法参数、规则表列与取值范围。未编辑的高级参数沿用被测版本的配置。
 
 - 同一配置字段只能有一个语义归属；不确定时先检查最终架构的身份章节和当前 fingerprint 实现。
 - 新增影响模型输出的字段时必须进入 method manifest，并提供 canonical serialization 测试。

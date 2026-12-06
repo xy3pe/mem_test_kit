@@ -309,7 +309,9 @@ def routine_suite_targets(task_root: Path | None, kit: Path) -> list[dict[str, A
         sys_routines = profiles.list_system_profiles(root, kit=kit, routine_only=True)
         mod_list = profiles.list_model_profiles(root, kit=kit)
         default_mp = next((m for m in mod_list if m.get("is_default")), mod_list[0] if mod_list else None)
+        models_by_id = {m["id"]: m for m in mod_list}
         for sp in sys_routines:
+            model = models_by_id[sp["preferred_model_profile_id"]] if sp.get("preferred_model_profile_id") else default_mp
             subject_id = str(sp.get("subject_id") or "agent_memory")
             subject_label = str((subjects.get(subject_id) or {}).get("label") or subject_id)
             config_group = str(sp.get("routine_config_group") or sp["id"])
@@ -321,16 +323,16 @@ def routine_suite_targets(task_root: Path | None, kit: Path) -> list[dict[str, A
             cfg = (
                 profiles.compile_profile_to_console_config(
                     sp,
-                    default_mp,
+                    model,
                     sample="extended",
                     runtime={"cache_scope": "shared", "backend_mode": "ephemeral-docker", "workers": 32},
                     task_root=root,
                 )
-                if default_mp is not None
+                if model is not None
                 else None
             )
             planned = sample_count("extended")
-            meta = profiles.profile_metadata_for_target(sp, default_mp) if default_mp is not None else None
+            meta = profiles.profile_metadata_for_target(sp, model) if default_mp is not None else None
             out.append(
                 {
                     "id": tid,
@@ -348,7 +350,7 @@ def routine_suite_targets(task_root: Path | None, kit: Path) -> list[dict[str, A
                     "sample": "extended",
                     "planned": planned,
                     "config": cfg,
-                    "model_profile": default_mp,
+                    "model_profile": model,
                     "profile_metadata": meta,
                     "from_console_config": True,
                     "from_system_profile": True,

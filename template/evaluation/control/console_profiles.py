@@ -17,6 +17,7 @@ import re
 from contextlib import contextmanager
 from copy import deepcopy
 from datetime import datetime, timezone
+from difflib import SequenceMatcher
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any, Iterator, Mapping
@@ -537,12 +538,16 @@ def save_model_profile(
 def delete_model_profile(root: Path, profile_id: str, kit: Path | None = None) -> dict[str, Any]:
     pid = _validate_slug_id(profile_id, "模型预设 ID")
     root = Path(root)
-    with _file_lock(root / ".model-profiles.lock"):
+    with _file_lock(root / ".system-profiles.lock"), _file_lock(root / ".model-profiles.lock"):
         profiles = _load_model_profiles_unlocked(root, kit)
         if pid not in profiles:
             raise FileNotFoundError(f"模型预设不存在: {pid}")
         if len(profiles) <= 1:
             raise ValueError("至少需要保留一个模型预设")
+        for path in _system_profiles_dir(root).glob("*.json"):
+            plan = _read_json(path)
+            if plan.get("preferred_model_profile_id") == pid:
+                raise ValueError(f"模型预设正在被记忆方案「{plan['name']}」使用")
         removed = profiles.pop(pid)
         if removed.get("is_default"):
             next_default = next(iter(profiles.values()))
@@ -738,6 +743,9 @@ def validate_system_profile(
     if raw_method is None:
         raise ValueError("缺少 method 配置")
     method = _validate_system_method(subject_id, raw_method, extra_specs=extra_specs)
+    preferred_model = payload.get("preferred_model_profile_id", (existing or {}).get("preferred_model_profile_id", ""))
+    if preferred_model:
+        preferred_model = _validate_slug_id(preferred_model, "模型预设 ID")
     daily_routine = payload.get("daily_routine", False)
     if type(daily_routine) is not bool:
         raise ValueError("daily_routine 必须是布尔值")
@@ -774,6 +782,7 @@ def validate_system_profile(
         "cutoff": cutoff,
         "cutoffs": cutoffs,
         "method": method,
+        "preferred_model_profile_id": preferred_model or "",
         "daily_routine": daily_routine,
         "routine_config_group": routine_group,
         "routine_target_id": routine_tid,
@@ -964,13 +973,17 @@ def save_system_profile(
         sdir = _system_profiles_dir(root)
         fpath = sdir / f"{target_pid}.json"
         existing = _read_json(fpath) if fpath.is_file() else None
+        if "expected_updated" in payload and (existing is None or existing.get("updated") != payload["expected_updated"]):
+            raise ValueError("该方案已在其他页面修改或删除。请打开最新方案核对后再保存。")
         validated = validate_system_profile(
             payload,
             profile_id=target_pid,
             existing=existing,
             extra_specs=extra_specs,
         )
-        now = _now_iso()
+        if validated["preferred_model_profile_id"]:
+            get_model_profile(root, validated["preferred_model_profile_id"], kit)
+        now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
         if existing is not None:
             history = list(existing.get("history") or [])
             prev_fp = existing.get("config_fingerprint")
@@ -1095,6 +1108,23 @@ def diff_system_profiles(root: Path, id_a: str, id_b: str, *, kit: Path | None =
     )
     result["base_id"] = prof_a["id"]
     result["head_id"] = prof_b["id"]
+
+    def yaml_lines(profile: Mapping[str, Any]) -> list[str]:
+        config = _semantic_snapshot_for_diff(profile)
+        config.update(name=profile["name"], description=profile.get("description", ""),
+                      daily_routine=profile.get("daily_routine", False),
+                      preferred_model_profile_id=profile.get("preferred_model_profile_id", ""))
+        return yaml.safe_dump(config, allow_unicode=True, sort_keys=True, width=4096).splitlines()
+
+    left, right = yaml_lines(prof_a), yaml_lines(prof_b)
+    rows = []
+    for tag, a, b, c, d in SequenceMatcher(None, left, right, autojunk=False).get_opcodes():
+        for offset in range(max(b - a, d - c)):
+            i, j = a + offset, c + offset
+            rows.append({"kind": "insert" if i >= b else "delete" if j >= d else tag,
+                         "left": [i + 1, left[i]] if i < b else None,
+                         "right": [j + 1, right[j]] if j < d else None})
+    result["yaml_rows"] = rows
     return result
 
 
