@@ -2001,17 +2001,17 @@ async function configPage(id, copy, gen, requestedSubject, requestedRoutine = fa
           nextCfg.rewrite = false;
           if (presetKey === "daily_baseline") {
             nextCfg.sample = "extended";
-            nextCfg.workers = 5;
+            nextCfg.workers = 32;
             nextCfg.infer = true;
             nextCfg.classifier = "llm";
           } else if (presetKey === "daily_infer_false") {
             nextCfg.sample = "extended";
-            nextCfg.workers = 5;
+            nextCfg.workers = 32;
             nextCfg.infer = false;
             nextCfg.classifier = "keyword";
           } else if (presetKey === "smoke_8") {
             nextCfg.sample = "mini";
-            nextCfg.workers = 4;
+            nextCfg.workers = 8;
             nextCfg.infer = true;
             nextCfg.classifier = "llm";
           }
