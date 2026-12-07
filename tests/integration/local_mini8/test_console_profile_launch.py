@@ -452,6 +452,11 @@ class ConsoleProfileHttpAndSuiteTests(unittest.TestCase):
         self.assertIn("受保护", err["error"])
         self.assertTrue((self.reports / ok_bid).is_dir())
 
+        code, res = self._req("POST", f"/api/daily/runs/{ok_bid}/delete", {"confirm_batch_id": ok_bid})
+        self.assertEqual(code, 200)
+        self.assertTrue(res["deleted"])
+        self.assertFalse((self.reports / ok_bid).exists())
+
     def test_routine_targets_missing_model_profile_fallback_and_sweep_batch_metadata(self):
         from evaluation.control import daily_trigger
 

@@ -1137,12 +1137,13 @@ async function suiteDetailPage(batchId, gen, defaultsP) {
   const presetText = batchPresetLabel(b, true);
   const subText = `${info.subtitle} · ${presetText} · ${b.total_targets} 个目标`;
 
-  const canDeleteBatch = !b.active && !(b.is_formal_daily && Number(b.completed_targets || 0) > 0);
+  const isProtectedFormal = Boolean(b.is_formal_daily && Number(b.completed_targets || 0) > 0);
+  const canDeleteBatch = !b.active;
   const actionsHtml =
     (b.has_summary ? `<a class="btn primary" href="${escapeHTML(b.summary_url)}" target="_blank" rel="noopener noreferrer">${b.is_formal_daily ? "当日汇总对比 ↗" : "批次汇总对比 ↗"}</a>` : "") +
     (!info.isProfileSuite ? btn("#/tasks?schedule=1", "每日定时设置") : "") +
     (b.active && b.can_stop ? '<button type="button" id="suite-stop" class="danger-btn">优雅停止</button>' : "") +
-    (canDeleteBatch ? '<button type="button" id="suite-delete" class="danger-btn">删除批次</button>' : "");
+    (canDeleteBatch ? `<button type="button" id="suite-delete" class="danger-btn">${isProtectedFormal ? "删除正式基线" : "删除批次"}</button>` : "");
 
   const nowMs = Date.now();
   const elapsedMetric =
@@ -1254,10 +1255,29 @@ async function suiteDetailPage(batchId, gen, defaultsP) {
   const suiteDelBtn = main.querySelector("#suite-delete");
   if (suiteDelBtn) {
     suiteDelBtn.onclick = async () => {
-      if (!window.confirm(`确认删除批次「${titleText}」及其报告目录？不会影响共享缓存和记忆方案。`)) return;
+      const payload = {};
+      if (isProtectedFormal) {
+        const typed = window.prompt(
+          `该批次已产出 ${b.completed_targets}/${b.total_targets} 份正式每日例行报告，删除后会从日评趋势中移除并重建趋势图（不影响共享缓存和记忆方案）。\n\n如确认删除，请输入完整批次 ID：\n${batchId}`,
+          "",
+        );
+        if (typed === null) return;
+        if (typed.trim() !== batchId) {
+          notify("输入的批次 ID 不匹配，已取消删除");
+          return;
+        }
+        payload.confirm_batch_id = batchId;
+      } else if (!window.confirm(`确认删除批次「${titleText}」及其报告目录？不会影响共享缓存和记忆方案。`)) {
+        return;
+      }
       suiteDelBtn.disabled = true;
       try {
-        await api(`/api/daily/runs/${encodeURIComponent(batchId)}/delete`, {});
+        await api(`/api/daily/runs/${encodeURIComponent(batchId)}/delete`, payload);
+        expandedSuites.delete(batchId);
+        expandedArchived.delete(batchId);
+        for (const key of [...selectedReports]) {
+          if (key.startsWith(`daily:${batchId}/`)) selectedReports.delete(key);
+        }
         notify(`已删除批次 ${batchId}`);
         location.hash = "#/tasks";
       } catch (err) {
