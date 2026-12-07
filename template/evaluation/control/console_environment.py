@@ -143,10 +143,50 @@ def inventory(bench):
                          for key, spec in catalog["backends"].items()}}
 
 
-def checkout_revision(repo):
-    # A missing nested checkout must not accidentally resolve to the enclosing kit.
-    if not (repo / ".git").exists():
+def _git_head_signature(repo: Path):
+    dotgit = repo / ".git"
+    try:
+        st = dotgit.stat()
+    except OSError:
         return None
-    result = subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "HEAD"],
+    if dotgit.is_file():
+        return ("file", st.st_mtime_ns, st.st_size)
+    head = dotgit / "HEAD"
+    try:
+        hst = head.stat()
+        head_text = head.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return None
+    ref_sig = None
+    packed_sig = None
+    if head_text.startswith("ref:"):
+        ref_rel = head_text[4:].strip()
+        if ref_rel and not ref_rel.startswith("/") and ".." not in Path(ref_rel).parts:
+            try:
+                rst = (dotgit / ref_rel).stat()
+                ref_sig = (rst.st_mtime_ns, rst.st_size)
+            except OSError:
+                pass
+        try:
+            pst = (dotgit / "packed-refs").stat()
+            packed_sig = (pst.st_mtime_ns, pst.st_size)
+        except OSError:
+            pass
+    return ("dir", hst.st_mtime_ns, hst.st_size, head_text, ref_sig, packed_sig)
+
+
+@lru_cache(maxsize=64)
+def _checkout_revision_cached(repo_str: str, sig) -> str | None:
+    del sig
+    result = subprocess.run(["git", "-C", repo_str, "rev-parse", "--verify", "HEAD"],
                             capture_output=True, text=True, check=False)
     return result.stdout.strip() if result.returncode == 0 else None
+
+
+def checkout_revision(repo):
+    # A missing nested checkout must not accidentally resolve to the enclosing kit.
+    repo_path = Path(repo)
+    sig = _git_head_signature(repo_path)
+    if sig is None:
+        return None
+    return _checkout_revision_cached(str(repo_path.resolve()), sig)

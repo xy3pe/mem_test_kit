@@ -130,9 +130,29 @@ def _write_json_atomic(path: Path, payload: Any) -> None:
     os.replace(tmp_name, path)
 
 
-def _read_json_safe(path: Path) -> Any:
-    if not path.is_file():
+def _stat_sig_safe(path: Path) -> tuple[int, int]:
+    try:
+        st = path.stat()
+        return st.st_mtime_ns, st.st_size
+    except OSError:
+        return 0, 0
+
+
+@lru_cache(maxsize=2048)
+def _read_json_cached(path_str: str, mtime_ns: int, size: int) -> Any:
+    del mtime_ns, size
+    try:
+        return json.loads(Path(path_str).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
         return None
+
+
+def _read_json_safe(path: Path) -> Any:
+    sig = _stat_sig_safe(path)
+    if sig == (0, 0):
+        return None
+    if sig[1] <= 256 * 1024:
+        return _read_json_cached(str(path), sig[0], sig[1])
     try:
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -423,12 +443,17 @@ def get_trigger_defaults(
     *,
     task_root: Path | None = None,
     sut_revision_sha: str = "",
+    preloaded_targets: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Return options for the `#/daily` trigger panel (targets, defaults, presets, recent forks)."""
     reports_root = Path(reports_root).resolve()
     bench = Path(bench).resolve()
     kit = Path(kit).resolve()
-    raw_targets = available_daily_targets(kit, task_root=task_root, bench=bench)
+    raw_targets = (
+        preloaded_targets
+        if preloaded_targets is not None
+        else available_daily_targets(kit, task_root=task_root, bench=bench)
+    )
     return {
         "available_targets": [_public_target_item(item) for item in raw_targets],
         "routine_managed": bool(raw_targets and raw_targets[0].get("from_console_config")),
@@ -485,52 +510,131 @@ def _competitor_planned_count(run_dir: Path) -> int:
     return 0
 
 
-def _read_job_progress(run_dir: Path) -> dict[str, dict[str, int]]:
+@lru_cache(maxsize=512)
+def _read_sqlite_job_progress_cached(
+    db_str: str,
+    db_sig: tuple[int, int],
+    wal_sig: tuple[int, int],
+) -> tuple[tuple[str, int, int, int, int, int], ...] | None:
+    del db_sig, wal_sig
+    uri = f"file:{db_str}?mode=ro"
+    try:
+        conn = sqlite3.connect(uri, uri=True, timeout=0.5)
+        try:
+            rows = conn.execute(
+                "SELECT kind, status, COUNT(*) FROM evaluation_jobs GROUP BY kind, status"
+            ).fetchall()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return None
+    progress: dict[str, dict[str, int]] = {}
+    for kind, status, count in rows:
+        bucket = progress.setdefault(
+            str(kind),
+            {"total": 0, "succeeded": 0, "running": 0, "queued": 0, "failed": 0},
+        )
+        n = int(count or 0)
+        bucket["total"] += n
+        st = str(status or "")
+        if st in bucket:
+            bucket[st] += n
+        elif st in {"blocked", "error"}:
+            bucket["failed"] += n
+    return tuple(
+        (k, b["total"], b["succeeded"], b["running"], b["queued"], b["failed"])
+        for k, b in progress.items()
+    )
+
+
+def _scan_competitor_scores(scores_dir: Path) -> tuple[int, int]:
+    succeeded = failed = 0
+    try:
+        top_entries = list(os.scandir(scores_dir))
+    except OSError:
+        return 0, 0
+    for d1 in top_entries:
+        if not d1.is_dir(follow_symlinks=False):
+            continue
+        try:
+            sub_entries = list(os.scandir(d1.path))
+        except OSError:
+            continue
+        for d2 in sub_entries:
+            if not d2.is_dir(follow_symlinks=False):
+                continue
+            res_path = Path(d2.path) / "result.json"
+            sig = _stat_sig_safe(res_path)
+            if sig == (0, 0):
+                continue
+            doc = _read_json_cached(str(res_path), sig[0], sig[1])
+            if not isinstance(doc, dict):
+                failed += 1
+                continue
+            st = str(doc.get("status") or "").strip().lower()
+            if st in {"succeeded", "ok", "passed"} or (not st and doc.get("score") is not None):
+                succeeded += 1
+            else:
+                failed += 1
+    return succeeded, failed
+
+
+@lru_cache(maxsize=512)
+def _read_competitor_progress_cached(
+    run_dir_str: str,
+    scores_sig: tuple[int, int],
+    scores_count: int,
+    status_sig: tuple[int, int],
+    identity_sig: tuple[int, int],
+    manifest_sig: tuple[int, int],
+) -> tuple[int, int, int]:
+    del scores_sig, scores_count, status_sig, identity_sig, manifest_sig
+    run_dir = Path(run_dir_str)
+    scores_dir = run_dir / "scores"
+    succeeded, failed = _scan_competitor_scores(scores_dir) if scores_dir.is_dir() else (0, 0)
+    planned = _competitor_planned_count(run_dir)
+    return planned, succeeded, failed
+
+
+def _read_job_progress(run_dir: Path, *, allow_dir_cache: bool = False) -> dict[str, dict[str, int]]:
     db_path = run_dir / "runtime" / "run_store.sqlite3"
     progress: dict[str, dict[str, int]] = {}
-    if db_path.is_file():
-        uri = f"file:{db_path}?mode=ro"
-        try:
-            conn = sqlite3.connect(uri, uri=True, timeout=0.5)
-            try:
-                rows = conn.execute(
-                    "SELECT kind, status, COUNT(*) FROM evaluation_jobs GROUP BY kind, status"
-                ).fetchall()
-            finally:
-                conn.close()
-            for kind, status, count in rows:
-                bucket = progress.setdefault(
-                    str(kind),
-                    {"total": 0, "succeeded": 0, "running": 0, "queued": 0, "failed": 0},
-                )
-                n = int(count or 0)
-                bucket["total"] += n
-                st = str(status or "")
-                if st in bucket:
-                    bucket[st] += n
-                elif st in {"blocked", "error"}:
-                    bucket["failed"] += n
+    db_sig = _stat_sig_safe(db_path)
+    if db_sig != (0, 0):
+        wal_sig = _stat_sig_safe(db_path.with_name(db_path.name + "-wal"))
+        cached_rows = _read_sqlite_job_progress_cached(str(db_path), db_sig, wal_sig)
+        if cached_rows is not None:
+            for k, total, succeeded, running, queued, failed in cached_rows:
+                progress[k] = {
+                    "total": total,
+                    "succeeded": succeeded,
+                    "running": running,
+                    "queued": queued,
+                    "failed": failed,
+                }
             return progress
-        except sqlite3.Error:
-            pass
 
     # Competitor fallback: inspect `scores/*/*/result.json` status and resolve planned count from sibling frozen dir.
     scores_dir = run_dir / "scores"
     retrieval_dir = run_dir / "retrieval"
-    if scores_dir.is_dir() or retrieval_dir.is_dir():
-        succeeded = failed = 0
-        if scores_dir.is_dir():
-            for res_path in scores_dir.glob("*/*/result.json"):
-                doc = _read_json_safe(res_path)
-                if not isinstance(doc, dict):
-                    failed += 1
-                    continue
-                st = str(doc.get("status") or "").strip().lower()
-                if st in {"succeeded", "ok", "passed"} or (not st and doc.get("score") is not None):
-                    succeeded += 1
-                else:
-                    failed += 1
-        planned = _competitor_planned_count(run_dir)
+    scores_sig = _stat_sig_safe(scores_dir)
+    if scores_sig != (0, 0) or retrieval_dir.is_dir():
+        if allow_dir_cache:
+            try:
+                scores_count = len(os.listdir(scores_dir)) if scores_sig != (0, 0) else 0
+            except OSError:
+                scores_count = 0
+            planned, succeeded, failed = _read_competitor_progress_cached(
+                str(run_dir),
+                scores_sig,
+                scores_count,
+                _stat_sig_safe(run_dir / "run-status.json"),
+                _stat_sig_safe(run_dir / "identity.json"),
+                _stat_sig_safe(run_dir / "mini8-selection-manifest.json"),
+            )
+        else:
+            succeeded, failed = _scan_competitor_scores(scores_dir) if scores_sig != (0, 0) else (0, 0)
+            planned = _competitor_planned_count(run_dir)
         done = succeeded + failed
         progress["query_eval"] = {
             "total": max(planned, done),
@@ -564,6 +668,77 @@ def _iter_cache_event_files(run_dir: Path) -> list[Path]:
     return files
 
 
+@lru_cache(maxsize=512)
+def _parse_cache_event_file_cached(
+    path_str: str,
+    mtime_ns: int,
+    size: int,
+    max_file: int,
+) -> tuple[int, int, int, int, tuple[tuple[str, int, int], ...]]:
+    del mtime_ns
+    llm_hits = llm_total = 0
+    embed_hits = embed_total = 0
+    stages: dict[str, list[int]] = {}
+    try:
+        with Path(path_str).open("rb") as handle:
+            if size > max_file:
+                handle.seek(size - max_file)
+                handle.readline()
+            for raw_line in handle:
+                try:
+                    ev = json.loads(raw_line)
+                except ValueError:
+                    continue
+                if not isinstance(ev, dict):
+                    continue
+                stage = str(ev.get("stage") or "").strip()
+                kind = str(ev.get("kind") or ("embedding" if stage == "embedding" else "llm")).strip()
+                cstatus = str(ev.get("cache_status") or "").strip().lower()
+                if cstatus == "bypass":
+                    continue
+                lookups = ev.get("lookups")
+                hits_val = ev.get("hits")
+                misses_val = ev.get("misses")
+                if kind == "embedding" or stage == "embedding":
+                    if isinstance(hits_val, int) and isinstance(misses_val, int) and (hits_val + misses_val) > 0:
+                        embed_hits += max(0, hits_val)
+                        embed_total += hits_val + misses_val
+                    elif isinstance(lookups, int) and lookups > 0:
+                        h = int(hits_val or 0) if isinstance(hits_val, int) else (lookups if cstatus == "hit" else 0)
+                        embed_hits += max(0, min(lookups, h))
+                        embed_total += lookups
+                    else:
+                        count = int(ev.get("item_count") or ev.get("input_items") or ev.get("count") or 1)
+                        hit_flag = bool(ev.get("hit")) if "hit" in ev else (cstatus == "hit")
+                        h = int(ev.get("hit_count")) if ev.get("hit_count") is not None else (count if hit_flag else 0)
+                        embed_total += max(1, count)
+                        embed_hits += max(0, min(max(1, count), h))
+                else:
+                    if isinstance(hits_val, int) and isinstance(misses_val, int) and (hits_val + misses_val) > 0:
+                        h = max(0, hits_val)
+                        t = hits_val + misses_val
+                    elif isinstance(lookups, int) and lookups > 0:
+                        h = max(0, min(lookups, int(hits_val or 0))) if isinstance(hits_val, int) else (lookups if cstatus == "hit" else 0)
+                        t = lookups
+                    elif "hit" in ev:
+                        h = 1 if bool(ev.get("hit")) else 0
+                        t = 1
+                    elif cstatus in {"hit", "miss"}:
+                        h = 1 if cstatus == "hit" else 0
+                        t = 1
+                    else:
+                        continue
+                    llm_hits += h
+                    llm_total += t
+                    st_label = stage or "other"
+                    pair = stages.setdefault(st_label, [0, 0])
+                    pair[0] += h
+                    pair[1] += t
+    except OSError:
+        return 0, 0, 0, 0, ()
+    return llm_hits, llm_total, embed_hits, embed_total, tuple((k, v[0], v[1]) for k, v in stages.items())
+
+
 def _read_cache_summary(run_dir: Path) -> dict[str, Any]:
     event_files = _iter_cache_event_files(run_dir)
     if not event_files:
@@ -576,68 +751,22 @@ def _read_cache_summary(run_dir: Path) -> dict[str, Any]:
     for events_path in event_files:
         if bytes_read >= bytes_budget:
             break
-        try:
-            size = events_path.stat().st_size
-            with events_path.open("rb") as handle:
-                max_file = min(4 * 1024 * 1024, bytes_budget - bytes_read)
-                if size > max_file:
-                    handle.seek(size - max_file)
-                    handle.readline()
-                    bytes_read += max_file
-                else:
-                    bytes_read += size
-                for raw_line in handle:
-                    try:
-                        ev = json.loads(raw_line)
-                    except ValueError:
-                        continue
-                    if not isinstance(ev, dict):
-                        continue
-                    stage = str(ev.get("stage") or "").strip()
-                    kind = str(ev.get("kind") or ("embedding" if stage == "embedding" else "llm")).strip()
-                    cstatus = str(ev.get("cache_status") or "").strip().lower()
-                    if cstatus == "bypass":
-                        continue
-                    lookups = ev.get("lookups")
-                    hits_val = ev.get("hits")
-                    misses_val = ev.get("misses")
-                    if kind == "embedding" or stage == "embedding":
-                        if isinstance(hits_val, int) and isinstance(misses_val, int) and (hits_val + misses_val) > 0:
-                            embed_hits += max(0, hits_val)
-                            embed_total += hits_val + misses_val
-                        elif isinstance(lookups, int) and lookups > 0:
-                            h = int(hits_val or 0) if isinstance(hits_val, int) else (lookups if cstatus == "hit" else 0)
-                            embed_hits += max(0, min(lookups, h))
-                            embed_total += lookups
-                        else:
-                            count = int(ev.get("item_count") or ev.get("input_items") or ev.get("count") or 1)
-                            hit_flag = bool(ev.get("hit")) if "hit" in ev else (cstatus == "hit")
-                            h = int(ev.get("hit_count")) if ev.get("hit_count") is not None else (count if hit_flag else 0)
-                            embed_total += max(1, count)
-                            embed_hits += max(0, min(max(1, count), h))
-                    else:
-                        if isinstance(hits_val, int) and isinstance(misses_val, int) and (hits_val + misses_val) > 0:
-                            h = max(0, hits_val)
-                            t = hits_val + misses_val
-                        elif isinstance(lookups, int) and lookups > 0:
-                            h = max(0, min(lookups, int(hits_val or 0))) if isinstance(hits_val, int) else (lookups if cstatus == "hit" else 0)
-                            t = lookups
-                        elif "hit" in ev:
-                            h = 1 if bool(ev.get("hit")) else 0
-                            t = 1
-                        elif cstatus in {"hit", "miss"}:
-                            h = 1 if cstatus == "hit" else 0
-                            t = 1
-                        else:
-                            continue
-                        llm_hits += h
-                        llm_total += t
-                        st_label = stage or "other"
-                        pair = stages.setdefault(st_label, [0, 0])
-                        pair[0] += h
-                        pair[1] += t
-        except OSError:
+        mtime_ns, size = _stat_sig_safe(events_path)
+        if mtime_ns == 0 and size == 0:
             continue
+        max_file = min(4 * 1024 * 1024, bytes_budget - bytes_read)
+        bytes_read += min(size, max_file)
+        flh, flt, feh, fet, fstages = _parse_cache_event_file_cached(
+            str(events_path), mtime_ns, size, max_file
+        )
+        llm_hits += flh
+        llm_total += flt
+        embed_hits += feh
+        embed_total += fet
+        for st_label, h, t in fstages:
+            pair = stages.setdefault(st_label, [0, 0])
+            pair[0] += h
+            pair[1] += t
     summary: dict[str, Any] = {}
     if llm_total:
         summary["llm"] = {
@@ -757,6 +886,7 @@ def get_daily_run_status(
     *,
     task_root: Path | None = None,
     sut_revision_sha: str = "",
+    preloaded_targets: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Return active daily routine state, live job/cache metrics, countdown, and trigger defaults."""
     reports_root = Path(reports_root).resolve()
@@ -854,7 +984,12 @@ def get_daily_run_status(
         log_path = Path(str(state["log_path"]))
 
     defaults = get_trigger_defaults(
-        reports_root, bench, kit, task_root=task_root, sut_revision_sha=sut_revision_sha
+        reports_root,
+        bench,
+        kit,
+        task_root=task_root,
+        sut_revision_sha=sut_revision_sha,
+        preloaded_targets=preloaded_targets,
     )
     return {
         "active": active,
@@ -1810,8 +1945,18 @@ def delete_daily_batch(
 # Built-in web-managed daily scheduler (replaces host cron cleanly)
 # ---------------------------------------------------------------------------
 
-def default_daily_schedule(kit: Path, bench: Path, *, task_root: Path | None = None) -> dict[str, Any]:
-    targets = available_daily_targets(kit, task_root=task_root, bench=bench)
+def default_daily_schedule(
+    kit: Path,
+    bench: Path,
+    *,
+    task_root: Path | None = None,
+    preloaded_targets: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    targets = (
+        preloaded_targets
+        if preloaded_targets is not None
+        else available_daily_targets(kit, task_root=task_root, bench=bench)
+    )
     enabled_ids = [item["id"] for item in targets if item["enabled"]]
     return {
         "enabled": False,
@@ -1891,16 +2036,25 @@ def compute_next_trigger(cfg: Mapping[str, Any], *, now_dt: datetime | None = No
 
 
 def _load_schedule_merged(
-    reports_root: Path, bench: Path, kit: Path, *, task_root: Path | None = None
+    reports_root: Path,
+    bench: Path,
+    kit: Path,
+    *,
+    task_root: Path | None = None,
+    preloaded_targets: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    base = default_daily_schedule(kit, bench, task_root=task_root)
+    base = default_daily_schedule(kit, bench, task_root=task_root, preloaded_targets=preloaded_targets)
     saved = _read_json_safe(reports_root / _SCHEDULE_FILENAME)
     if isinstance(saved, dict):
         for key in base:
             if key in saved:
-                base[key] = saved[key]
+                val = saved[key]
+                base[key] = list(val) if isinstance(val, list) else val
     if task_root is not None:
-        routines = routine_suite_targets(task_root, kit, bench=bench)
+        if preloaded_targets is not None:
+            routines = [item for item in preloaded_targets if item.get("from_console_config")]
+        else:
+            routines = routine_suite_targets(task_root, kit, bench=bench)
         if routines:
             routine_ids = [item["id"] for item in routines]
             valid_set = set(routine_ids)
@@ -1954,9 +2108,15 @@ def get_daily_schedule(
     reports_root = Path(reports_root).resolve()
     bench = Path(bench).resolve()
     kit = Path(kit).resolve()
-    cfg = _load_schedule_merged(reports_root, bench, kit, task_root=task_root)
+    preloaded = available_daily_targets(kit, task_root=task_root, bench=bench)
+    cfg = _load_schedule_merged(reports_root, bench, kit, task_root=task_root, preloaded_targets=preloaded)
     defaults = get_trigger_defaults(
-        reports_root, bench, kit, task_root=task_root, sut_revision_sha=sut_revision_sha
+        reports_root,
+        bench,
+        kit,
+        task_root=task_root,
+        sut_revision_sha=sut_revision_sha,
+        preloaded_targets=preloaded,
     )
     return {
         **cfg,
@@ -2350,6 +2510,7 @@ def _build_batch_target_entry(
     linked_map: dict[tuple[str, str], dict[str, str]],
     routine_by_key: Mapping[str, str] | None = None,
     profile_by_key: Mapping[str, str] | None = None,
+    preinspected: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     run_name = target_dir.name
     report_path = target_dir / "daily_eval_report.json"
@@ -2422,7 +2583,10 @@ def _build_batch_target_entry(
     )
     is_running = locked or (suite_active and raw_state in {"preflight", "running"}) or competitor_active
 
-    jobs = _read_job_progress(target_dir) if (is_running or not has_report) else {}
+    if preinspected is not None and (is_running or not has_report):
+        jobs = dict(preinspected.get("jobs") or {})
+    else:
+        jobs = _read_job_progress(target_dir, allow_dir_cache=not is_running) if (is_running or not has_report) else {}
     planned = acc.get("planned_questions")
     succeeded = acc.get("succeeded_questions")
     if planned is None and jobs.get("query_eval"):
@@ -2463,7 +2627,11 @@ def _build_batch_target_entry(
                 "hit_rate_percent": float(rate),
             }
     elif is_running:
-        cache_summary = _read_cache_summary(target_dir)
+        cache_summary = (
+            dict(preinspected.get("cache") or {})
+            if preinspected is not None
+            else _read_cache_summary(target_dir)
+        )
 
     is_smoke = is_smoke_or_mini_run(run_name, selection_key, planned)
     is_formal_daily = bool(is_official_main and not is_smoke)
@@ -2593,6 +2761,15 @@ def _batch_sort_and_aggregate(
             if spec_v.get("output_dir"):
                 profile_by_key[str(spec_v["output_dir"])] = pid
 
+    preinspected_map = (
+        {
+            str(row.get("run_name") or ""): row
+            for row in (active_status.get("targets") or [])
+            if isinstance(row, Mapping) and row.get("run_name")
+        }
+        if is_active
+        else {}
+    )
     raw_entries: list[dict[str, Any]] = []
     if batch_dir is not None and batch_dir.is_dir():
         for sub in sorted(batch_dir.iterdir(), key=lambda p: p.name):
@@ -2615,6 +2792,7 @@ def _batch_sort_and_aggregate(
                     linked_map=linked_map,
                     routine_by_key=routine_by_key,
                     profile_by_key=profile_by_key,
+                    preinspected=preinspected_map.get(sub.name),
                 )
             )
 
@@ -2858,11 +3036,17 @@ def list_daily_runs(
     reports_root = Path(reports_root).resolve()
     bench = Path(bench).resolve()
     kit = Path(kit).resolve()
+    preloaded_targets = available_daily_targets(kit, task_root=task_root, bench=bench)
     active_status = get_daily_run_status(
-        reports_root, bench, kit, task_root=task_root, sut_revision_sha=sut_revision_sha
+        reports_root,
+        bench,
+        kit,
+        task_root=task_root,
+        sut_revision_sha=sut_revision_sha,
+        preloaded_targets=preloaded_targets,
     )
     active_batch_id = str(active_status.get("batch_id") or "") if active_status.get("active") else ""
-    suite_targets_by_id = {item["id"]: item for item in available_daily_targets(kit, task_root=task_root, bench=bench)}
+    suite_targets_by_id = {item["id"]: item for item in preloaded_targets}
     linked_map = _linked_console_tasks_map(task_root)
 
     seen_batches: set[str] = set()

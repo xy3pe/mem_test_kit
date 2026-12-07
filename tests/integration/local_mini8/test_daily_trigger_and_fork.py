@@ -906,6 +906,77 @@ class ConsoleDailyTriggerAndForkTests(unittest.TestCase):
         self.assertIn('<option value="25" selected>25 条</option>', diff_html)
         self.assertIn("pageSize = 25", diff_html)
 
+    def test_daily_runs_and_schedule_deduplicate_targets_and_cache_progress_and_events(self) -> None:
+        from unittest.mock import patch
+
+        reports = self.root / "perf-reports"
+        task_root = self.root / "perf-tasks"
+        bench = self.root / "perf-bench"
+        reports.mkdir()
+        task_root.mkdir()
+        (bench / "cache").mkdir(parents=True)
+
+        # Historical interrupted competitor run with scores/
+        run_dir = reports / "2026-12-01" / "resurface__default"
+        (run_dir / "scores" / "q1" / "50").mkdir(parents=True)
+        (run_dir / "run-spec.json").write_text(json.dumps({
+            "target_id": "resurface__default",
+            "subject": {"subject_id": "resurface", "subject_name": "Resurface"},
+            "config_group": {"name": "default", "primary_cutoff": 50},
+        }), encoding="utf-8")
+        (run_dir / "run-status.json").write_text(json.dumps({"state": "interrupted"}), encoding="utf-8")
+        (run_dir / "scores" / "q1" / "50" / "result.json").write_text(
+            json.dumps({"status": "succeeded", "score": 1.0}), encoding="utf-8"
+        )
+
+        # 1) list_daily_runs & get_daily_schedule call available_daily_targets only ONCE each
+        with patch(
+            "evaluation.control.daily_trigger.available_daily_targets",
+            wraps=daily_trigger.available_daily_targets,
+        ) as avail_spy:
+            daily_trigger.list_daily_runs(reports, bench, ROOT, task_root=task_root)
+            self.assertEqual(avail_spy.call_count, 1)
+            avail_spy.reset_mock()
+            daily_trigger.get_daily_schedule(
+                reports, bench, ROOT, task_root=task_root, include_cron_check=False
+            )
+            self.assertEqual(avail_spy.call_count, 1)
+
+        # 2) Historical competitor score scan is cached and invalidates when a new question dir appears
+        daily_trigger._read_competitor_progress_cached.cache_clear()
+        with patch(
+            "evaluation.control.daily_trigger._scan_competitor_scores",
+            wraps=daily_trigger._scan_competitor_scores,
+        ) as scan_spy:
+            p1 = daily_trigger._read_job_progress(run_dir, allow_dir_cache=True)
+            p2 = daily_trigger._read_job_progress(run_dir, allow_dir_cache=True)
+            self.assertEqual(p1["query_eval"]["succeeded"], 1)
+            self.assertEqual(p2["query_eval"]["succeeded"], 1)
+            self.assertEqual(scan_spy.call_count, 1)
+
+            (run_dir / "scores" / "q2" / "50").mkdir(parents=True)
+            (run_dir / "scores" / "q2" / "50" / "result.json").write_text(
+                json.dumps({"status": "succeeded", "score": 1.0}), encoding="utf-8"
+            )
+            p3 = daily_trigger._read_job_progress(run_dir, allow_dir_cache=True)
+            self.assertEqual(p3["query_eval"]["succeeded"], 2)
+            self.assertEqual(scan_spy.call_count, 2)
+
+        # 3) _read_cache_summary caches per-file parsing and updates when new events are appended
+        events = run_dir / "cache-events.jsonl"
+        events.write_text(json.dumps({"stage": "qa", "cache_status": "hit"}) + "\n", encoding="utf-8")
+        daily_trigger._parse_cache_event_file_cached.cache_clear()
+        s1 = daily_trigger._read_cache_summary(run_dir)
+        s2 = daily_trigger._read_cache_summary(run_dir)
+        self.assertEqual(s1["llm"]["hits"], 1)
+        self.assertEqual(s2["llm"]["hits"], 1)
+        self.assertGreaterEqual(daily_trigger._parse_cache_event_file_cached.cache_info().hits, 1)
+        with events.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"stage": "qa", "cache_status": "miss"}) + "\n")
+        s3 = daily_trigger._read_cache_summary(run_dir)
+        self.assertEqual(s3["llm"]["total"], 2)
+        self.assertEqual(s3["llm"]["hits"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()
