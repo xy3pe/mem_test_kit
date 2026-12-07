@@ -182,6 +182,11 @@ class BackendContainerTests(unittest.TestCase):
         self.assertNotIn("ld-musl-aarch64.so.1", text)
         self.assertIn("ld-musl-*.so.1", text)
         self.assertIn("== flush", text)
+        self.assertIn('redis_appendonly="${REDIS_APPENDONLY:-no}"', text)
+        self.assertIn('--save "" --appendonly "$redis_appendonly"', text)
+        self.assertIn('es_allow_mmap="${ES_ALLOW_MMAP:-auto}"', text)
+        self.assertIn("max_map_count >= 262144", text)
+        self.assertIn('-Enode.store.allow_mmap="$es_allow_mmap"', text)
 
 
 if __name__ == "__main__":

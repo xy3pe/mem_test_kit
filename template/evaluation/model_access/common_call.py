@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import atexit
 import hashlib
 import json
 import os
@@ -9,13 +10,14 @@ import random
 import threading
 import time
 import uuid
+from collections import OrderedDict
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
-from typing import Any, Iterator, Mapping
+from typing import Any, Iterator, Mapping, TextIO
 
 import httpx
 
@@ -210,11 +212,48 @@ class TransportFailure(RuntimeError):
     """A connection-level failure that can safely be retried by a business attempt."""
 
 
-@dataclass(frozen=True)
 class HttpResponse:
-    status_code: int
-    headers: Mapping[str, str]
-    body: bytes
+    """HTTP response with optional pre-parsed JSON payload to avoid redundant encode/decode."""
+
+    __slots__ = ("status_code", "headers", "_body", "_json_payload")
+
+    def __init__(
+        self,
+        status_code: int,
+        headers: Mapping[str, str],
+        body: bytes | None = None,
+        *,
+        json_payload: dict[str, Any] | None = None,
+    ) -> None:
+        if body is None and json_payload is None:
+            body = b""
+        self.status_code = status_code
+        self.headers = headers
+        self._body = body
+        self._json_payload = json_payload
+
+    @property
+    def body(self) -> bytes:
+        if self._body is None:
+            self._body = json.dumps(
+                self._json_payload, separators=(",", ":")
+            ).encode("utf-8")
+        return self._body
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, HttpResponse):
+            return NotImplemented
+        return (
+            self.status_code == other.status_code
+            and self.headers == other.headers
+            and self.body == other.body
+        )
+
+    def __repr__(self) -> str:
+        return (
+            f"HttpResponse(status_code={self.status_code!r}, "
+            f"headers={self.headers!r}, body={self.body!r})"
+        )
 
     def header(self, name: str, default: str = "") -> str:
         lowered = name.lower()
@@ -228,12 +267,15 @@ class HttpResponse:
         return self.body.decode("utf-8", errors="replace")
 
     def json(self) -> dict[str, Any]:
+        if self._json_payload is not None:
+            return self._json_payload
         try:
             value = json.loads(self.body)
         except (json.JSONDecodeError, UnicodeDecodeError) as exc:
             raise ValueError("response body is not valid JSON") from exc
         if not isinstance(value, dict):
             raise ValueError("response body must be a JSON object")
+        self._json_payload = value
         return value
 
 
@@ -430,6 +472,57 @@ def audit_path() -> Path | None:
     return Path(raw) if raw else None
 
 
+_MAX_AUDIT_HANDLES = 32
+_AUDIT_HANDLES: OrderedDict[Path, tuple[tuple[int, int], TextIO]] = OrderedDict()
+
+
+def _path_identity(path: Path) -> tuple[int, int] | None:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_dev, st.st_ino)
+
+
+def close_audit_handles() -> None:
+    with _AUDIT_LOCK:
+        for _, handle in _AUDIT_HANDLES.values():
+            try:
+                handle.close()
+            except OSError:
+                pass
+        _AUDIT_HANDLES.clear()
+
+
+atexit.register(close_audit_handles)
+
+
+def _get_audit_handle(destination: Path) -> TextIO:
+    resolved = destination.resolve()
+    cached = _AUDIT_HANDLES.get(resolved)
+    if cached is not None:
+        cached_id, handle = cached
+        if not handle.closed and _path_identity(resolved) == cached_id:
+            _AUDIT_HANDLES.move_to_end(resolved)
+            return handle
+        _AUDIT_HANDLES.pop(resolved, None)
+        try:
+            handle.close()
+        except OSError:
+            pass
+    resolved.parent.mkdir(parents=True, exist_ok=True)
+    handle = resolved.open("a", encoding="utf-8")
+    st = os.fstat(handle.fileno())
+    _AUDIT_HANDLES[resolved] = ((st.st_dev, st.st_ino), handle)
+    while len(_AUDIT_HANDLES) > _MAX_AUDIT_HANDLES:
+        _, (_, evicted) = _AUDIT_HANDLES.popitem(last=False)
+        try:
+            evicted.close()
+        except OSError:
+            pass
+    return handle
+
+
 def append_audit(row: Mapping[str, Any], path: Path | None = None) -> None:
     destination = path or audit_path()
     if destination is None:
@@ -438,9 +531,11 @@ def append_audit(row: Mapping[str, Any], path: Path | None = None) -> None:
         "timestamp": datetime.now(timezone.utc).isoformat(),
         **dict(row),
     }
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    with _AUDIT_LOCK, destination.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(payload, ensure_ascii=False) + "\n")
+    line = json.dumps(payload, ensure_ascii=False) + "\n"
+    with _AUDIT_LOCK:
+        handle = _get_audit_handle(destination)
+        handle.write(line)
+        handle.flush()
 
 
 def record_protocol_failure(

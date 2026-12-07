@@ -42,13 +42,23 @@ trap 'exit 0' INT TERM
 
 es_java_opts="${ES_JAVA_OPTS:--Xms1g -Xmx1g -XX:ActiveProcessorCount=4}"
 es_max_shards="${ES_MAX_SHARDS_PER_NODE:-2000}"
+redis_appendonly="${REDIS_APPENDONLY:-no}"
+es_allow_mmap="${ES_ALLOW_MMAP:-auto}"
+if [[ "$es_allow_mmap" == "auto" ]]; then
+  max_map_count=$(cat /proc/sys/vm/max_map_count 2>/dev/null || echo 0)
+  if [[ "$max_map_count" =~ ^[0-9]+$ ]] && (( max_map_count >= 262144 )); then
+    es_allow_mmap="true"
+  else
+    es_allow_mmap="false"
+  fi
+fi
 
-"${musl[@]}" "$redis/bin/redis-server" --bind 0.0.0.0 --protected-mode no --dir /bench-data/redis --appendonly yes &
+"${musl[@]}" "$redis/bin/redis-server" --bind 0.0.0.0 --protected-mode no --dir /bench-data/redis --save "" --appendonly "$redis_appendonly" &
 pids+=("$!")
 env -u LD_LIBRARY_PATH ES_JAVA_OPTS="$es_java_opts" \
   setpriv --reuid=1000 --regid=0 --clear-groups /opt/bench-es/bin/elasticsearch \
   -Ediscovery.type=single-node -Expack.security.enabled=false -Expack.ml.enabled=false \
-  -Enode.store.allow_mmap=false -Ehttp.host=0.0.0.0 -Etransport.host=127.0.0.1 \
+  -Enode.store.allow_mmap="$es_allow_mmap" -Ehttp.host=0.0.0.0 -Etransport.host=127.0.0.1 \
   -Ecluster.max_shards_per_node="$es_max_shards" \
   -Epath.data=/bench-data/elasticsearch -Epath.logs=/tmp/bench-es-logs &
 pids+=("$!")

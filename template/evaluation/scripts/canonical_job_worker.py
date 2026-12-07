@@ -112,15 +112,44 @@ def _top_ns(config: EvaluatorComparisonConfig | None) -> tuple[int, ...]:
     return config.top_ns if config is not None else CANONICAL_CUTOFFS
 
 
-def _write_json(path: Path, payload: Mapping[str, Any]) -> None:
+_RUNNING_METRICS_FLUSH_TURNS = 50
+_RUNNING_METRICS_FLUSH_SECONDS = 5.0
+
+
+def _write_json(
+    path: Path,
+    payload: Mapping[str, Any],
+    *,
+    fsync: bool = True,
+    indent: int | None = 2,
+) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".tmp")
     with temporary.open("w", encoding="utf-8") as handle:
-        json.dump(snapshot_value(payload), handle, ensure_ascii=False, indent=2)
+        if indent is None:
+            json.dump(
+                snapshot_value(payload),
+                handle,
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
+        else:
+            json.dump(snapshot_value(payload), handle, ensure_ascii=False, indent=indent)
         handle.write("\n")
         handle.flush()
-        os.fsync(handle.fileno())
+        if fsync:
+            os.fsync(handle.fileno())
     os.replace(temporary, path)
+
+
+def _should_flush_running_metrics(
+    turn_count: int, last_flush_at: float, now: float
+) -> bool:
+    return (
+        turn_count == 1
+        or turn_count % _RUNNING_METRICS_FLUSH_TURNS == 0
+        or (now - last_flush_at) >= _RUNNING_METRICS_FLUSH_SECONDS
+    )
 
 
 def _load_memory_config(path: str | Path) -> tuple[Config, Mapping[str, Any]]:
@@ -409,11 +438,20 @@ def _history_job_http(
     )
     turns: list[dict[str, Any]] = []
     history_started = perf_counter()
-    _write_json(output_dir / "add_metrics.json", {
-        "history_id": history.history_id,
-        "source_id": class_payload["source_id"],
-        "status": "running", "wall_ms": 0.0, "turns": [], "usage": {},
-    })
+    last_metrics_flush = history_started
+    _write_json(
+        output_dir / "add_metrics.json",
+        {
+            "history_id": history.history_id,
+            "source_id": class_payload["source_id"],
+            "status": "running",
+            "wall_ms": 0.0,
+            "turns": [],
+            "usage": {},
+        },
+        fsync=False,
+        indent=None,
+    )
     client.create(sut_scope)
     history_payload_sha256 = canonical_sha256(history)
     for event in history.events:
@@ -446,17 +484,24 @@ def _history_job_http(
                 "usage": {},
             }
         )
-        _write_json(
-            output_dir / "add_metrics.json",
-            {
-                "history_id": history.history_id,
-                "source_id": class_payload["source_id"],
-                "status": "running",
-                "wall_ms": (perf_counter() - history_started) * 1000.0,
-                "turns": turns,
-                "usage": {},
-            },
-        )
+        now = perf_counter()
+        if not receipt.accepted or _should_flush_running_metrics(
+            len(turns), last_metrics_flush, now
+        ):
+            _write_json(
+                output_dir / "add_metrics.json",
+                {
+                    "history_id": history.history_id,
+                    "source_id": class_payload["source_id"],
+                    "status": "running",
+                    "wall_ms": (now - history_started) * 1000.0,
+                    "turns": turns,
+                    "usage": {},
+                },
+                fsync=False,
+                indent=None,
+            )
+            last_metrics_flush = now
         if not receipt.accepted:
             raise RuntimeError(
                 f"memory SUT rejected event {event.event_id}: {receipt.state}"
@@ -613,9 +658,11 @@ def _history_job(args: argparse.Namespace) -> int:
 
     harness = EvalHarness(config=config, artifact_dir=output_dir)
     started = perf_counter()
+    last_metrics_flush = started
     turns: list[dict[str, Any]] = []
 
     def record_turn(seed: MemorySeed, wall_ms: float) -> None:
+        nonlocal last_metrics_flush
         turns.append(
             {
                 "event_id": seed.key,
@@ -625,17 +672,22 @@ def _history_job(args: argparse.Namespace) -> int:
                 "usage": {},
             }
         )
-        _write_json(
-            output_dir / "add_metrics.json",
-            {
-                "history_id": history.history_id,
-                "source_id": class_payload["source_id"],
-                "status": "running",
-                "wall_ms": (perf_counter() - started) * 1000.0,
-                "turns": turns,
-                "usage": sum_add_usage(turns),
-            },
-        )
+        now = perf_counter()
+        if _should_flush_running_metrics(len(turns), last_metrics_flush, now):
+            _write_json(
+                output_dir / "add_metrics.json",
+                {
+                    "history_id": history.history_id,
+                    "source_id": class_payload["source_id"],
+                    "status": "running",
+                    "wall_ms": (now - started) * 1000.0,
+                    "turns": turns,
+                    "usage": {},
+                },
+                fsync=False,
+                indent=None,
+            )
+            last_metrics_flush = now
 
     try:
         add_wall_ms = harness.ingest(seeds, on_turn=record_turn)
