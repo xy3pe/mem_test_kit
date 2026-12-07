@@ -850,22 +850,37 @@ class Handler(BaseHTTPRequestHandler):
                         sut_revision_sha=live_rev,
                     ),
                 )
-            match = re.fullmatch(r"/api/daily/runs/(\d{4}-\d{2}-\d{2}(?:_\d{2}-\d{2}-\d{2})?)", path)
-            if not post and match:
-                live_rev, _ = sut_source.latest_official_main_revision(
-                    self.server.bench, self.server.revision, self.server.tags
-                )
-                return self.respond(
-                    200,
-                    daily_trigger.get_daily_run_detail(
-                        _daily_reports_root(self.server),
-                        self.server.bench,
-                        KIT,
-                        match[1],
-                        task_root=root,
-                        sut_revision_sha=live_rev,
-                    ),
-                )
+            match = re.fullmatch(r"/api/daily/runs/(\d{4}-\d{2}-\d{2}(?:_\d{2}-\d{2}-\d{2})?)(?:/(delete))?", path)
+            if match:
+                batch_id, action = match.groups()
+                if delete or (post and action == "delete"):
+                    confirm_bid = str((body or {}).get("confirm_batch_id") or "").strip() if isinstance(body, dict) else ""
+                    return self.respond(
+                        200,
+                        daily_trigger.delete_daily_batch(
+                            _daily_reports_root(self.server),
+                            self.server.bench,
+                            KIT,
+                            batch_id,
+                            task_root=root,
+                            confirm_batch_id=confirm_bid,
+                        ),
+                    )
+                if not post and not delete and action is None:
+                    live_rev, _ = sut_source.latest_official_main_revision(
+                        self.server.bench, self.server.revision, self.server.tags
+                    )
+                    return self.respond(
+                        200,
+                        daily_trigger.get_daily_run_detail(
+                            _daily_reports_root(self.server),
+                            self.server.bench,
+                            KIT,
+                            batch_id,
+                            task_root=root,
+                            sut_revision_sha=live_rev,
+                        ),
+                    )
             if not post and path == "/api/daily/trigger-defaults":
                 live_rev, _ = sut_source.latest_official_main_revision(
                     self.server.bench, self.server.revision, self.server.tags
@@ -1221,10 +1236,10 @@ class Handler(BaseHTTPRequestHandler):
                         removed_target_id=prev_tid if not body["enabled"] else None,
                     )
                     return self.respond(200, updated)
-                if post and match[2] == "delete":
+                if (delete and not match[2]) or (post and match[2] == "delete"):
                     prev_task = tasks.read_task(folder)
                     prev_tid = prev_task.get("routine_target_id") if prev_task.get("daily_routine") else None
-                    removed = tasks.delete_draft(folder)
+                    removed = tasks.delete_task(folder, reports_root=_daily_reports_root(self.server))
                     if prev_tid:
                         daily_trigger.sync_schedule_routine_targets(
                             _daily_reports_root(self.server),

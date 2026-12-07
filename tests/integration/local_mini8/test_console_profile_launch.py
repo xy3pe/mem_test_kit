@@ -358,6 +358,178 @@ class ConsoleProfileHttpAndSuiteTests(unittest.TestCase):
         self.assertEqual(batch["targets"][0]["status"], "running")
         self.assertEqual(batch["targets"][0]["finished_at"], "")
 
+    def test_delete_standalone_task_and_daily_batch_guards(self):
+        import fcntl
+
+        # 1. Standalone failed/completed task can be deleted; shared cache untouched
+        sentinel = self.bench / "cache" / "keep.txt"
+        sentinel.write_text("ok", encoding="utf-8")
+        created = daily_console.create(self.root, dict(daily_console.DEFAULT), self.bench)
+        tid = created["id"]
+        tfolder = self.root / tid
+        tdoc = json.loads((tfolder / "task.json").read_text(encoding="utf-8"))
+        tdoc["status"] = "failed"
+        (tfolder / "task.json").write_text(json.dumps(tdoc), encoding="utf-8")
+
+        # Locked/running task is refused (409)
+        tdoc["status"] = "running"
+        (tfolder / "task.json").write_text(json.dumps(tdoc), encoding="utf-8")
+        with (tfolder / ".lock").open("a", encoding="utf-8") as lk:
+            fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            code, err = self._req("POST", f"/api/tasks/{tid}/delete", {})
+            self.assertEqual(code, 409)
+            self.assertIn("禁止删除", err["error"])
+            fcntl.flock(lk, fcntl.LOCK_UN)
+
+        tdoc["status"] = "failed"
+        (tfolder / "task.json").write_text(json.dumps(tdoc), encoding="utf-8")
+        code, res = self._req("POST", f"/api/tasks/{tid}/delete", {})
+        self.assertEqual(code, 200)
+        self.assertTrue(res["deleted"])
+        self.assertFalse(tfolder.exists())
+        self.assertTrue(sentinel.is_file())
+
+        # 2. Failed 0/422 formal batch can be deleted & cleans linked shell task + stale daily-trend
+        fail_bid = "2026-12-07_00-00-05"
+        fail_dir = self.reports / fail_bid / "agent_memory__baseline_top50"
+        fail_dir.mkdir(parents=True, exist_ok=True)
+        (fail_dir / "run-status.json").write_text(json.dumps({"state": "failed"}), encoding="utf-8")
+        (self.reports / "daily-trend.html").write_text("<html>stale</html>", encoding="utf-8")
+
+        linked_id = "b" * 32
+        linked_dir = self.root / linked_id
+        linked_dir.mkdir(parents=True, exist_ok=True)
+        (linked_dir / "task.json").write_text(
+            json.dumps({
+                "id": linked_id,
+                "config": dict(daily_console.DEFAULT),
+                "status": "interrupted",
+                "daily_batch_id": fail_bid,
+            }),
+            encoding="utf-8",
+        )
+        # Linked shell task cannot be deleted directly via /api/tasks/<id>/delete
+        code, err = self._req("POST", f"/api/tasks/{linked_id}/delete", {})
+        self.assertEqual(code, 409)
+        self.assertIn("批次", err["error"])
+
+        # Deleting the failed batch removes both batch dir, linked task, and stale daily-trend.html
+        code, del_res = self._req("POST", f"/api/daily/runs/{fail_bid}/delete", {})
+        self.assertEqual(code, 200)
+        self.assertTrue(del_res["deleted"])
+        self.assertIn(linked_id, del_res["removed_tasks"])
+        self.assertFalse((self.reports / fail_bid).exists())
+        self.assertFalse(linked_dir.exists())
+        self.assertFalse((self.reports / "daily-trend.html").exists())
+        self.assertTrue(sentinel.is_file())
+
+        # 3. Succeeded formal daily batch is protected (409) unless explicitly confirmed
+        ok_bid = "2026-12-05_00-00-13"
+        ok_dir = self.reports / ok_bid / "agent_memory__baseline_top50"
+        ok_dir.mkdir(parents=True, exist_ok=True)
+        (ok_dir / "daily_eval_report.json").write_text(
+            json.dumps({
+                "1_test_subject": {
+                    "subject_id": "agent_memory",
+                    "subject_name": "Agent Memory",
+                    "repository": "https://gitcode.com/openJiuwen/agent-memory.git",
+                    "ref": "mem2.0",
+                    "selection": {"selection_key": "daily_422"},
+                },
+                "2_config_group": {"config_group": "baseline_top50", "primary_cutoff": 50},
+                "3_question_results_and_accuracy": {
+                    "overall_accuracy": {
+                        "planned_questions": 422,
+                        "succeeded_questions": 422,
+                        "overall_mean_score_percent": 56.07,
+                    }
+                },
+            }),
+            encoding="utf-8",
+        )
+        code, err = self._req("POST", f"/api/daily/runs/{ok_bid}/delete", {})
+        self.assertEqual(code, 409)
+        self.assertIn("受保护", err["error"])
+        self.assertTrue((self.reports / ok_bid).is_dir())
+
+        code, res = self._req("POST", f"/api/daily/runs/{ok_bid}/delete", {"confirm_batch_id": ok_bid})
+        self.assertEqual(code, 200)
+        self.assertTrue(res["deleted"])
+        self.assertFalse((self.reports / ok_bid).exists())
+
+    def test_routine_targets_missing_model_profile_fallback_and_sweep_batch_metadata(self):
+        from evaluation.control import daily_trigger
+
+        # 1. A daily_routine SystemProfile pointing to a deleted/missing model profile
+        # must fall back to default_mp instead of raising KeyError in /api/daily/runs.
+        sp_dir = self.root / "system-profiles"
+        sp_dir.mkdir(parents=True, exist_ok=True)
+        # Seed profiles first via API, then corrupt one profile's preferred_model_profile_id.
+        code, sp_list = self._req("GET", "/api/system-profiles")
+        self.assertEqual(code, 200)
+        first_sp = sp_list["profiles"][0]
+        sp_file = sp_dir / f"{first_sp['id']}.json"
+        raw_sp = json.loads(sp_file.read_text(encoding="utf-8"))
+        raw_sp["daily_routine"] = True
+        raw_sp["preferred_model_profile_id"] = "nonexistent-model-preset-id"
+        sp_file.write_text(json.dumps(raw_sp), encoding="utf-8")
+
+        targets = daily_trigger.routine_suite_targets(self.root, ROOT, bench=self.bench)
+        matched = [t for t in targets if t["profile_id"] == first_sp["id"]]
+        self.assertEqual(len(matched), 1)
+        self.assertIsNotNone(matched[0]["model_profile"])
+        self.assertIsNotNone(matched[0]["profile_metadata"])
+
+        # 2. Completed profile_suite sweep/targeted batch preserves is_sweep, sampling_preset,
+        # and stays isolated from formal daily routine even when running official mem2.0.
+        sw_bid = "2026-12-07_11-15-00"
+        sw_run = self.reports / sw_bid / "agent_memory__baseline_top50"
+        sw_run.mkdir(parents=True, exist_ok=True)
+        (sw_run / "daily_eval_report.json").write_text(
+            json.dumps({
+                "1_test_subject": {
+                    "subject_id": "agent_memory",
+                    "subject_name": "Agent Memory",
+                    "repository": "https://gitcode.com/openJiuwen/agent-memory.git",
+                    "ref": "mem2.0",
+                    "selection": {"selection_key": "targeted"},
+                },
+                "2_config_group": {"config_group": "baseline_top50", "primary_cutoff": 50},
+                "3_question_results_and_accuracy": {
+                    "overall_accuracy": {
+                        "planned_questions": 20,
+                        "succeeded_questions": 20,
+                        "overall_mean_score_percent": 75.0,
+                    }
+                },
+            }),
+            encoding="utf-8",
+        )
+        shell_dir = self.root / "sweepshell01"
+        shell_dir.mkdir(parents=True, exist_ok=True)
+        (shell_dir / "task.json").write_text(
+            json.dumps({
+                "id": "sweepshell01",
+                "status": "succeeded",
+                "trigger_source": "profile_suite",
+                "created_by": "admin",
+                "daily_batch_id": sw_bid,
+                "daily_target_id": "agent_memory__baseline_top50",
+                "daily_run_dir": "agent_memory__baseline_top50",
+                "daily_sampling_preset": "targeted",
+                "daily_is_sweep": True,
+                "config": dict(daily_console.DEFAULT),
+            }),
+            encoding="utf-8",
+        )
+        code, detail = self._req("GET", f"/api/daily/runs/{sw_bid}")
+        self.assertEqual(code, 200)
+        self.assertEqual(detail["trigger_source"], "profile_suite")
+        self.assertTrue(detail["is_sweep"])
+        self.assertEqual(detail["sampling_preset"], "targeted")
+        self.assertFalse(detail["is_formal_daily"])
+        self.assertEqual(detail["kind"], "custom_suite")
+
 
 if __name__ == "__main__":
     unittest.main()

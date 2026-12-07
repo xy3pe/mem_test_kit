@@ -11,6 +11,7 @@ from functools import lru_cache
 import json
 import os
 import re
+import shutil
 import signal
 import sqlite3
 import subprocess
@@ -311,7 +312,8 @@ def routine_suite_targets(
         default_mp = next((m for m in mod_list if m.get("is_default")), mod_list[0] if mod_list else None)
         models_by_id = {m["id"]: m for m in mod_list}
         for sp in sys_routines:
-            model = models_by_id[sp["preferred_model_profile_id"]] if sp.get("preferred_model_profile_id") else default_mp
+            pref_mp_id = str(sp.get("preferred_model_profile_id") or "").strip()
+            model = models_by_id.get(pref_mp_id) or default_mp
             subject_id = str(sp.get("subject_id") or "agent_memory")
             subject_label = str((subjects.get(subject_id) or {}).get("label") or subject_id)
             config_group = str(sp.get("routine_config_group") or sp["id"])
@@ -332,7 +334,7 @@ def routine_suite_targets(
                 else None
             )
             planned = sample_count("extended")
-            meta = profiles.profile_metadata_for_target(sp, model) if default_mp is not None else None
+            meta = profiles.profile_metadata_for_target(sp, model) if model is not None else None
             out.append(
                 {
                     "id": tid,
@@ -870,6 +872,7 @@ def get_daily_run_status(
             else ("cron/cli" if active else "")
         ),
         "sampling_preset": str(state.get("sampling_preset") or "daily_422") if console_owned else "daily_422",
+        "is_sweep": bool(state.get("is_sweep", False)) if console_owned else False,
         "planned_targets": list(state.get("targets") or []) if console_owned else [t["target_id"] for t in target_rows],
         "is_official_main": bool(state.get("is_official_main", True)) if console_owned else True,
         "sut_source": active_sut_source,
@@ -982,6 +985,7 @@ def _register_daily_console_tasks(
     log_path: Path,
     started_at: str,
     selected_target_specs: Mapping[str, Mapping[str, Any]] | None = None,
+    is_sweep: bool = False,
 ) -> list[str]:
     """Register one standard console task per selected daily target so storage & task detail links work."""
     task_root = Path(task_root).resolve()
@@ -1119,6 +1123,8 @@ def _register_daily_console_tasks(
             "daily_batch_id": batch_id,
             "daily_target_id": tid,
             "daily_run_dir": out_dir_name,
+            "daily_sampling_preset": sampling_preset,
+            "daily_is_sweep": bool(is_sweep),
             "routine_config_id": str(spec.get("task_id") or ""),
             "sut_revision": str(sut_info.get("commit") or ""),
             "sut_source_resolved": dict(sut_info) if subject_id == "agent_memory" else None,
@@ -1499,6 +1505,7 @@ def start_daily_run(
                 log_path=log_path,
                 started_at=started_at,
                 selected_target_specs=specs_for_reg,
+                is_sweep=is_sweep_run,
             )
 
         state = {
@@ -1509,6 +1516,7 @@ def start_daily_run(
             "targets": selected_ids,
             "task_ids": registered_task_ids,
             "sampling_preset": sampling_preset,
+            "is_sweep": is_sweep_run,
             "deadline_at": deadline_at,
             "deadline_epoch": deadline_epoch,
             "run_tag": run_tag,
@@ -1539,6 +1547,7 @@ def start_daily_run(
         "targets": selected_ids,
         "task_ids": registered_task_ids,
         "sampling_preset": sampling_preset,
+        "is_sweep": is_sweep_run,
         "deadline_at": deadline_at,
         "sut_source": sut_info,
         "is_official_main": is_official_main,
@@ -1690,6 +1699,90 @@ def stop_daily_run(reports_root: Path, bench: Path, kit: Path) -> dict[str, Any]
     status = get_daily_run_status(reports_root, bench, kit)
     status["stopping"] = bool(status["active"])
     return status
+
+
+def delete_daily_batch(
+    reports_root: Path,
+    bench: Path,
+    kit: Path,
+    batch_id: str,
+    *,
+    task_root: Path | None = None,
+    confirm_batch_id: str = "",
+) -> dict[str, Any]:
+    """Delete a non-running daily/suite batch directory and its linked console shell tasks."""
+    if not _DATE_DIR_RE.fullmatch(batch_id or ""):
+        raise ValueError("无效的批次 ID")
+    reports_root = Path(reports_root).resolve()
+    bench = Path(bench).resolve()
+    kit = Path(kit).resolve()
+    batch_dir = (reports_root / batch_id).resolve()
+    if batch_dir.parent != reports_root or not batch_dir.is_dir():
+        raise FileNotFoundError(f"找不到批次 {batch_id}")
+
+    launch_lock_path = reports_root / _LAUNCH_LOCK_FILENAME
+    with launch_lock_path.open("a", encoding="utf-8") as launch_lock:
+        fcntl.flock(launch_lock, fcntl.LOCK_EX)
+        active_status = get_daily_run_status(reports_root, bench, kit, task_root=task_root)
+        if active_status.get("active") and active_status.get("batch_id") == batch_id:
+            raise Conflict("该批次正在运行中，请先优雅停止后再删除")
+        for sub in batch_dir.iterdir():
+            if sub.is_dir() and _is_file_locked(sub / ".daily-run.lock"):
+                raise Conflict("该批次仍有子任务持有运行锁，请先停止后再删除")
+
+        suite_targets_by_id = {
+            item["id"]: item for item in available_daily_targets(kit, task_root=task_root, bench=bench)
+        }
+        linked_map = _linked_console_tasks_map(task_root)
+        summary = _batch_sort_and_aggregate(
+            batch_id,
+            batch_dir,
+            is_active=False,
+            active_status=active_status,
+            suite_targets_by_id=suite_targets_by_id,
+            linked_map=linked_map,
+        )
+        if (
+            summary.get("is_formal_daily")
+            and int(summary.get("completed_targets") or 0) > 0
+            and str(confirm_batch_id or "").strip() != batch_id
+        ):
+            raise Conflict("已成功的正式主线日评受保护，禁止直接删除")
+
+        shutil.rmtree(batch_dir)
+
+        removed_tasks: list[str] = []
+        if task_root is not None and Path(task_root).is_dir():
+            t_root = Path(task_root).resolve()
+            for task_file in t_root.glob("*/task.json"):
+                if not daily_console.ID.fullmatch(task_file.parent.name):
+                    continue
+                doc = _read_json_safe(task_file)
+                if isinstance(doc, dict) and str(doc.get("daily_batch_id") or "") == batch_id:
+                    try:
+                        shutil.rmtree(task_file.parent)
+                        removed_tasks.append(task_file.parent.name)
+                    except OSError:
+                        pass
+
+        raw_state = _read_json_safe(reports_root / _STATE_FILENAME)
+        if isinstance(raw_state, dict) and raw_state.get("batch_id") == batch_id:
+            try:
+                (reports_root / _STATE_FILENAME).unlink(missing_ok=True)
+            except OSError:
+                pass
+
+        for ext in ("html", "json", "md"):
+            try:
+                (reports_root / f"daily-trend.{ext}").unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    return {
+        "deleted": True,
+        "batch_id": batch_id,
+        "removed_tasks": removed_tasks,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -2177,6 +2270,8 @@ def _linked_console_tasks_map(task_root: Path | None) -> dict[tuple[str, str], d
             "trigger_source": str(doc.get("trigger_source") or ""),
             "created_by": str(doc.get("created_by") or ""),
             "routine_config_id": str(doc.get("routine_config_id") or ""),
+            "sampling_preset": str(doc.get("daily_sampling_preset") or ""),
+            "is_sweep": bool(doc.get("daily_is_sweep", False)),
         }
         if target_id:
             mapping[(batch_id, target_id)] = info
@@ -2404,6 +2499,8 @@ def _build_batch_target_entry(
         "routine_config_id": routine_cfg_id,
         "linked_trigger_source": linked.get("trigger_source", ""),
         "linked_created_by": linked.get("created_by", ""),
+        "linked_sampling_preset": linked.get("sampling_preset", ""),
+        "linked_is_sweep": bool(linked.get("is_sweep", False)),
     }
 
 
@@ -2535,6 +2632,8 @@ def _batch_sort_and_aggregate(
                     "console_task_id": linked.get("task_id", ""),
                     "linked_trigger_source": linked.get("trigger_source", ""),
                     "linked_created_by": linked.get("created_by", ""),
+                    "linked_sampling_preset": linked.get("sampling_preset", ""),
+                    "linked_is_sweep": bool(linked.get("is_sweep", False)),
                 }
             )
 
@@ -2552,9 +2651,11 @@ def _batch_sort_and_aggregate(
 
     # Derive batch-level flags, source, timing, and summary metrics.
     agent_targets = [t for t in primary_targets if t["subject_id"] == "agent_memory"]
+    linked_is_sweep = any(bool(t.get("linked_is_sweep")) for t in primary_targets)
+    linked_preset = next((str(t.get("linked_sampling_preset") or "") for t in primary_targets if t.get("linked_sampling_preset")), "")
     if is_active:
         is_official_main = bool(active_status.get("is_official_main", True))
-        sampling_preset = str(active_status.get("sampling_preset") or "daily_422")
+        sampling_preset = str(active_status.get("sampling_preset") or linked_preset or "daily_422")
         sut_info = dict(active_status.get("sut_source") or {})
         triggered_by = str(active_status.get("triggered_by") or "")
         linked_src = next((t["linked_trigger_source"] for t in primary_targets if t.get("linked_trigger_source")), "")
@@ -2567,10 +2668,17 @@ def _batch_sort_and_aggregate(
                 else ("daily_manual" if active_status.get("can_stop") else "cron/cli")
             )
         )
+        is_sweep = bool(active_status.get("is_sweep", False)) or linked_is_sweep
     else:
-        is_official_main = all(t["is_official_main"] for t in agent_targets) if agent_targets else True
+        linked_src = next((t["linked_trigger_source"] for t in primary_targets if t.get("linked_trigger_source")), "")
+        linked_by = next((t["linked_created_by"] for t in primary_targets if t.get("linked_created_by")), "")
+        is_official_main = (
+            False
+            if linked_src == "profile_suite"
+            else (all(t["is_official_main"] for t in agent_targets) if agent_targets else True)
+        )
         all_smoke = bool(primary_targets) and all(t["is_smoke"] for t in primary_targets)
-        sampling_preset = "smoke_8" if all_smoke else "daily_422"
+        sampling_preset = linked_preset or ("smoke_8" if all_smoke else "daily_422")
         src_t = agent_targets[0] if agent_targets else (primary_targets[0] if primary_targets else {})
         repo = str(src_t.get("repository") or sut_source.OFFICIAL_SUT_REPO)
         sut_info = {
@@ -2581,13 +2689,18 @@ def _batch_sort_and_aggregate(
             "commit": str(src_t.get("commit") or ""),
             "short_commit": str(src_t.get("commit") or "")[:12],
         }
-        linked_src = next((t["linked_trigger_source"] for t in primary_targets if t.get("linked_trigger_source")), "")
-        linked_by = next((t["linked_created_by"] for t in primary_targets if t.get("linked_created_by")), "")
         trigger_source = linked_src or ("daily_schedule" if is_official_main else "daily_manual")
         triggered_by = linked_by or ("daily-schedule" if trigger_source == "daily_schedule" else "daily")
+        is_sweep = linked_is_sweep
 
-    is_smoke = sampling_preset == "smoke_8" or (bool(primary_targets) and all(t["is_smoke"] for t in primary_targets))
-    is_formal_daily = bool(is_official_main and not is_smoke)
+    if trigger_source == "profile_suite":
+        is_official_main = False
+    is_smoke = sampling_preset == "smoke_8" or (
+        sampling_preset not in {"targeted", "custom"}
+        and bool(primary_targets)
+        and all(t["is_smoke"] for t in primary_targets)
+    )
+    is_formal_daily = bool(is_official_main and not is_smoke and trigger_source != "profile_suite")
     kind = "daily_routine" if is_formal_daily else "custom_suite"
 
     completed_targets = sum(1 for t in primary_targets if t["status"] == "succeeded")
@@ -2654,6 +2767,7 @@ def _batch_sort_and_aggregate(
         "phase": str(active_status.get("phase") or "running") if is_active else batch_status,
         "is_official_main": is_official_main,
         "is_smoke": is_smoke,
+        "is_sweep": is_sweep,
         "is_formal_daily": is_formal_daily,
         "sampling_preset": sampling_preset,
         "triggered_by": triggered_by,

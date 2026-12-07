@@ -553,6 +553,25 @@ def delete_draft(folder) -> dict:
     return {"deleted": True, "id": task_id}
 
 
+def delete_task(folder, *, reports_root=None) -> dict:
+    """Delete a non-running standalone console task (draft, succeeded, failed, or interrupted)."""
+    live = inspect_task(folder, reports_root=reports_root)
+    if live.get("daily_batch_id"):
+        raise Conflict("该任务属于批次运行记录，请在批次行执行删除")
+    if live.get("status") in {"running", "queued"}:
+        raise Conflict("运行中或排队中的任务禁止删除，请先停止任务")
+    with lock_task(folder):
+        task = read_task(folder)
+        if task.get("daily_batch_id"):
+            raise Conflict("该任务属于批次运行记录，请在批次行执行删除")
+        if task.get("status") in {"running", "queued"}:
+            raise Conflict("运行中或排队中的任务禁止删除，请先停止任务")
+        task_id = task["id"]
+        status = live.get("status") or task.get("status")
+    shutil.rmtree(folder)
+    return {"deleted": True, "id": task_id, "status": status}
+
+
 def lock_task(folder):
     lock = (folder / ".lock").open("a")
     try:

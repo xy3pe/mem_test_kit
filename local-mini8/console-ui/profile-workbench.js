@@ -10,6 +10,28 @@ const SUBJECT_LABELS = {
   mnemotree: "mnemotree",
 };
 
+const ENGINE_LABELS = {
+  in_memory: "内存引擎",
+  distributed: "分布式引擎",
+  es_milvus: "分布式引擎",
+};
+
+const FEATURE_PACK_LABELS = {
+  write_infer: "写入推理",
+  hybrid_recall: "混合召回",
+  query_rewrite: "查询改写",
+  schema_temporal: "实体时序",
+  entity_recall: "实体关联",
+  layered_index: "分层索引",
+  api_rerank: "外部精排",
+  overlap_rerank: "词重叠精排",
+};
+
+const CLASSIFIER_LABELS = {
+  llm: "LLM 分类",
+  keyword: "关键词分类",
+};
+
 function shortFp(fp) {
   return fp ? String(fp).slice(0, 8) : "—";
 }
@@ -17,22 +39,26 @@ function shortFp(fp) {
 function summarizeMethod(prof) {
   const m = prof.method || {};
   if (prof.subject_id === "agent_memory") {
+    const engineTxt = ENGINE_LABELS[m.engine] || (m.engine ? String(m.engine) : "内存引擎");
     if (m.base_preset || m.feature_packs) {
-      const packs = (m.feature_packs || []).join(" · ") || "基础直写";
+      const packs = (m.feature_packs || []).map((id) => FEATURE_PACK_LABELS[id] || id);
+      const packTxt = packs.length ? packs.join(" · ") : "基础直写";
       const ovCount = Object.keys(m.overrides || {}).length;
       const ovTxt = ovCount ? ` · +${ovCount} 覆写` : "";
-      return `${m.engine || "in_memory"} · ${m.base_preset || "baseline"} · [${packs}]${ovTxt} · Top ${prof.cutoff}`;
+      return `${engineTxt} · ${packTxt}${ovTxt} · Top ${prof.cutoff}`;
     }
     if (m.sdk_profile) {
-      return `${m.engine || "in_memory"} · SDK 画布 · ${m.access_mode || "sdk"} · Top ${prof.cutoff}`;
+      return `${engineTxt} · SDK 画布 · Top ${prof.cutoff}`;
     }
-    return `${m.engine || "in_memory"} · infer=${m.infer ? "开" : "关"} · ${m.classifier || "keyword"} · Top ${prof.cutoff}`;
+    const clsTxt = CLASSIFIER_LABELS[m.classifier] || (m.classifier || "关键词分类");
+    return `${engineTxt} · 写入推理${m.infer ? "开" : "关"} · ${clsTxt} · Top ${prof.cutoff}`;
   }
   const sp = m.system_params || {};
-  return Object.entries(sp)
+  const parts = Object.entries(sp)
     .slice(0, 4)
-    .map(([k, v]) => `${k}=${v}`)
-    .join(" · ") + ` · Top ${prof.cutoff}`;
+    .map(([k, v]) => `${k}=${v}`);
+  parts.push(`Top ${prof.cutoff}`);
+  return parts.join(" · ");
 }
 
 async function launchPage(gen, query, defaultsP) {
@@ -70,7 +96,7 @@ async function launchPage(gen, query, defaultsP) {
   main.innerHTML =
     header(
       "发起评测",
-      "四维正交组合：选 1 个记忆方案启动单任务；多选 2+ 方案或启用 1D 扫参自动以对比套件运行并生成横向汇总与 Diff。",
+      "四维正交组合：选 1 个记忆方案启动单任务评测；选 2+ 个方案启动对比实验；单方案叠加 1D 参数扫描自动展开多变体对比。",
       `<a class="btn" href="#/configs">管理方案与模型预设</a>`,
       "发起评测",
     ) +
@@ -87,6 +113,7 @@ async function launchPage(gen, query, defaultsP) {
                 <button type="button" data-sf="mnemotree" aria-pressed="false">mnemotree</button>
               </div>
             </div>
+            <div id="launch-selected-chips" class="launch-selected-chips" aria-live="polite"></div>
             <div id="launch-profile-list" class="launch-profile-list"></div>
           </section>
 
@@ -118,27 +145,30 @@ async function launchPage(gen, query, defaultsP) {
         </div>
 
         <div class="launch-col">
-          <section class="panel">
+          <section class="panel" id="launch-sut-panel">
             <div class="rowhead">
               <h2 class="wb-step-title"><span class="wb-step-num">3</span>代码来源（SUT）</h2>
               <span class="wb-muted-sm">仅作用于 Agent Memory</span>
             </div>
-            <div class="sut-mode-row">
-              <label class="radio-inline"><input type="radio" name="launch_sut_mode" value="official" checked /> <span>官方 mem2.0（<code>${escapeHTML((settings?.revision || "").slice(0, 12) || "默认")}</code>）</span></label>
-              <label class="radio-inline"><input type="radio" name="launch_sut_mode" value="custom" /> <span>Fork 分支 / MR 链接</span></label>
-            </div>
-            <div id="launch-sut-custom" hidden>
-              <div class="form-row">
-                <label>仓库地址（可选，留空用官方仓）
-                  <input type="text" id="launch-sut-repo" placeholder="https://gitcode.com/openJiuwen/agent-memory.git" />
-                </label>
-                <label>分支 / MR 号或链接
-                  <input type="text" id="launch-sut-ref" placeholder="如 feat/xxx 或 !559" />
-                </label>
+            <p id="launch-sut-inactive-note" class="wb-empty-note" hidden>当前已选方案不含 Agent Memory，无需配置 SUT 代码来源。</p>
+            <div id="launch-sut-body">
+              <div class="sut-mode-row">
+                <label class="radio-inline"><input type="radio" name="launch_sut_mode" value="official" checked /> <span>官方 mem2.0（<code>${escapeHTML((settings?.revision || "").slice(0, 12) || "默认")}</code>）</span></label>
+                <label class="radio-inline"><input type="radio" name="launch_sut_mode" value="custom" /> <span>Fork 分支 / MR 链接</span></label>
               </div>
-              <div class="wb-action-bar">
-                <button type="button" id="launch-verify-ref">校验分支 / MR</button>
-                <span id="launch-ref-status" class="wb-status-inline" role="status"></span>
+              <div id="launch-sut-custom" hidden>
+                <div class="form-row">
+                  <label>仓库地址（可选，留空用官方仓）
+                    <input type="text" id="launch-sut-repo" placeholder="https://gitcode.com/openJiuwen/agent-memory.git" />
+                  </label>
+                  <label>分支 / MR 号或链接
+                    <input type="text" id="launch-sut-ref" placeholder="如 feat/xxx 或 !559" />
+                  </label>
+                </div>
+                <div class="wb-action-bar">
+                  <button type="button" id="launch-verify-ref">校验分支 / MR</button>
+                  <span id="launch-ref-status" class="wb-status-inline" role="status"></span>
+                </div>
               </div>
             </div>
           </section>
@@ -151,7 +181,7 @@ async function launchPage(gen, query, defaultsP) {
               <label>模型预设（Model Profile）
                 <select id="launch-model-profile">${modelOptions}</select>
               </label>
-              <label>任务名覆写（可选，仅单任务生效）
+              <label id="launch-name-wrap">任务名覆写（可选）
                 <input type="text" id="launch-name" placeholder="留空沿用所选记忆方案名" />
               </label>
             </div>
@@ -176,7 +206,7 @@ async function launchPage(gen, query, defaultsP) {
                 <label>并发 Workers
                   <input type="number" id="launch-workers" value="32" min="1" max="40" />
                 </label>
-                <label>截止时间（套件可选，HH:MM）
+                <label id="launch-deadline-wrap" hidden>批次截止时间（多方案可选，HH:MM）
                   <input type="text" id="launch-deadline" placeholder="如 08:00，留空不限时" />
                 </label>
               </div>
@@ -210,6 +240,12 @@ async function launchPage(gen, query, defaultsP) {
 
   const form = document.getElementById("launch-form");
   const listHost = document.getElementById("launch-profile-list");
+  const selectedChipsHost = document.getElementById("launch-selected-chips");
+  const sutPanel = document.getElementById("launch-sut-panel");
+  const sutBody = document.getElementById("launch-sut-body");
+  const sutInactiveNote = document.getElementById("launch-sut-inactive-note");
+  const nameWrap = document.getElementById("launch-name-wrap");
+  const deadlineWrap = document.getElementById("launch-deadline-wrap");
   const modeBadge = document.getElementById("launch-mode-badge");
   const barText = document.getElementById("launch-bar-text");
   const submitBtn = document.getElementById("launch-submit");
@@ -240,12 +276,60 @@ async function launchPage(gen, query, defaultsP) {
 
   let sampleMode = isTargetedInit ? "targeted" : "preset";
   const selectedIds = new Set(preselectedIds);
+  let sweepCtl = null;
+
+  function selectedProfiles() {
+    return sysProfiles.filter((p) => selectedIds.has(p.id));
+  }
 
   function selectedProfileIds() {
-    return sysProfiles.filter((p) => selectedIds.has(p.id)).map((p) => p.id);
+    return selectedProfiles().map((p) => p.id);
+  }
+
+  function syncPreferredModelForSingle() {
+    const picked = selectedProfiles();
+    if (picked.length !== 1) return;
+    const plan = picked[0];
+    const fallbackMp = modProfiles.find((m) => m.is_default) || modProfiles[0];
+    const prefId =
+      plan?.preferred_model_profile_id &&
+      modProfiles.some((m) => m.id === plan.preferred_model_profile_id)
+        ? plan.preferred_model_profile_id
+        : fallbackMp?.id;
+    if (prefId && mpSelect) mpSelect.value = prefId;
+  }
+
+  function renderSelectedChips() {
+    if (!selectedChipsHost) return;
+    const picked = selectedProfiles();
+    if (!picked.length) {
+      selectedChipsHost.innerHTML = '<span class="wb-muted-xs">尚未勾选记忆方案</span>';
+      return;
+    }
+    const chipsHtml = picked
+      .map((p) => {
+        const hiddenByFilter = subjFilter !== "all" && p.subject_id !== subjFilter;
+        const hiddenHint = hiddenByFilter ? '<span class="launch-chip-hidden">当前筛选隐藏</span>' : "";
+        return `<span class="launch-selected-chip${hiddenByFilter ? " is-filtered-out" : ""}">
+          <span>${escapeHTML(p.name)}</span>
+          ${hiddenHint}
+          <button type="button" data-unselect-profile="${escapeHTML(p.id)}" aria-label="取消选择 ${escapeHTML(p.name)}">×</button>
+        </span>`;
+      })
+      .join("");
+    selectedChipsHost.innerHTML = `<span class="launch-chips-label">已选 ${picked.length} 个方案：</span>${chipsHtml}`;
+    selectedChipsHost.querySelectorAll("button[data-unselect-profile]").forEach((btn) => {
+      btn.onclick = () => {
+        selectedIds.delete(btn.dataset.unselectProfile);
+        syncPreferredModelForSingle();
+        renderProfileCards();
+        updateModelSummary();
+      };
+    });
   }
 
   function renderProfileCards() {
+    renderSelectedChips();
     const visible = sysProfiles.filter((p) => subjFilter === "all" || p.subject_id === subjFilter);
     if (!visible.length) {
       listHost.innerHTML = '<p class="wb-empty-note">当前筛选下暂无记忆方案，请前往 <a href="#/configs">配置管理</a> 创建。</p>';
@@ -274,31 +358,45 @@ async function launchPage(gen, query, defaultsP) {
       el.onchange = () => {
         if (el.checked) selectedIds.add(el.value);
         else selectedIds.delete(el.value);
-        if (selectedIds.size === 1) {
-          const plan = sysProfiles.find(p => selectedIds.has(p.id));
-          mpSelect.value = plan.preferred_model_profile_id || (modProfiles.find(m => m.is_default) || modProfiles[0]).id;
-        }
+        syncPreferredModelForSingle();
+        renderSelectedChips();
         updateModelSummary();
       };
     });
   }
 
   function updateSummaryBar() {
-    const ids = selectedProfileIds();
+    const picked = selectedProfiles();
+    const ids = picked.map((p) => p.id);
+    if (sweepCtl && typeof sweepCtl.syncSelection === "function") {
+      sweepCtl.syncSelection(picked);
+    }
     const sw = typeof window.collectSweepPayload === "function" ? window.collectSweepPayload() : null;
+    const isBatchMode = ids.length > 1 || Boolean(sw && ids.length === 1);
+    const hasAgentMemory = picked.some((p) => p.subject_id === "agent_memory");
+
+    if (nameWrap) nameWrap.hidden = isBatchMode;
+    if (deadlineWrap) deadlineWrap.hidden = !isBatchMode;
+    if (sutPanel && sutBody && sutInactiveNote) {
+      const showSut = picked.length === 0 || hasAgentMemory;
+      sutBody.hidden = !showSut;
+      sutInactiveNote.hidden = showSut;
+      sutPanel.classList.toggle("launch-panel-muted", !showSut);
+    }
+
     const mp = modProfiles.find((m) => m.id === mpSelect.value);
     const sampleTxt = sampleMode === "targeted"
       ? `定向题单（${qidsInput.value.split(/[\s,]+/).filter(Boolean).length} 题）`
       : (sampleCatalog[presetSel.value]?.label || presetSel.value);
 
     if (sw && ids.length === 1) {
-      modeBadge.textContent = `1D 扫参套件（${sw.values.length} 变体）`;
-      submitBtn.textContent = `启动 ${sw.values.length} 变体对比套件`;
+      modeBadge.textContent = `参数扫描（${sw.values.length} 变体）`;
+      submitBtn.textContent = `启动 ${sw.values.length} 变体参数扫描`;
     } else if (ids.length > 1) {
-      modeBadge.textContent = `对比套件（${ids.length} 方案）`;
-      submitBtn.textContent = `启动 ${ids.length} 方案对比套件`;
+      modeBadge.textContent = `对比实验（${ids.length} 方案）`;
+      submitBtn.textContent = `启动 ${ids.length} 方案对比实验`;
     } else if (ids.length === 1) {
-      modeBadge.textContent = "单任务模式";
+      modeBadge.textContent = "单任务评测";
       submitBtn.textContent = "启动单任务评测";
     } else {
       modeBadge.textContent = "未选方案";
@@ -397,7 +495,7 @@ async function launchPage(gen, query, defaultsP) {
   }
 
   if (typeof window.mountSweepControls === "function") {
-    window.mountSweepControls(document.getElementById("launch-sweep-slot"), {
+    sweepCtl = window.mountSweepControls(document.getElementById("launch-sweep-slot"), {
       sysProfiles,
       selectedProfileIds,
       onChange: updateSummaryBar,
@@ -431,13 +529,20 @@ async function launchPage(gen, query, defaultsP) {
           ref: document.getElementById("launch-sut-ref").value.trim(),
         }
       : { repo_url: "", ref: "" };
+    const swEnabled = pids.length === 1 && Boolean(document.getElementById("sw-enable")?.checked);
+    const swPayload = pids.length === 1 && typeof window.collectSweepPayload === "function" ? window.collectSweepPayload() : null;
+    if (swEnabled && !swPayload) {
+      errEl.textContent = "已启用 1D 参数扫描，请填写至少 2 个逗号分隔的取值（或关闭参数扫描）。";
+      return;
+    }
+    const isBatchMode = pids.length > 1 || Boolean(swPayload);
     const payload = {
       profile_ids: pids,
       model_profile_id: mpSelect.value,
       sample: sampleSpec,
       sut_source: sutSrc,
-      name: document.getElementById("launch-name").value.trim(),
-      deadline_at: document.getElementById("launch-deadline").value.trim(),
+      name: isBatchMode ? "" : document.getElementById("launch-name").value.trim(),
+      deadline_at: isBatchMode ? document.getElementById("launch-deadline").value.trim() : "",
       runtime: {
         cache_scope: document.getElementById("launch-cache-scope").value,
         backend_mode: document.getElementById("launch-backend-mode").value,
@@ -448,23 +553,15 @@ async function launchPage(gen, query, defaultsP) {
         reranker: document.getElementById("launch-rerank-key").value.trim(),
       },
     };
-    if (pids.length === 1 && typeof window.collectSweepPayload === "function") {
-      const swEnabled = document.getElementById("sw-enable")?.checked;
-      const sw = window.collectSweepPayload();
-      if (swEnabled && !sw) {
-        errEl.textContent = "已启用 1D 参数扫描，请填写至少 2 个逗号分隔的取值（或取消勾选 1D 参数扫描）。";
-        return;
-      }
-      if (sw) payload.sweep = sw;
-    }
+    if (swPayload) payload.sweep = swPayload;
     submitBtn.disabled = true;
     try {
       const res = await api("/api/launch", payload);
       if (res.mode === "single" && res.task?.id) {
-        notify("单任务已启动");
+        notify("单任务评测已启动");
         location.hash = `#/task/${res.task.id}`;
       } else if (res.mode === "suite" && res.batch?.batch_id) {
-        notify("对比套件已启动");
+        notify(swPayload ? "参数扫描已启动" : "对比实验已启动");
         location.hash = `#/suite/${encodeURIComponent(res.batch.batch_id)}`;
       } else {
         location.hash = "#/tasks";
@@ -945,20 +1042,23 @@ async function profilesPage(gen, query, defaultsP) {
  * ========================================================================= */
 let _activeSweepState = null;
 
+const AGENT_MEMORY_SWEEP_OPTIONS = [
+  ["cutoff", "cutoff（检索深度 Top K）"],
+  ["fuser.default.target", "fuser.default.target（融合算法）"],
+  ["fuser.default.params.fusion_rrf_k", "fuser.default.params.fusion_rrf_k（RRF k）"],
+  ["evolver.default.params.dedup_medium_similarity", "evolver.default.params.dedup_medium_similarity（去重相似度）"],
+];
+
 window.mountSweepControls = function mountSweepControls(slot, { selectedProfileIds, onChange }) {
-  if (!slot) return;
+  if (!slot) return null;
   _activeSweepState = null;
   slot.innerHTML = `<details class="runtime-fold" id="launch-sweep-fold">
-    <summary>1D 参数扫描变体（可选 · 基于单个方案自动展开对比套件）</summary>
+    <summary>1D 参数扫描（可选 · 基于单个方案自动展开多变体对比）</summary>
+    <p id="sw-mode-note" class="wb-muted-xs" hidden></p>
     <div class="form-row">
       <label class="switch-inline wb-check-slot"><span class="memory-switch"><input type="checkbox" role="switch" id="sw-enable" /><span aria-hidden="true"></span></span>启用 1D 参数扫描</label>
       <label>参数键名
-        <select id="sw-key">
-          <option value="cutoff">cutoff（检索深度 Top K）</option>
-          <option value="fuser.default.target">fuser.default.target（融合算法）</option>
-          <option value="fuser.default.params.fusion_rrf_k">fuser.default.params.fusion_rrf_k（RRF k）</option>
-          <option value="evolver.default.params.dedup_medium_similarity">evolver.default.params.dedup_medium_similarity</option>
-        </select>
+        <select id="sw-key"></select>
       </label>
       <label>候选值（逗号分隔，2–8 个）
         <input type="text" id="sw-values" placeholder="如 10, 20, 50" />
@@ -974,8 +1074,56 @@ window.mountSweepControls = function mountSweepControls(slot, { selectedProfileI
   const enChk = slot.querySelector("#sw-enable");
   const keySel = slot.querySelector("#sw-key");
   const valsInp = slot.querySelector("#sw-values");
+  const prevBtn = slot.querySelector("#sw-preview-btn");
+  const modeNote = slot.querySelector("#sw-mode-note");
   const stEl = slot.querySelector("#sw-status");
   const listEl = slot.querySelector("#sw-preview-list");
+  let lastOptionsSig = "";
+
+  function optionsForProfile(prof) {
+    if (!prof || prof.subject_id === "agent_memory") return AGENT_MEMORY_SWEEP_OPTIONS;
+    const sp = prof.method?.system_params || {};
+    return [
+      ["cutoff", "cutoff（检索深度 Top K）"],
+      ...Object.keys(sp).map((k) => [k, `${k}（${SUBJECT_LABELS[prof.subject_id] || prof.subject_id} 参数）`]),
+    ];
+  }
+
+  function syncSelection(pickedProfiles) {
+    const picked = Array.isArray(pickedProfiles) ? pickedProfiles : [];
+    const multi = picked.length > 1;
+    const single = picked.length === 1 ? picked[0] : null;
+    const opts = optionsForProfile(single);
+    const sig = opts.map(([k]) => k).join("|");
+    if (sig !== lastOptionsSig) {
+      const prevVal = keySel.value;
+      keySel.innerHTML = opts
+        .map(([val, label]) => `<option value="${escapeHTML(val)}">${escapeHTML(label)}</option>`)
+        .join("");
+      keySel.value = opts.some(([v]) => v === prevVal) ? prevVal : opts[0][0];
+      lastOptionsSig = sig;
+      stEl.textContent = "";
+      listEl.innerHTML = "";
+    }
+    enChk.disabled = multi;
+    keySel.disabled = multi;
+    valsInp.disabled = multi;
+    prevBtn.disabled = multi;
+    if (multi) {
+      enChk.checked = false;
+      _activeSweepState = null;
+      modeNote.hidden = false;
+      modeNote.textContent = `已勾选 ${picked.length} 个方案，将以多方案对比实验运行；如需 1D 参数扫描请仅保留 1 个基准方案。`;
+    } else {
+      modeNote.hidden = true;
+      modeNote.textContent = "";
+      if (enChk.checked) {
+        const key = keySel.value;
+        const vals = parseSweepValues(valsInp.value, key);
+        _activeSweepState = vals.length >= 2 ? { param_key: key, values: vals } : null;
+      }
+    }
+  }
 
   function parseSweepValues(raw, key) {
     return raw.split(",").map((s) => s.trim()).filter(Boolean).map((tok) => {
@@ -991,7 +1139,7 @@ window.mountSweepControls = function mountSweepControls(slot, { selectedProfileI
   }
 
   function syncState() {
-    if (!enChk.checked) {
+    if (!enChk.checked || enChk.disabled) {
       _activeSweepState = null;
       if (typeof onChange === "function") onChange();
       return;
@@ -1006,7 +1154,7 @@ window.mountSweepControls = function mountSweepControls(slot, { selectedProfileI
   keySel.onchange = syncState;
   valsInp.oninput = syncState;
 
-  slot.querySelector("#sw-preview-btn").onclick = async () => {
+  prevBtn.onclick = async () => {
     stEl.textContent = "";
     listEl.innerHTML = "";
     const pids = selectedProfileIds();
@@ -1034,6 +1182,7 @@ window.mountSweepControls = function mountSweepControls(slot, { selectedProfileI
       stEl.textContent = `校验失败：${e.message}`;
     }
   };
+  return { syncSelection };
 };
 
 window.collectSweepPayload = function collectSweepPayload() {
