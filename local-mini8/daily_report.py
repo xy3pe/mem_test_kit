@@ -4532,7 +4532,7 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
         slot.hidden = false;
       }});
     }};
-    var directMatch = /^\/reports\/([0-9a-f]{{32}})(?:\/|$)/.exec(location.pathname);
+    var directMatch = /^\\/reports\\/([0-9a-f]{{32}})(?:\\/|$)/.exec(location.pathname);
     var resolvedTaskId = consoleTaskId || (directMatch ? directMatch[1] : '');
     if (resolvedTaskId) {{
       attachMemoryLinks(resolvedTaskId);

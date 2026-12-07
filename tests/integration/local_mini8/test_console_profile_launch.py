@@ -232,6 +232,70 @@ class ConsoleProfileHttpAndSuiteTests(unittest.TestCase):
         code, td2 = self._req("GET", "/api/daily/trigger-defaults")
         self.assertNotIn("agent_memory__layered_routine", [t["id"] for t in td2["available_targets"]])
 
+    def test_launch_profile_suite_resolves_bench_local_env_embed_key_without_no_auth_clobber(self):
+        import os
+        from evaluation.control import daily_trigger
+
+        (self.bench / "mem_test_kit/local-mini8").mkdir(parents=True, exist_ok=True)
+        (self.bench / "mem_test_kit/local-mini8/local.env").write_text(
+            'export EMBED_MODEL_NAME="BAAI/bge-m3"\n'
+            'export EMBED_BASE_URL="https://api.siliconflow.cn/v1"\n'
+            'export EMBED_API_KEY="sk-bench-embed-secret"\n',
+            encoding="utf-8",
+        )
+        sp1 = profiles.validate_system_profile({
+            "id": "sp_a",
+            "name": "A",
+            "subject_id": "agent_memory",
+            "cutoff": 50,
+            "method": {"engine": "in_memory", "access_mode": "sdk", "infer": True, "classifier": "llm", "rewrite": False, "overrides": {}},
+        })
+        sp2 = profiles.validate_system_profile({
+            "id": "sp_b",
+            "name": "B",
+            "subject_id": "agent_memory",
+            "cutoff": 50,
+            "method": {"engine": "in_memory", "access_mode": "sdk", "infer": False, "classifier": "keyword", "rewrite": False, "overrides": {}},
+        })
+        with mock.patch.dict(os.environ, {"CONSOLE_DEFAULT_API_KEY": "sk-llm"}, clear=True):
+            mp = profiles.list_model_profiles(self.root, kit=ROOT, bench=self.bench)[0]
+            self.assertEqual(mp["roles"]["embedding"]["base_url"], "https://api.siliconflow.cn/v1")
+            self.assertEqual(mp["roles"]["embedding"]["api_key_env"], "EMBED_API_KEY")
+            with mock.patch.object(daily_trigger, "start_daily_run", return_value={"batch_id": "2026-12-07_09-00-00"}) as m_start:
+                daily_trigger.launch_profile_suite(
+                    self.reports,
+                    self.bench,
+                    ROOT,
+                    self.sut,
+                    system_profiles=[sp1, sp2],
+                    model_profile=mp,
+                    sample="mini",
+                    task_root=self.root,
+                    credential="sk-llm",
+                    allow_local=True,
+                )
+            extra = m_start.call_args.kwargs["extra_env"]
+            self.assertEqual(extra.get("EMBED_API_KEY"), "sk-bench-embed-secret")
+            self.assertNotIn("MINI8_RERANK_KEY", extra)
+
+            # Even if embedding.api_key_env is empty, launch_profile_suite must NOT inject "no-auth"
+            mp_no_key = {**mp, "roles": {**mp["roles"], "embedding": {**mp["roles"]["embedding"], "api_key_env": ""}}}
+            with mock.patch.object(daily_trigger, "start_daily_run", return_value={"batch_id": "2026-12-07_09-00-01"}) as m_start2:
+                daily_trigger.launch_profile_suite(
+                    self.reports,
+                    self.bench,
+                    ROOT,
+                    self.sut,
+                    system_profiles=[sp1, sp2],
+                    model_profile=mp_no_key,
+                    sample="mini",
+                    task_root=self.root,
+                    credential="sk-llm",
+                    allow_local=True,
+                )
+            extra2 = m_start2.call_args.kwargs["extra_env"]
+            self.assertNotIn("EMBED_API_KEY", extra2)
+
 
 if __name__ == "__main__":
     unittest.main()

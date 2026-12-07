@@ -393,32 +393,140 @@ def validate_model_profile(payload: Mapping[str, Any], *, profile_id: str | None
     }
 
 
-def _resolve_env_placeholder(raw: Any, fallback: str) -> str:
+def _is_loopback_http_url(url: str) -> bool:
+    host = (urlsplit(url.strip()).hostname or "").strip().lower()
+    return host in {"127.0.0.1", "localhost", "::1"}
+
+
+def locate_local_env(kit: Path | None = None, bench: Path | None = None) -> Path | None:
+    """Locate the active `local.env`, preferring the bench's canonical kit over a console-only checkout."""
+    candidates: list[Path] = []
+    if bench is not None:
+        candidates.append(Path(bench) / "mem_test_kit" / "local-mini8" / "local.env")
+    if kit is not None:
+        candidates.append(Path(kit) / "local-mini8" / "local.env")
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate.resolve()
+    return None
+
+
+def _parse_local_env_file(path: Path, base_env: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Parse simple shell KEY=VALUE / export KEY=VALUE assignments without executing commands."""
+    resolved_env: dict[str, str] = dict(base_env) if base_env is not None else dict(os.environ)
+    parsed: dict[str, str] = {}
+    try:
+        lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+    except OSError:
+        return parsed
+    var_ref_re = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-(.*?))?\}|\$([A-Za-z_][A-Za-z0-9_]*)")
+    for raw_line in lines:
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[7:].strip()
+        if "=" not in line:
+            continue
+        key, raw_val = line.split("=", 1)
+        key = key.strip()
+        if not ENV_VAR_RE.fullmatch(key):
+            continue
+        val = raw_val.strip()
+        if not val:
+            parsed[key] = ""
+            resolved_env[key] = ""
+            continue
+        if val[0] in {'"', "'"}:
+            quote = val[0]
+            end = -1
+            escaped = False
+            for idx in range(1, len(val)):
+                ch = val[idx]
+                if quote == '"' and ch == "\\" and not escaped:
+                    escaped = True
+                    continue
+                if ch == quote and not escaped:
+                    end = idx
+                    break
+                escaped = False
+            raw_inner = val[1:end] if end != -1 else val[1:]
+            allow_expand = quote == '"'
+        else:
+            raw_inner = val.split("#", 1)[0].strip()
+            allow_expand = True
+        if allow_expand:
+            def _sub(match: re.Match[str]) -> str:
+                if match.group(1):
+                    name = match.group(1)
+                    default = match.group(2) or ""
+                    cur = resolved_env.get(name, "").strip()
+                    return cur if cur else default
+                return resolved_env.get(match.group(3), "")
+
+            expanded = var_ref_re.sub(_sub, raw_inner)
+        else:
+            expanded = raw_inner
+        parsed[key] = expanded
+        resolved_env[key] = expanded
+    return parsed
+
+
+def load_local_env_values(
+    kit: Path | None = None,
+    bench: Path | None = None,
+    *,
+    base_env: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    path = locate_local_env(kit, bench)
+    if path is None:
+        return {}
+    return _parse_local_env_file(path, base_env=base_env)
+
+
+def effective_credential_env(
+    base_env: Mapping[str, str] | None = None,
+    *,
+    kit: Path | None = None,
+    bench: Path | None = None,
+) -> dict[str, str]:
+    """Merge `local.env` defaults underneath process environment so runtime keys stay resolvable."""
+    env = dict(os.environ if base_env is None else base_env)
+    file_vals = load_local_env_values(kit, bench, base_env=env)
+    merged = dict(file_vals)
+    merged.update({k: v for k, v in env.items() if str(v).strip()})
+    return merged
+
+
+def _resolve_env_placeholder(raw: Any, fallback: str, env: Mapping[str, str] | None = None) -> str:
     if not isinstance(raw, str):
         return str(raw) if raw is not None else fallback
     m = re.fullmatch(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-(.*?))?\}", raw.strip())
     if not m:
         return raw.strip() or fallback
-    val = os.getenv(m.group(1), "").strip()
-    if val:
+    lookup = os.environ if env is None else env
+    val = str(lookup.get(m.group(1), "")).strip()
+    if val and "$" not in val:
         return val
     return (m.group(2) or "").strip() or fallback
 
 
-def _default_model_profile_doc(kit: Path | None = None) -> dict[str, Any]:
+def _default_model_profile_doc(kit: Path | None = None, bench: Path | None = None) -> dict[str, Any]:
     suite_path = (Path(kit) / "local-mini8/daily_suite.yml") if kit else _SUITE_PATH
     suite = yaml.safe_load(suite_path.read_text(encoding="utf-8")) if suite_path.is_file() else {}
     defaults = suite.get("defaults") or {}
     llm_d = defaults.get("llm") or {}
     emb_d = defaults.get("embedding") or {}
-    llm_model = _resolve_env_placeholder(llm_d.get("model"), "DeepSeek-V4.1-Flash-1017")
-    llm_url = _resolve_env_placeholder(llm_d.get("endpoint"), "http://113.46.219.251/v1")
+    env_map = effective_credential_env(os.environ, kit=kit, bench=bench)
+    llm_model = _resolve_env_placeholder(llm_d.get("model"), "DeepSeek-V4.1-Flash-1017", env_map)
+    llm_url = _resolve_env_placeholder(llm_d.get("endpoint"), "http://113.46.219.251/v1", env_map)
     llm_max_tokens = int(llm_d.get("max_tokens", 65536))
     llm_temp = float(llm_d.get("temperature", 0.0))
-    llm_rpm = float(_resolve_env_placeholder(llm_d.get("rpm"), "45"))
-    emb_model = _resolve_env_placeholder(emb_d.get("model"), "bge-m3:567m")
-    emb_url = _resolve_env_placeholder(emb_d.get("endpoint"), "http://127.0.0.1:11434/v1")
+    llm_rpm = float(_resolve_env_placeholder(llm_d.get("rpm"), "45", env_map))
+    emb_model = _resolve_env_placeholder(emb_d.get("model"), "bge-m3:567m", env_map)
+    emb_url = _resolve_env_placeholder(emb_d.get("endpoint"), "http://127.0.0.1:11434/v1", env_map)
     emb_dim = int(emb_d.get("dimensions", 1024))
+    emb_key_env = "EMBED_API_KEY" if (env_map.get("EMBED_API_KEY") or not _is_loopback_http_url(emb_url)) else ""
     base_llm = {
         "model": llm_model,
         "base_url": llm_url,
@@ -444,7 +552,7 @@ def _default_model_profile_doc(kit: Path | None = None) -> dict[str, Any]:
                 "embedding": {
                     "model": emb_model,
                     "base_url": emb_url,
-                    "api_key_env": "",
+                    "api_key_env": emb_key_env,
                     "dimensions": emb_dim,
                     "max_batch": 64,
                     "timeout_seconds": 120.0,
@@ -473,7 +581,11 @@ def _model_profiles_file(root: Path) -> Path:
     return Path(root) / "model-profiles.json"
 
 
-def _load_model_profiles_unlocked(root: Path, kit: Path | None = None) -> dict[str, dict[str, Any]]:
+def _load_model_profiles_unlocked(
+    root: Path,
+    kit: Path | None = None,
+    bench: Path | None = None,
+) -> dict[str, dict[str, Any]]:
     path = _model_profiles_file(root)
     if path.is_file():
         try:
@@ -482,26 +594,37 @@ def _load_model_profiles_unlocked(root: Path, kit: Path | None = None) -> dict[s
                 return dict(raw["profiles"])
         except (OSError, ValueError):
             pass
-    default_doc = _default_model_profile_doc(kit)
+    default_doc = _default_model_profile_doc(kit, bench=bench)
     profiles = {default_doc["id"]: default_doc}
     _write_json_atomic(path, {"schema_version": MODEL_PROFILE_SCHEMA_VERSION, "profiles": profiles})
     return profiles
 
 
-def list_model_profiles(root: Path, kit: Path | None = None) -> list[dict[str, Any]]:
+def list_model_profiles(
+    root: Path,
+    kit: Path | None = None,
+    *,
+    bench: Path | None = None,
+) -> list[dict[str, Any]]:
     root = Path(root)
     with _file_lock(root / ".model-profiles.lock"):
-        profiles = _load_model_profiles_unlocked(root, kit)
+        profiles = _load_model_profiles_unlocked(root, kit, bench=bench)
     items = list(profiles.values())
     items.sort(key=lambda item: (not bool(item.get("is_default")), str(item.get("name") or ""), str(item.get("id") or "")))
     return items
 
 
-def get_model_profile(root: Path, profile_id: str, kit: Path | None = None) -> dict[str, Any]:
+def get_model_profile(
+    root: Path,
+    profile_id: str,
+    kit: Path | None = None,
+    *,
+    bench: Path | None = None,
+) -> dict[str, Any]:
     pid = _validate_slug_id(profile_id, "模型预设 ID")
     root = Path(root)
     with _file_lock(root / ".model-profiles.lock"):
-        profiles = _load_model_profiles_unlocked(root, kit)
+        profiles = _load_model_profiles_unlocked(root, kit, bench=bench)
         if pid not in profiles:
             raise FileNotFoundError(f"模型预设不存在: {pid}")
         return deepcopy(profiles[pid])
@@ -513,13 +636,14 @@ def save_model_profile(
     *,
     profile_id: str | None = None,
     kit: Path | None = None,
+    bench: Path | None = None,
     created_by: str = "",
 ) -> dict[str, Any]:
     root = Path(root)
     validated = validate_model_profile(payload, profile_id=profile_id)
     pid = validated["id"]
     with _file_lock(root / ".model-profiles.lock"):
-        profiles = _load_model_profiles_unlocked(root, kit)
+        profiles = _load_model_profiles_unlocked(root, kit, bench=bench)
         existing = profiles.get(pid)
         now = _now_iso()
         validated["created"] = existing.get("created", now) if existing else now
@@ -535,11 +659,17 @@ def save_model_profile(
     return deepcopy(validated)
 
 
-def delete_model_profile(root: Path, profile_id: str, kit: Path | None = None) -> dict[str, Any]:
+def delete_model_profile(
+    root: Path,
+    profile_id: str,
+    kit: Path | None = None,
+    *,
+    bench: Path | None = None,
+) -> dict[str, Any]:
     pid = _validate_slug_id(profile_id, "模型预设 ID")
     root = Path(root)
     with _file_lock(root / ".system-profiles.lock"), _file_lock(root / ".model-profiles.lock"):
-        profiles = _load_model_profiles_unlocked(root, kit)
+        profiles = _load_model_profiles_unlocked(root, kit, bench=bench)
         if pid not in profiles:
             raise FileNotFoundError(f"模型预设不存在: {pid}")
         if len(profiles) <= 1:
@@ -567,9 +697,10 @@ def resolve_model_profile_credentials(
     ephemeral = ephemeral_keys or {}
     roles = model_profile.get("roles") or {}
 
-    def _pick(role_key: str, override_key: str, *, allow_fallback: bool) -> str:
-        if str(ephemeral.get(override_key) or "").strip():
-            return str(ephemeral[override_key]).strip()
+    def _pick(role_key: str, override_keys: tuple[str, ...], *, allow_fallback: bool) -> str:
+        for override_key in override_keys:
+            if str(ephemeral.get(override_key) or "").strip():
+                return str(ephemeral[override_key]).strip()
         role = roles.get(role_key) or {}
         env_name = str(role.get("api_key_env") or "").strip()
         if env_name and str(env.get(env_name) or "").strip():
@@ -578,11 +709,11 @@ def resolve_model_profile_credentials(
             return fallback_credential
         return ""
 
-    main_key = _pick("construction_llm", "api_key", allow_fallback=True)
-    qa_key = _pick("qa_llm", "qa_api_key", allow_fallback=False) or main_key
-    judge_key = _pick("judge_llm", "judge_api_key", allow_fallback=False) or main_key
-    embed_key = _pick("embedding", "embedding", allow_fallback=False) or "no-auth"
-    rerank_key = _pick("reranker", "reranker", allow_fallback=False) or "no-auth"
+    main_key = _pick("construction_llm", ("api_key",), allow_fallback=True)
+    qa_key = _pick("qa_llm", ("qa_api_key",), allow_fallback=False) or main_key
+    judge_key = _pick("judge_llm", ("judge_api_key",), allow_fallback=False) or main_key
+    embed_key = _pick("embedding", ("embedding_api_key", "embedding"), allow_fallback=False) or "no-auth"
+    rerank_key = _pick("reranker", ("reranker_api_key", "reranker"), allow_fallback=False) or "no-auth"
     return {
         "api_key": main_key,
         "qa_api_key": qa_key,

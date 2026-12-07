@@ -178,13 +178,7 @@ def _resolve_next_clock_epoch(deadline_at: str, *, now_epoch: float | None = Non
 
 
 def _locate_local_env(kit: Path, bench: Path) -> Path | None:
-    for candidate in (
-        kit / "local-mini8" / "local.env",
-        bench / "mem_test_kit" / "local-mini8" / "local.env",
-    ):
-        if candidate.is_file():
-            return candidate.resolve()
-    return None
+    return profiles.locate_local_env(kit, bench)
 
 
 def _default_deadline_from_env(kit: Path, bench: Path) -> str:
@@ -294,7 +288,12 @@ def _describe_console_routine_target(cfg: Mapping[str, Any], planned: int) -> st
     return " · ".join(parts)
 
 
-def routine_suite_targets(task_root: Path | None, kit: Path) -> list[dict[str, Any]]:
+def routine_suite_targets(
+    task_root: Path | None,
+    kit: Path,
+    *,
+    bench: Path | None = None,
+) -> list[dict[str, Any]]:
     """Return enabled daily targets built from SystemProfiles (primary) and legacy routine drafts."""
     if task_root is None:
         return []
@@ -307,7 +306,7 @@ def routine_suite_targets(task_root: Path | None, kit: Path) -> list[dict[str, A
     sp_dir = root / "system-profiles"
     if sp_dir.is_dir():
         sys_routines = profiles.list_system_profiles(root, kit=kit, routine_only=True)
-        mod_list = profiles.list_model_profiles(root, kit=kit)
+        mod_list = profiles.list_model_profiles(root, kit=kit, bench=bench)
         default_mp = next((m for m in mod_list if m.get("is_default")), mod_list[0] if mod_list else None)
         models_by_id = {m["id"]: m for m in mod_list}
         for sp in sys_routines:
@@ -393,9 +392,14 @@ def routine_suite_targets(task_root: Path | None, kit: Path) -> list[dict[str, A
     return out
 
 
-def available_daily_targets(kit: Path, task_root: Path | None = None) -> list[dict[str, Any]]:
+def available_daily_targets(
+    kit: Path,
+    task_root: Path | None = None,
+    *,
+    bench: Path | None = None,
+) -> list[dict[str, Any]]:
     """Prefer console-managed routine configs when present; otherwise fall back to daily_suite.yml."""
-    routine_targets = routine_suite_targets(task_root, kit)
+    routine_targets = routine_suite_targets(task_root, kit, bench=bench)
     if routine_targets:
         return routine_targets
     return daily_suite_targets(kit)
@@ -417,7 +421,7 @@ def get_trigger_defaults(
     reports_root = Path(reports_root).resolve()
     bench = Path(bench).resolve()
     kit = Path(kit).resolve()
-    raw_targets = available_daily_targets(kit, task_root=task_root)
+    raw_targets = available_daily_targets(kit, task_root=task_root, bench=bench)
     return {
         "available_targets": [_public_target_item(item) for item in raw_targets],
         "routine_managed": bool(raw_targets and raw_targets[0].get("from_console_config")),
@@ -1153,7 +1157,7 @@ def start_daily_run(
         selected_targets = list(available)
         using_console_routines = True
     else:
-        available = available_daily_targets(kit, task_root=task_root)
+        available = available_daily_targets(kit, task_root=task_root, bench=bench)
         available_by_id = {item["id"]: item for item in available}
         raw_targets = payload.get("targets")
         if raw_targets is None:
@@ -1387,6 +1391,35 @@ def start_daily_run(
                     env[str(ek)] = str(ev)
                     post_env_overrides[str(ek)] = str(ev)
 
+        effective_mp = model_profile
+        if not isinstance(effective_mp, dict):
+            effective_mp = next(
+                (t.get("model_profile") for t in selected_targets if isinstance(t.get("model_profile"), dict)),
+                None,
+            )
+        if isinstance(effective_mp, dict):
+            cred_env = profiles.effective_credential_env(env, kit=run_kit, bench=bench)
+            resolved_mp_keys = profiles.resolve_model_profile_credentials(
+                effective_mp,
+                cred_env,
+                fallback_credential=credential,
+            )
+            for env_key, res_key, skip_placeholder in (
+                ("API_KEY", "api_key", False),
+                ("MINI8_PROVIDER_KEY", "api_key", False),
+                ("QA_API_KEY", "qa_api_key", False),
+                ("JUDGE_API_KEY", "judge_api_key", False),
+                ("EMBED_API_KEY", "embedding_api_key", True),
+                ("MINI8_RERANK_KEY", "reranker_api_key", True),
+            ):
+                if env_key in post_env_overrides:
+                    continue
+                val = str(resolved_mp_keys.get(res_key) or "").strip()
+                if not val or (skip_placeholder and val == "no-auth"):
+                    continue
+                env[env_key] = val
+                post_env_overrides[env_key] = val
+
         local_env = _locate_local_env(run_kit, bench)
         if local_env is not None:
             env["_CONSOLE_LOCAL_ENV"] = str(local_env)
@@ -1569,9 +1602,10 @@ def launch_profile_suite(
             "model_profile": model_profile,
             "profile_metadata": meta,
         })
+    cred_env = profiles.effective_credential_env(os.environ, kit=kit, bench=bench)
     resolved_keys = profiles.resolve_model_profile_credentials(
         model_profile,
-        os.environ,
+        cred_env,
         fallback_credential=credential,
         ephemeral_keys=service_keys,
     )
@@ -1580,9 +1614,13 @@ def launch_profile_suite(
         "MINI8_PROVIDER_KEY": resolved_keys.get("api_key", ""),
         "QA_API_KEY": resolved_keys.get("qa_api_key", ""),
         "JUDGE_API_KEY": resolved_keys.get("judge_api_key", ""),
-        "EMBED_API_KEY": resolved_keys.get("embedding_api_key", ""),
-        "MINI8_RERANK_KEY": resolved_keys.get("reranker_api_key", ""),
     }
+    embed_key = str(resolved_keys.get("embedding_api_key") or "").strip()
+    if embed_key and embed_key != "no-auth":
+        extra_env["EMBED_API_KEY"] = embed_key
+    rerank_key = str(resolved_keys.get("reranker_api_key") or "").strip()
+    if rerank_key and rerank_key != "no-auth":
+        extra_env["MINI8_RERANK_KEY"] = rerank_key
     if sample == "mini":
         sample_kind = "mini"
     elif sample == "extended":
@@ -1653,7 +1691,7 @@ def stop_daily_run(reports_root: Path, bench: Path, kit: Path) -> dict[str, Any]
 # ---------------------------------------------------------------------------
 
 def default_daily_schedule(kit: Path, bench: Path, *, task_root: Path | None = None) -> dict[str, Any]:
-    targets = available_daily_targets(kit, task_root=task_root)
+    targets = available_daily_targets(kit, task_root=task_root, bench=bench)
     enabled_ids = [item["id"] for item in targets if item["enabled"]]
     return {
         "enabled": False,
@@ -1742,7 +1780,7 @@ def _load_schedule_merged(
             if key in saved:
                 base[key] = saved[key]
     if task_root is not None:
-        routines = routine_suite_targets(task_root, kit)
+        routines = routine_suite_targets(task_root, kit, bench=bench)
         if routines:
             routine_ids = [item["id"] for item in routines]
             valid_set = set(routine_ids)
@@ -1768,7 +1806,7 @@ def sync_schedule_routine_targets(
     with lock_path.open("a", encoding="utf-8") as lock_handle:
         fcntl.flock(lock_handle, fcntl.LOCK_EX)
         cfg = _load_schedule_merged(reports_root, bench, kit, task_root=task_root)
-        routines = routine_suite_targets(task_root, kit)
+        routines = routine_suite_targets(task_root, kit, bench=bench)
         valid_ids = [item["id"] for item in routines]
         valid_set = set(valid_ids)
         current = [tid for tid in (cfg.get("targets") or []) if tid in valid_set]
@@ -1826,7 +1864,7 @@ def save_daily_schedule(
     kit = Path(kit).resolve()
     reports_root.mkdir(parents=True, exist_ok=True)
 
-    available = available_daily_targets(kit, task_root=task_root)
+    available = available_daily_targets(kit, task_root=task_root, bench=bench)
     available_ids = {item["id"] for item in available}
 
     enabled = payload.get("enabled")
@@ -2603,7 +2641,7 @@ def list_daily_runs(
         reports_root, bench, kit, task_root=task_root, sut_revision_sha=sut_revision_sha
     )
     active_batch_id = str(active_status.get("batch_id") or "") if active_status.get("active") else ""
-    suite_targets_by_id = {item["id"]: item for item in available_daily_targets(kit, task_root=task_root)}
+    suite_targets_by_id = {item["id"]: item for item in available_daily_targets(kit, task_root=task_root, bench=bench)}
     linked_map = _linked_console_tasks_map(task_root)
 
     seen_batches: set[str] = set()

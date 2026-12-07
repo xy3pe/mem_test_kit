@@ -163,9 +163,9 @@ def _git_fetch_with_retry(
                 "-c",
                 "http.connectTimeout=20",
                 "-c",
-                "http.lowSpeedLimit=1000",
+                "http.lowSpeedLimit=100",
                 "-c",
-                "http.lowSpeedTime=25",
+                "http.lowSpeedTime=45",
                 "fetch",
                 *fetch_args,
             ]
