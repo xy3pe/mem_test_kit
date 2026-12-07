@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "revision": 1,
+  "upstream_base_url": "https://provider.example/v1",
+  "max_upstream_concurrency": 20,
+  "request_timeout_seconds": 600,
+  "max_body_bytes": 20971520
+}

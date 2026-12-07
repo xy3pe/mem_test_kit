@@ -8,7 +8,7 @@
 | 路径 | 职责 | 状态 |
 | --- | --- | --- |
 | `evaluation/` | benchmark、SUT adapter、控制面、指标和评测 CLI | 当前与目标结构并存 |
-| `gateway/` | LLM/BGE 双进程 Gateway、key pool、admission、生命周期和 response cache | Phase 4 implemented |
+| `gateway/` | 正式评测 LLM/BGE 双进程 Gateway，以及独立的公开 caller-key relay | Phase 4 implemented；public relay Phase 38 |
 | `runtime_tools/` | 尚未迁移的 scheduler、状态和发布工具 | 维护模式，只减不增 |
 
 ## 边界
@@ -17,6 +17,8 @@
   `evaluation/sut/`，迁移完成前暂存于 `evaluation/core/`。
 - `evaluation` 可以调用本地 Gateway HTTP 协议，但不得 import Gateway 内部实现。
 - Gateway 不得 import `evaluation`、benchmark、metrics、SUT 或 prompt 代码。
+- `gateway.public_relay` 只服务公网固定上游转发，不得被正式 run、scheduler 或 worker 装配。
+- Public relay 不校验或替换调用方 key；上游负责认证，relay 只做全局准入和一次透明转发。
 - 所有跨模块协议只通过 `evaluation/contracts/` 或 Gateway 自己的 shared/protocol 定义。
 - `runtime_tools` 的新增能力必须进入最终目标模块；只有当前可运行路径的必要修复可留在这里。
 - 不把部署 secret、runtime policy、cache/artifact、PID、日志或远程目录写入本目录源码。

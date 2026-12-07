@@ -1023,6 +1023,20 @@ token 无模型权限。两个 Gateway 都只做一次透明 upstream 转发；�
 `X-Mem2-Cache-Status` 为 `hit`、`miss` 或 `bypass`。cache metrics 还给出 pending writer queue、read/write/drop/error
 和 eligible/inserted/existing 对账；`read-write-required` 的 `cache.complete=false` 会阻止 finalizer 写出成功 marker。
 
+### 公网 LLM Relay
+
+`gateway.public_relay` 是独立公开入口，不属于正式评测的双 Gateway：
+
+- 公网路径为 `/llm-relay/v1/chat/completions`、`/llm-relay/v1/models` 和
+  `/llm-relay/health`。
+- 调用方必须把实际上游 key 放在 `Authorization: Bearer <provider-key>`；
+  relay 原样转发，不读取本地 token，也不从 key pool 选择或替换 key。
+- 无本地鉴权；上游负责判断 key 是否有效。缺失、401、403、429 和 5xx 由上游返回。
+- relay 只维护固定上游的全局并发，不维护 per-key 状态、冷却或响应 cache。
+- 正式评测继续使用上面的双 Gateway 和 key pool，不得把 public relay 接入 scheduler/worker。
+
+运行时配置和部署资产位于 [infra/llm_relay/](infra/llm_relay/)。
+
 ### Dedup 诊断采样
 
 诊断采样是业务层 runtime policy，只用于后续 dedup cache 可行性分析和 fixture 构造：

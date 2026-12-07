@@ -42,6 +42,17 @@
 - 固定主配置和可切换 fragment 必须分层；`nginx.main.conf` 挂到 `/etc/nginx/nginx.conf`，可变配置目录挂到 `/etc/nginx/router.d`。
 - 主配置必须放在 fragment 目录之外，避免 `/etc/nginx/router.d/*.conf` 再次加载 main 指令。
 
+## Public LLM Relay
+
+- `llm_relay/` 只部署固定上游的公开 caller-key relay，不接入正式评测 Gateway、scheduler 或
+  RunStore。
+- 调用方 `Authorization` 原值就是上游 key；不得读取 token 文件、校验 key、替换 key 或维护
+  key pool。
+- Relay 只允许配置一个 HTTP(S) `upstream_base_url`，不得变成任意 URL proxy。
+- API key、Authorization 和 key 摘要不得进入 Nginx access log、relay audit 或 metrics。
+- 发布先在隔离端口完成 mock 与真实 key smoke，再 `nginx -t` 后 reload 切换；失败时切回旧
+  release。
+
 
 - `competition_search_concurrency/` 只替换竞赛 API 内的 `admission.py` 和 `service.py`：同用户 Search
   reader 可并发，Add writer 独占且按 FIFO 阻止后到 reader 越过。

@@ -1,0 +1,26 @@
+[Unit]
+Description=Mem2 public LLM relay with caller key passthrough
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+WorkingDirectory=/home/agent-memory/services/llm-relay-v1/current/template
+Environment=PYTHONPATH=/home/agent-memory/services/llm-relay-v1/current/template
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/home/agent-memory/services/llm-relay-v1/venv/bin/python -m gateway.public_relay --host 127.0.0.1 --port 18084 --config /home/agent-memory/services/llm-relay-v1/runtime/relay.json --audit-jsonl /home/agent-memory/services/llm-relay-v1/runtime/relay_audit.jsonl
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=30
+LimitNOFILE=65536
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/home/agent-memory/services/llm-relay-v1/runtime
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

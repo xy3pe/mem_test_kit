@@ -36,6 +36,9 @@ authentication, admission, key lifecycle, one transparent upstream forward, and 
   `cache_write_rejected` instead of being silently dropped.
 - Cache mode, path, reader/writer pool, codec, and timeout settings are immutable in one Gateway
   process. Change them only by draining and restarting with a new sealed runtime config.
+- `public_relay.py` is a standalone public compatibility endpoint, not part of formal evaluation
+  wiring. It forwards the caller's `Authorization` value unchanged to one fixed upstream; the
+  upstream owns credential validation. It has no local token, key pool, key lifecycle, or cache.
 
 ## Files
 
@@ -50,6 +53,7 @@ authentication, admission, key lifecycle, one transparent upstream forward, and 
 | `cache_profiles.py` | allowlisted `exact-chat-v1` canonical key, response validation and derived hashes |
 | `response_cache.py` | SQLite/WAL response store, reader pool, single writer, queue drain |
 | `cache_metrics.py` | hit/miss/write/drop/error counters and required-mode completeness |
+| `public_relay.py` | standalone fixed-upstream relay with caller-key passthrough and global admission |
 
 ## Tests
 
@@ -67,3 +71,8 @@ Cache tests must prove hit skips key/limiter/upstream, miss forwards once, cache
 untouched, SQLite survives restart, concurrent duplicate writes are first-wins, invalid responses
 record `cache_write_rejected`, unknown profiles fail closed with 400, and required-mode completeness
 fails closed on pending/drop/error.
+
+Public relay tests must prove the caller Authorization reaches the fixed upstream unchanged, missing
+or invalid credentials are decided by upstream, local 4xx paths do not contact upstream, admission
+timeout contacts no upstream, SSE is forwarded before upstream completion, and audit contains no key
+value or key-derived identifier.
