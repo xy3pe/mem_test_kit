@@ -671,14 +671,15 @@ class CanonicalLauncherTests(unittest.TestCase):
         self.assertEqual(search_context.scope.user, history.scope_user)
 
     def test_query_job_persists_each_retrieval_before_qa(self):
-        bundle = _selection("longmemeval")
+        bundle = _selection("timlmembench_zh")
         history = bundle.histories[0]
         query = replace(
             bundle.queries[0],
             question_time="2026-05-02T23:14:00+08:00",
             evaluation=replace(
                 bundle.queries[0].evaluation,
-                profile_id="longmemeval-cleaned-2025-09",
+                profile_id="timlmembench-zh-answer-policy-v1",
+                qa_prompt_profile_id="daily-zh-grounded-qa-v1",
             ),
         )
         with tempfile.TemporaryDirectory() as directory:
@@ -699,7 +700,7 @@ class CanonicalLauncherTests(unittest.TestCase):
             query_path.write_text(
                 json.dumps(
                     {
-                        "source_id": "longmemeval",
+                        "source_id": "timlmembench_zh",
                         "context_profile_id": "full",
                         "query": snapshot_value(query),
                     }
