@@ -452,6 +452,79 @@ class ConsoleProfileHttpAndSuiteTests(unittest.TestCase):
         self.assertIn("受保护", err["error"])
         self.assertTrue((self.reports / ok_bid).is_dir())
 
+    def test_routine_targets_missing_model_profile_fallback_and_sweep_batch_metadata(self):
+        from evaluation.control import daily_trigger
+
+        # 1. A daily_routine SystemProfile pointing to a deleted/missing model profile
+        # must fall back to default_mp instead of raising KeyError in /api/daily/runs.
+        sp_dir = self.root / "system-profiles"
+        sp_dir.mkdir(parents=True, exist_ok=True)
+        # Seed profiles first via API, then corrupt one profile's preferred_model_profile_id.
+        code, sp_list = self._req("GET", "/api/system-profiles")
+        self.assertEqual(code, 200)
+        first_sp = sp_list["profiles"][0]
+        sp_file = sp_dir / f"{first_sp['id']}.json"
+        raw_sp = json.loads(sp_file.read_text(encoding="utf-8"))
+        raw_sp["daily_routine"] = True
+        raw_sp["preferred_model_profile_id"] = "nonexistent-model-preset-id"
+        sp_file.write_text(json.dumps(raw_sp), encoding="utf-8")
+
+        targets = daily_trigger.routine_suite_targets(self.root, ROOT, bench=self.bench)
+        matched = [t for t in targets if t["profile_id"] == first_sp["id"]]
+        self.assertEqual(len(matched), 1)
+        self.assertIsNotNone(matched[0]["model_profile"])
+        self.assertIsNotNone(matched[0]["profile_metadata"])
+
+        # 2. Completed profile_suite sweep/targeted batch preserves is_sweep, sampling_preset,
+        # and stays isolated from formal daily routine even when running official mem2.0.
+        sw_bid = "2026-12-07_11-15-00"
+        sw_run = self.reports / sw_bid / "agent_memory__baseline_top50"
+        sw_run.mkdir(parents=True, exist_ok=True)
+        (sw_run / "daily_eval_report.json").write_text(
+            json.dumps({
+                "1_test_subject": {
+                    "subject_id": "agent_memory",
+                    "subject_name": "Agent Memory",
+                    "repository": "https://gitcode.com/openJiuwen/agent-memory.git",
+                    "ref": "mem2.0",
+                    "selection": {"selection_key": "targeted"},
+                },
+                "2_config_group": {"config_group": "baseline_top50", "primary_cutoff": 50},
+                "3_question_results_and_accuracy": {
+                    "overall_accuracy": {
+                        "planned_questions": 20,
+                        "succeeded_questions": 20,
+                        "overall_mean_score_percent": 75.0,
+                    }
+                },
+            }),
+            encoding="utf-8",
+        )
+        shell_dir = self.root / "sweepshell01"
+        shell_dir.mkdir(parents=True, exist_ok=True)
+        (shell_dir / "task.json").write_text(
+            json.dumps({
+                "id": "sweepshell01",
+                "status": "succeeded",
+                "trigger_source": "profile_suite",
+                "created_by": "admin",
+                "daily_batch_id": sw_bid,
+                "daily_target_id": "agent_memory__baseline_top50",
+                "daily_run_dir": "agent_memory__baseline_top50",
+                "daily_sampling_preset": "targeted",
+                "daily_is_sweep": True,
+                "config": dict(daily_console.DEFAULT),
+            }),
+            encoding="utf-8",
+        )
+        code, detail = self._req("GET", f"/api/daily/runs/{sw_bid}")
+        self.assertEqual(code, 200)
+        self.assertEqual(detail["trigger_source"], "profile_suite")
+        self.assertTrue(detail["is_sweep"])
+        self.assertEqual(detail["sampling_preset"], "targeted")
+        self.assertFalse(detail["is_formal_daily"])
+        self.assertEqual(detail["kind"], "custom_suite")
+
 
 if __name__ == "__main__":
     unittest.main()
