@@ -462,7 +462,19 @@ def _cached_canonical_catalog_response(
     return data, _bytes_etag(data)
 
 
+class ConsoleHTTPServer(ThreadingHTTPServer):
+    # Python's default TCPServer.request_queue_size is 5, which overflows on
+    # browser refresh when Nginx fans out 9+ simultaneous static-asset requests
+    # under heavy evaluation CPU load, triggering Linux SYN drops and multi-second
+    # TCP retransmit stalls.
+    request_queue_size = 128
+    daemon_threads = True
+    allow_reuse_address = True
+
+
 class Handler(BaseHTTPRequestHandler):
+    disable_nagle_algorithm = True
+
     def _send_security_headers(self, *, report: bool = False, explorer_page: bool = False) -> None:
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
@@ -1498,7 +1510,7 @@ def main():
         key = os.environ.get(args.credential_env, "").strip()
     else:
         key = ""
-    with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as http:
+    with ConsoleHTTPServer(("127.0.0.1", args.port), Handler) as http:
         http.task_root, http.bench, http.sut, http.revision, http.credential = root, bench, sut, revision, key
         http.daily_reports = args.daily_reports.resolve() if args.daily_reports else (bench / "reports").resolve()
         http.public_origin = pub_origin
