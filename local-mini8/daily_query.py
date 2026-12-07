@@ -18,6 +18,7 @@ from evaluation.scripts.canonical_job_worker import (
     TaskProtocolRunner,
     _build_adapters,
     _load_memory_config,
+    _load_query_build_payload,
     _provenance_index,
     _read_json,
     _runtime_scope,
@@ -56,9 +57,9 @@ def query_job(args, *, harness_factory=EvalHarness) -> int:
     cutoffs = configured_cutoffs()
     history_payload = _read_json(args.history_artifact)
     query_payload = _read_json(args.query_artifact)
-    build_payload = _read_json(
-        Path(args.artifact_root)
-        / history_build_path(str(history_payload["history"]["history_id"]))
+    build_payload = _load_query_build_payload(
+        Path(args.artifact_root),
+        str(history_payload["history"]["history_id"]),
     )
     history = history_from_mapping(history_payload["history"])
     scope = _runtime_scope(history_payload)
@@ -256,13 +257,17 @@ def query_job(args, *, harness_factory=EvalHarness) -> int:
         }
         _write_json(checkpoint, {"fingerprint": fingerprint, "row": rows[str(top_k)]})
     ranked_snapshot = snapshot_value(items)
-    build_index = extract_history_build_index(build_payload)
+    units_by_id = (
+        build_payload["units_by_id"]
+        if isinstance(build_payload.get("units_by_id"), dict)
+        else extract_history_build_index(build_payload)["units_by_id"]
+    )
     retrieved_contexts = list(
         normalize_agent_memory_contexts(
             ranked_snapshot,
             events_by_item=events_by_item,
             sessions_by_item=sessions_by_item,
-            units_by_id=build_index["units_by_id"],
+            units_by_id=units_by_id,
             top_k=cutoffs[-1],
         )
     )

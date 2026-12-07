@@ -214,6 +214,14 @@ def history_build_path(history_id: str) -> str:
     )
 
 
+def history_query_index_path(history_id: str) -> str:
+    return (
+        "canonical/history-query-indexes/"
+        + canonical_sha256({"schema_version": 1, "history_id": history_id})
+        + ".json"
+    )
+
+
 def query_result_path(query_id: str) -> str:
     return (
         "canonical/query-results/"
@@ -1570,6 +1578,7 @@ __all__ = [
     "build_daily_source_registry",
     "canonical_run_identity_from_payload",
     "history_build_path",
+    "history_query_index_path",
     "load_selection_index",
     "materialize_daily_selection",
     "query_manifest_sha256",
