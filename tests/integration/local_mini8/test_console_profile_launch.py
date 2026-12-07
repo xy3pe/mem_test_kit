@@ -156,6 +156,9 @@ class ConsoleProfileHttpAndSuiteTests(unittest.TestCase):
         mp["roles"]["judge_llm"]["model"] = "Judge-Special-V1"
         mp["roles"]["qa_llm"]["model"] = "QA-Special-V1"
         cfg = profiles.compile_profile_to_console_config(sp, mp, sample="mini", bench=self.bench)
+        self.assertEqual(cfg["workers"], 32)
+        self.assertEqual(cfg["backend_mode"], "ephemeral-docker")
+        self.assertEqual(cfg["cache_scope"], "shared_ro")
         meta = profiles.profile_metadata_for_target(sp, mp)
 
         suite_path = daily_console.write_suite(self.root, ROOT, cfg, model_profile=mp, profile_metadata=meta)
