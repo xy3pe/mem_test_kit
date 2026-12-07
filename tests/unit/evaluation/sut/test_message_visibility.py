@@ -23,13 +23,16 @@ class MessageVisibilityTests(unittest.TestCase):
                                            t_valid=datetime.fromisoformat("2026-12-03T00:00:00Z"))
                 self.assertEqual(matches_memory_unit(SimpleNamespace(temporal=temporal), expr), visible)
 
-    def test_missing_time_and_prompt_only_session_anchor(self):
+    def test_missing_time_and_prompt_only_session_anchors(self):
         self.assertIsNone(question_message_filter("timlmembench_zh", None))
         self.assertIsNone(question_message_filter("locomo_refined", "May 01, 2026"))
+        # LongMemEval has isolated per-question haystacks whose synthetic question_date HH:MM
+        # can be earlier on the same day than ground-truth answer sessions (e.g. 08:39 vs 20:50).
+        self.assertIsNone(question_message_filter("longmemeval", "2023/10/15 (Sun) 08:39"))
+        self.assertIsNone(question_message_filter("longmemeval", "2023-10-15T08:39:00Z"))
 
-    def test_naive_and_native_longmemeval_times_use_utc(self):
+    def test_naive_iso_times_use_utc_and_reject_invalid(self):
         expected = question_message_filter("timlmembench_zh", "2026-05-02T15:14:00Z")
-        self.assertEqual(question_message_filter("longmemeval", "2026/05/02 (Sat) 15:14"), expected)
         self.assertEqual(question_message_filter("timlmembench_zh", "2026-05-02T15:14:00"), expected)
         with self.assertRaises(ValueError):
             question_message_filter("timlmembench_zh", "yesterday")

@@ -15,7 +15,7 @@
 ## 文件
 
 - `harness.py`：薄 MemoryAPI adapter。
-- `message_visibility.py` 将数据集的提问时刻转换成 SDK 与 MCP 共用的消息时间过滤条件。LoCoMo Refined 的提示词参考日期单独处理。
+- `message_visibility.py` 将共享时间线数据集的提问时刻转换成 SDK 与 MCP 共用的消息时间过滤条件；LoCoMo Refined 与 LongMemEval 的提问日期仅作提示词参考，不施加 `t_message` 上界过滤。
 - `observer.py`：observer protocol、snapshot 和 artifact observer。
 - `backend_clients.py`：按 allocation 装配并关闭 Redis/ES/Milvus 客户端，只用于测量和人工删除。
 - `memory_store_inventory.py`：Redis/ES/Milvus 只读测量。
