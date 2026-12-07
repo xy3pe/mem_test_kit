@@ -95,6 +95,19 @@ def now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+DEFAULT_WORKERS = 16
+
+
+def default_workers(fallback: int = DEFAULT_WORKERS) -> int:
+    raw = os.getenv("MINI8_WORKERS", "").strip()
+    if raw:
+        try:
+            return max(1, min(40, int(raw)))
+        except ValueError:
+            pass
+    return max(1, min(40, int(fallback)))
+
+
 def defaults(bench=None, *, cache=None):
     subjects = deepcopy(subject_catalog())
     if cache is not None:
@@ -108,7 +121,8 @@ def defaults(bench=None, *, cache=None):
             if subject in COMPETITOR_FIELDS:
                 spec["revision"] = environments.checkout_revision(bench / "env" / spec["checkout"])
     return {
-        **deployment, "config": subjects["agent_memory"]["config"], "samples": catalog(), "subjects": subjects,
+        **deployment, "config": subjects["agent_memory"]["config"], "default_workers": default_workers(),
+        "samples": catalog(), "subjects": subjects,
         "memory_engines": ENGINES, "memory_tree": TREE, "memory_features": FEATURES, "catalog_revision": REFERENCE_REVISION,
         "parameters": {k: {"integer": f["type"] == "integer", "min": f["min"], "max": f["max"]}
                        for k, f in PARAMETERS.items() if f["type"] in ("integer", "number")},

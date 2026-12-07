@@ -78,6 +78,7 @@ async function launchPage(gen, query, defaultsP) {
   const selectedPlan = preselectedIds.size === 1 && sysProfiles.find(p => preselectedIds.has(p.id));
   const defaultMp = modProfiles.find(m => m.id === selectedPlan?.preferred_model_profile_id) || modProfiles.find((m) => m.is_default) || modProfiles[0];
   const sampleCatalog = settings?.samples || {};
+  const defaultWorkers = Number(settings?.default_workers) || 16;
   const presetSample = params.get("sample") || (sampleCatalog.extended ? "extended" : "mini");
   const initialQueryIds = (params.get("query_ids") || "").split(",").map((s) => s.trim()).filter(Boolean);
   const evalSetId = params.get("eval_set_id") || "";
@@ -204,7 +205,7 @@ async function launchPage(gen, query, defaultsP) {
                   </select>
                 </label>
                 <label>并发 Workers
-                  <input type="number" id="launch-workers" value="32" min="1" max="40" />
+                  <input type="number" id="launch-workers" value="${defaultWorkers}" min="1" max="40" />
                 </label>
                 <label id="launch-deadline-wrap" hidden>批次截止时间（多方案可选，HH:MM）
                   <input type="text" id="launch-deadline" placeholder="如 08:00，留空不限时" />
@@ -266,7 +267,7 @@ async function launchPage(gen, query, defaultsP) {
     const scopeLabels = { shared_ro: "shared_ro 只读缓存", shared: "shared 共享读写", isolated: "isolated 独立缓存" };
     const scopeTxt = scopeLabels[cacheScopeSel?.value] || cacheScopeSel?.value || "shared_ro";
     const backendTxt = backendModeSel?.value || "ephemeral-docker";
-    const w = Number(workersInput?.value) || 32;
+    const w = Number(workersInput?.value) || defaultWorkers;
     runtimeSummary.textContent = `运行与存储参数（${scopeTxt} · ${backendTxt} · ${w} Workers）`;
   }
   if (cacheScopeSel) cacheScopeSel.onchange = syncRuntimeSummary;
@@ -546,7 +547,7 @@ async function launchPage(gen, query, defaultsP) {
       runtime: {
         cache_scope: document.getElementById("launch-cache-scope").value,
         backend_mode: document.getElementById("launch-backend-mode").value,
-        workers: Number(document.getElementById("launch-workers").value) || 32,
+        workers: Number(document.getElementById("launch-workers").value) || defaultWorkers,
       },
       service_keys: {
         api_key: document.getElementById("launch-api-key").value.trim(),
