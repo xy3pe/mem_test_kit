@@ -35,8 +35,9 @@ function summarizeMethod(prof) {
     .join(" · ") + ` · Top ${prof.cutoff}`;
 }
 
-async function launchPage(gen, query) {
-  const [spRes, mpRes] = await Promise.all([
+async function launchPage(gen, query, defaultsP) {
+  const [, spRes, mpRes] = await Promise.all([
+    defaultsP || getDefaults(),
     api("/api/system-profiles"),
     api("/api/model-profiles"),
   ]);
@@ -463,8 +464,9 @@ async function launchPage(gen, query) {
 /* =========================================================================
  * #/configs (and #/profiles) — Unified Configuration Management
  * ========================================================================= */
-async function profilesPage(gen, query) {
-  const [spRes, mpRes] = await Promise.all([
+async function profilesPage(gen, query, defaultsP) {
+  const [, spRes, mpRes] = await Promise.all([
+    defaultsP || getDefaults(),
     api("/api/system-profiles"),
     api("/api/model-profiles"),
   ]);

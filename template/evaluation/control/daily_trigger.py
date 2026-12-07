@@ -7,6 +7,7 @@ triggers and nightly cron never collide, and reports live progress even for cron
 from __future__ import annotations
 
 import fcntl
+from functools import lru_cache
 import json
 import os
 import re
@@ -2184,6 +2185,40 @@ def _linked_console_tasks_map(task_root: Path | None) -> dict[tuple[str, str], d
     return mapping
 
 
+@lru_cache(maxsize=256)
+def _read_daily_report_summary_cached(
+    report_path_str: str,
+    mtime_ns: int,
+    size: int,
+) -> dict[str, Any]:
+    """Parse only summary sections of a multi-MB `daily_eval_report.json` once per file version."""
+    del mtime_ns, size
+    doc = _read_json_safe(Path(report_path_str))
+    if not isinstance(doc, dict):
+        return {}
+    s1 = doc.get("1_test_subject") if isinstance(doc.get("1_test_subject"), dict) else {}
+    s2 = doc.get("2_config_group") if isinstance(doc.get("2_config_group"), dict) else {}
+    s3 = doc.get("3_question_results_and_accuracy") if isinstance(doc.get("3_question_results_and_accuracy"), dict) else {}
+    s4 = doc.get("4_question_token_usage_by_stage") if isinstance(doc.get("4_question_token_usage_by_stage"), dict) else {}
+    s5 = doc.get("5_question_duration_by_stage") if isinstance(doc.get("5_question_duration_by_stage"), dict) else {}
+    s6 = doc.get("6_cache_hit_rate_stats") if isinstance(doc.get("6_cache_hit_rate_stats"), dict) else {}
+    return {
+        "1_test_subject": s1,
+        "2_config_group": s2,
+        "3_question_results_and_accuracy": {
+            "overall_accuracy": s3.get("overall_accuracy") if isinstance(s3.get("overall_accuracy"), dict) else {},
+            "primary_cutoff": s3.get("primary_cutoff"),
+        },
+        "4_question_token_usage_by_stage": {
+            "totals_by_stage": s4.get("totals_by_stage") if isinstance(s4.get("totals_by_stage"), dict) else {},
+        },
+        "5_question_duration_by_stage": {
+            "latency_profile": s5.get("latency_profile") if isinstance(s5.get("latency_profile"), dict) else {},
+        },
+        "6_cache_hit_rate_stats": s6,
+    }
+
+
 def _build_batch_target_entry(
     batch_id: str,
     target_dir: Path,
@@ -2194,8 +2229,15 @@ def _build_batch_target_entry(
 ) -> dict[str, Any]:
     run_name = target_dir.name
     report_path = target_dir / "daily_eval_report.json"
-    report_doc = _read_json_safe(report_path) if report_path.is_file() else None
-    report_doc = report_doc if isinstance(report_doc, dict) else {}
+    try:
+        report_stat = report_path.stat()
+    except OSError:
+        report_stat = None
+    report_doc = (
+        _read_daily_report_summary_cached(str(report_path), report_stat.st_mtime_ns, report_stat.st_size)
+        if report_stat is not None
+        else {}
+    )
     spec_doc = _read_json_safe(target_dir / "run-spec.json")
     spec_doc = spec_doc if isinstance(spec_doc, dict) else {}
     status_doc = _read_json_safe(target_dir / "run-status.json")
@@ -2334,7 +2376,7 @@ def _build_batch_target_entry(
         "status": status,
         "is_running": is_running,
         "started_at": str(s1.get("started_at") or status_doc.get("started_at") or ""),
-        "finished_at": str(s1.get("finished_at") or status_doc.get("updated_at") or ""),
+        "finished_at": "" if is_running else str(s1.get("finished_at") or status_doc.get("updated_at") or ""),
         "note": str(status_doc.get("note") or ""),
         "score": score,
         "succeeded": succeeded,

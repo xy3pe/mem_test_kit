@@ -296,6 +296,26 @@ class ConsoleProfileHttpAndSuiteTests(unittest.TestCase):
             extra2 = m_start2.call_args.kwargs["extra_env"]
             self.assertNotIn("EMBED_API_KEY", extra2)
 
+    def test_static_assets_and_catalog_support_etag_304_revalidation(self):
+        for path in ("/profile-editor.js", "/api/canonical-profile/catalog", "/api/defaults"):
+            with self.subTest(path=path):
+                req1 = Request(self.base + path, headers={"Origin": self.base})
+                with urlopen(req1, timeout=10) as r1:
+                    self.assertEqual(r1.status, 200)
+                    etag = r1.headers.get("ETag")
+                    cc = r1.headers.get("Cache-Control", "")
+                    body = r1.read()
+                self.assertTrue(etag)
+                self.assertIn("no-cache", cc)
+                self.assertGreater(len(body), 100)
+
+                req2 = Request(self.base + path, headers={"Origin": self.base, "If-None-Match": etag})
+                with self.assertRaises(HTTPError) as ctx:
+                    urlopen(req2, timeout=10)
+                self.assertEqual(ctx.exception.code, 304)
+                self.assertEqual(ctx.exception.headers.get("ETag"), etag)
+                self.assertEqual(ctx.exception.read(), b"")
+
 
 if __name__ == "__main__":
     unittest.main()
