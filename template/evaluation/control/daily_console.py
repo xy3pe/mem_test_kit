@@ -915,13 +915,15 @@ def start(
                 credential = "no-auth"
         if not credential:
             raise ValueError("该模型地址需要 API Key")
-        src_cfg = cfg.get("sut_source") if cfg.get("subject_id", "agent_memory") == "agent_memory" else None
+        is_agent_memory = cfg.get("subject_id", "agent_memory") == "agent_memory"
+        src_cfg = cfg.get("sut_source") if is_agent_memory else None
         resolved_source = None
-        if sut_source.is_custom_sut_source(src_cfg):
+        is_custom_src = sut_source.is_custom_sut_source(src_cfg)
+        if is_agent_memory and (is_custom_src or sut_source.has_remote_origin(sut)):
             resolved_source = sut_source.resolve_sut_source(
                 bench,
-                src_cfg["repo_url"],
-                src_cfg["ref"],
+                src_cfg["repo_url"] if is_custom_src else sut_source.OFFICIAL_SUT_REPO,
+                src_cfg["ref"] if is_custom_src else sut_source.OFFICIAL_SUT_BRANCH,
                 allow_local=allow_local_sut,
                 materialize=True,
                 base_sut=sut,

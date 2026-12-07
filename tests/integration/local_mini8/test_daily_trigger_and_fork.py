@@ -1072,6 +1072,109 @@ class ConsoleDailyTriggerAndForkTests(unittest.TestCase):
         comp_insp2 = daily_trigger._inspect_target_dir(comp_dir, suite_active=True)
         self.assertEqual(comp_insp2["started_at"], "2026-12-07T20:43:32+08:00")
 
+    def test_official_mem2_launch_fetches_latest_remote_when_sut_has_origin(self):
+        # Add an origin remote to self.sut (simulating production env/sut) so default mem2.0
+        # must resolve latest remote commit instead of silently reusing stale local env/sut.
+        _git(self.sut, "remote", "add", "origin", sut_source.OFFICIAL_SUT_REPO)
+        self.assertTrue(sut_source.has_remote_origin(self.sut))
+
+        newer_checkout = self.root / "sut-latest-checkout"
+        newer_sha = _make_sut_repo(newer_checkout, "official-newer")
+        self.assertNotEqual(newer_sha, self.revision)
+
+        fake_resolved = {
+            "repo_url": sut_source.OFFICIAL_SUT_REPO,
+            "sut_repo": sut_source.OFFICIAL_SUT_REPO,
+            "repo_label": "openJiuwen/agent-memory",
+            "ref": sut_source.OFFICIAL_SUT_BRANCH,
+            "sut_branch": sut_source.OFFICIAL_SUT_BRANCH,
+            "sut_mr": "",
+            "normalized_ref": f"refs/heads/{sut_source.OFFICIAL_SUT_BRANCH}",
+            "commit": newer_sha,
+            "short_commit": newer_sha[:12],
+            "subject": "latest mem2.0 merge",
+            "committed_at": "2026-12-07T21:00:00+08:00",
+            "checkout_dir": str(newer_checkout),
+            "is_official_main": True,
+            "deps_changed": False,
+            "deps_warning": "",
+        }
+
+        class _FakeProc:
+            pid = 424242
+
+            def poll(self):
+                return None
+
+            def wait(self):
+                return 0
+
+        # 1) Batch/daily launch resolves latest official mem2.0 and passes its isolated checkout & commit
+        with (
+            patch.object(sut_source, "resolve_sut_source", return_value=fake_resolved) as res_spy,
+            patch.object(daily_trigger.subprocess, "Popen", return_value=_FakeProc()) as popen_spy,
+        ):
+            started = daily_trigger.start_daily_run(
+                self.reports_dir,
+                self.bench,
+                ROOT,
+                self.sut,
+                {
+                    "targets": ["agent_memory__baseline_top50"],
+                    "sampling_preset": "smoke_8",
+                    "sut_repo": sut_source.OFFICIAL_SUT_REPO,
+                    "sut_ref": sut_source.OFFICIAL_SUT_BRANCH,
+                },
+                task_root=self.tasks_dir,
+                allow_local=True,
+            )
+        res_spy.assert_called_once()
+        self.assertEqual(res_spy.call_args.args[1], sut_source.OFFICIAL_SUT_REPO)
+        self.assertEqual(res_spy.call_args.args[2], sut_source.OFFICIAL_SUT_BRANCH)
+        self.assertEqual(started["sut_source"]["commit"], newer_sha)
+        popen_env = popen_spy.call_args.kwargs["env"]
+        self.assertEqual(popen_env.get("MINI8_SUT") or popen_env.get("_CONSOLE_MINI8_SUT"), str(newer_checkout))
+        self.assertEqual(popen_env.get("MINI8_SUT_REV") or popen_env.get("_CONSOLE_MINI8_SUT_REV"), newer_sha)
+
+        # Release batch lock before testing single-task start
+        (self.reports_dir / daily_trigger._CONSOLE_ACTIVE_LOCK_FILENAME).unlink(missing_ok=True)
+        (self.reports_dir / daily_trigger._STATE_FILENAME).unlink(missing_ok=True)
+
+        # 2) Standalone single-task launch also resolves latest official mem2.0
+        task = tasks.create(
+            self.tasks_dir,
+            {
+                **tasks.DEFAULT,
+                "name": "single-official-latest",
+                "sample": "mini",
+                "endpoint": "https://api.example.com/v1",
+                "model": "gpt-4o-mini",
+                "environment": tasks.environments.default_environment("agent_memory", self.bench),
+            },
+            self.bench,
+            allow_local_sut=True,
+        )
+        folder = self.tasks_dir / task["id"]
+        with (
+            patch.object(sut_source, "resolve_sut_source", return_value=fake_resolved) as single_res,
+            patch.object(tasks.subprocess, "Popen", return_value=_FakeProc()) as single_popen,
+        ):
+            running = tasks.start(
+                folder,
+                ROOT / "local-mini8/console.py",
+                "cred-key",
+                self.bench,
+                task["config"],
+                self.sut,
+                self.revision,
+                allow_local_sut=True,
+            )
+        single_res.assert_called_once()
+        self.assertEqual(running["sut_revision"], newer_sha)
+        self.assertEqual(running["sut_source_resolved"]["commit"], newer_sha)
+        cmd_args = single_popen.call_args.args[0]
+        self.assertIn(str(newer_checkout), cmd_args)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1531,11 +1531,13 @@ def start_daily_run(
         if _is_file_locked(reports_root / _SUITE_LOCK_FILENAME):
             raise Conflict("当前已有评测批次正在运行，请等待完成或先停止后再启动")
 
-        if sut_source.is_custom_sut_source(src_cfg):
+        is_custom_src = sut_source.is_custom_sut_source(src_cfg)
+        resolved_remote_sut = is_custom_src or sut_source.has_remote_origin(sut)
+        if resolved_remote_sut:
             resolved = sut_source.resolve_sut_source(
                 bench,
-                src_cfg["repo_url"],
-                src_cfg["ref"],
+                src_cfg["repo_url"] if is_custom_src else sut_source.OFFICIAL_SUT_REPO,
+                src_cfg["ref"] if is_custom_src else sut_source.OFFICIAL_SUT_BRANCH,
                 allow_local=allow_local,
                 materialize=True,
                 base_sut=sut,
@@ -1559,7 +1561,8 @@ def start_daily_run(
                 "deps_changed": bool(resolved.get("deps_changed")),
                 "deps_warning": str(resolved.get("deps_warning") or ""),
             }
-            _record_recent_source(reports_root, effective_repo, effective_ref)
+            if is_custom_src:
+                _record_recent_source(reports_root, effective_repo, effective_ref)
         else:
             effective_sut = sut
             effective_commit = sut_revision(sut)
@@ -1612,8 +1615,7 @@ def start_daily_run(
         else:
             suite_config = run_kit / "local-mini8" / "daily_suite.yml"
         update_kit = bool(payload.get("update_kit", True))
-        is_custom_src = sut_source.is_custom_sut_source(src_cfg)
-        update_sut = bool(payload.get("update_sut", False)) and not is_custom_src
+        update_sut = bool(payload.get("update_sut", False)) and not resolved_remote_sut
         has_competitor_target = any(
             available_by_id[tid].get("subject_type") != "agent_memory" for tid in selected_ids
         )
