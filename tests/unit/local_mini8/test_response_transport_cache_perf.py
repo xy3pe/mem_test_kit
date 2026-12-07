@@ -3,6 +3,7 @@ import os
 import sqlite3
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -90,6 +91,78 @@ class ResponseTransportCachePerfTests(unittest.TestCase):
         # Lazy .body still serializes valid JSON for HTTP proxy callers.
         hit = self._embed(["alpha"])
         self.assertEqual(json.loads(hit.body)["data"][0]["embedding"][0], 5.0)
+
+    def test_short_lived_threads_reuse_bounded_pool_and_close_cleanly_cross_thread(self) -> None:
+        # Warm cache with 2 entries, then clear pool to start counting from zero.
+        self._embed(["alpha", "beta"])
+        rt.close_vector_readers()
+
+        real_connect = sqlite3.connect
+        opened_conns: list[sqlite3.Connection] = []
+        opened_lock = threading.Lock()
+
+        def tracking_connect(*args, **kwargs):
+            conn = real_connect(*args, **kwargs)
+            with opened_lock:
+                opened_conns.append(conn)
+            return conn
+
+        errors: list[BaseException] = []
+
+        def worker_once() -> None:
+            try:
+                resp = self._embed(["alpha"])
+                self.assertEqual(resp.header("X-Mem2-Cache-Status"), "hit")
+                self.assertEqual(resp.json()["data"][0]["embedding"][0], 5.0)
+            except BaseException as exc:  # pragma: no cover
+                errors.append(exc)
+
+        with patch.object(rt.sqlite3, "connect", tracking_connect):
+            # Simulate 25 sequential short-lived ThreadingHTTPServer request threads:
+            # all 25 must reuse the exact same single pooled connection (no FD leak!).
+            for _ in range(25):
+                t = threading.Thread(target=worker_once)
+                t.start()
+                t.join()
+            self.assertEqual(errors, [])
+            self.assertEqual(len(opened_conns), 1)
+
+            # Main-thread close_vector_readers() must actually close the worker-created
+            # connection without ProgrammingError (check_same_thread=False).
+            rt.close_vector_readers()
+            with self.assertRaises(sqlite3.ProgrammingError):
+                opened_conns[0].execute("SELECT 1")
+
+            # Subsequent thread after mid-run close_vector_readers() opens a fresh connection cleanly.
+            t = threading.Thread(target=worker_once)
+            t.start()
+            t.join()
+            self.assertEqual(errors, [])
+            self.assertEqual(len(opened_conns), 2)
+
+            # Pool size is strictly capped at _VECTOR_READER_POOL_MAXSIZE under burst concurrency.
+            with patch.object(rt, "_VECTOR_READER_POOL_MAXSIZE", 2):
+                rt.close_vector_readers()
+                barrier = threading.Barrier(4)
+                burst_errors: list[BaseException] = []
+
+                def burst_worker() -> None:
+                    try:
+                        db_path = rt.init_vectors()
+                        with rt._borrow_vector_reader(db_path) as conn:
+                            conn.execute("SELECT 1").fetchone()
+                            barrier.wait(timeout=5.0)
+                    except BaseException as exc:  # pragma: no cover
+                        burst_errors.append(exc)
+
+                threads = [threading.Thread(target=burst_worker) for _ in range(4)]
+                for t in threads:
+                    t.start()
+                for t in threads:
+                    t.join()
+                self.assertEqual(burst_errors, [])
+                pooled = sum(pool.qsize() for _, pool in rt._VECTOR_READER_POOLS.values())
+                self.assertLessEqual(pooled, 2)
 
 
 if __name__ == "__main__":

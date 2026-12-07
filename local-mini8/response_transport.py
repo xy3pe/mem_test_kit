@@ -6,6 +6,7 @@ import atexit
 import hashlib
 import json
 import os
+import queue
 import random
 import sqlite3
 import struct
@@ -13,6 +14,7 @@ import threading
 import time
 import urllib.parse
 import zlib
+from collections import OrderedDict
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -52,8 +54,11 @@ _STORES: dict[Path, ResponseCacheStore] = {}
 _INITIALIZED_VECTOR_DBS: set[Path] = set()
 _INITIALIZED_ADMISSION_DBS: set[Path] = set()
 _KEY_FILE_CACHE: dict[Path, tuple[int, int, tuple[str, ...]]] = {}
-_VECTOR_READERS_LOCAL = threading.local()
-_VECTOR_READERS_ALL: set[sqlite3.Connection] = set()
+_VECTOR_READER_POOL_MAXSIZE = 32
+_MAX_VECTOR_READER_POOLS = 16
+_VECTOR_READER_POOLS: OrderedDict[
+    Path, tuple[tuple[int, int], queue.LifoQueue[sqlite3.Connection]]
+] = OrderedDict()
 _SQLITE_BUSY_RETRIES = 5
 _VECTOR_LOOKUP_CHUNK = 256
 _TELEMETRY_SCOPE: ContextVar[dict[str, Any]] = ContextVar(
@@ -135,68 +140,90 @@ def _vector_db_identity(path: Path) -> tuple[int, int] | None:
     return (st.st_dev, st.st_ino)
 
 
-def close_vector_readers() -> None:
-    with _LOCK:
-        conns = list(_VECTOR_READERS_ALL)
-        _VECTOR_READERS_ALL.clear()
-    for conn in conns:
+def _drain_vector_pool(pool: queue.LifoQueue[sqlite3.Connection]) -> None:
+    while True:
+        try:
+            conn = pool.get_nowait()
+        except queue.Empty:
+            return
         try:
             conn.close()
         except sqlite3.Error:
             pass
-    cache = getattr(_VECTOR_READERS_LOCAL, "conns", None)
-    if isinstance(cache, dict):
-        cache.clear()
+
+
+def close_vector_readers() -> None:
+    with _LOCK:
+        pools = [pool for _, pool in _VECTOR_READER_POOLS.values()]
+        _VECTOR_READER_POOLS.clear()
+    for pool in pools:
+        _drain_vector_pool(pool)
 
 
 atexit.register(close_vector_readers)
 
 
-def _get_vector_reader(db_path: Path, *, read_only: bool) -> sqlite3.Connection:
-    cache: dict[tuple[Path, bool], tuple[tuple[int, int], sqlite3.Connection]] | None = getattr(
-        _VECTOR_READERS_LOCAL, "conns", None
-    )
-    if cache is None:
-        cache = {}
-        _VECTOR_READERS_LOCAL.conns = cache
-    key = (db_path, read_only)
-    file_id = _vector_db_identity(db_path)
-    cached = cache.get(key)
-    if cached is not None:
-        cached_id, conn = cached
-        if file_id is not None and cached_id == file_id:
-            return conn
-        cache.pop(key, None)
-        with _LOCK:
-            _VECTOR_READERS_ALL.discard(conn)
+@contextmanager
+def _borrow_vector_reader(db_path: Path) -> Iterator[sqlite3.Connection]:
+    resolved = db_path.resolve()
+    file_id = _vector_db_identity(resolved)
+    stale_pools: list[queue.LifoQueue[sqlite3.Connection]] = []
+    pool: queue.LifoQueue[sqlite3.Connection] | None = None
+    with _LOCK:
+        cached = _VECTOR_READER_POOLS.get(resolved)
+        if cached is not None:
+            cached_id, cached_pool = cached
+            if file_id is not None and cached_id == file_id:
+                _VECTOR_READER_POOLS.move_to_end(resolved)
+                pool = cached_pool
+            else:
+                _VECTOR_READER_POOLS.pop(resolved, None)
+                stale_pools.append(cached_pool)
+        if pool is None and file_id is not None:
+            pool = queue.LifoQueue(maxsize=_VECTOR_READER_POOL_MAXSIZE)
+            _VECTOR_READER_POOLS[resolved] = (file_id, pool)
+            while len(_VECTOR_READER_POOLS) > _MAX_VECTOR_READER_POOLS:
+                _, (_, evicted_pool) = _VECTOR_READER_POOLS.popitem(last=False)
+                stale_pools.append(evicted_pool)
+    for stale in stale_pools:
+        _drain_vector_pool(stale)
+
+    conn: sqlite3.Connection | None = None
+    if pool is not None:
         try:
-            conn.close()
-        except sqlite3.Error:
-            pass
-    conn_uri = db_path.as_uri() + "?mode=ro"
-    conn = sqlite3.connect(conn_uri, uri=True, timeout=30)
-    if file_id is None:
-        file_id = _vector_db_identity(db_path) or (0, 0)
-    cache[key] = (file_id, conn)
-    with _LOCK:
-        _VECTOR_READERS_ALL.add(conn)
-    return conn
+            conn = pool.get_nowait()
+        except queue.Empty:
+            conn = None
+    if conn is None:
+        conn = sqlite3.connect(
+            resolved.as_uri() + "?mode=ro",
+            uri=True,
+            timeout=30,
+            check_same_thread=False,
+        )
 
-
-def _evict_vector_reader(db_path: Path, *, read_only: bool) -> None:
-    cache = getattr(_VECTOR_READERS_LOCAL, "conns", None)
-    if not isinstance(cache, dict):
-        return
-    entry = cache.pop((db_path, read_only), None)
-    if entry is None:
-        return
-    _, conn = entry
-    with _LOCK:
-        _VECTOR_READERS_ALL.discard(conn)
+    broken = False
     try:
-        conn.close()
+        yield conn
     except sqlite3.Error:
-        pass
+        broken = True
+        raise
+    finally:
+        returned = False
+        if not broken and pool is not None and file_id is not None:
+            with _LOCK:
+                current = _VECTOR_READER_POOLS.get(resolved)
+                if current is not None and current[0] == file_id and current[1] is pool:
+                    try:
+                        pool.put_nowait(conn)
+                        returned = True
+                    except queue.Full:
+                        returned = False
+        if not returned:
+            try:
+                conn.close()
+            except sqlite3.Error:
+                pass
 
 
 def init_vectors(*, read_only: bool = False) -> Path | None:
@@ -863,23 +890,22 @@ class LocalTransport:
         corrupt_pairs: list[tuple[bytes, bytes]] = []
         if db_path is not None:
             try:
-                db = _get_vector_reader(db_path, read_only=read_only)
-                for start in range(0, len(unique_keys), _VECTOR_LOOKUP_CHUNK):
-                    chunk = unique_keys[start : start + _VECTOR_LOOKUP_CHUNK]
-                    placeholders = ",".join("?" for _ in chunk)
-                    for key, raw_blob in db.execute(
-                        f"SELECT key, value FROM vectors WHERE key IN ({placeholders})",
-                        chunk,
-                    ).fetchall():
-                        try:
-                            vectors[key] = layout.unpack(zlib.decompress(raw_blob))
-                        except (struct.error, zlib.error):
-                            corrupt_pairs.append((key, raw_blob))
-                            row["corrupt_vector_rows"] = (
-                                row.get("corrupt_vector_rows", 0) + 1
-                            )
+                with _borrow_vector_reader(db_path) as db:
+                    for start in range(0, len(unique_keys), _VECTOR_LOOKUP_CHUNK):
+                        chunk = unique_keys[start : start + _VECTOR_LOOKUP_CHUNK]
+                        placeholders = ",".join("?" for _ in chunk)
+                        for key, raw_blob in db.execute(
+                            f"SELECT key, value FROM vectors WHERE key IN ({placeholders})",
+                            chunk,
+                        ).fetchall():
+                            try:
+                                vectors[key] = layout.unpack(zlib.decompress(raw_blob))
+                            except (struct.error, zlib.error):
+                                corrupt_pairs.append((key, raw_blob))
+                                row["corrupt_vector_rows"] = (
+                                    row.get("corrupt_vector_rows", 0) + 1
+                                )
             except sqlite3.OperationalError:
-                _evict_vector_reader(db_path, read_only=read_only)
                 if not read_only:
                     raise
         if corrupt_pairs and mode == "read-write":
