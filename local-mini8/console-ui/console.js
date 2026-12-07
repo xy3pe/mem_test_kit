@@ -283,6 +283,19 @@ function openUnifiedDiff(baseKey, headKey) {
   }
   if (url) window.open(url, "_blank", "noopener,noreferrer");
 }
+const READ_ONLY_POST_PREFIXES = [
+  "/api/explorer/",
+  "/api/canonical-profile/",
+  "/api/memory-config/validate",
+  "/api/memory-profile/convert",
+  "/api/eval-sets/preview",
+  "/api/launch/sweep-preview",
+  "/api/daily/resolve-ref",
+  "/api/system-profiles/text",
+];
+function isReadOnlyPost(path) {
+  return READ_ONLY_POST_PREFIXES.some((prefix) => path.startsWith(prefix));
+}
 async function api(path, data, opts = {}) {
   const fetchOpts =
     data === undefined
@@ -312,7 +325,7 @@ async function api(path, data, opts = {}) {
   if (obj === null) {
     throw Error("服务返回了非 JSON 内容，请稍后刷新重试");
   }
-  if (data !== undefined) {
+  if (data !== undefined && !isReadOnlyPost(path)) {
     invalidateViewCache();
   }
   return obj;

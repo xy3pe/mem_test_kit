@@ -348,12 +348,20 @@ def _report_questions_index(folder: Path) -> dict[str, tuple[dict, ...]]:
     return _report_questions_data(folder)[1]
 
 
-def store_catalog(folder, *, history: str | None = None):
+@lru_cache(maxsize=128)
+def _store_catalog_cached(
+    folder_str: str,
+    build_dir_mtime_ns: int,
+    build_file_count: int,
+    report_sig: tuple[int, int],
+    history: str | None,
+) -> tuple[dict, ...]:
+    del build_dir_mtime_ns, build_file_count, report_sig
+    folder = Path(folder_str)
     q_index = _report_questions_index(folder)
-    stores = []
     build_dir = _build_dir(folder)
     if not build_dir.is_dir():
-        return stores
+        return ()
     by_hist: dict[str, tuple[tuple[int, str], dict]] = {}
     for path in sorted(build_dir.glob("*.json")):
         if HASH.fullmatch(path.stem):
@@ -404,7 +412,24 @@ def store_catalog(folder, *, history: str | None = None):
             if prev is None or rank_key > prev[0]:
                 by_hist[hist_id] = (rank_key, entry)
     stores = [item for _, item in by_hist.values()]
-    return sorted(stores, key=lambda s: (s["sample"], s["name"]))
+    return tuple(sorted(stores, key=lambda s: (s["sample"], s["name"])))
+
+
+def store_catalog(folder, *, history: str | None = None):
+    folder = Path(folder)
+    build_dir = _build_dir(folder)
+    try:
+        bd_mtime_ns = build_dir.stat().st_mtime_ns
+        bd_count = len(os.listdir(build_dir))
+    except OSError:
+        return []
+    report_path = folder / "run/daily_eval_report.json"
+    try:
+        rst = report_path.stat()
+        report_sig = (rst.st_mtime_ns, rst.st_size)
+    except OSError:
+        report_sig = (0, 0)
+    return [dict(item) for item in _store_catalog_cached(str(folder), bd_mtime_ns, bd_count, report_sig, history)]
 
 
 def task_questions_catalog(folder: Path) -> dict:

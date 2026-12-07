@@ -642,7 +642,19 @@
     }
 
     async function callExplorer(op, payload, signal) {
-      const url = `/api/explorer/${encodeURIComponent(taskSel.value)}/${encodeURIComponent(activeStoreId)}/${op}`;
+      const taskId = taskSel.value;
+      const storeId = activeStoreId;
+      const cacheable = taskId !== "mcp" && ["backends", "questions", "list", "get"].includes(op);
+      const taskEntry = entryById.get(taskId);
+      const isRunningTask = taskEntry?.status === "running" || taskEntry?.status === "queued";
+      const cacheKey = cacheable ? `explorer-op:${taskId}:${storeId}:${op}:${JSON.stringify(payload || {})}` : "";
+      if (cacheable && typeof readViewCache === "function") {
+        const cached = readViewCache(cacheKey);
+        if (cached && (!isRunningTask || Date.now() - cached.at < 8000)) {
+          return cached.value;
+        }
+      }
+      const url = `/api/explorer/${encodeURIComponent(taskId)}/${encodeURIComponent(storeId)}/${op}`;
       const res = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -654,6 +666,9 @@
       try { data = text ? JSON.parse(text) : null; } catch { data = null; }
       if (!res.ok) throw new Error(data?.error || data?.message || `请求失败 (${res.status})`);
       if (data === null) throw new Error("服务返回了非 JSON 内容");
+      if (cacheable && typeof writeViewCache === "function") {
+        writeViewCache(cacheKey, data);
+      }
       return data;
     }
 
@@ -2256,7 +2271,25 @@
       inspectorCol.replaceChildren(el("div", "请选择题目或对话样本查看详情。", "mi-empty-col"));
 
       try {
-        const data = await api(`/api/explorer/${encodeURIComponent(source)}/questions`);
+        const qCacheKey = `explorer-q:${source}`;
+        const taskEntry = entryById.get(source);
+        const isRunningTask = taskEntry?.status === "running" || taskEntry?.status === "queued";
+        const cachedQ = typeof readViewCache === "function" ? readViewCache(qCacheKey) : null;
+        let data = null;
+        if (cachedQ && (!isRunningTask || Date.now() - cachedQ.at < 8000)) {
+          data = cachedQ.value;
+          if (isRunningTask) {
+            api(`/api/explorer/${encodeURIComponent(source)}/questions`)
+              .then((fresh) => {
+                if (typeof writeViewCache === "function") writeViewCache(qCacheKey, fresh);
+              })
+              .catch(() => {});
+          }
+        } else {
+          data = await api(`/api/explorer/${encodeURIComponent(source)}/questions`);
+          if (!isCurrent() || taskSel.value !== source) return;
+          if (typeof writeViewCache === "function") writeViewCache(qCacheKey, data);
+        }
         if (!isCurrent() || taskSel.value !== source) return;
         if (data.has_report_html || data.has_report) {
           reportLink.href = `/reports/${encodeURIComponent(source)}/daily_eval_report.html`;

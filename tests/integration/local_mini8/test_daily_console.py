@@ -1102,3 +1102,26 @@ class ConsoleTests(unittest.TestCase):
                 self.assertIn("Accept-Encoding", resp.getheader("Vary") or "")
                 parsed = json.loads(gzip.decompress(raw).decode("utf-8"))
                 self.assertEqual(parsed["revision"], "deadbeef")
+
+            # Also verify daily-trend.html returns ETag + 304 Not Modified
+            reports_dir = bench / "reports"
+            reports_dir.mkdir(parents=True)
+            trend_file = reports_dir / "daily-trend.html"
+            trend_file.write_text("<html><head></head><body>trend</body></html>", encoding="utf-8")
+            with closing(http.client.HTTPConnection(host, timeout=5)) as conn:
+                conn.request("GET", "/daily-reports/daily-trend.html?embed=1", headers={"Host": host})
+                r1 = conn.getresponse()
+                r1.read()
+                self.assertEqual(r1.status, 200)
+                etag = r1.getheader("ETag")
+                self.assertTrue(etag)
+                self.assertIn("max-age=", r1.getheader("Cache-Control") or "")
+            with closing(http.client.HTTPConnection(host, timeout=5)) as conn:
+                conn.request(
+                    "GET",
+                    "/daily-reports/daily-trend.html?embed=1",
+                    headers={"Host": host, "If-None-Match": etag},
+                )
+                r2 = conn.getresponse()
+                r2.read()
+                self.assertEqual(r2.status, 304)
