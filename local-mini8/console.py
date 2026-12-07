@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from functools import lru_cache
 import getpass
+import hashlib
 import json
 import os
 import re
@@ -217,23 +218,41 @@ def _resolve_diff_cutoff(base_dir: Path, head_dir: Path, raw_cutoff: str | None)
     return common[0] if common else None
 
 
-def _match_daily_baseline(folder: Path, task: dict, daily_catalog: dict) -> dict | None:
-    """Find the latest official main daily report matching this completed task's selection & cutoff."""
-    if not task.get("has_report"):
-        return None
-    jpath = folder / "run" / "daily_eval_report.json"
-    if not jpath.is_file():
-        return None
+@lru_cache(maxsize=512)
+def _read_task_report_match_key(
+    jpath_str: str,
+    mtime_ns: int,
+    size: int,
+) -> tuple[str, str, int | None] | None:
+    del mtime_ns, size
     try:
-        doc = json.loads(jpath.read_text(encoding="utf-8"))
+        doc = json.loads(Path(jpath_str).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     s1 = doc.get("1_test_subject") if isinstance(doc.get("1_test_subject"), dict) else {}
     s2 = doc.get("2_config_group") if isinstance(doc.get("2_config_group"), dict) else {}
     sel = s1.get("selection") if isinstance(s1.get("selection"), dict) else {}
     task_sel = str(sel.get("selection_key") or "").strip()
-    task_cutoff = s2.get("primary_cutoff") or task.get("config", {}).get("cutoff")
-    task_subject = str(s1.get("subject_id") or task.get("config", {}).get("subject_id") or "agent_memory")
+    task_cutoff = s2.get("primary_cutoff")
+    task_subject = str(s1.get("subject_id") or "").strip()
+    return task_subject, task_sel, task_cutoff
+
+
+def _match_daily_baseline(folder: Path, task: dict, daily_catalog: dict) -> dict | None:
+    """Find the latest official main daily report matching this completed task's selection & cutoff."""
+    if not task.get("has_report"):
+        return None
+    jpath = folder / "run" / "daily_eval_report.json"
+    try:
+        st = jpath.stat()
+    except OSError:
+        return None
+    parsed = _read_task_report_match_key(str(jpath), st.st_mtime_ns, st.st_size)
+    if parsed is None:
+        return None
+    raw_subject, task_sel, raw_cutoff = parsed
+    task_cutoff = raw_cutoff or task.get("config", {}).get("cutoff")
+    task_subject = raw_subject or str(task.get("config", {}).get("subject_id") or "agent_memory")
 
     official_candidates = []
     for day in daily_catalog.get("days") or ():
@@ -330,13 +349,58 @@ def _inject_console_report_meta(
     return raw
 
 
+def _etag_matches(if_none_match: str | None, etag: str) -> bool:
+    if not if_none_match or not etag:
+        return False
+    target = etag.strip()
+    if target.startswith("W/"):
+        target = target[2:].strip()
+    for token in if_none_match.split(","):
+        cand = token.strip()
+        if cand == "*":
+            return True
+        if cand.startswith("W/"):
+            cand = cand[2:].strip()
+        if cand == target:
+            return True
+    return False
+
+
+def _file_etag(st: os.stat_result, suffix: str = "") -> str:
+    tag = f"{st.st_mtime_ns:x}-{st.st_size:x}"
+    if suffix:
+        tag += f"-{suffix}"
+    return f'"{tag}"'
+
+
+def _bytes_etag(data: bytes) -> str:
+    return f'"{hashlib.sha256(data).hexdigest()[:24]}"'
+
+
+def _stat_sig(path: Path) -> tuple[int, int]:
+    try:
+        st = path.stat()
+        return st.st_mtime_ns, st.st_size
+    except OSError:
+        return 0, 0
+
+
+@lru_cache(maxsize=8)
+def _cached_canonical_catalog_response(
+    sut_str: str,
+    schema_sig: tuple[int, int],
+    features_sig: tuple[int, int],
+    sdk_sig: tuple[int, int],
+) -> tuple[bytes, str]:
+    del schema_sig, features_sig, sdk_sig
+    loaded_schema = sut_schema.load_sut_schema(Path(sut_str))
+    payload = canonical_profile.catalog(extra_schema=loaded_schema)
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    return data, _bytes_etag(data)
+
+
 class Handler(BaseHTTPRequestHandler):
-    def respond(self, code, content, content_type="application/json", *, report=False, explorer_page=False):
-        data = content if isinstance(content, bytes) else json.dumps(content, ensure_ascii=False).encode()
-        self.send_response(code)
-        self.send_header("Content-Type", content_type + "; charset=utf-8")
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
+    def _send_security_headers(self, *, report: bool = False, explorer_page: bool = False) -> None:
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         csp = ("sandbox allow-scripts allow-downloads allow-popups allow-popups-to-escape-sandbox; default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'"
@@ -344,6 +408,51 @@ class Handler(BaseHTTPRequestHandler):
         if explorer_page:
             csp = "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'"
         self.send_header("Content-Security-Policy", csp)
+
+    def _send_not_modified(
+        self,
+        etag: str,
+        *,
+        report: bool = False,
+        explorer_page: bool = False,
+        cache_control: str = "private, no-cache",
+    ) -> None:
+        self.send_response(304)
+        self.send_header("ETag", etag)
+        self.send_header("Cache-Control", cache_control)
+        self.send_header("Vary", "Accept-Encoding")
+        self._send_security_headers(report=report, explorer_page=explorer_page)
+        self.end_headers()
+
+    def respond(
+        self,
+        code,
+        content,
+        content_type="application/json",
+        *,
+        report=False,
+        explorer_page=False,
+        etag: str | None = None,
+        cache_control: str | None = None,
+    ):
+        if code == 200 and etag and _etag_matches(self.headers.get("If-None-Match"), etag):
+            return self._send_not_modified(
+                etag,
+                report=report,
+                explorer_page=explorer_page,
+                cache_control=cache_control or "private, no-cache",
+            )
+        data = content if isinstance(content, bytes) else json.dumps(content, ensure_ascii=False).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", content_type + "; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        if etag:
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", cache_control or "private, no-cache")
+            self.send_header("Vary", "Accept-Encoding")
+        else:
+            self.send_header("Cache-Control", cache_control or "no-store")
+        self._send_security_headers(report=report, explorer_page=explorer_page)
         self.end_headers()
         self.wfile.write(data)
 
@@ -372,17 +481,28 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("请求必须为对象")
             if not post and not delete and path in STATIC:
                 name, mime = STATIC[path]
-                return self.respond(200, (ASSETS / name).read_bytes(), mime, explorer_page=path == "/explorer")
+                asset_path = ASSETS / name
+                etag = _file_etag(asset_path.stat())
+                if _etag_matches(self.headers.get("If-None-Match"), etag):
+                    return self._send_not_modified(etag, explorer_page=path == "/explorer")
+                return self.respond(200, asset_path.read_bytes(), mime, explorer_page=path == "/explorer", etag=etag)
             root = self.server.task_root
             if post and path == "/api/memory-profile/convert":
                 return self.respond(200, tasks.sdk.convert(body))
             if post and path == "/api/memory-config/validate":
                 return self.respond(200, tasks.validate_memory_config(body))
             if not post and not delete and path == "/api/sut-schema":
-                return self.respond(200, sut_schema.load_sut_schema(self.server.sut))
+                raw = json.dumps(sut_schema.load_sut_schema(self.server.sut), ensure_ascii=False).encode("utf-8")
+                return self.respond(200, raw, etag=_bytes_etag(raw))
             if not post and not delete and path == "/api/canonical-profile/catalog":
-                loaded_schema = sut_schema.load_sut_schema(self.server.sut)
-                return self.respond(200, canonical_profile.catalog(extra_schema=loaded_schema))
+                sut_path = Path(self.server.sut)
+                data, etag = _cached_canonical_catalog_response(
+                    str(sut_path.resolve()),
+                    _stat_sig(sut_path / "evaluation_schema.json"),
+                    _stat_sig(KIT / "template/evaluation/configs/console_canvas_features.yml"),
+                    _stat_sig(KIT / "template/evaluation/configs/console_sdk_profile.yml"),
+                )
+                return self.respond(200, data, etag=etag)
             if post and path == "/api/canonical-profile/resolve":
                 loaded_schema = sut_schema.load_sut_schema(self.server.sut)
                 method = body
@@ -673,12 +793,14 @@ class Handler(BaseHTTPRequestHandler):
                 live_rev, live_tags = sut_source.latest_official_main_revision(
                     self.server.bench, self.server.revision, self.server.tags
                 )
-                return self.respond(200, {**tasks.defaults(self.server.bench, cache=tasks.cache_defaults(root)),
-                                         "revision": live_rev, "tags": live_tags,
-                                         "dataset_labels": DATASET_LABELS, "family_labels": TASK_FAMILY_LABELS,
-                                         "sdk_profile": tasks.sdk.catalog(), "key_available": bool(self.server.credential),
-                                         "current_user": remote_user,
-                                         "max_concurrent": getattr(self.server, "max_concurrent", 0)})
+                payload = {**tasks.defaults(self.server.bench, cache=tasks.cache_defaults(root)),
+                           "revision": live_rev, "tags": live_tags,
+                           "dataset_labels": DATASET_LABELS, "family_labels": TASK_FAMILY_LABELS,
+                           "sdk_profile": tasks.sdk.catalog(), "key_available": bool(self.server.credential),
+                           "current_user": remote_user,
+                           "max_concurrent": getattr(self.server, "max_concurrent", 0)}
+                raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                return self.respond(200, raw, etag=_bytes_etag(raw))
             if path == "/api/tasks":
                 allow_local_sut = bool(getattr(self.server, "allow_local_sut", False))
                 if post:
@@ -1023,11 +1145,14 @@ class Handler(BaseHTTPRequestHandler):
             if not post and match:
                 d_root = _daily_reports_root(self.server)
                 target = _safe_daily_child(d_root, match[1], match[2], f"daily_eval_report.{match[3]}")
+                resolved_tid = explorer.resolve_report_task(root, date=match[1], run_name=match[2]) if match[3] == "html" else ""
+                etag = _file_etag(target.stat(), resolved_tid or "")
+                if _etag_matches(self.headers.get("If-None-Match"), etag):
+                    return self._send_not_modified(etag, report=True)
                 data = target.read_bytes()
                 if match[3] == "html":
-                    resolved_tid = explorer.resolve_report_task(root, date=match[1], run_name=match[2])
                     data = _inject_console_report_meta(data, task_id=resolved_tid, route="daily")
-                return self.respond(200, data, DAILY_REPORT_EXT_MIME[match[3]], report=True)
+                return self.respond(200, data, DAILY_REPORT_EXT_MIME[match[3]], report=True, etag=etag)
             match = re.fullmatch(r"/comparisons/([a-f0-9]{32})/([a-f0-9]{32})", path)
             if not post and match:
                 selected = []
@@ -1044,10 +1169,14 @@ class Handler(BaseHTTPRequestHandler):
                 folder = tasks.task_dir(root, match[1])
                 ext = match[2] or "html"
                 mime = {"html": "text/html", "md": "text/plain", "json": "application/json"}[ext]
-                data = (folder / "run" / f"daily_eval_report.{ext}").read_bytes()
+                target = folder / "run" / f"daily_eval_report.{ext}"
+                etag = _file_etag(target.stat(), match[1] if ext == "html" else "")
+                if _etag_matches(self.headers.get("If-None-Match"), etag):
+                    return self._send_not_modified(etag, report=True)
+                data = target.read_bytes()
                 if ext == "html":
                     data = _inject_console_report_meta(data, task_id=match[1], route="task")
-                return self.respond(200, data, mime, report=True)
+                return self.respond(200, data, mime, report=True, etag=etag)
             match = re.fullmatch(r"/api/tasks/([a-f0-9]{32})(?:/(save|start|stop|routine|delete))?", path)
             if match:
                 folder = tasks.task_dir(root, match[1])

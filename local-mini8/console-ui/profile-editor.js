@@ -68,12 +68,20 @@ function setProfileField(tree, path, value) {
   parent[last] = value;
 }
 
-async function profileEditorPage(gen, page, id, params) {
+async function profileEditorPage(gen, page, id, params, defaultsP) {
   const isEdit = page === "profile-edit";
-  const [record, models, cat] = await Promise.all([
-    page === "profile-new" ? null : api("/api/system-profiles/" + encodeURIComponent(id)),
+  const isNew = page === "profile-new";
+  const newSubject = isNew ? (params.get("subject") || "agent_memory") : "";
+  const eagerResolveP =
+    isNew && newSubject === "agent_memory"
+      ? api("/api/canonical-profile/resolve", {})
+      : null;
+  const [, record, models, cat, eagerInitial] = await Promise.all([
+    defaultsP || getDefaults(),
+    isNew ? null : api("/api/system-profiles/" + encodeURIComponent(id)),
     api("/api/model-profiles"),
-    api("/api/canonical-profile/catalog"),
+    typeof getCanonicalCatalog === "function" ? getCanonicalCatalog() : api("/api/canonical-profile/catalog"),
+    eagerResolveP,
   ]);
   if (gen !== generation) return;
   const subject = record?.subject_id || params.get("subject") || "agent_memory";
@@ -82,11 +90,12 @@ async function profileEditorPage(gen, page, id, params) {
   const agent = subject === "agent_memory";
   const method = record?.method;
   const initial =
-    agent &&
-    (await api(
-      "/api/canonical-profile/resolve",
-      method && !method.base_preset ? { legacy_method: method } : method || {},
-    ));
+    eagerInitial ||
+    (agent &&
+      (await api(
+        "/api/canonical-profile/resolve",
+        method && !method.base_preset ? { legacy_method: method } : method || {},
+      )));
   if (gen !== generation) return;
   let canonical = initial?.canonical;
   const modelsById = new Map(models.profiles.map((m) => [m.id, m]));

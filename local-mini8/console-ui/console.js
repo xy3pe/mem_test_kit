@@ -64,9 +64,73 @@ const duration = (t) => {
   return formatElapsedSeconds(secs);
 };
 let settings,
+  settingsPromise = null,
+  catalogPromise = null,
   timer,
+  visibilityCleanup = null,
   clockTimer,
   generation = 0;
+function getDefaults(force = false) {
+  if (!force && settings) return Promise.resolve(settings);
+  if (!force && settingsPromise) return settingsPromise;
+  const p = api("/api/defaults").then(
+    (doc) => {
+      settings = doc;
+      const inst = document.querySelector(".instance");
+      if (inst && settings.current_user) {
+        inst.innerHTML = `<i></i> ${escapeHTML(settings.current_user)}`;
+      }
+      if (settingsPromise === p) settingsPromise = null;
+      return doc;
+    },
+    (err) => {
+      if (settingsPromise === p) settingsPromise = null;
+      throw err;
+    },
+  );
+  settingsPromise = p;
+  return p;
+}
+function getCanonicalCatalog(force = false) {
+  if (!force && catalogPromise) return catalogPromise;
+  const p = api("/api/canonical-profile/catalog").catch((err) => {
+    if (catalogPromise === p) catalogPromise = null;
+    throw err;
+  });
+  catalogPromise = p;
+  return p;
+}
+function clearScheduledPoll() {
+  clearTimeout(timer);
+  timer = null;
+  if (visibilityCleanup) {
+    visibilityCleanup();
+    visibilityCleanup = null;
+  }
+}
+function scheduleVisiblePoll(fn, delayMs) {
+  clearScheduledPoll();
+  const arm = () => {
+    if (document.hidden) {
+      const onVisible = () => {
+        if (!document.hidden) {
+          document.removeEventListener("visibilitychange", onVisible);
+          visibilityCleanup = null;
+          fn();
+        }
+      };
+      document.addEventListener("visibilitychange", onVisible);
+      visibilityCleanup = () => document.removeEventListener("visibilitychange", onVisible);
+      return;
+    }
+    timer = setTimeout(() => {
+      timer = null;
+      if (document.hidden) arm();
+      else fn();
+    }, delayMs);
+  };
+  arm();
+}
 function formatElapsedSeconds(secs) {
   const s = Math.max(0, Math.floor(secs));
   if (s < 60) return `${s} 秒`;
@@ -207,8 +271,9 @@ const reportLink = (id) => `<a href="${reportUrl(id)}" target="_blank" rel="noop
 const storageLink = (id) => `<a href="#/storage?task=${id}">记忆检视</a>`;
 const hasStorage = (task) => subjectOf(task.config) === "agent_memory" && task.status !== "draft";
 
-async function listPage(gen, query) {
-  const [items, dailyRunsResp, schedStatus] = await Promise.all([
+async function listPage(gen, query, defaultsP) {
+  const [, items, dailyRunsResp, schedStatus] = await Promise.all([
+    defaultsP || getDefaults(),
     api("/api/tasks"),
     api("/api/daily/runs").catch(() => ({ runs: [], active: null })),
     api("/api/daily/schedule").catch(() => null),
@@ -662,7 +727,7 @@ async function listPage(gen, query) {
       ? `#/task/${escapeHTML(sub.console_task_id)}`
       : (sub.routine_config_id ? `#/config/${escapeHTML(sub.routine_config_id)}` : "");
     let subDurHtml = "—";
-    if (sub.started_at && sub.finished_at) {
+    if (!sub.is_running && sub.started_at && sub.finished_at) {
       const sMs = Date.parse(sub.started_at);
       const eMs = Date.parse(sub.finished_at);
       if (Number.isFinite(sMs) && Number.isFinite(eMs) && eMs >= sMs) {
@@ -961,17 +1026,20 @@ async function listPage(gen, query) {
         main.contains(focused) &&
         focused.matches("input, select, textarea");
       if (editingInput || formOpen) {
-        timer = setTimeout(refresh, 5000);
+        scheduleVisiblePoll(refresh, 5000);
       } else {
         route({ preserveScroll: window.scrollY });
       }
     }
-    timer = setTimeout(refresh, 5000);
+    scheduleVisiblePoll(refresh, 5000);
   }
 }
 
-async function suiteDetailPage(batchId, gen) {
-  const b = await api(`/api/daily/runs/${encodeURIComponent(batchId)}`);
+async function suiteDetailPage(batchId, gen, defaultsP) {
+  const [, b] = await Promise.all([
+    defaultsP || getDefaults(),
+    api(`/api/daily/runs/${encodeURIComponent(batchId)}`),
+  ]);
   if (gen !== generation) return;
   const src = b.sut_source || {};
   const isRoutine = b.kind === "daily_routine";
@@ -1105,7 +1173,7 @@ async function suiteDetailPage(batchId, gen) {
   }
   startLiveClockTicker();
   if (b.active) {
-    timer = setTimeout(() => {
+    scheduleVisiblePoll(() => {
       if (logDetails) {
         const pinnedBottom = logPre
           ? logPre.scrollHeight - logPre.scrollTop - logPre.clientHeight < 24
@@ -2217,7 +2285,7 @@ async function detail(id, gen) {
   }
   startLiveClockTicker();
   if (t.status === "running" || t.status === "queued") {
-    timer = setTimeout(() => route({ preserveScroll: window.scrollY }), 4000);
+    scheduleVisiblePoll(() => route({ preserveScroll: window.scrollY }), 4000);
   }
 }
 async function storagePage(gen, query) {
@@ -2526,7 +2594,7 @@ async function dailyPage(gen, query) {
 }
 
 async function route(opts = {}) {
-  clearTimeout(timer);
+  clearScheduledPoll();
   clearInterval(clockTimer);
   activeFormDirtyCheck = null;
   lastHash = location.hash;
@@ -2558,36 +2626,36 @@ async function route(opts = {}) {
   document.title = `${page === "launch" ? "发起评测" : titleMap[active]} · Agent Memory`;
   main.setAttribute("aria-busy", "true");
   try {
-    if (!settings) {
-      settings = await api("/api/defaults");
-      const inst = document.querySelector(".instance");
-      if (inst && settings.current_user) {
-        inst.innerHTML = `<i></i> ${escapeHTML(settings.current_user)}`;
-      }
+    const defaultsP = getDefaults();
+    if (["profile-new", "profile-edit", "profile-copy"].includes(page)) {
+      await profileEditorPage(gen, page, id, new URLSearchParams(query), defaultsP);
+    } else if (page === "launch" && typeof launchPage === "function") {
+      await launchPage(gen, query, defaultsP);
+    } else if ((page === "configs" || page === "profiles") && typeof profilesPage === "function") {
+      await profilesPage(gen, query, defaultsP);
+    } else if (page === "suite" && id) {
+      await suiteDetailPage(decodeURIComponent(id), gen, defaultsP);
+    } else if (!["profile-diff", "daily", "storage", "environments", "config", "copy", "task"].includes(page)) {
+      await listPage(gen, query, defaultsP);
+    } else {
+      await defaultsP;
+      if (gen !== generation) return;
+      if (page === "profile-diff") await profileDiffPage(gen, new URLSearchParams(query));
+      else if (page === "daily") await dailyPage(gen, query);
+      else if (page === "storage") await storagePage(gen, query);
+      else if (page === "environments") await environmentPage(gen);
+      else if (page === "config" || page === "copy") {
+        const sp = new URLSearchParams(query);
+        await configPage(
+          id,
+          page === "copy",
+          gen,
+          sp.get("subject"),
+          sp.get("routine") === "1" || sp.get("routine") === "true",
+          sp.get("from") === "configs",
+        );
+      } else if (page === "task" && id) await detail(id, gen);
     }
-    if (gen !== generation) return;
-    if (page === "profile-diff") await profileDiffPage(gen, new URLSearchParams(query));
-    else if (["profile-new", "profile-edit", "profile-copy"].includes(page)) await profileEditorPage(gen, page, id, new URLSearchParams(query));
-    else if (page === "launch" && typeof launchPage === "function") await launchPage(gen, query);
-    else if ((page === "configs" || page === "profiles") && typeof profilesPage === "function") await profilesPage(gen, query);
-    else if (page === "daily") await dailyPage(gen, query);
-    else if (page === "storage") await storagePage(gen, query);
-    else if (page === "environments") await environmentPage(gen);
-    else if (page === "configs") await configLibrary(gen);
-    else if (page === "config" || page === "copy") {
-      const sp = new URLSearchParams(query);
-      await configPage(
-        id,
-        page === "copy",
-        gen,
-        sp.get("subject"),
-        sp.get("routine") === "1" || sp.get("routine") === "true",
-        sp.get("from") === "configs",
-      );
-    }
-    else if (page === "suite" && id) await suiteDetailPage(decodeURIComponent(id), gen);
-    else if (page === "task" && id) await detail(id, gen);
-    else await listPage(gen, query);
     if (gen === generation && opts.preserveScroll != null) {
       window.scrollTo(0, opts.preserveScroll);
     }
