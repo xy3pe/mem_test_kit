@@ -962,20 +962,22 @@ class ConsoleDailyTriggerAndForkTests(unittest.TestCase):
             self.assertEqual(p3["query_eval"]["succeeded"], 2)
             self.assertEqual(scan_spy.call_count, 2)
 
-        # 3) _read_cache_summary caches per-file parsing and updates when new events are appended
+        # 3) _read_cache_summary caches per-file parsing and reads appended events incrementally
         events = run_dir / "cache-events.jsonl"
         events.write_text(json.dumps({"stage": "qa", "cache_status": "hit"}) + "\n", encoding="utf-8")
-        daily_trigger._parse_cache_event_file_cached.cache_clear()
+        daily_trigger._CACHE_EVENT_FILE_STATE.clear()
         s1 = daily_trigger._read_cache_summary(run_dir)
         s2 = daily_trigger._read_cache_summary(run_dir)
         self.assertEqual(s1["llm"]["hits"], 1)
         self.assertEqual(s2["llm"]["hits"], 1)
-        self.assertGreaterEqual(daily_trigger._parse_cache_event_file_cached.cache_info().hits, 1)
+        self.assertIn(str(events), daily_trigger._CACHE_EVENT_FILE_STATE)
+        offset_after_first = daily_trigger._CACHE_EVENT_FILE_STATE[str(events)]["offset"]
         with events.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps({"stage": "qa", "cache_status": "miss"}) + "\n")
         s3 = daily_trigger._read_cache_summary(run_dir)
         self.assertEqual(s3["llm"]["total"], 2)
         self.assertEqual(s3["llm"]["hits"], 1)
+        self.assertGreater(daily_trigger._CACHE_EVENT_FILE_STATE[str(events)]["offset"], offset_after_first)
 
 
 if __name__ == "__main__":

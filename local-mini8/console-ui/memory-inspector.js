@@ -184,20 +184,8 @@
       isCurrent,
     } = opts;
 
-    let catalog = null;
-    const cachedCat = typeof readViewCache === "function" ? readViewCache("explorer-catalog") : null;
-    if (cachedCat) {
-      catalog = cachedCat.value;
-      api("/api/explorer")
-        .then((fresh) => {
-          if (typeof writeViewCache === "function") writeViewCache("explorer-catalog", fresh);
-        })
-        .catch(() => {});
-    } else {
-      catalog = await api("/api/explorer");
-      if (!isCurrent()) return;
-      if (typeof writeViewCache === "function") writeViewCache("explorer-catalog", catalog);
-    }
+    const catalog = await api("/api/explorer");
+    if (!isCurrent()) return;
 
     const fmtShortTime = (iso) => {
       if (!iso) return "";
@@ -644,13 +632,13 @@
     async function callExplorer(op, payload, signal) {
       const taskId = taskSel.value;
       const storeId = activeStoreId;
-      const cacheable = taskId !== "mcp" && ["backends", "questions", "list", "get"].includes(op);
       const taskEntry = entryById.get(taskId);
       const isRunningTask = taskEntry?.status === "running" || taskEntry?.status === "queued";
+      const cacheable = taskId !== "mcp" && !isRunningTask && ["backends", "questions", "list", "get"].includes(op);
       const cacheKey = cacheable ? `explorer-op:${taskId}:${storeId}:${op}:${JSON.stringify(payload || {})}` : "";
       if (cacheable && typeof readViewCache === "function") {
         const cached = readViewCache(cacheKey);
-        if (cached && (!isRunningTask || Date.now() - cached.at < 8000)) {
+        if (cached) {
           return cached.value;
         }
       }
@@ -2274,21 +2262,14 @@
         const qCacheKey = `explorer-q:${source}`;
         const taskEntry = entryById.get(source);
         const isRunningTask = taskEntry?.status === "running" || taskEntry?.status === "queued";
-        const cachedQ = typeof readViewCache === "function" ? readViewCache(qCacheKey) : null;
+        const cachedQ = !isRunningTask && typeof readViewCache === "function" ? readViewCache(qCacheKey) : null;
         let data = null;
-        if (cachedQ && (!isRunningTask || Date.now() - cachedQ.at < 8000)) {
+        if (cachedQ) {
           data = cachedQ.value;
-          if (isRunningTask) {
-            api(`/api/explorer/${encodeURIComponent(source)}/questions`)
-              .then((fresh) => {
-                if (typeof writeViewCache === "function") writeViewCache(qCacheKey, fresh);
-              })
-              .catch(() => {});
-          }
         } else {
           data = await api(`/api/explorer/${encodeURIComponent(source)}/questions`);
           if (!isCurrent() || taskSel.value !== source) return;
-          if (typeof writeViewCache === "function") writeViewCache(qCacheKey, data);
+          if (!isRunningTask && typeof writeViewCache === "function") writeViewCache(qCacheKey, data);
         }
         if (!isCurrent() || taskSel.value !== source) return;
         if (data.has_report_html || data.has_report) {

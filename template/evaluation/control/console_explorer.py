@@ -37,7 +37,7 @@ _DATASET_LABELS = {
 }
 
 
-def task_catalog(root):
+def task_catalog(root, *, reports_root=None):
     rows = []
     for path in root.glob("*/task.json"):
         if not tasks.ID.fullmatch(path.parent.name):
@@ -48,6 +48,12 @@ def task_catalog(root):
                 continue
             cfg = task.get("config") or {}
             if cfg.get("subject_id", "agent_memory") == "agent_memory" and task.get("status") != "draft":
+                if task.get("status") in {"running", "queued"}:
+                    try:
+                        task = tasks.inspect_task(path.parent, reports_root=reports_root)
+                        cfg = task.get("config") or cfg
+                    except (OSError, ValueError, KeyError, TypeError):
+                        pass
                 resolved_src = task.get("sut_source_resolved") if isinstance(task.get("sut_source_resolved"), dict) else {}
                 cfg_src = cfg.get("sut_source") if isinstance(cfg.get("sut_source"), dict) else {}
                 commit = str(resolved_src.get("short_commit") or task.get("sut_revision") or "")[:12]

@@ -1420,6 +1420,8 @@ class Handler(BaseHTTPRequestHandler):
             self.respond(409, {"error": str(exc)})
         except (ValueError, TypeError, KeyError) as exc:
             self.respond(400, {"error": str(exc)})
+        except (BrokenPipeError, ConnectionResetError):
+            return
         except (OSError, subprocess.CalledProcessError):
             self.respond(500, {"error": "本机任务存储或执行进程不可用"})
 
@@ -1427,7 +1429,10 @@ class Handler(BaseHTTPRequestHandler):
         root = self.server.task_root
         mcp = getattr(self.server, "explorer_mcp", "")
         if path == "/api/explorer" and body is None:
-            return self.respond(200, {"tasks": explorer.task_catalog(root), "mcp": bool(mcp)})
+            return self.respond(
+                200,
+                {"tasks": explorer.task_catalog(root, reports_root=_daily_reports_root(self.server)), "mcp": bool(mcp)},
+            )
         if path == "/api/explorer/resolve-report" and body is None:
             date_val = str(params.get("date") or "").strip()
             run_val = str(params.get("run") or "").strip()
