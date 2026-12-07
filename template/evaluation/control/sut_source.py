@@ -677,6 +677,40 @@ def _record_official_main_head(bench_root: Path, commit: str, *, mirror_dir: Pat
             pass
 
 
+def has_remote_origin(sut: Path | str) -> bool:
+    """Return True when `sut` is a git checkout with a configured `origin` remote."""
+    sut_path = Path(sut)
+    git_entry = sut_path / ".git"
+    if not git_entry.exists():
+        return False
+    cfg_path = git_entry / "config"
+    if cfg_path.is_file():
+        try:
+            in_origin = False
+            for raw in cfg_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+                line = raw.strip()
+                if line.startswith("[") and line.endswith("]"):
+                    in_origin = line == '[remote "origin"]'
+                elif in_origin and line.startswith("url") and "=" in line:
+                    _, val = line.split("=", 1)
+                    if val.strip():
+                        return True
+            return False
+        except OSError:
+            pass
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(sut_path), "config", "--get", "remote.origin.url"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return proc.returncode == 0 and bool(proc.stdout.strip())
+
+
 def latest_official_main_revision(
     bench: Path,
     fallback_revision: str = "",
