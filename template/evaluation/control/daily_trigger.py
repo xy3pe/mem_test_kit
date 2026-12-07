@@ -11,6 +11,7 @@ from functools import lru_cache
 import json
 import os
 import re
+import shutil
 import signal
 import sqlite3
 import subprocess
@@ -1690,6 +1691,90 @@ def stop_daily_run(reports_root: Path, bench: Path, kit: Path) -> dict[str, Any]
     status = get_daily_run_status(reports_root, bench, kit)
     status["stopping"] = bool(status["active"])
     return status
+
+
+def delete_daily_batch(
+    reports_root: Path,
+    bench: Path,
+    kit: Path,
+    batch_id: str,
+    *,
+    task_root: Path | None = None,
+    confirm_batch_id: str = "",
+) -> dict[str, Any]:
+    """Delete a non-running daily/suite batch directory and its linked console shell tasks."""
+    if not _DATE_DIR_RE.fullmatch(batch_id or ""):
+        raise ValueError("无效的批次 ID")
+    reports_root = Path(reports_root).resolve()
+    bench = Path(bench).resolve()
+    kit = Path(kit).resolve()
+    batch_dir = (reports_root / batch_id).resolve()
+    if batch_dir.parent != reports_root or not batch_dir.is_dir():
+        raise FileNotFoundError(f"找不到批次 {batch_id}")
+
+    launch_lock_path = reports_root / _LAUNCH_LOCK_FILENAME
+    with launch_lock_path.open("a", encoding="utf-8") as launch_lock:
+        fcntl.flock(launch_lock, fcntl.LOCK_EX)
+        active_status = get_daily_run_status(reports_root, bench, kit, task_root=task_root)
+        if active_status.get("active") and active_status.get("batch_id") == batch_id:
+            raise Conflict("该批次正在运行中，请先优雅停止后再删除")
+        for sub in batch_dir.iterdir():
+            if sub.is_dir() and _is_file_locked(sub / ".daily-run.lock"):
+                raise Conflict("该批次仍有子任务持有运行锁，请先停止后再删除")
+
+        suite_targets_by_id = {
+            item["id"]: item for item in available_daily_targets(kit, task_root=task_root, bench=bench)
+        }
+        linked_map = _linked_console_tasks_map(task_root)
+        summary = _batch_sort_and_aggregate(
+            batch_id,
+            batch_dir,
+            is_active=False,
+            active_status=active_status,
+            suite_targets_by_id=suite_targets_by_id,
+            linked_map=linked_map,
+        )
+        if (
+            summary.get("is_formal_daily")
+            and int(summary.get("completed_targets") or 0) > 0
+            and str(confirm_batch_id or "").strip() != batch_id
+        ):
+            raise Conflict("已成功的正式主线日评受保护，禁止直接删除")
+
+        shutil.rmtree(batch_dir)
+
+        removed_tasks: list[str] = []
+        if task_root is not None and Path(task_root).is_dir():
+            t_root = Path(task_root).resolve()
+            for task_file in t_root.glob("*/task.json"):
+                if not daily_console.ID.fullmatch(task_file.parent.name):
+                    continue
+                doc = _read_json_safe(task_file)
+                if isinstance(doc, dict) and str(doc.get("daily_batch_id") or "") == batch_id:
+                    try:
+                        shutil.rmtree(task_file.parent)
+                        removed_tasks.append(task_file.parent.name)
+                    except OSError:
+                        pass
+
+        raw_state = _read_json_safe(reports_root / _STATE_FILENAME)
+        if isinstance(raw_state, dict) and raw_state.get("batch_id") == batch_id:
+            try:
+                (reports_root / _STATE_FILENAME).unlink(missing_ok=True)
+            except OSError:
+                pass
+
+        for ext in ("html", "json", "md"):
+            try:
+                (reports_root / f"daily-trend.{ext}").unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    return {
+        "deleted": True,
+        "batch_id": batch_id,
+        "removed_tasks": removed_tasks,
+    }
 
 
 # ---------------------------------------------------------------------------

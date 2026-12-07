@@ -768,9 +768,7 @@ async function listPage(gen, query, defaultsP) {
     const suiteTitle =
       b.kind === "daily_routine"
         ? `${fmtBatchTime(b.batch_id)} 每日例行`
-        : b.trigger_source === "profile_suite"
-          ? `对比套件 · ${fmtBatchTime(b.batch_id)}`
-          : `${src.repo_label || "手动例行"}${src.ref ? ` @ ${src.ref}` : ""} · ${fmtBatchTime(b.batch_id)}`;
+        : `${src.repo_label || (b.trigger_source === "profile_suite" ? "方案对比" : "手动例行")}${src.ref ? ` @ ${src.ref}` : ""} · ${fmtBatchTime(b.batch_id)}`;
     const presetLabel = b.is_smoke || b.sampling_preset === "smoke_8"
       ? "8 题冒烟"
       : b.sampling_preset === "targeted"
@@ -800,6 +798,8 @@ async function listPage(gen, query, defaultsP) {
     suiteActions.push(`<a href="#/suite/${encodeURIComponent(b.batch_id)}">详情</a>`);
     if (b.active && b.can_stop) {
       suiteActions.push(`<button type="button" class="btn-sm danger-btn" data-stop-suite="${escapeHTML(b.batch_id)}">优雅停止</button>`);
+    } else if (!b.active && !(b.is_formal_daily && Number(b.completed_targets || 0) > 0)) {
+      suiteActions.push(`<button type="button" class="link-btn danger-link" data-delete-suite="${escapeHTML(b.batch_id)}" data-suite-label="${escapeHTML(suiteTitle)}">删除</button>`);
     }
 
     let html = `<tr class="tree-suite-row">
@@ -870,6 +870,9 @@ async function listPage(gen, query, defaultsP) {
       actions.push(`<a href="${escapeHTML(b.diff_url)}" target="_blank" rel="noopener noreferrer" title="对比最新正式日评 ${escapeHTML(b.date)} ${escapeHTML(b.config_group)}">对比日评 Diff ↗</a>`);
     }
     if (hasStorage(t)) actions.push(storageLink(t.id));
+    if (t.status !== "running" && t.status !== "queued") {
+      actions.push(`<button type="button" class="link-btn danger-link" data-delete-task="${escapeHTML(t.id)}" data-task-name="${escapeHTML(t.config.name)}">删除</button>`);
+    }
 
     const metaParts = [sampleLabel(t.config.sample, settings.samples), `Top ${t.config.cutoff}`];
     if (t.sut_source_resolved?.repo_label) {
@@ -996,6 +999,44 @@ async function listPage(gen, query, defaultsP) {
         notify(`停止失败：${err.message}`);
         stopSuiteBtn.disabled = false;
       }
+      return;
+    }
+    const delSuiteBtn = ev.target.closest("[data-delete-suite]");
+    if (delSuiteBtn) {
+      const bid = delSuiteBtn.dataset.deleteSuite;
+      const label = delSuiteBtn.dataset.suiteLabel || bid;
+      if (!window.confirm(`确认删除批次「${label}」及其报告目录？不会影响共享缓存和记忆方案。`)) return;
+      delSuiteBtn.disabled = true;
+      try {
+        await api(`/api/daily/runs/${encodeURIComponent(bid)}/delete`, {});
+        expandedSuites.delete(bid);
+        expandedArchived.delete(bid);
+        for (const key of [...selectedReports]) {
+          if (key.startsWith(`daily:${bid}/`)) selectedReports.delete(key);
+        }
+        notify(`已删除批次 ${bid}`);
+        route({ preserveScroll: window.scrollY });
+      } catch (err) {
+        notify(`删除失败：${err.message}`);
+        delSuiteBtn.disabled = false;
+      }
+      return;
+    }
+    const delTaskBtn = ev.target.closest("[data-delete-task]");
+    if (delTaskBtn) {
+      const tid = delTaskBtn.dataset.deleteTask;
+      const tname = delTaskBtn.dataset.taskName || tid;
+      if (!window.confirm(`确认删除任务「${tname}」及其报告与执行日志？不会影响共享缓存和记忆方案。`)) return;
+      delTaskBtn.disabled = true;
+      try {
+        await api(`/api/tasks/${encodeURIComponent(tid)}/delete`, {});
+        selectedReports.delete(`task:${tid}`);
+        notify(`已删除任务「${tname}」`);
+        route({ preserveScroll: window.scrollY });
+      } catch (err) {
+        notify(`删除失败：${err.message}`);
+        delTaskBtn.disabled = false;
+      }
     }
   };
   rows.onchange = ({ target }) => {
@@ -1048,10 +1089,12 @@ async function suiteDetailPage(batchId, gen, defaultsP) {
     : `${src.repo_label || "手动例行"}${src.ref ? ` @ ${src.ref}` : ""} · ${fmtBatchTime(b.batch_id)}`;
   const subText = `${isRoutine ? "官方 mem2.0 正式每日例行" : "手动例行 / 冒烟运行"} · ${b.is_smoke ? "8 题快速冒烟" : "422 题正式日评"} · ${b.total_targets} 个目标`;
 
+  const canDeleteBatch = !b.active && !(b.is_formal_daily && Number(b.completed_targets || 0) > 0);
   const actionsHtml =
     (b.has_summary ? `<a class="btn primary" href="${escapeHTML(b.summary_url)}" target="_blank" rel="noopener noreferrer">当日汇总对比 ↗</a>` : "") +
     btn("#/tasks?schedule=1", "每日定时设置") +
-    (b.active && b.can_stop ? '<button type="button" id="suite-stop" class="danger-btn">优雅停止</button>' : "");
+    (b.active && b.can_stop ? '<button type="button" id="suite-stop" class="danger-btn">优雅停止</button>' : "") +
+    (canDeleteBatch ? '<button type="button" id="suite-delete" class="danger-btn">删除批次</button>' : "");
 
   const nowMs = Date.now();
   const elapsedMetric =
@@ -1155,6 +1198,21 @@ async function suiteDetailPage(batchId, gen, defaultsP) {
       } catch (err) {
         notify(`停止失败：${err.message}`);
         stopBtn.disabled = false;
+      }
+    };
+  }
+  const suiteDelBtn = main.querySelector("#suite-delete");
+  if (suiteDelBtn) {
+    suiteDelBtn.onclick = async () => {
+      if (!window.confirm(`确认删除批次「${titleText}」及其报告目录？不会影响共享缓存和记忆方案。`)) return;
+      suiteDelBtn.disabled = true;
+      try {
+        await api(`/api/daily/runs/${encodeURIComponent(batchId)}/delete`, {});
+        notify(`已删除批次 ${batchId}`);
+        location.hash = "#/tasks";
+      } catch (err) {
+        notify(`删除失败：${err.message}`);
+        suiteDelBtn.disabled = false;
       }
     };
   }
@@ -2193,6 +2251,7 @@ async function detail(id, gen) {
     t.status === "running" && t.started && Number.isFinite(Date.parse(t.started))
       ? `<div class="metric"><span>执行耗时</span><strong data-live-since="${Date.parse(t.started)}">${escapeHTML(duration(t))}</strong></div>`
       : metric("执行耗时", duration(t));
+  const canDeleteTask = !t.daily_batch_id && t.status !== "running" && t.status !== "queued";
   main.innerHTML =
     header(
       cfg.name,
@@ -2200,7 +2259,7 @@ async function detail(id, gen) {
       btn(
         t.status === "draft" ? `#/config/${id}` : `#/copy/${id}`,
         t.status === "draft" ? "编辑并启动" : "复制配置",
-      ) + routineEditBtn + (t.status === "running" ? '<button type="button" id="stop-task" class="danger-btn">停止任务</button>' : "") + dailyDiffBtn + reportBtn + storageBtn,
+      ) + routineEditBtn + (t.status === "running" ? '<button type="button" id="stop-task" class="danger-btn">停止任务</button>' : "") + (canDeleteTask ? '<button type="button" id="delete-task-btn" class="danger-btn">删除任务</button>' : "") + dailyDiffBtn + reportBtn + storageBtn,
       "任务详情",
     ) +
     `<div class="metrics">${metric("任务状态", statusLabels[t.status])}${metric("执行成功率", percent(countRate(t)))}${metric("评测均分", percent(t.score))}${detailLiveDuration}</div>` +
@@ -2265,6 +2324,21 @@ async function detail(id, gen) {
       } catch (err) {
         notify(`停止失败：${err.message}`);
         stopBtn.disabled = false;
+      }
+    };
+  }
+  const delTaskBtn = main.querySelector("#delete-task-btn");
+  if (delTaskBtn) {
+    delTaskBtn.onclick = async () => {
+      if (!window.confirm(`确认删除任务「${cfg.name}」及其报告与执行日志？不会影响共享缓存和记忆方案。`)) return;
+      delTaskBtn.disabled = true;
+      try {
+        await api(`/api/tasks/${encodeURIComponent(id)}/delete`, {});
+        notify(`已删除任务「${cfg.name}」`);
+        location.hash = "#/tasks";
+      } catch (err) {
+        notify(`删除失败：${err.message}`);
+        delTaskBtn.disabled = false;
       }
     };
   }
