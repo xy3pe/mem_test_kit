@@ -37,17 +37,24 @@
 .flow-library input[type=search] { width: 100%; margin: 8px 0; padding: 5px 8px; font-size: .78rem; }
 .flow-items details, .flow-properties details { border-top: 1px solid var(--line); }
 .flow-items summary, .flow-properties summary { cursor: pointer; padding: 8px 0; color: var(--ink-2); font-size: .8rem; font-weight: 620; }
+.flow-items [data-section] { border-top: 0; padding-bottom: 3px; }
+.flow-items [data-section] > summary { padding: 5px 0; font-size: .74rem; color: var(--muted); }
+.flow-items [data-section] > summary code { display: inline-block; max-width: 100%; overflow-wrap: anywhere; font: .69rem/1.35 var(--mono); }
 .flow-items p, .flow-properties p { color: var(--muted); font-size: .81rem; }
 .flow-item, .flow-card { --unit: #277861; --tint: #eaf4ee; }
 .flow-item.query, .flow-card.query { --unit: #386a91; --tint: #edf4f9; }
 .flow-item.model, .flow-card.model { --unit: #796597; --tint: #f4f0f8; }
 .flow-item.store, .flow-card.store { --unit: #a27639; --tint: #fbf5e9; }
 .flow-item.core, .flow-card.core { --unit: #41635e; --tint: #eef2f0; }
-button.flow-item { width: 100%; display: grid; grid-template-columns: 7px minmax(0,1fr) 12px; align-items: center; gap: 7px; padding: 5px 7px; margin-bottom: 4px; text-align: left; border-radius: 5px; cursor: grab; touch-action: none; user-select: none; }
-.flow-item strong, .flow-item small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.flow-item > strong:only-child { grid-column: 1 / -1; white-space: normal; overflow-wrap: anywhere; }
+button.flow-item { width: 100%; display: grid; grid-template-columns: minmax(0,1fr); gap: 2px; padding: 5px 7px; margin-bottom: 4px; text-align: left; border-radius: 5px; cursor: grab; touch-action: none; user-select: none; white-space: normal; overflow-wrap: anywhere; }
+.flow-item-title { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 5px; }
+.flow-item-title > code { flex: 1; min-width: 5ch; }
+.flow-item-title .flow-dot, .flow-card-stage .flow-dot { flex: none; }
+.flow-item-title b { margin-inline-start: auto; }
+.flow-optional { border-radius: 3px; background: var(--surface-2); padding: 0 4px; color: var(--ink-2); font: 500 .66rem/1.5 var(--sans, sans-serif); }
 .flow-item strong { font-size: .78rem; }
-.flow-item small, .flow-card small { font: .69rem/1.35 var(--mono); color: var(--muted); }
+.flow-item code, .flow-inspector header code, .flow-item small, .flow-card small { font: .69rem/1.35 var(--mono); color: var(--muted); }
+.flow-item code, .flow-inspector header code { overflow-wrap: anywhere; color: var(--ink-2); }
 .flow-item b { color: var(--unit); font-size: .8rem; }
 .flow-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--unit); }
 .flow-work { min-width: 0; display: flex; flex-direction: column; }
@@ -93,6 +100,7 @@ button.flow-item { width: 100%; display: grid; grid-template-columns: 7px minmax
 .flow-card strong, .flow-card small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .flow-card strong { font-size: .87rem; line-height: 19px; }
 .flow-card-stage { display: flex; align-items: center; gap: 5px; color: var(--unit); font-size: .65rem; }
+.flow-card-stage code { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: inherit; font-family: var(--mono); }
 .flow-foot { justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 5px 11px; border-top: 1px solid var(--line); font-size: .73rem; }
 .flow-inspector { max-height: calc(var(--flow-height) + 75px); overflow: auto; }
 .flow-inspector[hidden] { display: none; }
@@ -138,7 +146,7 @@ button.flow-item { width: 100%; display: grid; grid-template-columns: 7px minmax
   .flow-wide .flow-inspector { max-height: 30vh; }
   .flow-foot span:last-child { display: none; }
 }
-.flow-item[data-related] { grid-template-columns: minmax(0,1fr); cursor: pointer; touch-action: auto; }
+.flow-item[data-related] { cursor: pointer; touch-action: auto; }
 .plan-cutoffs { margin-bottom: 10px; }
 .plan-cutoffs label { margin-block: 8px; }
 .flow-records { display: grid; gap: .45rem; margin-block: .6rem; }

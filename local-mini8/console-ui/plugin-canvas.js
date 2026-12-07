@@ -325,13 +325,35 @@ function mountCanvasSplitters(shell) {
   }
 }
 
+const flowStageLabel = stage => ({"写入与构建": "写入", "查询与检索": "检索"})[stage] || stage;
+
+// Composite editor units use the native instance, type or configuration key they configure.
+const flowCodeNames = {
+  engine: "engine.default", temporal: "globals.schema_temporal_enabled",
+  document: "markdown_store.default", hierarchy: "hierarchy_composer.default",
+  routing: "router.default", lifecycle: "LifecycleManager", experience: "globals.experience",
+  continuity: "continuity.default", privacy: "privacy.default", domain: "store_manager.default",
+  filesystem: "fs_store.default", video: "normalizer.default.params.routes.video",
+};
+
 function mountPluginCanvas(panel, catalog, engines, initial, initialEngine, sourceId, copy, extension = {}) {
   const esc = escapeHTML;
-  const fulltextIndexes = {
+  const displayNames = {
+    routing: {label: "空间归属路由"},
+    experience: {label: "经验整理", detail: "配置经验整理、技能生成和发布。"},
+    document: {label: "文档存储", detail: "配置文档写入、变更监听和画像整理。"},
     "fulltext_store.default": {label:"记忆全文索引", detail:"索引构建器把记忆正文写到这个 Elasticsearch 索引，供关键词检索召回记忆。"},
     "fulltext_store.schema_entities": {label:"Schema 实体全文索引", detail:"Schema 演进器把实体名称等可搜索文本写到同一 Elasticsearch 服务的独立索引，供时序检索召回实体。"}
   };
-  const nodes = new Map(catalog.nodes.map(n => [n.id, {...n, ...fulltextIndexes[n.id]}]));
+  const nodes = new Map(catalog.nodes.map(n => [n.id, {...n, catalogLabel: n.label, ...displayNames[n.id]}]));
+  const codeName = n => n.codeName || flowCodeNames[n.id] || n.id;
+  // Only unconditional paths from the engine belong to the base flow. A feature's
+  // own dependencies can still become mandatory when that feature is enabled.
+  const baseUnits = canvasAssembly(catalog.nodes.filter(n => !n.advanced && !n.gate),
+    catalog.edges.filter(e => !Object.keys(e.when).length), new Set(), new Set(), true).visible;
+  // The named secondary scorer is used only with secondary_rank_enabled. The
+  // legacy YAML editor exposes globals separately from its dependency graph.
+  const optional = n => n.id !== "globals" && (!baseUnits.has(n.id) || n.id === "secondary_scorer.default");
   const fields = new Map(catalog.nodes.flatMap(n => n.fields.map(f => [f.key, f])));
   let profile = structuredClone(initial), engine = initialEngine, selected = null;
   let viewId = copy ? "new" : sourceId || "new", zoom = 0.9, positions = {}, builtins = false;
@@ -388,7 +410,7 @@ function mountPluginCanvas(panel, catalog, engines, initial, initialEngine, sour
     <div class="flow-tools">${buttons("orphans", "移除游离单元")}${extension.engineEditable === false ? "" : buttons("empty", "空白拼装")}${extension.properties ? "" : buttons("globals", "全局设置")}${buttons("layout", "自动布局")}${buttons("wide", "展开画布")}
       <div class="flow-missing" hidden><div role="status"><strong></strong><span></span></div>${buttons("complete", "补齐必需插件")}</div></div></div>
     <div class="flow-shell"><aside id="${panel.id}-library" class="flow-library" aria-label="${libraryLabel}"><h3>${libraryLabel}</h3>
-    <input type="search" aria-label="搜索插件" placeholder="搜索插件或实现"><div class="flow-items"></div></aside>
+    <input type="search" aria-label="搜索组件或实现" placeholder="搜索组件或实现"><div class="flow-items"></div></aside>
     ${splitter("library", libraryLabel)}
     <div class="flow-work"><div class="flow-bar"><strong>主流程</strong>
       <div class="flow-views" role="group" aria-label="连线视图">${buttons("overview", "流程总览")}${buttons("all", "全部连线")}</div>
@@ -412,33 +434,53 @@ function mountPluginCanvas(panel, catalog, engines, initial, initialEngine, sour
   let worldWidth, worldHeight;
   const feedback = message => { q(".flow-feedback").textContent = message; };
   const changed = () => panel.dispatchEvent(new Event("profilechange", {bubbles: true}));
+  const openStages = new Set([extension.properties ? "基础组件" : "写入与构建"]);
+  const closedSections = new Set();
+  let filtering = false;
   function library() {
     const query = search.value.trim().toLowerCase();
-    const openGroups = new Set([...shelf.querySelectorAll("details[open]")].map(d => d.dataset.stage));
-    if (!shelf.childElementCount) openGroups.add(extension.properties ? "基础组件" : "写入与构建");
+    if (!filtering) {
+      for (const d of shelf.querySelectorAll("details[data-stage]"))
+        if (d.open) openStages.add(d.dataset.stage); else openStages.delete(d.dataset.stage);
+      for (const d of shelf.querySelectorAll("details[data-section]"))
+        if (d.open) closedSections.delete(d.dataset.section); else closedSections.add(d.dataset.section);
+    }
+    filtering = Boolean(query);
     const stages = stageNames.map(stage => {
-      const items = [];
+      const sections = new Map();
       for (const n of nodes.values()) {
-        if (n.stage !== stage) continue;
-        if (n.fixed) {
-          if ((n.label + n.id).toLowerCase().includes(query)) {
-            const action = n.advanced ? "data-unit" : "data-related";
-            items.push(`<button type="button" class="flow-item core" ${action}="${esc(n.id)}"><strong>${esc(n.label)}</strong></button>`);
-          }
-          continue;
-        }
-        const options = n.target ? Object.keys(fields.get(n.target).choices) : [""];
+        const libraryStage = n.stage === "主流程" ? "基础组件" : n.stage;
+        if (libraryStage !== stage) continue;
+        const code = codeName(n);
+        const isOptional = optional(n);
+        const settingsOnly = (n.fixed && !n.advanced) || n.stage === "主流程";
+        const hasImplementations = n.target && !n.fixed;
+        const special = !hasImplementations && isOptional;
+        const section = special ? "专项" : n.label;
+        const options = hasImplementations ? Object.keys(fields.get(n.target).choices) : [""];
         for (const value of options) {
-          const label = implLabel(value) || "时序分支";
-          if (!(n.label + n.id + label).toLowerCase().includes(query)) continue;
+          const label = implLabel(value);
+          if (![flowStageLabel(stage), stage, section, n.label, n.catalogLabel, n.id, code, value, label, isOptional ? "可选" : ""]
+            .join(" ").toLowerCase().includes(query)) continue;
           const used = assembly.visible.has(n.id) && (!n.target || get(n.target) === value);
-          items.push(`<button type="button" class="flow-item ${tone(n)}" data-unit="${esc(n.id)}" data-impl="${esc(value)}" aria-label="装入${esc(n.label)} ${esc(label)}">
-            <i class="flow-dot"></i><span><strong>${esc(n.label)}</strong><small>${esc(label)}</small></span><b title="${used ? "已装入" : "可装入"}">${used ? "✓" : "＋"}</b></button>`);
+          const status = settingsOnly ? "" : used ? "已装入" : "可装入";
+          const action = settingsOnly ? "data-related" : "data-unit";
+          if (!sections.has(section)) sections.set(section, {code: hasImplementations ? code : "", items: []});
+          const title = special ? `<strong>${esc(n.label)}</strong>` : `<code>${esc(label || code)}</code>`;
+          sections.get(section).items.push(`<button type="button" class="flow-item ${tone(n)}" ${action}="${esc(n.id)}" ${value ? `data-impl="${esc(value)}"` : ""}
+            aria-label="${esc([n.label, label || code, isOptional && "可选", status].filter(Boolean).join(" "))}">
+            <span class="flow-item-title"><i class="flow-dot" aria-hidden="true"></i>${title}${isOptional ? '<span class="flow-optional" title="按需配置，启用相关功能时需配齐其依赖">可选</span>' : ""}
+            ${status ? `<b title="${status}" aria-label="${status}">${used ? "✓" : "＋"}</b>` : ""}</span>
+            ${special ? `<code>${esc(code)}</code>` : ""}</button>`);
         }
       }
-      return items.length ? `<details data-stage="${stage}" ${query || openGroups.has(stage) ? "open" : ""}><summary>${stage}</summary>${items.join("")}</details>` : "";
+      const groups = [...sections].sort(([a], [b]) => Number(a === "专项") - Number(b === "专项")).map(([name, {code, items}]) => {
+        const key = stage + "/" + name;
+        return `<details data-section="${esc(key)}" ${query || !closedSections.has(key) ? "open" : ""}><summary>${esc(name)}${code ? ` <code>${esc(code)}</code>` : ""}</summary>${items.join("")}</details>`;
+      }).join("");
+      return groups ? `<details data-stage="${stage}" ${query || openStages.has(stage) ? "open" : ""}><summary>${flowStageLabel(stage)}</summary>${groups}</details>` : "";
     }).join("");
-    shelf.innerHTML = stages || "<p>没有匹配的插件</p>";
+    shelf.innerHTML = stages || "<p>没有匹配的组件或实现</p>";
   }
   function focused() { return selected && (selected !== "globals" || nodes.get(selected).fixed); }
   function renderCards() {
@@ -465,7 +507,7 @@ function mountPluginCanvas(panel, catalog, engines, initial, initialEngine, sour
         folded.length ? `<span class="flow-extra" title="另有依赖：${esc(details)}">＋${folded.length}</span>` : "";
       const state = n.id === selected ? "is-selected" : focused() && !neighbors.has(n.id) ? "is-unrelated" : "";
       return `<button type="button" data-node="${esc(n.id)}" class="flow-card ${tone(n)} ${state}" aria-label="配置${esc(n.label)}" aria-pressed="${n.id === selected}">
-        <span class="flow-card-stage"><i class="flow-dot"></i>${esc(n.stage)}${badge}</span><strong>${esc(n.label)}</strong><small>${esc(implementation(n))}</small>
+        <span class="flow-card-stage" title="${esc(flowStageLabel(n.stage))} · ${esc(codeName(n))}"><i class="flow-dot"></i><code>${esc(codeName(n))}</code>${badge}</span><strong>${esc(n.label)}</strong><small>${esc(implementation(n) || flowStageLabel(n.stage))}</small>
       </button>`;
     }).join("");
     const mode = focused() ? "focus" : defaultMode;
@@ -572,8 +614,8 @@ function mountPluginCanvas(panel, catalog, engines, initial, initialEngine, sour
       const hidden = other.builtin && !builtins ? ' <small>内置 · 点击显示</small>' : '';
       return `<button type="button" data-related="${esc(other.id)}" title="${esc(e.label)}"><span class="flow-swatch ${outgoing ? "outgoing" : "incoming"}">${outgoing ? "依赖项" : "调用方"}</span>${esc(other.label)}${hidden}</button>`;
     }).join("");
-    inspector.innerHTML = `<header><div><small>${esc(n.stage)}</small><h3>${esc(n.label)}</h3></div>${buttons("close", "×", "关闭节点配置")}</header>
-      <div class="flow-properties">${orphan ? buttons("dismiss", "移除此游离单元") : ""}${n.detail ? `<p><code>${esc(n.id)}</code><br>${esc(n.detail)}</p>` : ""}${n.builtin ? "<p>此依赖由 SDK 或评测装配提供。</p>" : ""}${relations ? `<details class="flow-relations" ${extension.properties ? "" : "open"}><summary>直接关联 · ${links.length}</summary>${relations}</details>` : ""}${sections}
+    inspector.innerHTML = `<header><div><small>${esc(flowStageLabel(n.stage))}</small><h3>${esc(n.label)}</h3><code>${esc(codeName(n))}</code></div>${buttons("close", "×", "关闭节点配置")}</header>
+      <div class="flow-properties">${orphan ? buttons("dismiss", "移除此游离单元") : ""}${n.detail ? `<p>${esc(n.detail)}</p>` : ""}${n.builtin ? "<p>此依赖由 SDK 或评测装配提供。</p>" : ""}${relations ? `<details class="flow-relations" ${extension.properties ? "" : "open"}><summary>直接关联 · ${links.length}</summary>${relations}</details>` : ""}${sections}
       ${!orphan && (n.target || n.gate || n.advanced) && active(n) ? buttons("remove", "从主流程移除") : ""}</div>`;
   }
   function select(id, center = false) {

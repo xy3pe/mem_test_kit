@@ -180,14 +180,14 @@ async function profileEditorPage(gen, page, id, params) {
     if (!window.closed) location.replace("#/configs");
   };
   const graph = agent ? structuredClone(cat.sdk_canvas) : { nodes: [], edges: [] };
-  const baseNode = (id, label) => ({ id, label, stage: "基础组件", fields: [], fixed: true });
+  const baseNode = (id, label, codeName) => ({ id, label, codeName, stage: "基础组件", fields: [], fixed: true });
   if (!agent)
     graph.nodes.push(
-      baseNode("engine", subjectInfo.label),
-      baseNode("globals", "全局设置"),
-      baseNode("native", "原生参数"),
-      { ...baseNode("retriever.default", "检索器"), stage: "查询与检索" },
-      baseNode("llm.default", "模型预设"),
+      baseNode("engine", subjectInfo.label, subject),
+      baseNode("globals", "全局设置", "SystemProfile"),
+      baseNode("native", "原生参数", "method.system_params"),
+      { ...baseNode("retriever.default", "检索器", "cutoff"), stage: "查询与检索" },
+      baseNode("llm.default", "模型预设", "preferred_model_profile_id"),
     );
   const node = (id) => graph.nodes.find((n) => n.id === id);
   const edge = (source, dest, label) => graph.edges.push({ source, dest, label, when: {} });
