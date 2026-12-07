@@ -78,7 +78,7 @@ async function launchPage(gen, query, defaultsP) {
   const selectedPlan = preselectedIds.size === 1 && sysProfiles.find(p => preselectedIds.has(p.id));
   const defaultMp = modProfiles.find(m => m.id === selectedPlan?.preferred_model_profile_id) || modProfiles.find((m) => m.is_default) || modProfiles[0];
   const sampleCatalog = settings?.samples || {};
-  const defaultWorkers = Number(settings?.default_workers) || 16;
+  const defaultWorkers = Number(settings?.default_workers) || 32;
   const presetSample = params.get("sample") || (sampleCatalog.extended ? "extended" : "mini");
   const initialQueryIds = (params.get("query_ids") || "").split(",").map((s) => s.trim()).filter(Boolean);
   const evalSetId = params.get("eval_set_id") || "";
@@ -189,7 +189,7 @@ async function launchPage(gen, query, defaultsP) {
             <div id="launch-model-summary" class="model-summary-box"></div>
 
             <details class="runtime-fold">
-              <summary id="launch-runtime-summary">运行与存储参数（shared_ro 只读缓存 · ephemeral-docker · 32 Workers）</summary>
+              <summary id="launch-runtime-summary">运行与存储参数（shared_ro 只读缓存 · ephemeral-docker）</summary>
               <div class="form-row">
                 <label>缓存目录策略
                   <select id="launch-cache-scope">
@@ -261,18 +261,15 @@ async function launchPage(gen, query, defaultsP) {
   const runtimeSummary = document.getElementById("launch-runtime-summary");
   const cacheScopeSel = document.getElementById("launch-cache-scope");
   const backendModeSel = document.getElementById("launch-backend-mode");
-  const workersInput = document.getElementById("launch-workers");
   function syncRuntimeSummary() {
     if (!runtimeSummary) return;
     const scopeLabels = { shared_ro: "shared_ro 只读缓存", shared: "shared 共享读写", isolated: "isolated 独立缓存" };
     const scopeTxt = scopeLabels[cacheScopeSel?.value] || cacheScopeSel?.value || "shared_ro";
     const backendTxt = backendModeSel?.value || "ephemeral-docker";
-    const w = Number(workersInput?.value) || defaultWorkers;
-    runtimeSummary.textContent = `运行与存储参数（${scopeTxt} · ${backendTxt} · ${w} Workers）`;
+    runtimeSummary.textContent = `运行与存储参数（${scopeTxt} · ${backendTxt}）`;
   }
   if (cacheScopeSel) cacheScopeSel.onchange = syncRuntimeSummary;
   if (backendModeSel) backendModeSel.onchange = syncRuntimeSummary;
-  if (workersInput) workersInput.oninput = syncRuntimeSummary;
   syncRuntimeSummary();
 
   let sampleMode = isTargetedInit ? "targeted" : "preset";

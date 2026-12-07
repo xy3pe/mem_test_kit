@@ -2044,7 +2044,7 @@ async function configPage(id, copy, gen, requestedSubject, requestedRoutine = fa
           nextCfg.max_tokens = 65536;
           nextCfg.cutoff = 50;
           nextCfg.rewrite = false;
-          const routineWorkers = Number(settings?.default_workers) || 16;
+          const routineWorkers = Number(settings?.default_workers) || 32;
           if (presetKey === "daily_baseline") {
             nextCfg.sample = "extended";
             nextCfg.workers = routineWorkers;
