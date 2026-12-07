@@ -465,18 +465,18 @@ class Handler(BaseHTTPRequestHandler):
             remote_user = _request_user(self.headers, self.server)
             if path == "/api/model-profiles":
                 if post:
-                    saved = profiles.save_model_profile(root, body, kit=KIT, created_by=remote_user)
+                    saved = profiles.save_model_profile(root, body, kit=KIT, bench=self.server.bench, created_by=remote_user)
                     return self.respond(201, saved)
-                return self.respond(200, {"profiles": profiles.list_model_profiles(root, kit=KIT)})
+                return self.respond(200, {"profiles": profiles.list_model_profiles(root, kit=KIT, bench=self.server.bench)})
             match = re.fullmatch(r"/api/model-profiles/([a-zA-Z0-9][a-zA-Z0-9._-]{0,63})(?:/(delete))?", path)
             if match:
                 mp_id, action = match.groups()
                 if delete or (post and action == "delete"):
-                    return self.respond(200, profiles.delete_model_profile(root, mp_id, kit=KIT))
+                    return self.respond(200, profiles.delete_model_profile(root, mp_id, kit=KIT, bench=self.server.bench))
                 if post and action is None:
-                    return self.respond(200, profiles.save_model_profile(root, body, profile_id=mp_id, kit=KIT, created_by=remote_user))
+                    return self.respond(200, profiles.save_model_profile(root, body, profile_id=mp_id, kit=KIT, bench=self.server.bench, created_by=remote_user))
                 if not post and not delete and action is None:
-                    return self.respond(200, profiles.get_model_profile(root, mp_id, kit=KIT))
+                    return self.respond(200, profiles.get_model_profile(root, mp_id, kit=KIT, bench=self.server.bench))
             if not post and not delete and path == "/api/system-profiles/diff":
                 qp = dict(parse_qsl(url.query))
                 id_a = str(qp.get("a") or "").strip()
@@ -592,8 +592,8 @@ class Handler(BaseHTTPRequestHandler):
                     )
                     sys_profs = [v["profile"] for v in variants]
                 mp_id = body.get("model_profile_id") or preferred
-                mod_prof = (profiles.get_model_profile(root, str(mp_id).strip(), kit=KIT) if mp_id
-                            else profiles.list_model_profiles(root, kit=KIT)[0])
+                mod_prof = (profiles.get_model_profile(root, str(mp_id).strip(), kit=KIT, bench=self.server.bench) if mp_id
+                            else profiles.list_model_profiles(root, kit=KIT, bench=self.server.bench)[0])
                 sample_spec = body.get("sample", "mini")
                 sut_src_cfg = body.get("sut_source")
                 rt_cfg = body.get("runtime") if isinstance(body.get("runtime"), dict) else {}

@@ -246,6 +246,46 @@ class ConsoleProfilesUnitTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "至少需要保留一个"):
                 profiles.delete_model_profile(root, "default", kit=ROOT)
 
+    def test_default_model_profile_seeds_embedding_from_bench_local_env(self):
+        import os
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "tasks"
+            bench = Path(tmp) / "bench"
+            kit = Path(tmp) / "console-kit"
+            (bench / "mem_test_kit/local-mini8").mkdir(parents=True)
+            (kit / "local-mini8").mkdir(parents=True)
+            (kit / "local-mini8/daily_suite.yml").write_text(
+                (ROOT / "local-mini8/daily_suite.yml").read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            # Stale kit local.env must lose to bench/mem_test_kit/local-mini8/local.env
+            (kit / "local-mini8/local.env").write_text(
+                'export EMBED_MODEL_NAME="wrong-local"\nexport EMBED_BASE_URL="http://127.0.0.1:11434/v1"\n',
+                encoding="utf-8",
+            )
+            (bench / "mem_test_kit/local-mini8/local.env").write_text(
+                'export MODEL_NAME="DeepSeek-V4.1-Flash-1017"\n'
+                'export API_BASE="http://113.46.219.251/v1"\n'
+                'export EMBED_MODEL_NAME="BAAI/bge-m3"  # inline comment\n'
+                'export EMBED_BASE_URL="https://api.siliconflow.cn/v1"\n'
+                'export EMBED_API_KEY="sk-embed-from-bench"\n',
+                encoding="utf-8",
+            )
+            with mock.patch.dict(os.environ, {"CONSOLE_DEFAULT_API_KEY": "sk-llm"}, clear=True):
+                items = profiles.list_model_profiles(root, kit=kit, bench=bench)
+                self.assertEqual(len(items), 1)
+                emb = items[0]["roles"]["embedding"]
+                self.assertEqual(emb["model"], "BAAI/bge-m3")
+                self.assertEqual(emb["base_url"], "https://api.siliconflow.cn/v1")
+                self.assertEqual(emb["api_key_env"], "EMBED_API_KEY")
+
+                eff_env = profiles.effective_credential_env(os.environ, kit=kit, bench=bench)
+                resolved = profiles.resolve_model_profile_credentials(items[0], eff_env)
+                self.assertEqual(resolved["api_key"], "sk-llm")
+                self.assertEqual(resolved["embedding_api_key"], "sk-embed-from-bench")
+
 
 if __name__ == "__main__":
     unittest.main()

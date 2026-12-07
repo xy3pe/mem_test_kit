@@ -931,9 +931,10 @@ def start(
             rank_params = profile["reranker"]["default"]["params"]
             env["MINI8_RERANK_KEY"] = (service_keys.get("reranker") if rank_params["reranker_api_key"] else None) or "no-auth"
         if isinstance(task.get("model_profile"), dict):
+            cred_env = profiles.effective_credential_env(os.environ, bench=bench)
             resolved_keys = profiles.resolve_model_profile_credentials(
                 task["model_profile"],
-                os.environ,
+                cred_env,
                 fallback_credential=credential,
                 ephemeral_keys=service_keys,
             )
@@ -1235,9 +1236,10 @@ def execute(folder, kit, bench, sut):
         env.update(REDIS_PORT=str(cfg["redis_port"]), ES_URL=f"http://127.0.0.1:{cfg['es_port']}",
                    ES_HOSTS=f"http://127.0.0.1:{cfg['es_port']}", MILVUS_LOW=f"http://127.0.0.1:{cfg['milvus_port']}",
                    MILVUS_HIGH=f"http://127.0.0.1:{cfg['milvus_port']}")
-    env.setdefault("EMBED_BASE_URL", "http://127.0.0.1:11434/v1")
-    env.setdefault("EMBED_MODEL_NAME", "bge-m3:567m")
-    env.setdefault("EMBED_API_KEY", "ollama")
+    local_env_vals = profiles.load_local_env_values(kit=kit, bench=bench, base_env=env)
+    env.setdefault("EMBED_BASE_URL", local_env_vals.get("EMBED_BASE_URL") or "http://127.0.0.1:11434/v1")
+    env.setdefault("EMBED_MODEL_NAME", local_env_vals.get("EMBED_MODEL_NAME") or "bge-m3:567m")
+    env.setdefault("EMBED_API_KEY", local_env_vals.get("EMBED_API_KEY") or "ollama")
     try:
         selected = cfg.get("environment", environments.default_environment(cfg.get("subject_id", "agent_memory"), bench))
         backend_ctx = (
@@ -1388,9 +1390,10 @@ def launch_from_profile(
             task_doc["model_profile_id"] = meta["model_profile_id"]
             task_doc["judge_model_fingerprint"] = meta["judge_model_fingerprint"]
             write_json(folder / "task.json", task_doc)
+        cred_env = profiles.effective_credential_env(os.environ, bench=bench)
         resolved_keys = profiles.resolve_model_profile_credentials(
             model_profile,
-            os.environ,
+            cred_env,
             fallback_credential=credential,
             ephemeral_keys=service_keys,
         )
