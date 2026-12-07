@@ -1125,3 +1125,101 @@ class ConsoleTests(unittest.TestCase):
                 r2 = conn.getresponse()
                 r2.read()
                 self.assertEqual(r2.status, 304)
+
+    def test_explorer_compact_history_build_uses_fast_metadata_and_query_index(self):
+        from evaluation.control import console_explorer
+
+        task_dir = self.root / ("a" * 32)
+        bdir = task_dir / "run/artifacts/canonical/history-builds"
+        idir = task_dir / "run/artifacts/canonical/history-query-indexes"
+        bdir.mkdir(parents=True)
+        idir.mkdir(parents=True)
+        hid = "b" * 64
+        scope = {"org": "o1", "space": "s1", "user": "u1", "agent": "a1", "session": "sess1"}
+        units = [{"id": f"u{i}", "scope": scope, "content": "x" * 1000} for i in range(90)]
+        build_doc = {
+            "schema_version": 2,
+            "history_id": "compact_hist_01",
+            "source_id": "longmemeval",
+            "sample_id": 42,
+            "persisted_units": units,
+            "allocation": {
+                "schema_version": 1,
+                "memory_store_id": "c" * 64,
+                "run_id": "run_compact_01",
+                "sample_id": 42,
+                "sample_attempt": 1,
+                "purpose": "daily_eval_history",
+                "method_fingerprint": "d" * 64,
+                "created_at": "2026-12-07T00:00:00+00:00",
+                "scope": scope,
+                "redis": {"url_identity": "redis://127.0.0.1:1/0", "database": 0, "scope_prefix": "o1:s1:u1:a1:sess1:"},
+                "elasticsearch": {"endpoint_identity": "http://127.0.0.1:1", "indexes": ["i0", "i1", "i2"]},
+                "milvus": {"uri_identity": "http://127.0.0.1:1", "collections": ["c0", "c1", "c2"]},
+            },
+            "manifest_sha256": "e" * 64,
+            "query_ids": ["q1"],
+        }
+        build_path = bdir / f"{hid}.json"
+        build_path.write_text(json.dumps(build_doc, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        self.assertGreater(build_path.stat().st_size, 65536)
+
+        index_doc = {
+            "schema_version": 1,
+            "history_id": "compact_hist_01",
+            "key_sessions": {},
+            "provenance_index": {},
+            "units_by_id": {
+                f"u{i}": {"unit_id": f"u{i}", "content": "x", "timestamp": "", "speaker": "", "session_id": "", "turn_id": ""}
+                for i in range(90)
+            },
+        }
+        index_path = idir / f"{hid}.json"
+        index_path.write_text(json.dumps(index_doc, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        tasks.write_json(task_dir / "run/mini8-run.json", {"run_id": "run_compact_01"})
+        tasks.write_json(
+            task_dir / "run/daily_eval_report.json",
+            {
+                "3_question_results_and_accuracy": {
+                    "questions": [
+                        {
+                            "index": 1,
+                            "is_primary_cutoff": True,
+                            "query_id": "q1",
+                            "history_id": "compact_hist_01",
+                            "source_id": "longmemeval",
+                            "question": "test?",
+                            "score": 1.0,
+                            "retrieved_contexts": [
+                                {"rank": 1, "unit_id": "u0", "content": "x"},
+                                {"rank": 2, "unit_id": "missing_u", "content": "y"},
+                            ],
+                        }
+                    ]
+                }
+            },
+        )
+
+        console_explorer._store_metadata.cache_clear()
+        console_explorer._cached_store_unit_stats.cache_clear()
+        console_explorer._store_catalog_cached.cache_clear()
+        console_explorer._cached_query_index_unit_ids.cache_clear()
+        real_read_json = tasks.read_json
+
+        def guarded_read_json(p):
+            if Path(p) == build_path:
+                raise AssertionError("must not full-parse compact history-build")
+            return real_read_json(p)
+
+        with patch.object(tasks, "read_json", side_effect=guarded_read_json):
+            catalog = console_explorer.store_catalog(task_dir)
+            q_resp = console_explorer.task_read(task_dir, hid, "questions", {"scope": scope})
+        self.assertEqual(len(catalog), 1)
+        self.assertEqual(catalog[0]["name"], "compact_hist_01")
+        self.assertEqual(catalog[0]["dataset"], "longmemeval")
+        self.assertEqual(catalog[0]["unit_count"], 90)
+        self.assertEqual(q_resp["snapshot_unit_count"], 90)
+        self.assertEqual(len(q_resp["items"]), 1)
+        ctxs = q_resp["items"][0]["retrieved_contexts"]
+        self.assertTrue(ctxs[0]["exists_in_snapshot"])
+        self.assertFalse(ctxs[1]["exists_in_snapshot"])

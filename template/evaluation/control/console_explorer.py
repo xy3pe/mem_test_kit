@@ -153,26 +153,30 @@ def _fast_extract_store_metadata(path):
         return build["history_id"], build["sample_id"], allocation_from_mapping(allocation) if allocation else None
     with path.open("rb") as handle:
         head = handle.read(4096).decode("utf-8", errors="ignore")
-        tail_len = min(size, 32768)
+        tail_len = min(size, 65536)
         handle.seek(size - tail_len)
         tail = handle.read(tail_len).decode("utf-8", errors="ignore")
     hm = _HEAD_HISTORY_RE.search(head)
     sm = _HEAD_SAMPLE_RE.search(head)
-    # Anchor to top-level indent=2 key so `"allocation"` inside unit content text cannot shadow it.
-    alloc_idx = tail.rfind('\n  "allocation":')
-    if hm and sm and alloc_idx != -1:
-        val_start = alloc_idx + len('\n  "allocation":')
-        rest = tail[val_start:].lstrip()
-        if rest.startswith("null"):
-            return json.loads(hm.group(1)), int(sm.group(1)), None
-        if rest.startswith("{"):
-            brace_idx = tail.find("{", val_start)
-            try:
-                allocation, _ = json.JSONDecoder().raw_decode(tail, brace_idx)
-                if isinstance(allocation, dict):
-                    return json.loads(hm.group(1)), int(sm.group(1)), allocation_from_mapping(allocation)
-            except (ValueError, KeyError, TypeError):
-                pass
+    # Anchor to top-level key (both legacy indent=2 and PR #40 compact indent=None formats)
+    # so `"allocation"` inside unit content text cannot shadow it.
+    if hm and sm:
+        for marker in ('\n  "allocation":', ',"allocation":'):
+            alloc_idx = tail.rfind(marker)
+            if alloc_idx == -1:
+                continue
+            val_start = alloc_idx + len(marker)
+            rest = tail[val_start:].lstrip()
+            if rest.startswith("null"):
+                return json.loads(hm.group(1)), int(sm.group(1)), None
+            if rest.startswith("{"):
+                brace_idx = tail.find("{", val_start)
+                try:
+                    allocation, _ = json.JSONDecoder().raw_decode(tail, brace_idx)
+                    if isinstance(allocation, dict):
+                        return json.loads(hm.group(1)), int(sm.group(1)), allocation_from_mapping(allocation)
+                except (ValueError, KeyError, TypeError):
+                    pass
     build = tasks.read_json(path)
     allocation = build.get("allocation")
     return build["history_id"], build["sample_id"], allocation_from_mapping(allocation) if allocation else None
@@ -233,8 +237,21 @@ def _cached_store_unit_stats(path_str: str, mtime_ns: int, size: int) -> tuple[s
         head = handle.read(4096).decode("utf-8", errors="ignore")
         sm = _HEAD_SOURCE_RE.search(head)
         source_id = json.loads(sm.group(1)) if sm else ""
+        # Fast path for PR #40 compact history-builds: count units from the ~10x smaller sibling query index.
+        query_index = path.parent.parent / "history-query-indexes" / path.name
+        try:
+            if query_index.is_file() and query_index.stat().st_size > 0:
+                with query_index.open("rb") as idx_handle:
+                    with mmap.mmap(idx_handle.fileno(), 0, access=mmap.ACCESS_READ) as imm:
+                        if imm.find(b'"units_by_id":{}') != -1:
+                            return str(source_id or ""), 0
+                        u_idx = imm.find(b'"units_by_id":{')
+                        if u_idx != -1:
+                            return str(source_id or ""), _count_bytes_in_mmap(imm, b'{"unit_id":"', u_idx, len(imm))
+        except OSError:
+            pass
         with mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as mm:
-            if mm.find(b'\n  "persisted_units": []') != -1:
+            if mm.find(b'\n  "persisted_units": []') != -1 or mm.find(b',"persisted_units":[]') != -1:
                 return str(source_id or ""), 0
             s_idx = mm.find(b'\n  "persisted_units": [')
             if s_idx != -1:
@@ -535,6 +552,16 @@ def _cached_persisted_units(path_str: str, mtime_ns: int, size: int) -> tuple[di
     return tuple(raw) if isinstance(raw, list) else ()
 
 
+@lru_cache(maxsize=256)
+def _cached_query_index_unit_ids(path_str: str, mtime_ns: int, size: int) -> frozenset[str] | None:
+    del mtime_ns, size
+    doc = tasks.read_json(Path(path_str))
+    raw = doc.get("units_by_id") if isinstance(doc, dict) else None
+    if not isinstance(raw, dict):
+        return None
+    return frozenset(str(uid) for uid in raw if uid)
+
+
 def _trim_incomplete_utf8_tail(data: bytes) -> bytes:
     """Drop an incomplete trailing UTF-8 multibyte sequence (at most 3 bytes)."""
     if not data:
@@ -627,11 +654,15 @@ def _record_list(units, payload):
     }
 
 
-def _questions_response(folder: Path, history_id: str, units: list[dict]) -> dict:
+def _questions_response(
+    folder: Path,
+    history_id: str,
+    unit_ids: set[str] | frozenset[str],
+    snapshot_unit_count: int,
+) -> dict:
     report_path = folder / "run/daily_eval_report.json"
     has_report = report_path.is_file()
     q_rows = _report_questions_index(folder).get(history_id, ())
-    unit_ids = {str(u.get("id") or "") for u in units if u.get("id")}
     items = []
     failed_count = 0
     for q in q_rows:
@@ -712,7 +743,7 @@ def _questions_response(folder: Path, history_id: str, units: list[dict]) -> dic
         "dataset": dataset,
         "dataset_label": dataset_label,
         "has_report": has_report,
-        "snapshot_unit_count": len(units),
+        "snapshot_unit_count": snapshot_unit_count,
         "count": len(items),
         "failed_count": failed_count,
         "passed_count": len(items) - failed_count,
@@ -789,11 +820,29 @@ def task_read(folder, store, operation, payload):
         }]}
     if fields.pop("scope", None) != scope:
         raise ValueError("所选范围与任务快照不一致")
+    if operation == "questions":
+        query_index = path.parent.parent / "history-query-indexes" / path.name
+        unit_ids: frozenset[str] | None = None
+        if query_index.is_file():
+            try:
+                q_stat = query_index.stat()
+                unit_ids = _cached_query_index_unit_ids(str(query_index), q_stat.st_mtime_ns, q_stat.st_size)
+            except (OSError, ValueError, TypeError):
+                unit_ids = None
+        if unit_ids is not None:
+            return _questions_response(folder, history_id, unit_ids, len(unit_ids))
+        p_stat = path.stat()
+        all_units = _cached_persisted_units(str(path), p_stat.st_mtime_ns, p_stat.st_size)
+        units = [u for u in all_units if u.get("scope") == scope]
+        return _questions_response(
+            folder,
+            history_id,
+            {str(u.get("id") or "") for u in units if u.get("id")},
+            len(units),
+        )
     p_stat = path.stat()
     all_units = _cached_persisted_units(str(path), p_stat.st_mtime_ns, p_stat.st_size)
     units = [u for u in all_units if u.get("scope") == scope]
-    if operation == "questions":
-        return _questions_response(folder, history_id, units)
     if operation == "list":
         return _record_list(units, fields)
     for unit in units:
