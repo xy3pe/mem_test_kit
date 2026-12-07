@@ -979,6 +979,99 @@ class ConsoleDailyTriggerAndForkTests(unittest.TestCase):
         self.assertEqual(s3["llm"]["hits"], 1)
         self.assertGreater(daily_trigger._CACHE_EVENT_FILE_STATE[str(events)]["offset"], offset_after_first)
 
+    def test_cache_event_capacity_finished_target_shortcut_and_competitor_live_started_at(self):
+        # 1) Cache-event state table must hold a full multi-target batch (>1024 files) without FIFO thrashing
+        self.assertGreaterEqual(daily_trigger._CACHE_EVENT_STATE_MAX, 8192)
+        many_dir = self.root / "many-cache-events"
+        for i in range(1100):
+            p = many_dir / "canonical-worker" / "query_eval" / f"q{i:04d}" / "cache-events.jsonl"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text('{"stage":"qa","cache_status":"hit"}\n', encoding="utf-8")
+        daily_trigger._CACHE_EVENT_FILE_STATE.clear()
+        first = daily_trigger._read_cache_summary(many_dir)
+        self.assertEqual(first["llm"]["total"], 1100)
+        with patch(
+            "evaluation.control.daily_trigger._accumulate_cache_event_lines",
+            side_effect=AssertionError("must not re-parse unchanged files on second poll"),
+        ):
+            second = daily_trigger._read_cache_summary(many_dir)
+        self.assertEqual(second["llm"]["total"], 1100)
+
+        # 2) Completed target inside an active batch uses daily_eval_report.json cache stats without scanning cache-events
+        batch_dir = self.root / "2026-12-07_16-41-07"
+        done_dir = batch_dir / "agent_memory__baseline_top50"
+        _write_minimal_eval_report(
+            done_dir,
+            run_date="2026-12-07",
+            selection_key="mini8-extended-422",
+            score=58.68,
+            config_group="baseline_top50",
+        )
+        rep_path = done_dir / "daily_eval_report.json"
+        rep_doc = json.loads(rep_path.read_text(encoding="utf-8"))
+        rep_doc["6_cache_hit_rate_stats"] = {
+            "llm_cache": {"hits": 999, "lookups": 1000, "hit_rate_percent": 99.9},
+            "embedding_cache": {"item_hits": 500, "item_lookups": 500, "item_hit_rate_percent": 100.0},
+        }
+        rep_path.write_text(json.dumps(rep_doc), encoding="utf-8")
+        (done_dir / "cache-events.jsonl").write_text('{"stage":"qa","cache_status":"miss"}\n', encoding="utf-8")
+        daily_trigger._read_daily_report_summary_cached.cache_clear()
+        with patch(
+            "evaluation.control.daily_trigger._read_cache_summary",
+            side_effect=AssertionError("completed target with report must not scan cache-events.jsonl"),
+        ):
+            inspected = daily_trigger._inspect_target_dir(done_dir, suite_active=True)
+        self.assertEqual(inspected["cache"]["llm"]["hit_rate_percent"], 99.9)
+        self.assertEqual(inspected["cache"]["embedding"]["hit_rate_percent"], 100.0)
+
+        # 3) Running competitor target without run-status.json / scores/ still resolves started_at & planned count
+        frozen_dir = batch_dir / "_frozen_selection_demo"
+        frozen_dir.mkdir(parents=True)
+        (frozen_dir / "mini8-selection-manifest.json").write_text(
+            json.dumps({"sources": {"longmemeval": {"query_count": 70}, "beam": {"query_count": 352}}}),
+            encoding="utf-8",
+        )
+        comp_dir = batch_dir / "mnemotree__mnemotree_default_top50"
+        comp_dir.mkdir(parents=True)
+        (comp_dir / "run-spec.json").write_text(
+            json.dumps({
+                "target_id": "mnemotree__mnemotree_default_top50",
+                "frozen_dir": str(frozen_dir),
+                "subject": {"subject_id": "mnemotree", "subject_name": "mnemotree", "commit": "6571649e7006"},
+                "config_group": {"name": "mnemotree_default_top50", "primary_cutoff": 50},
+            }),
+            encoding="utf-8",
+        )
+        (comp_dir / "identity.json").write_text(
+            json.dumps({"system": "mnemotree", "subject_id": "mnemotree"}),
+            encoding="utf-8",
+        )
+        comp_insp = daily_trigger._inspect_target_dir(comp_dir, suite_active=True)
+        self.assertTrue(comp_insp["is_running"])
+        self.assertTrue(comp_insp["started_at"])
+        self.assertEqual(comp_insp["jobs"]["query_eval"]["total"], 422)
+        self.assertEqual(comp_insp["jobs"]["query_eval"]["succeeded"], 0)
+
+        entry = daily_trigger._build_batch_target_entry(
+            "2026-12-07_16-41-07",
+            comp_dir,
+            suite_active=True,
+            linked_map={},
+            preinspected=comp_insp,
+        )
+        self.assertEqual(entry["status"], "running")
+        self.assertTrue(entry["started_at"])
+        self.assertEqual(entry["planned"], 422)
+        self.assertEqual(entry["succeeded"], 0)
+
+        # timing.json started_at takes precedence over identity.json mtime when written
+        (comp_dir / "timing.json").write_text(
+            json.dumps({"started_at": "2026-12-07T20:43:32+08:00"}),
+            encoding="utf-8",
+        )
+        comp_insp2 = daily_trigger._inspect_target_dir(comp_dir, suite_active=True)
+        self.assertEqual(comp_insp2["started_at"], "2026-12-07T20:43:32+08:00")
+
 
 if __name__ == "__main__":
     unittest.main()
