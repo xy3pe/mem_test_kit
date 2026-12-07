@@ -41,5 +41,6 @@
 ## 校验
 
 - 解析失败必须 fail closed，不得静默回退到旧默认值。
+- 画布字段、控件类型与适用实现来自 `console_canvas_features.yml`。`console_feature_inventory.yml` 记录固定上游提交、Atlas 行号、功能状态和工厂注册。更新任一来源后运行逐项对照和方案往返回归。
 - 测试必须同时覆盖“影响语义的字段改变 fingerprint”和“运维字段不改变 fingerprint”。
 - 配置模板应可通过正式启动预检，不依赖开发机环境或网络。

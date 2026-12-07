@@ -18,10 +18,13 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "local-mini8"), str(ROOT / "template")]
 import console
 import run as daily_run
+from evaluation.control import canonical_method_profile as methods
+from evaluation.control import console_profiles as profiles
 from evaluation.control import daily_console as tasks
 from evaluation.control import console_environment as envs
 from evaluation.control import memory_overrides as memory
 from evaluation.control import console_sdk_profile as sdk
+from evaluation.control.sut_schema import load_sut_schema
 from suite_config import load_suite_config
 
 
@@ -70,6 +73,120 @@ class ConsoleTests(unittest.TestCase):
         self.assertIn(("query_parser.default", "llm.rewrite"), edges)
         self.assertIn("retriever.default.params.schema_temporal_entity_top_k",
                       [f["key"] for f in nodes["temporal"]["fields"]])
+
+    def _assemble_canvas_method(self, mode, overrides, *, method=None):
+        base = yaml.safe_load((ROOT / "template/evaluation/configs/longmemeval_0804.yml").read_text())["memory_api"]
+        system = profiles.save_system_profile(self.root, {"name": "关联器验证", "method": method or {
+            "base_preset": "baseline_top50", "access_mode": mode, "overrides": overrides}}, kit=ROOT)
+        model = profiles.list_model_profiles(self.root, kit=ROOT)[0]
+        fields = profiles.compile_profile_to_console_config(system, model, sample=self.cfg["sample"])
+        if "sdk_profile" not in fields:
+            return methods.compile_canonical_to_memory_api(base, fields["canonical_profile"])["memory_api"]
+        examples = self.root / "examples"
+        examples.mkdir(exist_ok=True)
+        (examples / sdk.SCHEMAS[0]).write_text("[]")
+        cfg = tasks.create(self.root, fields)["config"]
+        target = load_suite_config(tasks.write_suite(self.root, ROOT, cfg), env={}).targets[0]
+        snapshot = json.loads((self.root / "sdk-profile.json").read_text())
+        return sdk.assemble(base, snapshot["profile"], snapshot["bindings"], target, self.root)["memory_api"]
+
+    def test_evolver_uses_the_associator_edited_on_the_canvas(self):
+        key = "associator.default.params.associator_deep_discovery"
+        for mode, entities in (("sdk", False), ("sdk", True), ("mcp", False)):
+            with self.subTest(mode=mode, entities=entities):
+                memory = self._assemble_canvas_method(mode, {"globals.entity_enabled": entities, key: False})
+                name = memory["evolver"]["default"]["params"].get("associator")
+                self.assertEqual(name, "default")
+                instance = memory["associator"][name]
+                self.assertEqual(instance["target"], "llm")
+                self.assertEqual(instance["params"]["llm"], "associate")
+                self.assertIs(instance["params"]["associator_deep_discovery"], False)
+        unedited = self._assemble_canvas_method("mcp", {})
+        self.assertNotIn("associator", unedited["evolver"]["default"]["params"])
+
+    def test_portable_yaml_drives_native_chunker_and_temporal_request(self):
+        from datetime import UTC, datetime
+        from jiuwen_memory.common.chunker.base import ChunkerProducer
+        from jiuwen_memory.common.chunker.chunker_impl import recursive_chunker
+        from jiuwen_memory.common.type_def import LifecycleState
+        from jiuwen_memory.config.context import AssemblyContext
+        from jiuwen_memory.retrieval.schema_temporal.model import (
+            EventTimePrecision, SchemaPropertyEntry, SchemaTemporalQuery, TemporalEntity,
+        )
+        from evaluation.sut.schema_temporal import method_query_extensions
+
+        in_2020 = datetime(2020, 1, 1, tzinfo=UTC)
+        entity = TemporalEntity("ada")
+        entity.add(SchemaPropertyEntry(
+            unit_id="u1", entity_id="ada", property_name="city", value="Paris", event_time=in_2020,
+            event_precision=EventTimePrecision.YEAR, event_start=in_2020, event_end=datetime(2021, 1, 1, tzinfo=UTC),
+            message_time=in_2020, ingest_time=in_2020, valid_from=None, valid_to=None, lifecycle=LifecycleState.ARCHIVED,
+        ))
+        for mode in ("sdk", "mcp"):
+            profile = profiles.save_system_profile(self.root, {"name": "原生组件", "method": {
+                "base_preset": "schema_temporal", "access_mode": mode, "engine": "cloud", "overrides": {
+                    "chunker.default.target": "recursive", "engine.default.params.default_message_type": "audit",
+                    "engine.default.params.mode_evolvers": {"forget": {"evolver": "default"}},
+                    "globals.evaluation_temporal_mode": "range",
+                    "globals.evaluation_temporal_include_archived": True,
+                    "globals.evaluation_temporal_fallback_policy": "full_timeline"}}}, kit=ROOT)
+            method = profiles.parse_system_profile_yaml(profiles.system_profile_yaml(profile))["method"]
+            memory = self._assemble_canvas_method(mode, method["overrides"], method=method)
+            context = AssemblyContext.from_dict(memory)
+            chunker = ChunkerProducer.build_named("default", context)
+            self.assertIsInstance(chunker, recursive_chunker.RecursiveChunker)
+            self.assertTrue(chunker.chunk("A complete sentence.", "sample"))
+            self.assertEqual(memory["engine"]["default"]["params"]["default_message_type"], "audit")
+            native = profiles.check_profile_configuration(self.root, profile, kit=ROOT, sut=self.root)
+            preview = yaml.safe_load(yaml.safe_dump(native))["memory_api"]
+            self.assertEqual(preview["engine"]["default"], memory["engine"]["default"])
+            self.assertEqual(preview["chunker"], memory["chunker"])
+            self.assertEqual(memory["engine"]["default"]["params"]["mode_evolvers"], {"forget": {"evolver": "default"}})
+            query = method_query_extensions("Where did Ada live in 2023?", preview["globals"])["schema_temporal"]
+            view = entity.event_filtered(SchemaTemporalQuery.from_mapping(query))
+            self.assertTrue(view.fallback_used)
+            self.assertEqual([r.value for r in view.properties["city"]], ["Paris"])
+            for control in ({"include_archived": False}, {"fallback_policy": "none"}):
+                without = SchemaTemporalQuery.from_mapping({**query, **control})
+                self.assertFalse(entity.event_filtered(without).properties)
+
+    def test_canvas_thresholds_reach_their_native_components(self):
+        thresholds = {"constructor.default.params.entity_semantic_match_threshold": 0.84,
+                      "associator.default.params.associator_similarity_threshold": 0.65,
+                      "associator.default.params.associator_keyword_jaccard_threshold": 0.21,
+                      "associator.default.params.associator_entity_match_threshold": 0.73}
+        specs = load_sut_schema(None)["parameters"]
+        for key in thresholds:
+            spec = specs[key]
+            self.assertEqual(spec["owner"], key.rsplit(".params.", 1)[0])
+            self.assertEqual(spec["type"], "number")
+        for mode in ("sdk", "mcp"):
+            overrides = {"globals.entity_enabled": True, **thresholds}
+            resolved = methods.resolve_canonical_method({"access_mode": mode, "overrides": overrides})
+            imported = methods.canonical_from_full_yaml(resolved["full_yaml"], access_mode=mode)
+            memory = self._assemble_canvas_method(mode, imported["canonical"]["overrides"])
+            flat = dict(sdk.flatten(memory))
+            for key, value in thresholds.items():
+                with self.subTest(mode=mode, key=key):
+                    self.assertEqual(flat[key], value)
+
+    def test_inherited_embedding_dimension_matches_selected_model_in_both_modes(self):
+        roles = deepcopy(profiles.list_model_profiles(self.root, kit=ROOT)[0]["roles"])
+        roles["embedding"]["dimensions"] = 1536
+        model = profiles.save_model_profile(self.root, {"name": "1536", "roles": roles}, kit=ROOT)
+        examples = self.root / "examples"
+        examples.mkdir(exist_ok=True)
+        (examples / sdk.SCHEMAS[0]).write_text("[]")
+        for mode in ("sdk", "mcp"):
+            plan = profiles.save_system_profile(self.root, {"name": mode, "preferred_model_profile_id": model["id"],
+                "method": {"base_preset": "baseline_top50", "access_mode": mode, "overrides": {
+                    "embedder.default.target": "openai",
+                }}}, kit=ROOT, sut=self.root)
+            memory = profiles.check_profile_configuration(self.root, plan, kit=ROOT, sut=self.root)["memory_api"]
+            self.assertEqual(memory["embedder"]["default"]["target"], "evaluation_embedding")
+            self.assertEqual(memory["globals"]["embedder_dim"], 1536)
+            for store in memory["vector_store"].values():
+                self.assertEqual(store["params"]["dim"], 1536)
 
     def test_sdk_profile_roundtrip_and_runtime_bindings(self):
         original = (ROOT / "infra/competition_search_concurrency/simulation/runtime/memory.open-source.yml").read_text()

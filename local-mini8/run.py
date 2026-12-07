@@ -1029,6 +1029,7 @@ def main(argv=None) -> int:
             resolved_memory_cfg["memory_api"],
             canon_doc,
             sut=sut,
+            embedding_dimensions=target.embedding.dimensions,
         )
         resolved_memory_cfg = {"memory_api": compiled_canon["memory_api"]}
         method_params["canonical_config_fingerprint"] = compiled_canon["config_fingerprint"]

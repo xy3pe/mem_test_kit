@@ -20,7 +20,7 @@
 | `research/jiuwen-memory-construction-learning.md` | 记忆构建特性的原理、案例、数据/代码流与启用条件 |
 | `research/jiuwen-memory-retrieval-learning.md` | 记忆检索特性的原理、案例、数据/代码流与启用条件 |
 | `research/jiuwen-memory-feature-evaluation-upgrade-plan.md` | 面向 JiuwenMemory 新特性的公开数据集扩展、日更子集和配对测评方案 |
-| [配置画布特性核对](research/agent-memory-canvas-feature-audit.md) | Agent Memory 远端固定提交的 200 项特性、插件实现与评测方案画布的覆盖差异 |
+| [配置画布特性核对](research/agent-memory-canvas-feature-audit.md) | Agent Memory 固定提交的特性和插件注册清单、部分可配项、保存校验与原生 YAML 往返验收 |
 | `research/memory-task-family-taxonomy.md` | LoCoMo Refined、LongMemEval、PersonaMem-v2、BEAM 的原始题型分析、互斥 canonical family 定义与映射契约 |
 | `research/multi-dataset-memory-evaluation-architecture.md` | 多数据集实现的详细设计参考；当前事实以代码和 architecture 文档为准 |
 

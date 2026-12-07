@@ -503,7 +503,7 @@ def validate_canonical_method(
             if conflict in pack_set:
                 raise ValueError(f"能力包冲突：{FEATURE_PACKS[p]['label']} 与 {FEATURE_PACKS[conflict]['label']} 不能同时启用")
 
-    raw_overrides = raw.get("overrides") or {}
+    raw_overrides = raw.get("overrides", {})
     if not isinstance(raw_overrides, Mapping):
         raise ValueError("overrides 必须是键值映射")
     clean_overrides: dict[str, Any] = {}
@@ -541,6 +541,72 @@ def validate_canonical_method(
     }
 
 
+def check_canvas_configuration(method, *, extra_specs=None, sut=None):
+    """Validate an editable configuration before it becomes an executable saved scheme."""
+    values = method["overrides"]
+    fields = to_console_fields(method)
+    resolved = _flatten_leaf_map(_apply_layers(method["feature_packs"], values))
+    baseline = _flatten_leaf_map(BASE_METHOD_DEFAULTS)
+    for key in values:
+        if key not in baseline and key not in sdk.BASE and key not in sdk.OPTIONAL and key not in (extra_specs or {}):
+            raise ValueError(f"{key} 未在当前版本注册，请核对组件和参数名")
+    temporal = "globals.schema_temporal_enabled"
+    if "engine.default.params.message_type_key" in values and not values["engine.default.params.message_type_key"].strip():
+        raise ValueError("engine.default.params.message_type_key 需要非空消息类型字段名")
+    if resolved.get("globals.write_document") and any(key.startswith("constructor.default.") for key in values):
+        raise ValueError("constructor.default 与 globals.write_document 冲突，Markdown 正文存储使用 document 构建器")
+    if resolved.get(temporal) and not resolved.get("globals.schema_enabled"):
+        raise ValueError(f"{temporal} 需要先开启实体 Schema")
+    if resolved.get("globals.schema_temporal_force_enabled") and not resolved.get(temporal):
+        raise ValueError("globals.schema_temporal_force_enabled 需要先开启时序检索")
+    for key, target in (("extractor.default.target", "entity_schema"), ("evolver.default.target", "schema_orchestrating")):
+        if key in values and (values[key] == target) != bool(resolved.get("globals.schema_enabled")):
+            raise ValueError(f"{key} 与 globals.schema_enabled 冲突，实体 Schema 需要 {target}")
+    for key in values:
+        spec = sdk.canvas_features.PARAMETERS.get(key, {})
+        targets = spec.get("targets")
+        target_key = key.split(".params.")[0] + ".target" if ".params." in key else spec.get("owner", "") + ".target"
+        actual = resolved.get(target_key, sdk.BASE.get(target_key, sdk.OPTIONAL.get(target_key, {}).get("default")))
+        if targets and actual not in targets:
+            raise ValueError(f"{key} 适用于 {' / '.join(targets)}，当前组件实现为 {actual}")
+        if key in ("engine.default.params.message_type_key", "engine.default.params.default_message_type",
+                   "engine.default.params.default_pipeline_name") and method["engine"] != "cloud":
+            raise ValueError(f"{key} 需要选择 CloudEngine")
+        if key.startswith("globals.evaluation_mcp_") and method["access_mode"] != "mcp":
+            raise ValueError(f"{key} 需要选择 MCP 接入")
+        if key in ("globals.evaluation_temporal_include_archived", "globals.evaluation_temporal_fallback_policy",
+                   "globals.evaluation_temporal_mode", "globals.evaluation_include_undated") and not resolved.get(temporal):
+            raise ValueError(f"{key} 需要先开启时序检索")
+        if key in ("extractor.experience.params.category_write_limit", "appraiser.experience.params.tool_call_threshold") and not resolved.get("globals.evaluation_experience_workflow"):
+            raise ValueError(f"{key} 需要先启用经验流程")
+        if key == "globals.evaluation_layer_annotator_threshold" and not resolved.get("evolver.default.params.layer_annotator"):
+            raise ValueError(f"{key} 需要先选择分层标注器")
+    snapshot = fields.get("sdk_profile")
+    if snapshot:
+        projected = dict(sdk.flatten(snapshot))
+        for key, value in values.items():
+            if key in sdk.BASE or key in sdk.OPTIONAL:
+                if projected.get(key) != value:
+                    raise ValueError(f"{key} 与当前 Schema 或所选组件冲突，启动快照无法保留该值")
+            elif key not in PARAMETERS and key not in baseline:
+                raise ValueError(f"{key} 未接入当前冻结快照，无法保存为此运行模式")
+    if not values:
+        return
+    # Run the native instance binder for named references and compound workflows. It only builds data.
+    # A clean SUT checkout supplies the workflow templates when a workbench saves a scheme.
+    checks = ("_instances", "_active", "evaluation_llm_role_settings", "_shard_mode",
+              "evaluation_experience_workflow", "evaluation_video_workflow", "memory_classes",
+              "evaluation_retrieval_pipeline", "retrieval_pipelines", "mode_evolvers")
+    if sut is None and any(key.endswith(checks) for key in values):
+        base = yaml.safe_load((Path(__file__).resolve().parents[1] / "configs/longmemeval_0804.yml").read_text())
+        try:
+            native = compile_canonical_to_memory_api(base["memory_api"], method, sut=sut)
+            sdk.canvas_features.validate_pipeline_references(native["memory_api"], values)
+        except (ValueError, FileNotFoundError) as error:
+            paths = "、".join(key for key in values if key.endswith(checks))
+            raise ValueError(f"{paths} · {error}") from error
+
+
 def _apply_layers(feature_packs: list[str], overrides: Mapping[str, Any]) -> dict[str, Any]:
     tree = deepcopy(BASE_METHOD_DEFAULTS)
     if "hybrid_recall" not in feature_packs:
@@ -550,6 +616,11 @@ def _apply_layers(feature_packs: list[str], overrides: Mapping[str, Any]) -> dic
             _set_dotted(tree, key, val)
     for key, val in overrides.items():
         _set_dotted(tree, key, val)
+    if tree["globals"]["schema_enabled"]:
+        for namespace, target in (("extractor", "entity_schema"), ("evolver", "schema_orchestrating")):
+            key = f"{namespace}.default.target"
+            if key not in overrides:
+                _set_dotted(tree, key, target)
     return tree
 
 
@@ -639,14 +710,32 @@ def to_sdk_canvas_projection(resolved_tree: Mapping[str, Any]) -> dict[str, Any]
     return proj
 
 
-def _parse_safe_yaml(yaml_text: str) -> dict[str, Any]:
+def parse_config_yaml(yaml_text: str) -> dict[str, Any]:
     if not isinstance(yaml_text, str) or not yaml_text.strip():
         raise ValueError("YAML 文本不能为空")
+    if len(yaml_text.encode("utf-8")) > 512 * 1024:
+        raise ValueError("YAML 超过 512 KiB")
+    def check(node, depth=0):
+        if depth > 32:
+            raise ValueError("YAML 嵌套超过 32 层")
+        if isinstance(node, yaml.MappingNode):
+            seen = set()
+            for key, value in node.value:
+                if not isinstance(key, yaml.ScalarNode) or key.tag != "tag:yaml.org,2002:str":
+                    raise ValueError(f"YAML 第 {key.start_mark.line + 1} 行需要字符串键")
+                if key.value in seen:
+                    raise ValueError(f"YAML 第 {key.start_mark.line + 1} 行存在重复键 {key.value}")
+                seen.add(key.value)
+                check(value, depth + 1)
+        elif isinstance(node, yaml.SequenceNode):
+            for value in node.value:
+                check(value, depth + 1)
     try:
         if any(isinstance(t, (AliasToken, AnchorToken, TagToken)) for t in yaml.scan(yaml_text)):
             raise ValueError("请使用普通 YAML 键值配置（不支持锚点/别名/标签）")
+        check(yaml.compose(yaml_text))
         doc = yaml.safe_load(yaml_text)
-    except yaml.YAMLError as exc:
+    except (yaml.YAMLError, RecursionError) as exc:
         raise ValueError(f"YAML 解析失败: {exc}") from None
     if not isinstance(doc, dict):
         raise ValueError("YAML 根节点必须是对象映射")
@@ -662,7 +751,7 @@ def canonical_from_full_yaml(
     extra_specs: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Parse full method YAML back into canonical (base_preset + inferred feature_packs + minimal overrides)."""
-    doc = _parse_safe_yaml(yaml_text)
+    doc = parse_config_yaml(yaml_text)
     flat_input = _flatten_leaf_map(doc)
     # Reject forbidden transport/secret keys explicitly
     for k in flat_input:
@@ -816,6 +905,7 @@ def compile_canonical_to_memory_api(
     canonical_doc: Mapping[str, Any],
     *,
     sut: Path | None = None,
+    embedding_dimensions: int | None = None,
 ) -> dict[str, Any]:
     """Single canonical compiler merging resolved pure-method tree onto evaluation base memory_api."""
     res = resolve_canonical_method(canonical_doc)
@@ -829,6 +919,15 @@ def compile_canonical_to_memory_api(
         if _is_forbidden_override_key(path):
             continue
         _set_dotted(memory, path, val)
+    if (memory.get("embedder", {}).get("default", {}).get("target") == "openai" and
+            base_memory_api.get("embedder", {}).get("default", {}).get("target") == "evaluation_embedding"):
+        memory["embedder"]["default"]["target"] = "evaluation_embedding"
+    if embedding_dimensions is not None:
+        memory["globals"]["embedder_dim"] = embedding_dimensions
+        for name in ("default", "schema_entities", "layers_l0", "layers_l1"):
+            instance = memory.get("vector_store", {}).get(name)
+            if instance is not None:
+                instance.setdefault("params", {})["dim"] = embedding_dimensions
     memory["retriever"]["default"]["params"].setdefault("secondary_scorer", "default")
     constructor_params = memory["constructor"]["default"].setdefault("params", {})
     for dep, instance in sdk.EXAMPLE["constructor"]["default"]["params"].items():
@@ -882,9 +981,9 @@ def migrate_legacy_method_to_canonical(legacy_method: Mapping[str, Any]) -> dict
         if flat_sdk.get("globals.rerank_enabled"):
             packs.append("api_rerank" if flat_sdk.get("reranker.default.target") == "api" else "overlap_rerank")
         base_tree = _apply_layers(packs, {})
-        flat_base = _flatten_leaf_map(base_tree)
+        flat_base = {**dict(sdk.flatten(to_sdk_canvas_projection(base_tree))), **_flatten_leaf_map(base_tree)}
         for k, v in flat_sdk.items():
-            if not _is_forbidden_override_key(k) and k in flat_base and flat_base[k] != v:
+            if not _is_forbidden_override_key(k) and (k in flat_base or k in sdk.OPTIONAL) and flat_base.get(k) != v:
                 overrides[k] = v
         preset = "schema_temporal" if "schema_temporal" in packs else "baseline_top50"
         return validate_canonical_method({
@@ -932,6 +1031,7 @@ def catalog(*, extra_schema: Mapping[str, Any] | None = None) -> dict[str, Any]:
         "feature_packs": list(FEATURE_PACKS.values()),
         "high_freq_params": list(HIGH_FREQ_PARAMS),
         "sdk_canvas": sdk.catalog(method=True),
+        "feature_inventory": yaml.safe_load((Path(__file__).resolve().parents[1] / "configs/console_feature_inventory.yml").read_text()),
         **(
             {"sut_schema": dict(extra_schema)}
             if isinstance(extra_schema, Mapping) and extra_schema

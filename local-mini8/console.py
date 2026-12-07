@@ -11,6 +11,7 @@ import os
 import re
 import subprocess
 import sys
+import yaml
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
@@ -444,8 +445,9 @@ def _cached_canonical_catalog_response(
     schema_sig: tuple[int, int],
     features_sig: tuple[int, int],
     sdk_sig: tuple[int, int],
+    inventory_sig: tuple[int, int],
 ) -> tuple[bytes, str]:
-    del schema_sig, features_sig, sdk_sig
+    del schema_sig, features_sig, sdk_sig, inventory_sig
     loaded_schema = sut_schema.load_sut_schema(Path(sut_str))
     payload = canonical_profile.catalog(extra_schema=loaded_schema)
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -554,8 +556,11 @@ class Handler(BaseHTTPRequestHandler):
                     _stat_sig(sut_path / "evaluation_schema.json"),
                     _stat_sig(KIT / "template/evaluation/configs/console_canvas_features.yml"),
                     _stat_sig(KIT / "template/evaluation/configs/console_sdk_profile.yml"),
+                    _stat_sig(KIT / "template/evaluation/configs/console_feature_inventory.yml"),
                 )
                 return self.respond(200, data, etag=etag)
+            if not post and not delete and path == "/api/canonical-profile/source-fields":
+                return self.respond(200, sut_schema.source_parameter_reads(self.server.sut, self.server.revision))
             if post and path == "/api/canonical-profile/resolve":
                 loaded_schema = sut_schema.load_sut_schema(self.server.sut)
                 method = body
@@ -657,10 +662,21 @@ class Handler(BaseHTTPRequestHandler):
                 if not id_a or not id_b:
                     raise ValueError("请指定两份需要对比的记忆方案 ID（a 与 b）")
                 return self.respond(200, profiles.diff_system_profiles(root, id_a, id_b, kit=KIT))
+            if post and path == "/api/system-profiles/text":
+                if set(body) not in ({"yaml"}, {"profile"}):
+                    raise ValueError("请选择 YAML 文本或方案")
+                draft = profiles.parse_system_profile_yaml(body["yaml"]) if "yaml" in body else body["profile"]
+                specs = sut_schema.load_sut_schema(self.server.sut)["parameters"]
+                profile = profiles.validate_system_profile(draft, extra_specs=specs)
+                native = profiles.check_profile_configuration(root, profile, kit=KIT, sut=self.server.sut, extra_specs=specs)
+                response = {"yaml": profiles.system_profile_yaml(profile), "profile": profile}
+                if native:
+                    response["memory_yaml"] = yaml.safe_dump(native, allow_unicode=True, sort_keys=False)
+                return self.respond(200, response)
             if path == "/api/system-profiles":
                 if post:
                     extra_specs = sut_schema.load_sut_schema(self.server.sut).get("parameters")
-                    saved = profiles.save_system_profile(root, body, kit=KIT, created_by=remote_user, extra_specs=extra_specs)
+                    saved = profiles.save_system_profile(root, body, kit=KIT, sut=self.server.sut, created_by=remote_user, extra_specs=extra_specs)
                     if saved.get("daily_routine"):
                         daily_trigger.sync_schedule_routine_targets(
                             _daily_reports_root(self.server),
@@ -699,7 +715,7 @@ class Handler(BaseHTTPRequestHandler):
                     except FileNotFoundError:
                         pass
                     extra_specs = sut_schema.load_sut_schema(self.server.sut).get("parameters")
-                    saved = profiles.save_system_profile(root, body, profile_id=sp_id, kit=KIT, created_by=remote_user, extra_specs=extra_specs)
+                    saved = profiles.save_system_profile(root, body, profile_id=sp_id, kit=KIT, sut=self.server.sut, created_by=remote_user, extra_specs=extra_specs)
                     if saved.get("daily_routine"):
                         daily_trigger.sync_schedule_routine_targets(
                             _daily_reports_root(self.server),
@@ -1351,6 +1367,8 @@ class Handler(BaseHTTPRequestHandler):
                         ),
                     )
             self.respond(404, {"error": "页面不存在"})
+        except profiles.ModelProfileNotFound as error:
+            self.respond(404, {"error": str(error)})
         except FileNotFoundError:
             self.respond(404, {"error": "所选任务、记录或资源尚不存在"})
         except BackendError as exc:

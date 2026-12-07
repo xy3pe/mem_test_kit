@@ -3,6 +3,39 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const { chromium } = require("playwright");
 
+test("an imported plan updates the canvas and exports its native configuration", async (t) => {
+  const browser = await chromium.launch({ channel: "chrome" });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const origin = process.env.BENCH_CONSOLE_URL || "http://127.0.0.1:8744";
+  await page.goto(new URL("/#/profile-new?subject=agent_memory", origin).href);
+  await page.getByRole("button", {name: "功能清单", exact: true}).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("searchbox").fill("include_archived");
+  await dialog.getByRole("button", {name: "时序检索", exact: true}).click();
+  assert.equal(await page.locator(".flow-inspector h3").innerText(), "时序检索");
+  const open = page.getByRole("button", {name: "方案 YAML", exact: true});
+  await open.click();
+  const box = dialog.getByRole("textbox", {name: "方案 YAML", exact: true});
+  const plan = [
+    "name: 分块测试", "cutoff: 8", "method:", "  base_preset: baseline_top50",
+    "  access_mode: mcp", "  engine: cloud", "  overrides:", "    chunker.default.target: recursive",
+  ].join("\n");
+  const apply = dialog.getByRole("button", {name: "校验并载入画布"});
+  await box.fill(plan + "\ncutoff: 10");
+  await apply.click();
+  await dialog.getByRole("alert").filter({hasText: "重复"}).waitFor();
+  await box.fill(plan);
+  await apply.click();
+  await dialog.waitFor({state: "hidden"});
+  assert.equal(await page.locator(".profile-title h1").innerText(), "分块测试");
+  await open.click();
+  await dialog.getByText("查看原生配置 YAML", {exact: true}).click();
+  assert.match(await box.inputValue(), /access_mode: mcp/);
+  assert.match(await dialog.getByRole("textbox", {name: "原生配置 YAML"}).inputValue(),
+    /chunker:\n +default:\n +target: recursive/);
+});
+
 test("component names remain readable when the library is resized or stacked", async (t) => {
   const browser = await chromium.launch({ channel: "chrome" });
   t.after(() => browser.close());

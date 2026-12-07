@@ -184,6 +184,61 @@ def validate_records(path, value):
             if "llm_max_tokens" in row and row["llm_max_tokens"] < 1:
                 raise ValueError("LLM 具名实例的输出 Token 上限必须大于 0")
 
+
+def validate_pipeline_references(memory, configured):
+    """Check references against the final named instances, including workflow-provided instances."""
+    from jiuwen_memory.config.defaults import default_config_dict
+
+    defaults = default_config_dict()
+    engine = memory["engine"]["default"]["params"]
+    pipeline_key = "engine.default.params.retrieval_pipelines"
+    pipelines = engine.get("retrieval_pipelines", {"default": "default"})
+    if pipeline_key in configured:
+        for name, row in pipelines.items():
+            retriever = row.get("retriever")
+            if not retriever or (retriever not in memory.get("retriever", {}) and retriever not in defaults.get("retriever", {})):
+                raise ValueError(f"{pipeline_key}.{name}.retriever 引用了未装配的检索器 {retriever or '（空）'}")
+            for field in ("memory_types", "exclude_memory_types"):
+                if field in row and (not row[field] or any(not s.strip() or s != s.strip() for s in row[field])):
+                    raise ValueError(f"{pipeline_key}.{name}.{field} 需要有效的记忆类型")
+            if set(row.get("memory_types", [])) & set(row.get("exclude_memory_types", [])):
+                raise ValueError(f"{pipeline_key}.{name} 的包含类型和排除类型重叠")
+    requested = memory.get("globals", {}).get("evaluation_retrieval_pipeline")
+    if requested and requested not in pipelines:
+        raise ValueError(f"globals.evaluation_retrieval_pipeline 引用了未装配的流程 {requested}")
+
+    for namespace in _NAMED_INSTANCES:
+        active_key = f"config_source.default.params.values.{namespace}_active"
+        name = configured.get(active_key, "default")
+        if name == "default":
+            continue
+        for key, value in configured.items():
+            if not key.startswith(f"{namespace}.default."):
+                continue
+            actual = memory
+            for part in key.split("."):
+                actual = actual.get(part) if isinstance(actual, dict) else None
+            if key == "embedder.default.target" and value == "openai" and actual == "evaluation_embedding":
+                continue
+            if actual != value:
+                raise ValueError(f"{key} 与 {active_key} 指定的实例 {name} 冲突")
+
+    mode_key = "engine.default.params.mode_evolvers"
+    if mode_key in configured:
+        domains = {"default"} | set(memory.get("store_manager", {}).get("default", {}).get("params", {}).get("domain_stores", {}))
+        allowed_modes = TABLES[mode_key]["columns"]["mode"][1]
+        for mode, row in configured[mode_key].items():
+            if mode not in allowed_modes:
+                raise ValueError(f"{mode_key}.{mode} 不是有效的演进模式")
+            for field in ("evolver", "retriever"):
+                if field == "retriever" and field not in row:
+                    continue
+                name = row.get(field, "")
+                if name not in memory.get(field, {}) and name not in defaults.get(field, {}):
+                    raise ValueError(f"{mode_key}.{mode}.{field} 引用了未装配的实例 {name or '（空）'}")
+            if "domain_store" in row and row["domain_store"] not in domains:
+                raise ValueError(f"{mode_key}.{mode}.domain_store 引用了未装配的存储域 {row['domain_store']}")
+
 _POLICIES = {
     "hierarchy_enabled": "hierarchy.enabled", "hierarchy_auto_derive": "hierarchy.auto_derive",
     "scope_require_space": "scope.require_space", "space_auto_create_fallback": "space.auto_create_fallback",
@@ -191,7 +246,9 @@ _POLICIES = {
 }
 _STAGES = {"time_span_merger": "TimeSpanMerger", "scene_segmenter": "SceneSegmenter", "event_builder": "EventBuilder"}
 for path, field in PARAMETERS.items():
-    if path.startswith("extractor.default.params."):
+    if path.startswith("associator.default.params."):
+        field["targets"] = ["llm"]
+    elif path.startswith("extractor.default.params."):
         field["targets"] = ["agent_llm", "team_llm"] if path.endswith("extractor_language") else ["entity_schema"]
     elif path.startswith("evolver.default.params.schema_") or path in {
         "globals.schema_entity_resolution_enabled", "globals.schema_entity_merge_decision_enabled",
@@ -331,11 +388,15 @@ def bind_native(memory, base, configured, sut=None):
     if not paths and not sql_vectors and kv.get("target") not in ("sqlite", "postgres", "shard_routed") and memory.get("reranker", {}).get("default", {}).get("target") != "llm":
         return
     from jiuwen_memory.config.defaults import default_config_dict
+    from jiuwen_memory.common.errors import ValidationError as NativeValidationError
 
     defaults = default_config_dict()
     g = memory["globals"]
     if "hierarchy_composer" in memory:
         memory["evolver"]["default"]["params"]["hierarchy_composer"] = "default"
+    if any(path.startswith("associator.default.") for path in paths):
+        # Without a reference the evolver constructs an anonymous keyword associator.
+        memory["evolver"]["default"].setdefault("params", {}).setdefault("associator", "default")
     root = "${MINI8_COMPONENT_STORE_ROOT}"
     if kv.get("target") == "sqlite":
         kv.setdefault("params", {}).update(db_path=root + "/memory.sqlite")
@@ -381,6 +442,8 @@ def bind_native(memory, base, configured, sut=None):
     annotator = memory.get("evolver", {}).get("default", {}).get("params", {}).get("layer_annotator")
     if annotator:
         memory["layer_annotator"] = {annotator: {"target": annotator, "params": {"llm": "default"}}}
+        if "evaluation_layer_annotator_threshold" in g:
+            memory["layer_annotator"][annotator]["params"]["layer_annotator_threshold"] = g["evaluation_layer_annotator_threshold"]
     if "policies" in g:
         from jiuwen_memory.control.policy_impl.dict_policy_manager import _DEFAULT_POLICIES
 
@@ -413,7 +476,10 @@ def bind_native(memory, base, configured, sut=None):
                 if name not in builtins:
                     row.setdefault("display_name", name)
                     row.setdefault("description", "")
-            RelationCatalog(relations)
+            try:
+                RelationCatalog(relations)
+            except NativeValidationError as error:
+                raise ValueError(f"continuity.default.params.relation_types · {error}") from error
     if params.get("relation_associator") == "evidence":
         memory.setdefault("associator", {})["evidence"] = {"target": "evidence_llm", "params": {"llm": "default"}}
     if resolver := params.get("conflict_resolver"):
@@ -433,7 +499,10 @@ def bind_native(memory, base, configured, sut=None):
         params = route.setdefault("params", {})
         if "evaluation_route_coordinates" in g:
             params["coord_entities"] = [s.strip() for s in g["evaluation_route_coordinates"].split(",") if s.strip()]
-        parse_route_table(params)
+        try:
+            parse_route_table(params)
+        except NativeValidationError as error:
+            raise ValueError(f"router.default.params.memory_classes · {error}") from error
     for namespace in _NAMED_INSTANCES:
         aliases = g.get(f"evaluation_{namespace}_instances", {})
         if not aliases:
@@ -442,7 +511,7 @@ def bind_native(memory, base, configured, sut=None):
         originals = {**defaults.get(namespace, {}), **instances}
         for alias, row in aliases.items():
             if alias in originals or row["source"] not in originals:
-                raise ValueError(f"{namespace}.{alias} 的名称已存在或来源实例 {row['source']} 未装配")
+                raise ValueError(f"globals.evaluation_{namespace}_instances · {alias} 的名称已存在或来源实例 {row['source']} 未装配")
             instance = deepcopy(originals[row["source"]])
             if isinstance(instance, str):
                 instance = {"target": instance}
@@ -471,6 +540,6 @@ def bind_native(memory, base, configured, sut=None):
             instances = memory.setdefault(namespace, {})
             active = instances.get(name) or defaults.get(namespace, {}).get(name)
             if not active:
-                raise ValueError(f"{namespace} 的启动实例 {name} 尚未装配")
+                raise ValueError(f"config_source.default.params.values.{key} · 启动实例 {name} 尚未装配")
             instances["default"] = deepcopy(active)
             values[namespace + ".active"] = name

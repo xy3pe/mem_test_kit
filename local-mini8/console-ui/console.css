@@ -3681,3 +3681,13 @@ tr.diff-changed td { background: #fffbeb; }
   .mast nav { min-width: 0; overflow-x: auto; }
   .tasks-panel-head, .tasks-panel-head .kind-pills { flex-wrap: wrap; }
 }
+
+.profile-dialog { width:min(960px,94vw); max-height:85vh; padding:18px; border:1px solid var(--line,#cfcac3); border-radius:8px; color:inherit; }
+.profile-dialog::backdrop { background:#17212b66 }
+.profile-dialog textarea { display:block; width:100%; margin-top:6px; font:13px/1.55 ui-monospace,monospace; }
+.profile-dialog [data-error] { color:#982f16; white-space:pre-line }
+.inventory-filters { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin:12px 0 }
+.inventory-rows { max-height:60vh; overflow:auto }
+.inventory-rows > div { display:grid; grid-template-columns:5rem minmax(0,1fr) 8rem 8rem; gap:8px; align-items:center; padding:7px 0; border-top:1px solid var(--line,#ddd) }
+.inventory-rows code { display:block; overflow-wrap:anywhere; font-size:.84em; font-weight:normal }
+@media (max-width:650px) { .inventory-rows > div { grid-template-columns:4rem minmax(0,1fr) } }

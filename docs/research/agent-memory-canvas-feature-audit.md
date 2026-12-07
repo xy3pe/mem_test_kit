@@ -1,10 +1,84 @@
 # Agent Memory 配置画布特性核对
 
+## 2026-12-07 画布、保存和 YAML 验收
+
+核对上游 `origin/mem2.0@fb3170e0a113`。记忆方案编辑页的「功能清单」与此处使用同一份索引。选择「特性」按原编号查找，选择「原生实现」查看工厂注册目标的可选状态，点击组件名打开画布检查器。[逐项清单](../../template/evaluation/configs/console_feature_inventory.yml)
+
+| 验收项 | 结果 | 核对方法 |
+| --- | --- | --- |
+| 源码功能能否在画布中找到 | 200 项特性、44 项基础 API、79 个工厂命名空间的 180 个具名实现均可查。200 项中，98 项有配置入口、12 项部分可配、28 项属于请求操作、39 项属于部署或集成、4 项在工作台其他页面、13 项属于上游评测、6 项受上游实现限制。 | 逐行比对 Atlas 的名称和代码标识。从固定提交的 Python 语法树独立提取工厂注册，检查每个画布跳转目标存在。对选定源码另列出 392 个可静态识别的字面量读参名及位置。动态生成的键不在该数字内。 |
+| 保存能否发现缺漏或冲突 | 保存前检查字段、具名实例、检索流程、演进模式绑定、特性依赖及模型预设。显式集合维度、精排协议、LLM 实现或推理强度与模型绑定冲突时会报错。修改已保存方案失败时保留原版本。 | 用不存在的参数和检索器、互斥的类型范围、无 Schema 的时序检索、未装配的启动实例和不同维度的模型预设逐项提交。启动时重新核对所选模型。 |
+| 文本和画布能否往返 | 「方案 YAML」保存引擎、SDK/MCP 模式、评测档位、模型引用、能力包和显式覆盖；可粘贴并载入。只读「原生配置 YAML」显示按当前源码和模型装配的 `memory_api`，任务启动时再绑定存储、凭据和执行策略。 | 从保存记录导出、解析、重新计算配置指纹；在 Chrome 中载入非默认 CloudEngine/MCP 方案、保存并重开。重复键和有冲突的 YAML 都会提示。 |
+| 已保存设置能否到达使用方 | 278 个参数定义。87 个布尔开关按适用组件逐一开关，SDK/MCP 共 **348/348** 组原生读回相符。另取 125 个有非默认可选值的枚举和数值字段，326 组中 318 组按预期读回，8 组模型冲突按预期拒绝。 | 表格、字符串和外部服务的全部取值组合不计入这两组数字。独立用例从导入的方案实例化上游递归分块器并实际分块。用归档的 2020 年事实查询 2023 年，启用归档和完整时间线回退时返回该事实，分别关闭其中一个条件后返回空。 |
+
+本轮新增了 CloudEngine 的三项消息路由参数、三个引擎的演进模式绑定表、分块器和关联器的实现选择、时序检索的归档和回退选项、经验抽取条数、工具调用阈值和分层标注阈值。另用 1536 维模型复核了普通 SDK 的默认、L0、L1 向量集合以及冻结配置的默认、Schema 实体集合，现在都继承所选模型的维度。方案显式选择 OpenAI 兼容 Embedding 时经过评测适配器。
+
+仍需调用方或专门环境的事项：
+
+- 部分可配的 12 项在清单中逐项说明范围。例如存储域有默认域控件，9 个命名空间有具名实例编辑器，原生托管模型的运行时热切换尚未进入评测。
+- API 请求、Portal、部署和上游评测程序均可按源码标识查询。模型、数据库、媒体、密钥和权限仍需由实际运行环境提供。
+- 本轮验证覆盖方案保存、任务配置生成和选定原生组件行为。没有启动正式单题评测，也没有对每一种物理后端执行真实读写。
+
+复核入口为[来源和开关矩阵回归](../../tests/integration/local_mini8/test_canvas_source_inventory.py)、[任务装配和原生组件回归](../../tests/integration/local_mini8/test_daily_console.py)、[保存失败与往返回归](../../tests/unit/evaluation/control/test_console_profiles.py)和[浏览器回归](../../tests/e2e/local_mini8/test_plugin_library_labels.cjs)。在项目规定的 Python 测试环境中设置 `CANVAS_AUDIT_ATLAS` 为原始 HTML、`CANVAS_AUDIT_SUT` 为清单固定提交的干净检出，再运行对应 unittest，可复核逐项来源和全部布尔开关。
+
+最终验收中，63 个相关 Python 测试和 4 个 Chrome 测试全部通过。全仓 unittest 运行 841 项，16 项跳过，8 项报错或断言失败，均与改动前复现的竞品并发、精排降级、调度样本数据及日评趋势问题一致。
+
+## 2026-12-07 首轮复核（本轮补齐前）
+
+上次逐行检查了 200 项特性。Phase 70 随后补充了画布和启动快照，之前的“77 项缺失”是修改前的数字。此次重新获取远程默认分支，固定到 `fb3170e0a113d6c067e53ec0b37357e0f97b1b68`。复核发现一处快照引用错误、四个缺少控件的数值参数，以及下表中仍需单独接入的功能。 [上游提交](https://atomgit.com/openJiuwen/agent-memory/commit/fb3170e0a113d6c067e53ec0b37357e0f97b1b68) · [Phase 70 验收](../development/phase-70-canvas-feature-bindings.md)
+
+| 检查对象 | 本次结果 |
+| --- | --- |
+| 特性表 | 200 行的引用文件全部存在。194 行至少有一处上下文原样匹配。逐项重新定位了 BGE 半精度（92、94）、批处理错误策略（120）、接续视图（193）、Portal 嵌入来源和标签页会话（195、196）。195 的旧 HTTP 配置键在当前源码中已废弃。 |
+| 基础 API | 44 行的引用文件全部存在。43 行的上下文原样匹配，第 12 行已重新定位到 `query_ops.py` 的 `delete`。删除、归档、批处理、接续视图等属于请求操作，日评的写入和检索主路径不能覆盖这些操作。 |
+| 工厂注册 | 特性表列出 78 个命名空间。按源码的 `TOP_NAME` 和具名注册扫描，共 79 个命名空间、180 个实现，名单与上次源码核对一致。表外的一个是 `profile_merge`。 |
+| 页面配置目录 | 已运行的本机工作台返回 263 个参数定义、39 个画布节点、8 个能力包、3 种引擎。此次新增 4 个数值参数后，工作区版本的目录为 267 个参数。该上游提交没有静态配置目录，工作台仍从内置定义生成控件。 |
+| 启动配置 | 对目录中全部 86 个布尔参数分别设为真、假，走 SDK 和 MCP 正常配置生成入口。344 次装配均读回期望值。用 BGE 实现检查 BGE 专用开关，给周期画像整理启用 Markdown，并按原生策略表读取带点键的字符串布尔值。 |
+| 枚举和数值 | 另对 119 个可取非默认值的枚举和数值字段做了 316 次装配。真实任务配置合成后，313 次按对应原生路径读回期望值。固定模型预设的 MCP 用例中，模型实现变为 `evaluation_llm`，两组集合的试填维度 1025 均变为模型预设的 1024。此计数覆盖配置传递，未检验每个算子的业务输出。 |
+| 代码增量 | 相比上次的上游提交，三个非合并提交分别修复实体 LINK 的 ES 批量写入、按来源坐标隔离集体日记，并增加 Portal 本机 Agent 管理。前两项改变引擎行为，后一项属于部署管理。三项均未新增方法插件注册。 |
+
+### 本次修正
+
+- **演进器引用关联器。** 在普通 SDK 基线中，演进器引用 `associator.default`。在 MCP 和启用实体检索的 SDK 快照中，以前即使显式设置了 `associator_deep_discovery`，也会因缺少引用而创建匿名 `keyword` 关联器。现在编辑默认关联器后，演进器引用具名实例，并保留其 `associate` 模型角色。已有显式引用优先。 [上游依赖解析](https://atomgit.com/openJiuwen/agent-memory/blob/fb3170e0a113d6c067e53ec0b37357e0f97b1b68/jiuwen_memory/common/factory/factory.py#L229) · [评测演进器](../../template/evaluation/model_access/evolver_adapter.py) · [启动装配](../../template/evaluation/control/canvas_features.py)
+- **补齐四个阈值。** 关联器新增向量余弦相似度、关键词 Jaccard、实体匹配阈值，原生默认分别为 0.7、0.3、0.8。索引构建器新增实体语义匹配阈值，默认 0.95，启用实体索引时用于决定关联已有实体或插入新实体。回归从公共目录读取字段，经过 YAML 回读，检查两个接入方式生成的实例值。 [关联候选](https://atomgit.com/openJiuwen/agent-memory/blob/fb3170e0a113d6c067e53ec0b37357e0f97b1b68/jiuwen_memory/construction/associator_impl/llm_associator.py#L375) · [实体索引](https://atomgit.com/openJiuwen/agent-memory/blob/fb3170e0a113d6c067e53ec0b37357e0f97b1b68/jiuwen_memory/construction/index_builder_impl/entity_index_builder.py#L334) · [控件定义](../../template/evaluation/configs/console_canvas_features.yml)
+
+### 仍缺失或只支持一部分
+
+| 所属组件 | 已接入 | 本次确认的缺口 |
+| --- | --- | --- |
+| 记忆引擎 | 可选 InMemoryEngine、CloudEngine、AgentEngine，均绑定命名的构建、检索、调度和演进组件 | CloudEngine 读取的 `message_type_key`、`default_message_type`、`default_pipeline_name` 没有方案控件；按演进模式指定 `mode_evolvers` 也没有编辑器。 [上游引擎装配](https://atomgit.com/openJiuwen/agent-memory/blob/fb3170e0a113d6c067e53ec0b37357e0f97b1b68/jiuwen_memory/control/engine_impl/cloud_engine.py#L1293) |
+| Schema 抽取器、时序检索 | 实体识别、合并、属性裁剪、查询模式和无日期属性 | 文件选择限内置两份 Schema。查询没有 `include_archived` 或 `fallback_policy=full_timeline` 的控件和请求绑定。前者决定是否纳入归档属性，后者决定区间没有匹配时是否返回完整时间线。 [请求生成](../../template/evaluation/sut/schema_temporal.py) · [上游时间查询](https://atomgit.com/openJiuwen/agent-memory/blob/fb3170e0a113d6c067e53ec0b37357e0f97b1b68/jiuwen_memory/retrieval/schema_temporal/model.py#L526) |
+| 索引构建器、抽取器 | 索引构建器直接选 `hybrid`，另有文档、证据图专项流程。抽取器直接选 4 种实现，经验和视频流程另行装配 | 上游分别注册 7 和 9 种。缺少独立选择 `unified`、`forward`、`fulltext`、`vector` 构建器和 `keyword`、`document_fact`、`dynamic_llm` 抽取器的入口。 |
+| 去重器、分块器、关联器 | 去重规则和作用域可设，默认模型关联器可调整；证据关联器可由任务接续启用 | 去重器的 `keyword/project_team/shadow/vector`、分块器的 `fixed_window/recursive`、默认关联器的 `keyword/llm` 均没有独立实现选择器。 |
+| 检索器、检索数据面 | 图、向量、分层索引可启用，默认域的检索流程和经验分区可设 | 8 种注册的召回器无法按实例逐路组装。请求级 `channels`、层级结果汇总／展开缺少方案入口。具名域策略只暴露 `domain_stores.default` 两项。 |
+| Embedding、图存储、全文存储 | Embedding 可选 OpenAI、BGE-M3。图存储可选内存、KV、nano-graphrag。全文索引使用 Elasticsearch，分片可由专项配置装配 | 缺少独立选择 `hashing`、`neo4j`、openGauss 全文存储的入口。已有 openGauss 选项属于向量存储。 |
+| 经验、分层标注、画像整理 | 已有经验流程、标注实现、画像整理周期及模型 | 经验抽取的 `category_write_limit`、经验评估的 `tool_call_threshold`、标注器的 `layer_annotator_threshold` 缺控件。画像可选合并模型，但不能配置 `globals.memory_consolidation.profile_merge` 的具名或内联实例。 [上游画像装配](https://atomgit.com/openJiuwen/agent-memory/blob/fb3170e0a113d6c067e53ec0b37357e0f97b1b68/jiuwen_memory/api/memory_api_impl/assembly.py#L894) |
+| 实例管理、模型服务 | 19 个组件实例可设 `new_instance`，9 个命名空间可派生具名实例并在启动时选用，支持按角色冻结模型参数 | 其余命名空间没有通用实例编辑器。冻结快照会把模型绑定为评测适配器 `evaluation_llm`，不能通过原生托管接口在运行中替换模型。 |
+| 向量存储、外部精排 | 方案可填默认集合维度、Schema 集合维度和精排协议，模型预设也有相应设置 | 普通 SDK 编译能写入集合维度。任务使用冻结快照时，两组维度都由所选模型预设的 Embedding 维度覆盖；启用并配置外部精排角色时，模型预设也会覆盖画布的 `reranker_dialect`。改模型预设能生效，单独改画布值不能保证生效。 [任务配置合成](../../template/evaluation/control/console_profiles.py) · [快照校验](../../template/evaluation/control/console_sdk_profile.py) |
+| 日评请求 | SDK 和 MCP 都构造历史写入和检索请求 | `procedural`、`middle`、`middle_interval` 在日评历史构造时过滤。任务接续的 `task_id/anchor/duty/view_budget` 需要专门请求和样本。单纯添加画布开关不能验证这些能力。 [历史写入](../../template/evaluation/scripts/canonical_job_worker.py) · [MCP 客户端](../../template/evaluation/sut/mcp_client.py) |
+
+### 原特性表逐项复核索引
+
+每个编号只归到一行。“有相关控件”表示有开关、参数或专项装配入口，受上表所列实现、实例和请求限制。完整业务效果仍需相应样本或服务验证。
+
+| 当前归属 | 数量 | 原表编号 |
+| --- | ---: | --- |
+| 有相关控件或专项装配 | 108 | 1–5、7–14、17–67、76–81、86、89–99、104–115、127–128、139–140、159、171–175、177–179、194 |
+| 请求参数或单次操作 | 30 | 116–126、129–138、180–183、190–193、196 |
+| 部署、集成和门户 | 39 | 15–16、68–75、87–88、101–103、141–155、176、184–189、197–198 |
+| 工作台其他入口或旧编辑器 | 4 | 100、156、161、200 |
+| 上游自带评测程序 | 13 | 157–158、160、162–170、199 |
+| 原生预留、仅存取或已废弃 | 6 | 6、82–85、195 |
+
+本轮覆盖特性表、工厂注册、控件归属和启动配置生成。历史单题有 SDK 和 MCP 主路径的运行观测；本轮未重新跑题。分片实际存取、非默认数据库、视频输入、画像后台任务、技能发布及模型热更新均不计入本轮运行验证。逐种注册实现的所有私有构造参数也未获得运行验证。
+
+## 2026-12-06 历史基线
+
 核对日期为 2026-12-06。Agent Memory 使用远端默认分支 `origin/mem2.0` 的提交 `3527a4c951f26fc9b82e63124b11237c321c163d`。画布取本机工作台实际返回的配置目录与当前方案编辑器。该目录的参考版本为 `f70df2a80e16`，来源标记为 `bundled_fallback`，列出 111 个参数和 8 个能力包。远端提交也未提供工作台查找的两处静态 `config_schema.json`。选用新源码运行，并不会自动增加画布选项。
 
 核对范围为 `agent-memory-atlas.html#features` 的 200 行。编号沿用原表顺序，同一行列出的子选项仍按一项统计。对照依据包括远端源码、画布控件、方案字段投影及 SDK/MCP 启动装配。下文另列在源码里发现的表外参数、插件实现。此轮验证止于配置解析与装配代码，没有运行模型或采集召回结果。
 
-## 缺口概览
+### 当时的缺口概览
 
 | 特性表分组 | 可配 | 部分 | 缺失 | 请求／操作 | 部署／集成 | 其他入口 | 上游评测 | 上游限制 | 合计 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -31,7 +105,7 @@
 | 空间、经验、任务接续 | 可选三个引擎 | 缺少类别路由、层级树、经验整理/技能发布、接续注册表/关系/冲突处理、生命周期策略及隐私规则组件（28–31、46–86、174、177–179） |
 | 引擎与接入 | SDK 或每任务独立 MCP 服务 | MCP 固定使用 Streamable HTTP 和 required 认证；stdio、认证模式和 Swarm/MindVault 接入选项没有方案控件（139–155） |
 
-## 能保存但未进入启动快照的设置
+### 当时能保存但未进入启动快照的设置
 
 用本机 `/api/canonical-profile/resolve` 解析一个 MCP 草案，同时给六个参数设置非默认值。两个字段在方案与 SDK 快照中一致，另外四个只存在于方案解析结果中。
 
@@ -59,7 +133,7 @@
 | `retriever.default.params` | `rerank_enabled`、`rerank_max_query_chars`、`rerank_max_doc_chars`、`secondary_rank_enabled` |
 | `secondary_scorer.default.params` | `score_band`、`importance_weight`、`recency_weight`、`recency_tau_days` |
 
-## 特性表以外的源码发现
+### 当时在特性表以外的源码发现
 
 | 位置 | 远端支持、画布未单独暴露的配置 | 实现依据 |
 | --- | --- | --- |
@@ -69,7 +143,7 @@
 | 时序分支 | `schema_temporal_lookup_batch_threshold`、属性分配系数上下限、实体精排文本上限，以及执行线程数和召回超时。后两项属于执行资源策略。 | [pipeline.py:266](https://atomgit.com/openJiuwen/agent-memory/blob/3527a4c951f26fc9b82e63124b11237c321c163d/jiuwen_memory/retrieval/schema_temporal/pipeline.py#L266)、[pipeline_retriever.py:993](https://atomgit.com/openJiuwen/agent-memory/blob/3527a4c951f26fc9b82e63124b11237c321c163d/jiuwen_memory/retrieval/retriever_impl/pipeline_retriever.py#L993) |
 | 写入上下文 | 使用最近原文的条数 `recent_originals_limit` 与相关记忆数 `related_memories_top_k`。这两项控制演进输入；画布已有的主评 Top K 用于检索评分。 | [orchestrating_evolver.py:2437](https://atomgit.com/openJiuwen/agent-memory/blob/3527a4c951f26fc9b82e63124b11237c321c163d/jiuwen_memory/construction/evolver_impl/orchestrating_evolver.py#L2437) |
 
-## 逐项结果
+### 当时的逐项结果
 
 表中“源码”指上述远端提交的实现。特性表快照中 196 行能在该提交中找到至少一处匹配的带上下文代码片段。其余四行已重新定位（92、94、195、196），其中 195 的行为已经变化。
 
@@ -323,7 +397,7 @@
 | 172 | 当前使用的具名实例<br>`ConfigSource 中 <命名空间>.active` | 缺失 | 不能添加任意具名实例并通过配置源切换 active。 | [active.py:17](https://atomgit.com/openJiuwen/agent-memory/blob/3527a4c951f26fc9b82e63124b11237c321c163d/jiuwen_memory/config/active.py#L17) |
 | 173 | 托管模型配置<br>`assemble_managed_runtime / assemble_managed_server_runtime` | 缺失 | 方案的模型预设用于启动绑定，未开放托管运行时和后续配置叠加。 | [assembly.py:1470](https://atomgit.com/openJiuwen/agent-memory/blob/3527a4c951f26fc9b82e63124b11237c321c163d/jiuwen_memory/api/memory_api_impl/assembly.py#L1470)、[managed_assembly.py:37](https://atomgit.com/openJiuwen/agent-memory/blob/3527a4c951f26fc9b82e63124b11237c321c163d/jiuwen_memory/api/memory_api_impl/managed_assembly.py#L37) |
 
-## 插件实现对照
+### 当时的插件实现对照
 
 从远端 `jiuwen_memory/` 的 Python 工厂读取 `TOP_NAME` 和直接声明的 `@…Producer.register("实现名")`。下表覆盖 79 个命名空间，其中 78 个出现在特性表的注册清单。表内列出静态注册名；评测工程另外注册的实现另行标明。能看到内置依赖、或可编辑少数参数，并不代表允许切换其实现。 [画布目录](../../template/evaluation/control/console_sdk_profile.py) · [方案控件归属](../../local-mini8/console-ui/profile-editor.js) · [评测演进器](../../template/evaluation/model_access/evolver_adapter.py)
 
@@ -342,7 +416,7 @@
 | `classifier` | `keyword`、`llm` | 在演进器中选 keyword、llm | [keyword_classifier.py:100](https://atomgit.com/openJiuwen/agent-memory/blob/3527a4c951f26fc9b82e63124b11237c321c163d/jiuwen_memory/construction/classifier_impl/keyword_classifier.py#L100) |
 | `config_source` | `dict`、`overlay`、`yaml_defaults` | 无实现选择器 | [dict_config_source.py:42](https://atomgit.com/openJiuwen/agent-memory/blob/3527a4c951f26fc9b82e63124b11237c321c163d/jiuwen_memory/config/config_source_impl/dict_config_source.py#L42) |
 | `conflict_resolver` | `chain`、`llm`、`recency`、`verification` | 无实现选择器 | [strategies.py:115](https://atomgit.com/openJiuwen/agent-memory/blob/3527a4c951f26fc9b82e63124b11237c321c163d/jiuwen_memory/construction/conflict_resolver_impl/strategies.py#L115) |
-| `constructor` | `document`、`evidence_graph`、`forward`、`fulltext`、`hybrid`、`unified`、`vector` | function Object() { [native code] } | [document_index_builder.py:139](https://atomgit.com/openJiuwen/agent-memory/blob/3527a4c951f26fc9b82e63124b11237c321c163d/jiuwen_memory/construction/index_builder_impl/document_index_builder.py#L139) |
+| `constructor` | `document`、`evidence_graph`、`forward`、`fulltext`、`hybrid`、`unified`、`vector` | 可直接选择 `hybrid` | [document_index_builder.py:139](https://atomgit.com/openJiuwen/agent-memory/blob/3527a4c951f26fc9b82e63124b11237c321c163d/jiuwen_memory/construction/index_builder_impl/document_index_builder.py#L139) |
 | `continuity` | `local` | 无实现选择器 | [service.py:1758](https://atomgit.com/openJiuwen/agent-memory/blob/3527a4c951f26fc9b82e63124b11237c321c163d/jiuwen_memory/control/continuity_impl/service.py#L1758) |
 | `cryptography` | `local` | 无实现选择器 | [local_envelope.py:837](https://atomgit.com/openJiuwen/agent-memory/blob/3527a4c951f26fc9b82e63124b11237c321c163d/jiuwen_memory/common/security/cryptography/cryptography_impl/local_envelope.py#L837) |
 | `curator` | `experience` | 无实现选择器 | [experience_curator.py:1203](https://atomgit.com/openJiuwen/agent-memory/blob/3527a4c951f26fc9b82e63124b11237c321c163d/jiuwen_memory/construction/curator_impl/experience_curator.py#L1203) |
@@ -409,7 +483,7 @@
 | `workload_guard` | `semaphore` | 无实现选择器 | [semaphore_guard.py:58](https://atomgit.com/openJiuwen/agent-memory/blob/3527a4c951f26fc9b82e63124b11237c321c163d/jiuwen_memory/common/security/protection/protection_impl/semaphore_guard.py#L58) |
 | `write` | `grouped`、`sequential` | 无实现选择器 | [grouped.py:455](https://atomgit.com/openJiuwen/agent-memory/blob/3527a4c951f26fc9b82e63124b11237c321c163d/jiuwen_memory/control/write_orchestrator_impl/grouped.py#L455) |
 
-## 核对依据
+### 当时的核对依据
 
 输入特性表为本地提供的 `agent-memory-atlas.html`，SHA-256 为 `81721db5b529593dbced920abb59efc09fc5bcdacf702c8e6be2d86e1dfcc47f`。画布以当前本机工作区版本为准，`profile-editor.js` 的 SHA-256 为 `06aea8c4715c1a6c608121349c0543cecb0a065152943ca67c6de4ed8ef00f03`。
 

@@ -8,7 +8,9 @@ when older commits do not ship a static schema file.
 
 from __future__ import annotations
 
+import ast
 import json
+from functools import lru_cache
 import math
 from pathlib import Path
 import re
@@ -18,12 +20,43 @@ from . import canonical_method_profile as cmp_mod
 from . import console_sdk_profile as sdk
 from .memory_overrides import ENGINES, PARAMETERS
 
-REFERENCE_REVISION = "3527a4c951f26fc9b82e63124b11237c321c163d"
+REFERENCE_REVISION = "fb3170e0a113d6c067e53ec0b37357e0f97b1b68"
 
 _KEY_PATH_RE = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*){0,6}$")
 _VALID_PARAM_TYPES = frozenset({"boolean", "integer", "number", "enum", "text"})
 _MAX_SCHEMA_BYTES = 512 * 1024
 _SCHEMA_CANDIDATES = ("config_schema.json", "docs/config_schema.json")
+
+
+@lru_cache(maxsize=2)
+def source_parameter_reads(sut, revision):
+    """Index literal reads in the selected immutable SUT without importing its plugins."""
+    root = Path(sut)
+    if not (root / "jiuwen_memory").is_dir():
+        raise ValueError("当前执行环境缺少 Agent Memory 源码目录")
+    readers = {}
+    for source in sorted((root / "jiuwen_memory").rglob("*.py")):
+        if source.is_symlink():
+            continue
+        module = ast.parse(source.read_text(encoding="utf-8"))
+        for call in ast.walk(module):
+            if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Attribute):
+                continue
+            fn = call.func
+            if fn.attr == "cfg_get":
+                offset = 1
+            elif fn.attr == "get" and ast.unparse(fn.value) in {
+                "config", "config.params", "config.ctx.globals", "ctx.globals", "globals_config",
+            }:
+                offset = 0
+            else:
+                continue
+            if len(call.args) <= offset:
+                continue
+            key = call.args[offset]
+            if isinstance(key, ast.Constant) and isinstance(key.value, str):
+                readers.setdefault(key.value, set()).add(f"{source.relative_to(root)}:{call.lineno}")
+    return {"revision": revision, "parameters": {key: sorted(values) for key, values in sorted(readers.items())}}
 
 
 def _bundled_parameters() -> dict[str, dict[str, Any]]:
