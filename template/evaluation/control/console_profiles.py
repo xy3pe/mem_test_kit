@@ -1321,12 +1321,14 @@ def compile_profile_to_console_config(
             legacy_fields = cmp_mod.to_console_fields(method)
         else:
             legacy_fields = method
+        from . import daily_console as dc_mod
+
         base_cfg.update({
             "engine": legacy_fields.get("engine", DEFAULT_ENGINE),
             "access_mode": legacy_fields.get("access_mode", "sdk"),
             "backend_mode": str(rt.get("backend_mode") or "ephemeral-docker"),
             "sut_source": sut_source.normalize_sut_source(sut_source_cfg, allow_local=allow_local),
-            "workers": int(rt.get("workers") or 32),
+            "workers": int(rt.get("workers") or dc_mod.default_workers()),
             "infer": bool(legacy_fields.get("infer", False)),
             "classifier": str(legacy_fields.get("classifier") or "keyword"),
             "rewrite": bool(legacy_fields.get("rewrite", False)),

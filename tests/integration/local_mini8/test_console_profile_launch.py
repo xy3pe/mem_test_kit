@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 import threading
@@ -155,8 +156,14 @@ class ConsoleProfileHttpAndSuiteTests(unittest.TestCase):
         mp = profiles.list_model_profiles(self.root, kit=ROOT)[0]
         mp["roles"]["judge_llm"]["model"] = "Judge-Special-V1"
         mp["roles"]["qa_llm"]["model"] = "QA-Special-V1"
-        cfg = profiles.compile_profile_to_console_config(sp, mp, sample="mini", bench=self.bench)
-        self.assertEqual(cfg["workers"], 32)
+        with mock.patch.dict(os.environ, {"MINI8_WORKERS": ""}, clear=False):
+            cfg = profiles.compile_profile_to_console_config(sp, mp, sample="mini", bench=self.bench)
+            self.assertEqual(cfg["workers"], 16)
+            self.assertEqual(daily_console.defaults(self.bench)["default_workers"], 16)
+        with mock.patch.dict(os.environ, {"MINI8_WORKERS": "20"}, clear=False):
+            cfg_env = profiles.compile_profile_to_console_config(sp, mp, sample="mini", bench=self.bench)
+            self.assertEqual(cfg_env["workers"], 20)
+            self.assertEqual(daily_console.defaults(self.bench)["default_workers"], 20)
         self.assertEqual(cfg["backend_mode"], "ephemeral-docker")
         self.assertEqual(cfg["cache_scope"], "shared_ro")
         meta = profiles.profile_metadata_for_target(sp, mp)

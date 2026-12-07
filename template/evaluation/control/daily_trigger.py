@@ -327,7 +327,11 @@ def routine_suite_targets(
                     sp,
                     model,
                     sample="extended",
-                    runtime={"cache_scope": "shared", "backend_mode": "ephemeral-docker", "workers": 32},
+                    runtime={
+                        "cache_scope": "shared",
+                        "backend_mode": "ephemeral-docker",
+                        "workers": daily_console.default_workers(),
+                    },
                     task_root=root,
                 )
                 if model is not None
@@ -1018,9 +1022,11 @@ def _register_daily_console_tasks(
     except (TypeError, ValueError):
         max_tokens = 65536
     try:
-        default_workers = int(_resolve_env_placeholder(suite_defaults.get("workers"), 32))
+        default_workers = int(
+            _resolve_env_placeholder(suite_defaults.get("workers"), daily_console.default_workers())
+        )
     except (TypeError, ValueError):
-        default_workers = 32
+        default_workers = daily_console.default_workers()
 
     created_iso = utc_now_iso()
     task_ids: list[str] = []
