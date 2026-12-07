@@ -908,6 +908,9 @@ def _materialize_routine_suite(
     *,
     sampling_override: Path | None = None,
     model_profile: dict[str, Any] | None = None,
+    trigger_source: str = "",
+    is_official_main: bool = True,
+    is_sweep: bool = False,
 ) -> Path:
     """Write a frozen suite.json derived from console routine/profile configs for daily_runner."""
     suite_dir = batch_dir / ".console-suite"
@@ -958,6 +961,9 @@ def _materialize_routine_suite(
             built_targets.insert(0, prep)
     frozen_suite = {
         **base_suite,
+        "trigger_source": str(trigger_source or ""),
+        "is_official_main": bool(is_official_main),
+        "is_sweep": bool(is_sweep),
         "targets": built_targets,
     }
     suite_path = suite_dir / "suite.json"
@@ -1316,6 +1322,9 @@ def start_daily_run(
                 selected_targets,
                 sampling_override=sampling_config_path if explicit_sampling_override else None,
                 model_profile=model_profile,
+                trigger_source=trigger_source,
+                is_official_main=is_official_main,
+                is_sweep=is_sweep_run,
             )
         else:
             suite_config = run_kit / "local-mini8" / "daily_suite.yml"

@@ -623,6 +623,103 @@ class ConsoleProfileHttpAndSuiteTests(unittest.TestCase):
         self.assertEqual(entry["commit"], "ed2677c270ef")
         self.assertEqual(entry["sut_ref"], "mem2.0")
 
+    def test_profile_suite_competitors_excluded_from_official_daily_and_unexpanded_env_ignored(self):
+        from daily_runner import build_daily_trend
+        from evaluation.control import console_profiles
+
+        # 1. Batch with non-official agent_memory + competitors (like 2026-12-07_10-54-24)
+        # must exclude ALL targets (including competitors) from official_only catalog and daily trend.
+        def _write_report(batch_id: str, run_name: str, subject_id: str, subject_name: str, score: float, extra_s1=None):
+            d = self.reports / batch_id / run_name
+            d.mkdir(parents=True, exist_ok=True)
+            s1 = {
+                "subject_id": subject_id,
+                "subject_name": subject_name,
+                "subject_type": "agent_memory" if subject_id == "agent_memory" else "competitor",
+                "selection": {"selection_key": "daily-v1-422"},
+                **(extra_s1 or {}),
+            }
+            (d / "daily_eval_report.json").write_text(
+                json.dumps({
+                    "1_test_subject": s1,
+                    "2_config_group": {"config_group": run_name.split("__", 1)[-1], "primary_cutoff": 50},
+                    "3_question_results_and_accuracy": {
+                        "overall_accuracy": {
+                            "planned_questions": 422,
+                            "succeeded_questions": 422,
+                            "overall_mean_score_percent": score,
+                        }
+                    },
+                    "4_question_token_usage_by_stage": {"totals_by_stage": {"all_llm": {}, "all_embedding": {}}},
+                    "6_cache_hit_rate_stats": {"llm_cache": {}, "embedding_cache": {}},
+                }),
+                encoding="utf-8",
+            )
+
+        # Formal daily baseline (should stay in official_only and primary_rows)
+        formal_bid = "2026-12-05_00-00-13"
+        _write_report(
+            formal_bid,
+            "agent_memory__baseline_top50",
+            "agent_memory",
+            "Agent Memory",
+            56.07,
+            {"repository": "https://gitcode.com/openJiuwen/agent-memory.git", "ref": "mem2.0", "is_official_main": True},
+        )
+        _write_report(formal_bid, "resurface__resurface_default_top50", "resurface", "Resurface", 64.79)
+
+        # Comparison suite with non-official agent_memory + competitors (must be excluded wholly)
+        comp_bid = "2026-12-07_10-54-24"
+        _write_report(
+            comp_bid,
+            "agent_memory__baseline_top50",
+            "agent_memory",
+            "Agent Memory",
+            57.49,
+            {"repository": "https://gitcode.com/openJiuwen/agent-memory.git", "ref": "mem2.0", "is_official_main": False, "is_custom_branch": True},
+        )
+        _write_report(comp_bid, "resurface__resurface_default_top50", "resurface", "Resurface", 64.79)
+        _write_report(comp_bid, "mnemotree__mnemotree_default_top50", "mnemotree", "mnemotree", 68.4)
+
+        # Competitor-only comparison suite marked via .console-suite/suite.json (must also be excluded)
+        comp_only_bid = "2026-12-07_14-00-00"
+        _write_report(comp_only_bid, "resurface__resurface_default_top50", "resurface", "Resurface", 64.79)
+        cs_dir = self.reports / comp_only_bid / ".console-suite"
+        cs_dir.mkdir(parents=True, exist_ok=True)
+        (cs_dir / "suite.json").write_text(
+            json.dumps({"trigger_source": "profile_suite", "is_official_main": False, "targets": []}),
+            encoding="utf-8",
+        )
+
+        code, cat = self._req("GET", "/api/daily-reports?official_only=1")
+        self.assertEqual(code, 200)
+        dates = [d["date"] for d in cat["days"]]
+        self.assertIn(formal_bid, dates)
+        self.assertNotIn(comp_bid, dates)
+        self.assertNotIn(comp_only_bid, dates)
+
+        trend = build_daily_trend(self.reports)
+        primary_batches = {r["batch_id"] for r in trend["primary_rows"]}
+        self.assertIn(formal_bid, primary_batches)
+        self.assertNotIn(comp_bid, primary_batches)
+        self.assertNotIn(comp_only_bid, primary_batches)
+
+        # 2. Unexpanded shell command substitutions in local.env or process env are ignored
+        env_path = self.bench / "mem_test_kit" / "local-mini8" / "local.env"
+        env_path.parent.mkdir(parents=True, exist_ok=True)
+        env_path.write_text(
+            'export EMBED_API_KEY="$(awk -F= \'/^KEY=/{print $2}\' foo)"\n'
+            'export EMBED_BASE_URL="https://api.siliconflow.cn/v1"\n',
+            encoding="utf-8",
+        )
+        merged = console_profiles.effective_credential_env(
+            {"EMBED_API_KEY": "$(awk foo)"},
+            kit=self.bench / "isolated-kit",
+            bench=self.bench,
+        )
+        self.assertNotIn("EMBED_API_KEY", merged)
+        self.assertEqual(merged.get("EMBED_BASE_URL"), "https://api.siliconflow.cn/v1")
+
 
 if __name__ == "__main__":
     unittest.main()
