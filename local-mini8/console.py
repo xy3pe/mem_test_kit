@@ -159,15 +159,52 @@ def _parse_daily_report_entry(
     }
 
 
-def _daily_reports_catalog(reports_dir: Path, *, official_only: bool = False) -> dict:
+def _batch_suite_non_official(day_dir: Path) -> bool:
+    suite_path = day_dir / ".console-suite" / "suite.json"
+    if not suite_path.is_file():
+        return False
+    try:
+        doc = json.loads(suite_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(doc, dict):
+        return False
+    return str(doc.get("trigger_source") or "").strip() == "profile_suite" or (
+        doc.get("is_official_main") is False
+    )
+
+
+def _profile_suite_batch_ids(task_root: Path | None) -> set[str]:
+    if task_root is None or not Path(task_root).is_dir():
+        return set()
+    out: set[str] = set()
+    for tfile in Path(task_root).glob("*/task.json"):
+        try:
+            doc = json.loads(tfile.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(doc, dict) and str(doc.get("trigger_source") or "").strip() == "profile_suite":
+            bid = str(doc.get("daily_batch_id") or "").strip()
+            if bid:
+                out.add(bid)
+    return out
+
+
+def _daily_reports_catalog(
+    reports_dir: Path,
+    *,
+    official_only: bool = False,
+    task_root: Path | None = None,
+) -> dict:
     root = reports_dir.resolve()
     if not root.is_dir():
         return {"available": False, "reports_dir": str(root), "has_trend": False, "days": []}
+    non_official_batches = _profile_suite_batch_ids(task_root)
     days = []
     for day_dir in sorted(root.iterdir(), key=lambda p: p.name, reverse=True):
         if not day_dir.is_dir() or not DATE_DIR_RE.fullmatch(day_dir.name):
             continue
-        runs = []
+        raw_entries = []
         for sub in sorted(day_dir.iterdir(), key=lambda p: p.name):
             if not sub.is_dir() or not RUN_NAME_RE.fullmatch(sub.name):
                 continue
@@ -181,11 +218,27 @@ def _daily_reports_catalog(reports_dir: Path, *, official_only: bool = False) ->
             )
             if cached is None:
                 continue
-            if official_only and not cached["is_formal_daily"]:
-                continue
             entry = dict(cached)
             entry["has_html"] = (sub / "daily_eval_report.html").is_file()
-            runs.append(entry)
+            raw_entries.append(entry)
+        if not raw_entries:
+            continue
+        agent_entries = [
+            item for item in raw_entries if item.get("subject_id") == "agent_memory"
+        ]
+        batch_non_official = (
+            day_dir.name in non_official_batches
+            or _batch_suite_non_official(day_dir)
+            or (
+                bool(agent_entries)
+                and all(not bool(item.get("is_official_main", True)) for item in agent_entries)
+            )
+        )
+        if batch_non_official:
+            for item in raw_entries:
+                item["is_official_main"] = False
+                item["is_formal_daily"] = False
+        runs = [item for item in raw_entries if not official_only or item["is_formal_daily"]]
         if runs:
             days.append({
                 "date": day_dir.name,
@@ -835,7 +888,14 @@ class Handler(BaseHTTPRequestHandler):
             if not post and path == "/api/daily-reports":
                 query_params = dict(parse_qsl(url.query))
                 official_only = str(query_params.get("official_only") or "").strip().lower() in {"1", "true", "yes"}
-                return self.respond(200, _daily_reports_catalog(_daily_reports_root(self.server), official_only=official_only))
+                return self.respond(
+                    200,
+                    _daily_reports_catalog(
+                        _daily_reports_root(self.server),
+                        official_only=official_only,
+                        task_root=root,
+                    ),
+                )
             if not post and path == "/api/daily/runs":
                 live_rev, _ = sut_source.latest_official_main_revision(
                     self.server.bench, self.server.revision, self.server.tags

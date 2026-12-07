@@ -467,6 +467,8 @@ def _parse_local_env_file(path: Path, base_env: Mapping[str, str] | None = None)
             expanded = var_ref_re.sub(_sub, raw_inner)
         else:
             expanded = raw_inner
+        if "$(" in expanded or "`" in expanded:
+            continue
         parsed[key] = expanded
         resolved_env[key] = expanded
     return parsed
@@ -494,7 +496,13 @@ def effective_credential_env(
     env = dict(os.environ if base_env is None else base_env)
     file_vals = load_local_env_values(kit, bench, base_env=env)
     merged = dict(file_vals)
-    merged.update({k: v for k, v in env.items() if str(v).strip()})
+    merged.update(
+        {
+            k: v
+            for k, v in env.items()
+            if str(v).strip() and "$(" not in str(v) and "`" not in str(v)
+        }
+    )
     return merged
 
 

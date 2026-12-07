@@ -499,6 +499,17 @@ def _is_report_official_main(subject_section: Mapping[str, Any]) -> bool:
     return not bool(subject_section.get("is_custom_branch"))
 
 
+def _batch_suite_meta(date_dir: Path) -> dict[str, Any]:
+    suite_path = date_dir / ".console-suite" / "suite.json"
+    if not suite_path.is_file():
+        return {}
+    try:
+        doc = json.loads(suite_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return doc if isinstance(doc, dict) else {}
+
+
 def build_daily_trend(reports_root: Path) -> dict[str, Any]:
     """Aggregate all preserved daily subject reports across dates into a trend table."""
     root = Path(reports_root).resolve()
@@ -507,6 +518,13 @@ def build_daily_trend(reports_root: Path) -> dict[str, Any]:
         for date_dir in sorted(root.iterdir()):
             if not date_dir.is_dir() or not _DATE_DIR_RE.match(date_dir.name):
                 continue
+            suite_meta = _batch_suite_meta(date_dir)
+            suite_trigger_source = str(suite_meta.get("trigger_source") or "").strip()
+            suite_is_profile_suite = suite_trigger_source == "profile_suite"
+            suite_marked_non_official = suite_is_profile_suite or (
+                suite_meta.get("is_official_main") is False
+            )
+            batch_rows: list[dict[str, Any]] = []
             for run_dir in sorted(date_dir.iterdir()):
                 if (
                     not run_dir.is_dir()
@@ -619,7 +637,7 @@ def build_daily_trend(reports_root: Path) -> dict[str, Any]:
                     cfg_fp = str(pm_s2.get("config_fingerprint") or s2.get("method_fingerprint") or "")[:12]
                     sut_model = str(llm_s2.get("model") or "")
                     judge_model = str(judge_s2.get("model") or pm_s2.get("judge_model") or sut_model)
-                    rows.append(
+                    batch_rows.append(
                         {
                             "run_date": str(s1.get("run_date") or date_dir.name)[:10],
                             "batch_id": date_dir.name,
@@ -686,6 +704,20 @@ def build_daily_trend(reports_root: Path) -> dict[str, Any]:
                     )
                 except (OSError, ValueError, KeyError, TypeError, AttributeError):
                     continue
+            agent_rows = [
+                item for item in batch_rows if item.get("subject_id") == "agent_memory"
+            ]
+            batch_non_official = suite_marked_non_official or (
+                bool(agent_rows)
+                and all(not bool(item.get("is_official_main", True)) for item in agent_rows)
+            )
+            if batch_non_official:
+                for item in batch_rows:
+                    item["is_official_main"] = False
+                    item["is_custom_branch"] = True
+                    if suite_is_profile_suite:
+                        item["is_profile_suite"] = True
+            rows.extend(batch_rows)
 
     rows.sort(
         key=lambda item: (
@@ -747,7 +779,9 @@ def build_daily_trend(reports_root: Path) -> dict[str, Any]:
         else:
             row["delta_mean_score_percent"] = None
             row["is_primary_daily_run"] = False
-            if row.get("is_custom_branch"):
+            if row.get("is_profile_suite"):
+                row["archive_reason"] = "对比实验/参数扫描（不纳入主趋势）"
+            elif row.get("is_custom_branch"):
                 label = row.get("sut_ref") or row.get("repository") or "自定义分支"
                 row["archive_reason"] = f"自定义分支/Fork（{label}）"
             elif row.get("is_smoke"):
