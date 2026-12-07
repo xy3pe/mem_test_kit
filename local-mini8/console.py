@@ -864,6 +864,9 @@ class Handler(BaseHTTPRequestHandler):
                             batch_id,
                             task_root=root,
                             confirm_batch_id=confirm_bid,
+                            on_trend_invalidate=lambda p: (
+                                write_daily_trend(p) if _daily_reports_catalog(p)["days"] else None
+                            ),
                         ),
                     )
                 if not post and not delete and action is None:

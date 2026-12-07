@@ -187,22 +187,97 @@
     const catalog = await api("/api/explorer");
     if (!isCurrent()) return;
 
-    const formatTaskOption = (t) => {
-      const st = statusLabels[t.status] || t.status || "";
-      const scoreTxt = t.score != null ? ` · ${percent(t.score)}` : "";
-      return `${t.name}${st ? ` · ${st}` : ""}${scoreTxt}`;
+    const fmtShortTime = (iso) => {
+      if (!iso) return "";
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return "";
+      const s = d.toLocaleString("zh-CN", {
+        timeZone: "Asia/Shanghai",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      });
+      return s.replace(/\//g, "-");
     };
-    const sources = catalog.tasks.map((t) => [t.id, formatTaskOption(t)]);
-    if (catalog.mcp) sources.push(["mcp", "本机 MCP 运行时 · 实时"]);
+    const fmtBatchHeader = (bid) =>
+      String(bid || "").replace(/^(\d{4}-\d{2}-\d{2})_(\d{2})-(\d{2})-(\d{2})$/, "$1 $2:$3:$4");
+    const taskKindLabel = (t) => {
+      if (t.id === "mcp") return "MCP 实时";
+      if (!t.daily_batch_id) return "单任务";
+      if (t.trigger_source === "profile_suite") return t.daily_is_sweep ? "参数扫描" : "对比实验";
+      if (t.trigger_source === "daily_schedule") return "每日例行";
+      return "手动例行";
+    };
+    const taskEntries = catalog.tasks.map((t) => {
+      const kind = taskKindLabel(t);
+      const timeTxt = t.daily_batch_id
+        ? fmtBatchHeader(t.daily_batch_id).slice(5, 16)
+        : fmtShortTime(t.started || t.created);
+      const st = statusLabels[t.status] || t.status || "";
+      const metricTxt =
+        t.score != null
+          ? percent(t.score)
+          : t.planned
+            ? `${t.completed ?? 0}/${t.planned} 题`
+            : "";
+      const metaParts = [
+        timeTxt,
+        t.cutoff ? `Top ${t.cutoff}` : "",
+        t.sut_ref ? t.sut_ref : "",
+        t.commit ? t.commit.slice(0, 8) : "",
+        `#${String(t.id || "").slice(0, 8)}`,
+      ].filter(Boolean);
+      const searchText = [
+        t.name,
+        t.id,
+        t.daily_batch_id,
+        fmtBatchHeader(t.daily_batch_id),
+        kind,
+        st,
+        t.sut_ref,
+        t.commit,
+        timeTxt,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return {
+        ...t,
+        kind,
+        timeTxt,
+        statusLabel: st,
+        metricTxt,
+        metaLine: metaParts.join(" · "),
+        searchText,
+      };
+    });
+    if (catalog.mcp) {
+      taskEntries.push({
+        id: "mcp",
+        name: "本机 MCP 运行时",
+        kind: "MCP 实时",
+        timeTxt: "实时",
+        status: "running",
+        statusLabel: "实时",
+        metricTxt: "",
+        metaLine: "Streamable HTTP · 实时连接",
+        daily_batch_id: "",
+        has_report: false,
+        searchText: "mcp 本机 实时 运行时",
+      });
+    }
+    const entryById = new Map(taskEntries.map((x) => [x.id, x]));
 
     const cleanQuery = String(query || "").split("#")[0];
     const params = new URLSearchParams(cleanQuery);
-    const initialTask = params.get("task") || sources[0]?.[0];
-    if (initialTask && !sources.some(([id]) => id === initialTask)) {
+    const initialTask = params.get("task") || taskEntries[0]?.id;
+    if (initialTask && !entryById.has(initialTask)) {
       main.innerHTML = `<div class="head"><div><h1>记忆检视</h1><small>指定任务没有可检视的记忆快照。</small></div><div class="actions">${btn("#/tasks", "返回任务管理")}</div></div>`;
       return;
     }
-    if (!sources.length) {
+    if (!taskEntries.length) {
       main.innerHTML = `<div class="head"><div><h1>记忆检视</h1><small>查看被测 Agent Memory 写入记忆库的快照、关联错题与底层索引。</small></div></div>` +
         empty("尚无可检视的任务", "启动 Agent Memory 评测任务后，这里会显示离线记忆快照、关联题目与执行日志。");
       return;
@@ -213,9 +288,22 @@
         <header class="mi-topbar">
           <div class="mi-topbar-left">
             <h1 class="mi-title">记忆检视</h1>
-            <select id="mi-task" class="mi-task-select" aria-label="选择评测任务或数据来源">
-              ${sources.map(([id, label]) => opt(id, label, initialTask)).join("")}
-            </select>
+            <div class="mi-task-picker" id="mi-task-picker">
+              <input type="hidden" id="mi-task" value="${escapeHTML(initialTask)}" />
+              <button type="button" id="mi-task-trigger" class="mi-task-trigger" aria-haspopup="listbox" aria-expanded="false" aria-label="选择评测任务或数据来源"></button>
+              <div id="mi-task-popover" class="mi-task-popover" hidden>
+                <div class="mi-task-pop-head">
+                  <input type="search" id="mi-task-search" placeholder="搜索方案名、批次时间、分支、commit 或 #ID…" aria-label="筛选任务" />
+                  <div class="mi-seg-pills mi-task-filters" id="mi-task-filters" role="group" aria-label="快捷筛选">
+                    <button type="button" data-tf="all" aria-pressed="true">全部 (${taskEntries.length})</button>
+                    <button type="button" data-tf="running" aria-pressed="false">运行中</button>
+                    <button type="button" data-tf="report" aria-pressed="false">有报告</button>
+                    <button type="button" data-tf="single" aria-pressed="false">单任务</button>
+                  </div>
+                </div>
+                <div id="mi-task-list" class="mi-task-list" role="listbox" aria-label="可选评测任务"></div>
+              </div>
+            </div>
           </div>
           <div class="mi-topbar-right">
             <span id="mi-mode-pill" class="mi-mode-pill is-snapshot" title="正在检测存储后端状态">○ 加载中…</span>
@@ -286,6 +374,145 @@
       </div>`;
 
     const taskSel = main.querySelector("#mi-task");
+    const taskPicker = main.querySelector("#mi-task-picker");
+    const taskTrigger = main.querySelector("#mi-task-trigger");
+    const taskPopover = main.querySelector("#mi-task-popover");
+    const taskSearch = main.querySelector("#mi-task-search");
+    const taskFilters = main.querySelector("#mi-task-filters");
+    const taskList = main.querySelector("#mi-task-list");
+    let taskPopFilter = "all";
+
+    function renderTaskTrigger() {
+      const cur = entryById.get(taskSel.value) || taskEntries[0];
+      if (!cur) return;
+      const badgeCls =
+        cur.status === "running"
+          ? "is-live"
+          : cur.status === "succeeded"
+            ? "is-pass"
+            : cur.status === "failed" || cur.status === "interrupted"
+              ? "is-fail"
+              : "";
+      const summaryParts = [
+        cur.timeTxt,
+        cur.metricTxt,
+        cur.id !== "mcp" ? `#${cur.id.slice(0, 8)}` : "",
+      ].filter(Boolean);
+      taskTrigger.title = `${cur.name} · ${cur.kind} · ${cur.metaLine}`;
+      taskTrigger.innerHTML = `
+        <span class="mi-tt-main">
+          <strong class="mi-tt-name">${escapeHTML(cur.name)}</strong>
+          <span class="mi-tt-kind">${escapeHTML(cur.kind)}</span>
+          ${cur.statusLabel ? `<span class="mi-badge ${badgeCls}">${escapeHTML(cur.statusLabel)}</span>` : ""}
+          ${summaryParts.length ? `<span class="mi-tt-meta">${escapeHTML(summaryParts.join(" · "))}</span>` : ""}
+        </span>
+        <span class="mi-tt-caret" aria-hidden="true">▾</span>`;
+    }
+
+    function renderTaskPopoverList() {
+      const q = (taskSearch.value || "").trim().toLowerCase();
+      const filtered = taskEntries.filter((t) => {
+        if (taskPopFilter === "running" && t.status !== "running" && t.status !== "queued") return false;
+        if (taskPopFilter === "report" && !t.has_report) return false;
+        if (taskPopFilter === "single" && (t.daily_batch_id || t.id === "mcp")) return false;
+        if (q && !t.searchText.includes(q)) return false;
+        return true;
+      });
+      if (!filtered.length) {
+        taskList.innerHTML = '<div class="mi-task-empty">没有匹配的评测任务</div>';
+        return;
+      }
+      // Preserve chronological order while grouping consecutive/same-batch items cleanly.
+      const groups = [];
+      const groupMap = new Map();
+      for (const t of filtered) {
+        const gKey = t.id === "mcp" ? "__mcp__" : t.daily_batch_id ? `batch:${t.daily_batch_id}` : "__single__";
+        if (!groupMap.has(gKey)) {
+          const gLabel =
+            gKey === "__mcp__"
+              ? "实时运行时"
+              : gKey === "__single__"
+                ? "单任务评测"
+                : `${t.kind} · ${fmtBatchHeader(t.daily_batch_id)}`;
+          const grp = { key: gKey, label: gLabel, items: [] };
+          groupMap.set(gKey, grp);
+          groups.push(grp);
+        }
+        groupMap.get(gKey).items.push(t);
+      }
+      const curId = taskSel.value;
+      taskList.innerHTML = groups
+        .map(
+          (g) => `
+          <div class="mi-task-group">
+            <div class="mi-task-group-head">${escapeHTML(g.label)}</div>
+            ${g.items
+              .map((t) => {
+                const selected = t.id === curId;
+                const badgeCls =
+                  t.status === "running"
+                    ? "is-live"
+                    : t.status === "succeeded"
+                      ? "is-pass"
+                      : t.status === "failed" || t.status === "interrupted"
+                        ? "is-fail"
+                        : "";
+                return `<button type="button" role="option" class="mi-task-opt${selected ? " is-selected" : ""}" data-task-opt="${escapeHTML(t.id)}" aria-selected="${selected}">
+                  <div class="mi-task-opt-top">
+                    <strong>${escapeHTML(t.name)}</strong>
+                    <span class="mi-task-opt-right">
+                      ${t.metricTxt ? `<span class="mi-task-opt-metric">${escapeHTML(t.metricTxt)}</span>` : ""}
+                      ${t.statusLabel ? `<span class="mi-badge ${badgeCls}">${escapeHTML(t.statusLabel)}</span>` : ""}
+                    </span>
+                  </div>
+                  <div class="mi-task-opt-meta">${escapeHTML(t.metaLine)}</div>
+                </button>`;
+              })
+              .join("")}
+          </div>`,
+        )
+        .join("");
+    }
+
+    function setTaskPopoverOpen(open) {
+      taskPopover.hidden = !open;
+      taskTrigger.setAttribute("aria-expanded", String(open));
+      if (open) {
+        renderTaskPopoverList();
+        taskSearch.focus();
+        taskSearch.select();
+      }
+    }
+
+    renderTaskTrigger();
+    taskTrigger.onclick = () => setTaskPopoverOpen(taskPopover.hidden);
+    taskSearch.oninput = renderTaskPopoverList;
+    taskSearch.onkeydown = (ev) => {
+      if (ev.key === "Escape") {
+        setTaskPopoverOpen(false);
+        taskTrigger.focus();
+      }
+    };
+    taskFilters.onclick = (ev) => {
+      const b = ev.target.closest("button[data-tf]");
+      if (!b) return;
+      taskPopFilter = b.dataset.tf;
+      taskFilters.querySelectorAll("button[data-tf]").forEach((x) =>
+        x.setAttribute("aria-pressed", String(x === b)),
+      );
+      renderTaskPopoverList();
+    };
+    taskList.onclick = (ev) => {
+      const optBtn = ev.target.closest("button[data-task-opt]");
+      if (!optBtn) return;
+      const nextId = optBtn.dataset.taskOpt;
+      setTaskPopoverOpen(false);
+      if (nextId && nextId !== taskSel.value) {
+        taskSel.value = nextId;
+        renderTaskTrigger();
+        if (typeof taskSel.onchange === "function") taskSel.onchange();
+      }
+    };
     const modePill = main.querySelector("#mi-mode-pill");
     const reportLink = main.querySelector("#mi-report-link");
     const contextStrip = main.querySelector("#mi-context-strip");
@@ -360,6 +587,9 @@
       const menu = diagSlot.querySelector("#mi-diag-menu");
       if (menu && menu.open && !menu.contains(ev.target)) {
         menu.open = false;
+      }
+      if (!taskPopover.hidden && !taskPicker.contains(ev.target)) {
+        setTaskPopoverOpen(false);
       }
     }
     document.addEventListener("click", onDocumentClick);
