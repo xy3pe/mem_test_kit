@@ -45,6 +45,7 @@
 .flow-item.core, .flow-card.core { --unit: #41635e; --tint: #eef2f0; }
 button.flow-item { width: 100%; display: grid; grid-template-columns: 7px minmax(0,1fr) 12px; align-items: center; gap: 7px; padding: 5px 7px; margin-bottom: 4px; text-align: left; border-radius: 5px; cursor: grab; touch-action: none; user-select: none; }
 .flow-item strong, .flow-item small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.flow-item > strong:only-child { grid-column: 1 / -1; white-space: normal; overflow-wrap: anywhere; }
 .flow-item strong { font-size: .78rem; }
 .flow-item small, .flow-card small { font: .69rem/1.35 var(--mono); color: var(--muted); }
 .flow-item b { color: var(--unit); font-size: .8rem; }
