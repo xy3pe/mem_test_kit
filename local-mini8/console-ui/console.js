@@ -1203,7 +1203,7 @@ async function listPage(gen, query, defaultsP, opts = {}) {
       if (editingInput || formOpen) {
         scheduleVisiblePoll(refresh, 5000);
       } else {
-        route({ preserveScroll: window.scrollY, fresh: true });
+        route({ preserveScroll: window.scrollY, fresh: true, silent: true });
       }
     }
     scheduleVisiblePoll(refresh, 5000);
@@ -2723,7 +2723,7 @@ async function route(opts = {}) {
   });
   const titleMap = { tasks: "任务管理", config: "配置管理", environments: "环境管理", storage: "记忆检视", daily: "日评趋势" };
   document.title = `${page === "launch" ? "发起评测" : titleMap[active]} · Agent Memory`;
-  main.setAttribute("aria-busy", "true");
+  if (!opts.silent) main.setAttribute("aria-busy", "true");
   try {
     const defaultsP = getDefaults();
     if (["profile-new", "profile-edit", "profile-copy"].includes(page)) {

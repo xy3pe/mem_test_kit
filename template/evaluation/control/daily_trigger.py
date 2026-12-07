@@ -20,7 +20,7 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from threading import Event, Thread
+from threading import Event, Lock, Thread
 from typing import Any, Callable, Mapping
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -668,75 +668,148 @@ def _iter_cache_event_files(run_dir: Path) -> list[Path]:
     return files
 
 
-@lru_cache(maxsize=512)
-def _parse_cache_event_file_cached(
-    path_str: str,
-    mtime_ns: int,
-    size: int,
-    max_file: int,
+_CACHE_EVENT_LOCK = Lock()
+_CACHE_EVENT_FILE_STATE: dict[str, dict[str, Any]] = {}
+_CACHE_EVENT_FILE_CAP = 4 * 1024 * 1024
+_CACHE_EVENT_STATE_MAX = 1024
+
+
+def _accumulate_cache_event_lines(
+    raw_bytes: bytes,
+    llm_hits: int,
+    llm_total: int,
+    embed_hits: int,
+    embed_total: int,
+    stages: dict[str, list[int]],
+) -> tuple[int, int, int, int]:
+    for raw_line in raw_bytes.splitlines():
+        if not raw_line:
+            continue
+        try:
+            ev = json.loads(raw_line)
+        except ValueError:
+            continue
+        if not isinstance(ev, dict):
+            continue
+        stage = str(ev.get("stage") or "").strip()
+        kind = str(ev.get("kind") or ("embedding" if stage == "embedding" else "llm")).strip()
+        cstatus = str(ev.get("cache_status") or "").strip().lower()
+        if cstatus == "bypass":
+            continue
+        lookups = ev.get("lookups")
+        hits_val = ev.get("hits")
+        misses_val = ev.get("misses")
+        if kind == "embedding" or stage == "embedding":
+            if isinstance(hits_val, int) and isinstance(misses_val, int) and (hits_val + misses_val) > 0:
+                embed_hits += max(0, hits_val)
+                embed_total += hits_val + misses_val
+            elif isinstance(lookups, int) and lookups > 0:
+                h = int(hits_val or 0) if isinstance(hits_val, int) else (lookups if cstatus == "hit" else 0)
+                embed_hits += max(0, min(lookups, h))
+                embed_total += lookups
+            else:
+                count = int(ev.get("item_count") or ev.get("input_items") or ev.get("count") or 1)
+                hit_flag = bool(ev.get("hit")) if "hit" in ev else (cstatus == "hit")
+                h = int(ev.get("hit_count")) if ev.get("hit_count") is not None else (count if hit_flag else 0)
+                embed_total += max(1, count)
+                embed_hits += max(0, min(max(1, count), h))
+        else:
+            if isinstance(hits_val, int) and isinstance(misses_val, int) and (hits_val + misses_val) > 0:
+                h = max(0, hits_val)
+                t = hits_val + misses_val
+            elif isinstance(lookups, int) and lookups > 0:
+                h = max(0, min(lookups, int(hits_val or 0))) if isinstance(hits_val, int) else (lookups if cstatus == "hit" else 0)
+                t = lookups
+            elif "hit" in ev:
+                h = 1 if bool(ev.get("hit")) else 0
+                t = 1
+            elif cstatus in {"hit", "miss"}:
+                h = 1 if cstatus == "hit" else 0
+                t = 1
+            else:
+                continue
+            llm_hits += h
+            llm_total += t
+            st_label = stage or "other"
+            pair = stages.setdefault(st_label, [0, 0])
+            pair[0] += h
+            pair[1] += t
+    return llm_hits, llm_total, embed_hits, embed_total
+
+
+def _read_cache_event_file_incremental(
+    events_path: Path,
 ) -> tuple[int, int, int, int, tuple[tuple[str, int, int], ...]]:
-    del mtime_ns
-    llm_hits = llm_total = 0
-    embed_hits = embed_total = 0
-    stages: dict[str, list[int]] = {}
+    path_str = str(events_path)
     try:
-        with Path(path_str).open("rb") as handle:
-            if size > max_file:
-                handle.seek(size - max_file)
-                handle.readline()
-            for raw_line in handle:
-                try:
-                    ev = json.loads(raw_line)
-                except ValueError:
-                    continue
-                if not isinstance(ev, dict):
-                    continue
-                stage = str(ev.get("stage") or "").strip()
-                kind = str(ev.get("kind") or ("embedding" if stage == "embedding" else "llm")).strip()
-                cstatus = str(ev.get("cache_status") or "").strip().lower()
-                if cstatus == "bypass":
-                    continue
-                lookups = ev.get("lookups")
-                hits_val = ev.get("hits")
-                misses_val = ev.get("misses")
-                if kind == "embedding" or stage == "embedding":
-                    if isinstance(hits_val, int) and isinstance(misses_val, int) and (hits_val + misses_val) > 0:
-                        embed_hits += max(0, hits_val)
-                        embed_total += hits_val + misses_val
-                    elif isinstance(lookups, int) and lookups > 0:
-                        h = int(hits_val or 0) if isinstance(hits_val, int) else (lookups if cstatus == "hit" else 0)
-                        embed_hits += max(0, min(lookups, h))
-                        embed_total += lookups
-                    else:
-                        count = int(ev.get("item_count") or ev.get("input_items") or ev.get("count") or 1)
-                        hit_flag = bool(ev.get("hit")) if "hit" in ev else (cstatus == "hit")
-                        h = int(ev.get("hit_count")) if ev.get("hit_count") is not None else (count if hit_flag else 0)
-                        embed_total += max(1, count)
-                        embed_hits += max(0, min(max(1, count), h))
-                else:
-                    if isinstance(hits_val, int) and isinstance(misses_val, int) and (hits_val + misses_val) > 0:
-                        h = max(0, hits_val)
-                        t = hits_val + misses_val
-                    elif isinstance(lookups, int) and lookups > 0:
-                        h = max(0, min(lookups, int(hits_val or 0))) if isinstance(hits_val, int) else (lookups if cstatus == "hit" else 0)
-                        t = lookups
-                    elif "hit" in ev:
-                        h = 1 if bool(ev.get("hit")) else 0
-                        t = 1
-                    elif cstatus in {"hit", "miss"}:
-                        h = 1 if cstatus == "hit" else 0
-                        t = 1
-                    else:
-                        continue
-                    llm_hits += h
-                    llm_total += t
-                    st_label = stage or "other"
-                    pair = stages.setdefault(st_label, [0, 0])
-                    pair[0] += h
-                    pair[1] += t
+        st = events_path.stat()
     except OSError:
         return 0, 0, 0, 0, ()
-    return llm_hits, llm_total, embed_hits, embed_total, tuple((k, v[0], v[1]) for k, v in stages.items())
+    inode, mtime_ns, size = st.st_ino, st.st_mtime_ns, st.st_size
+    with _CACHE_EVENT_LOCK:
+        prev = _CACHE_EVENT_FILE_STATE.get(path_str)
+        if prev is not None and prev["inode"] == inode and prev["size"] == size and prev["mtime_ns"] == mtime_ns:
+            return prev["result"]
+        incremental = prev is not None and prev["inode"] == inode and size >= prev["offset"]
+        if incremental:
+            offset = prev["offset"]
+            llm_hits = prev["llm_hits"]
+            llm_total = prev["llm_total"]
+            embed_hits = prev["embed_hits"]
+            embed_total = prev["embed_total"]
+            stages = {k: list(v) for k, v in prev["stages"].items()}
+        else:
+            offset = 0
+            llm_hits = llm_total = embed_hits = embed_total = 0
+            stages = {}
+        try:
+            with events_path.open("rb") as handle:
+                if not incremental and size > _CACHE_EVENT_FILE_CAP:
+                    handle.seek(size - _CACHE_EVENT_FILE_CAP)
+                    handle.readline()
+                    offset = handle.tell()
+                elif incremental and offset > 0:
+                    handle.seek(offset)
+                chunk = handle.read(_CACHE_EVENT_FILE_CAP)
+        except OSError:
+            return 0, 0, 0, 0, ()
+        last_nl = chunk.rfind(b"\n")
+        if last_nl >= 0:
+            complete = chunk[: last_nl + 1]
+            new_offset = offset + last_nl + 1
+        elif size == offset + len(chunk):
+            # Single-line or final line without trailing newline
+            complete = chunk
+            new_offset = offset + len(chunk)
+        else:
+            complete = b""
+            new_offset = offset
+        if complete:
+            llm_hits, llm_total, embed_hits, embed_total = _accumulate_cache_event_lines(
+                complete, llm_hits, llm_total, embed_hits, embed_total, stages
+            )
+        result = (
+            llm_hits,
+            llm_total,
+            embed_hits,
+            embed_total,
+            tuple((k, v[0], v[1]) for k, v in stages.items()),
+        )
+        if len(_CACHE_EVENT_FILE_STATE) >= _CACHE_EVENT_STATE_MAX and path_str not in _CACHE_EVENT_FILE_STATE:
+            _CACHE_EVENT_FILE_STATE.pop(next(iter(_CACHE_EVENT_FILE_STATE)))
+        _CACHE_EVENT_FILE_STATE[path_str] = {
+            "inode": inode,
+            "mtime_ns": mtime_ns,
+            "size": size,
+            "offset": new_offset,
+            "llm_hits": llm_hits,
+            "llm_total": llm_total,
+            "embed_hits": embed_hits,
+            "embed_total": embed_total,
+            "stages": stages,
+            "result": result,
+        }
+        return result
 
 
 def _read_cache_summary(run_dir: Path) -> dict[str, Any]:
@@ -746,19 +819,8 @@ def _read_cache_summary(run_dir: Path) -> dict[str, Any]:
     llm_hits = llm_total = 0
     embed_hits = embed_total = 0
     stages: dict[str, list[int]] = {}
-    bytes_budget = 24 * 1024 * 1024
-    bytes_read = 0
     for events_path in event_files:
-        if bytes_read >= bytes_budget:
-            break
-        mtime_ns, size = _stat_sig_safe(events_path)
-        if mtime_ns == 0 and size == 0:
-            continue
-        max_file = min(4 * 1024 * 1024, bytes_budget - bytes_read)
-        bytes_read += min(size, max_file)
-        flh, flt, feh, fet, fstages = _parse_cache_event_file_cached(
-            str(events_path), mtime_ns, size, max_file
-        )
+        flh, flt, feh, fet, fstages = _read_cache_event_file_incremental(events_path)
         llm_hits += flh
         llm_total += flt
         embed_hits += feh
