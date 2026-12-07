@@ -319,6 +319,45 @@ class ConsoleProfileHttpAndSuiteTests(unittest.TestCase):
                 self.assertEqual(ctx.exception.headers.get("ETag"), etag)
                 self.assertEqual(ctx.exception.read(), b"")
 
+    def test_active_profile_suite_preserves_trigger_source_and_omits_finished_at(self):
+        from evaluation.control import daily_trigger
+
+        batch_id = "2026-12-07_10-01-49"
+        tdir = self.reports / batch_id / "agent_memory__baseline_top50"
+        tdir.mkdir(parents=True, exist_ok=True)
+        (tdir / "run-status.json").write_text(
+            json.dumps({
+                "started_at": "2026-12-07T10:02:59+08:00",
+                "updated_at": "2026-12-07T10:03:00+08:00",
+                "state": "running",
+            }),
+            encoding="utf-8",
+        )
+        batch = daily_trigger._batch_sort_and_aggregate(
+            batch_id,
+            self.reports / batch_id,
+            is_active=True,
+            active_status={
+                "active": True,
+                "can_stop": True,
+                "phase": "running",
+                "is_official_main": False,
+                "sampling_preset": "daily_422",
+                "triggered_by": "admin",
+                "trigger_source": "profile_suite",
+                "started_at": "2026-12-07T10:01:49+08:00",
+                "elapsed_seconds": 600,
+                "sut_source": {"repo_url": "", "repo_label": "openJiuwen/agent-memory", "ref": "mem2.0"},
+                "planned_targets": ["agent_memory__baseline_top50"],
+            },
+            suite_targets_by_id={},
+            linked_map={},
+        )
+        self.assertEqual(batch["trigger_source"], "profile_suite")
+        self.assertEqual(batch["kind"], "custom_suite")
+        self.assertEqual(batch["targets"][0]["status"], "running")
+        self.assertEqual(batch["targets"][0]["finished_at"], "")
+
 
 if __name__ == "__main__":
     unittest.main()

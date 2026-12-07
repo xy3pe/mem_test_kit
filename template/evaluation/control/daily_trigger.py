@@ -864,6 +864,11 @@ def get_daily_run_status(
             if console_owned
             else ("cron/cli" if active else "")
         ),
+        "trigger_source": (
+            str(state.get("trigger_source") or "")
+            if console_owned
+            else ("cron/cli" if active else "")
+        ),
         "sampling_preset": str(state.get("sampling_preset") or "daily_422") if console_owned else "daily_422",
         "planned_targets": list(state.get("targets") or []) if console_owned else [t["target_id"] for t in target_rows],
         "is_official_main": bool(state.get("is_official_main", True)) if console_owned else True,
@@ -2552,10 +2557,15 @@ def _batch_sort_and_aggregate(
         sampling_preset = str(active_status.get("sampling_preset") or "daily_422")
         sut_info = dict(active_status.get("sut_source") or {})
         triggered_by = str(active_status.get("triggered_by") or "")
+        linked_src = next((t["linked_trigger_source"] for t in primary_targets if t.get("linked_trigger_source")), "")
         trigger_source = (
-            "daily_schedule"
-            if triggered_by in {"daily", "daily-schedule"}
-            else ("daily_manual" if active_status.get("can_stop") else "cron/cli")
+            str(active_status.get("trigger_source") or "").strip()
+            or linked_src
+            or (
+                "daily_schedule"
+                if triggered_by in {"daily", "daily-schedule"}
+                else ("daily_manual" if active_status.get("can_stop") else "cron/cli")
+            )
         )
     else:
         is_official_main = all(t["is_official_main"] for t in agent_targets) if agent_targets else True
