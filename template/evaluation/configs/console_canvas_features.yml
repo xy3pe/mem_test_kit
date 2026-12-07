@@ -16,6 +16,11 @@ fields:
   engine:
     globals.evaluation_mcp_transport: [MCP 传输, streamable-http, [streamable-http, stdio]]
     globals.evaluation_mcp_auth: [MCP 认证模式, required, [required, dev]]
+    engine.default.params.message_type_key: [CloudEngine 消息类型字段, message_type]
+    engine.default.params.default_message_type: [CloudEngine 默认消息类型, chat]
+    engine.default.params.default_pipeline_name: [CloudEngine 默认流水线, default]
+  chunker.default:
+    chunker.default.target: [分块实现, fixed_window, [fixed_window, recursive]]
   llm.default:
     globals.evaluation_llm_thinking: [构建模型思考模式, inherit, [inherit, enabled, disabled]]
   evolver.default:
@@ -32,14 +37,19 @@ fields:
     evolver.default.params.related_memories_top_k: [关联记忆数, 10, 0, 10000]
     evolver.default.params.dedup_extract: [抽取时去重, true]
     evolver.default.params.layer_annotator: [分层标注器, '', ['', keyword, llm]]
+    globals.evaluation_layer_annotator_threshold: [分层标注字符阈值, 512, 1, 100000]
   dedup.default:
     globals.dedup_scope_filter: [仅在相同作用域内去重, true]
+  constructor.default:
+    constructor.default.params.entity_semantic_match_threshold: [实体索引语义匹配阈值, 0.95, -1, 1]
   extractor.default:
     extractor.default.params.max_entities_per_conversation: [每段会话实体上限, 200, 1, 10000]
     extractor.default.params.max_properties_per_entity: [每个实体属性上限, 15, 1, 10000]
     extractor.default.params.schema_extract_max_tokens: [结构化抽取输出上限, 8192, 1, 262144]
     extractor.default.params.extractor_language: [抽取提示词语言, cn, [cn, en]]
   temporal:
+    globals.evaluation_temporal_include_archived: [包含归档属性, false]
+    globals.evaluation_temporal_fallback_policy: [区间无匹配时, none, [none, full_timeline]]
     retriever.default.params.schema_temporal_shrink_enabled: [裁剪实体属性, true]
     retriever.default.params.schema_temporal_property_allocation_min_factor: [属性分配最小系数, 0.5, 0, 100]
     retriever.default.params.schema_temporal_property_allocation_max_factor: [属性分配最大系数, 1.5, 0, 100]
@@ -87,6 +97,8 @@ fields:
     globals.policies.expired_active_target: [已到期记忆目标状态, forgotten, [forgotten, archived]]
     globals.policies.superseded_target: [已被取代记忆目标状态, forgotten, [forgotten, archived]]
   experience:
+    extractor.experience.params.category_write_limit: [每类经验写入上限, 850, 1, 100000]
+    appraiser.experience.params.tool_call_threshold: [经验评估工具调用阈值, 5, 1, 100000]
     globals.evaluation_experience_workflow: [装配经验写入、整理和检索流程, false]
     globals.experience.memory_class: [经验归属类别, experience]
     globals.experience.default_space: [经验默认空间, own]
@@ -139,7 +151,11 @@ fields:
   fulltext_store.schema_entities:
     fulltext_store.schema_entities.params.text_analyzer: [实体全文分析器, standard]
   associator.default:
+    associator.default.target: [关联实现, llm, [llm, keyword]]
     associator.default.params.associator_deep_discovery: [发现遗漏关联, true]
+    associator.default.params.associator_similarity_threshold: [向量余弦相似度阈值, 0.7, -1, 1]
+    associator.default.params.associator_keyword_jaccard_threshold: [关键词 Jaccard 阈值, 0.3, 0, 1]
+    associator.default.params.associator_entity_match_threshold: [关联实体匹配阈值, 0.8, 0, 1]
 # The index column becomes the key of a native mapping. Without an index the SUT receives a list.
 tables:
   globals.evaluation_llm_role_settings:
@@ -238,6 +254,15 @@ tables:
       retriever: [检索器实例, text]
       memory_types: [包含记忆类型, strings]
       exclude_memory_types: [排除记忆类型, strings]
+  engine.default.params.mode_evolvers:
+    owner: engine
+    label: 按演进模式选择实例
+    index: mode
+    columns:
+      mode: [演进模式, [extract, associate, consolidate, experience_consolidate, memory_consolidate, forget, hierarchy, conflict_consolidate]]
+      evolver: [演进器实例, text]
+      retriever: [检索器实例（选填）, text]
+      domain_store: [存储域（选填）, text]
   globals.importance_category_map:
     owner: extractor.default
     label: 重要度类别分数

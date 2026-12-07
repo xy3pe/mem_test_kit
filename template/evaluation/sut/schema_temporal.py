@@ -64,6 +64,10 @@ def temporal_extensions(
         return {}
     if undated != "auto":
         value["include_undated"] = undated == "include"
+    if "evaluation_temporal_include_archived" in settings:
+        value["include_archived"] = settings["evaluation_temporal_include_archived"]
+    if "evaluation_temporal_fallback_policy" in settings:
+        value["fallback_policy"] = settings["evaluation_temporal_fallback_policy"]
     return {"schema_temporal": value}
 
 

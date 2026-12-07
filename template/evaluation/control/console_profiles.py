@@ -622,6 +622,10 @@ def list_model_profiles(
     return items
 
 
+class ModelProfileNotFound(FileNotFoundError):
+    """The referenced model profile was removed from the workbench."""
+
+
 def get_model_profile(
     root: Path,
     profile_id: str,
@@ -634,7 +638,7 @@ def get_model_profile(
     with _file_lock(root / ".model-profiles.lock"):
         profiles = _load_model_profiles_unlocked(root, kit, bench=bench)
         if pid not in profiles:
-            raise FileNotFoundError(f"模型预设不存在: {pid}")
+            raise ModelProfileNotFound(f"LLM · preferred_model_profile_id 引用的模型预设 {pid} 不存在")
         return deepcopy(profiles[pid])
 
 
@@ -761,7 +765,11 @@ def _validate_system_method(
         # Phase 65 canonical format support (base_preset + feature_packs + overrides)
         if "base_preset" in raw_method or "feature_packs" in raw_method:
             from . import canonical_method_profile as cmp_mod
-
+            unknown = raw_method.keys() - {"schema_version", "engine", "access_mode", "base_preset", "feature_packs", "overrides"}
+            if unknown:
+                raise ValueError("method 含未知字段 " + "、".join(sorted(unknown)))
+            if raw_method.get("schema_version", cmp_mod.CANONICAL_SCHEMA_VERSION) != cmp_mod.CANONICAL_SCHEMA_VERSION:
+                raise ValueError("method.schema_version 版本不受支持")
             return cmp_mod.validate_canonical_method(raw_method, extra_specs=extra_specs)
         engine = validate_engine(raw_method.get("engine", DEFAULT_ENGINE))
         access_mode = str(raw_method.get("access_mode") or "sdk")
@@ -1102,6 +1110,7 @@ def save_system_profile(
     kit: Path | None = None,
     created_by: str = "",
     extra_specs: Mapping[str, Any] | None = None,
+    sut: Path | None = None,
 ) -> dict[str, Any]:
     root = Path(root)
     if not isinstance(payload, Mapping):
@@ -1120,8 +1129,7 @@ def save_system_profile(
             existing=existing,
             extra_specs=extra_specs,
         )
-        if validated["preferred_model_profile_id"]:
-            get_model_profile(root, validated["preferred_model_profile_id"], kit)
+        check_profile_configuration(root, validated, kit=kit, sut=sut, extra_specs=extra_specs)
         now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
         if existing is not None:
             history = list(existing.get("history") or [])
@@ -1234,6 +1242,82 @@ def _semantic_snapshot_for_diff(profile: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+_FILE_FIELDS = ("name", "description", "subject_id", "cutoff", "cutoffs", "daily_routine",
+                "preferred_model_profile_id", "method")
+
+
+def system_profile_yaml(profile):
+    """Portable editable scheme. Storage identity, timestamps and history belong to the library."""
+    data = {key: profile[key] for key in _FILE_FIELDS if key in profile}
+    if profile["subject_id"] == "agent_memory" and "base_preset" not in profile["method"]:
+        from .canonical_method_profile import migrate_legacy_method_to_canonical
+        data["method"] = migrate_legacy_method_to_canonical(profile["method"])
+    return yaml.safe_dump(data,
+                          allow_unicode=True, sort_keys=False, width=4096)
+
+
+def parse_system_profile_yaml(text):
+    from .canonical_method_profile import parse_config_yaml
+
+    profile = parse_config_yaml(text)
+    unknown = profile.keys() - set(_FILE_FIELDS)
+    if unknown:
+        raise ValueError("方案 YAML 含未知字段 " + "、".join(sorted(unknown)))
+    if not isinstance(profile.get("method"), dict):
+        raise ValueError("方案 YAML 缺少 method 配置")
+    if profile.get("subject_id", "agent_memory") == "agent_memory" and "base_preset" not in profile["method"]:
+        raise ValueError("方案 YAML 缺少 method.base_preset")
+    return profile
+
+
+def _check_model_choices(method, model):
+    overrides = method.get("overrides", {})
+    roles = model["roles"]
+    if "llm.default.target" in overrides:
+        raise ValueError("llm.default.target 由评测适配器 evaluation_llm 接管，请在 LLM 组件选择模型预设")
+    effort = "llm.default.params.reasoning_effort"
+    if effort in overrides and overrides[effort] != roles["construction_llm"].get("reasoning_effort", ""):
+        raise ValueError(f"{effort} 与模型预设的推理强度不一致")
+    for name in ("default", "schema_entities"):
+        key = f"vector_store.{name}.params.dim"
+        if key in overrides and overrides[key] != roles["embedding"]["dimensions"]:
+            raise ValueError(f"{key} 与模型预设的 Embedding 维度 {roles['embedding']['dimensions']} 不一致")
+    rank = roles.get("reranker") or {}
+    key = "reranker.default.params.reranker_dialect"
+    if key in overrides and rank.get("enabled") and overrides[key] != rank["dialect"]:
+        raise ValueError(f"{key} 与模型预设的精排协议 {rank['dialect']} 不一致")
+
+
+def check_profile_configuration(root, profile, *, kit=None, sut=None, extra_specs=None):
+    from . import canonical_method_profile as canonical
+
+    preferred = profile.get("preferred_model_profile_id")
+    model = get_model_profile(root, preferred, kit) if preferred else None
+    method = profile["method"]
+    if profile["subject_id"] != "agent_memory" or "base_preset" not in method:
+        return
+    model = model or list_model_profiles(root, kit)[0]
+    _check_model_choices(method, model)
+    canonical.check_canvas_configuration(method, extra_specs=extra_specs, sut=sut)
+    if sut is not None:
+        base = yaml.safe_load((Path(__file__).resolve().parents[1] / "configs/longmemeval_0804.yml").read_text())["memory_api"]
+        options = compile_profile_to_console_config(profile, model, sample=None)
+        try:
+            if "sdk_profile" in options:
+                snapshot = sdk.validate(options["sdk_profile"])
+                roles = model["roles"]
+                _, _, bindings = sdk.bind(snapshot, options, os.environ)
+                compiled = sdk.assemble_settings(base, snapshot, bindings, roles["construction_llm"],
+                                                 roles["embedding"]["model"], options, sut)
+            else:
+                compiled = canonical.compile_canonical_to_memory_api(base, method, sut=sut,
+                    embedding_dimensions=model["roles"]["embedding"]["dimensions"])
+            sdk.canvas_features.validate_pipeline_references(compiled["memory_api"], method["overrides"])
+            return {"memory_api": compiled["memory_api"]}
+        except FileNotFoundError as error:
+            raise ValueError(f"被测源码缺少装配文件 {Path(error.filename).name}") from error
+
+
 def diff_system_profiles(root: Path, id_a: str, id_b: str, *, kit: Path | None = None) -> dict[str, Any]:
     prof_a = get_system_profile(root, id_a, kit=kit)
     prof_b = get_system_profile(root, id_b, kit=kit)
@@ -1249,11 +1333,7 @@ def diff_system_profiles(root: Path, id_a: str, id_b: str, *, kit: Path | None =
     result["head_id"] = prof_b["id"]
 
     def yaml_lines(profile: Mapping[str, Any]) -> list[str]:
-        config = _semantic_snapshot_for_diff(profile)
-        config.update(name=profile["name"], description=profile.get("description", ""),
-                      daily_routine=profile.get("daily_routine", False),
-                      preferred_model_profile_id=profile.get("preferred_model_profile_id", ""))
-        return yaml.safe_dump(config, allow_unicode=True, sort_keys=True, width=4096).splitlines()
+        return system_profile_yaml(profile).splitlines()
 
     left, right = yaml_lines(prof_a), yaml_lines(prof_b)
     rows = []
@@ -1318,6 +1398,7 @@ def compile_profile_to_console_config(
         if "base_preset" in method or "feature_packs" in method:
             from . import canonical_method_profile as cmp_mod
 
+            _check_model_choices(method, model_profile)
             legacy_fields = cmp_mod.to_console_fields(method)
         else:
             legacy_fields = method

@@ -59,6 +59,55 @@ def _sample_model_payload(**overrides):
 
 
 class ConsoleProfilesUnitTests(unittest.TestCase):
+    def test_canvas_conflict_cannot_replace_saved_profile_or_launch_with_another_model(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            method = {"base_preset": "baseline_top50", "access_mode": "mcp"}
+            model = profiles.save_model_profile(root, _sample_model_payload(id="canvas-model"), kit=ROOT)
+            plan = profiles.save_system_profile(root, {"name": "原方案", "method": method,
+                "preferred_model_profile_id": model["id"]}, kit=ROOT)
+            for key, value in (("vector_store.default.params.dim", 512),
+                               ("retriever.default.params.top_kk", 9),
+                               ("globals.schema_temporal_enabled", True),
+                               ("engine.default.params.message_type_key", "kind"),
+                               ("globals.evaluation_retrieval_pipeline", "missing"),
+                               ("engine.default.params.retrieval_pipelines", {"audit": {"retriever": "missing"}}),
+                               ("engine.default.params.retrieval_pipelines", {"audit": {"retriever": "default",
+                                   "memory_types": ["fact"], "exclude_memory_types": ["fact"]}}),
+                               ("engine.default.params.mode_evolvers", {"forget": {"evolver": "missing"}}),
+                               ("config_source.default.params.values.llm_active", "no_such_role")):
+                with self.subTest(key=key), self.assertRaisesRegex(ValueError, key):
+                    profiles.save_system_profile(root, {**plan, "method": {**method, "overrides": {key: value}}},
+                                                 profile_id=plan["id"], kit=ROOT)
+                self.assertEqual(profiles.get_system_profile(root, plan["id"])["updated"], plan["updated"])
+            aliased = {**method, "overrides": {
+                "globals.evaluation_llm_instances": {"alternative": {"source": "default", "new_instance": False}},
+                "config_source.default.params.values.llm_active": "alternative",
+                "llm.default.new_instance": True,
+            }}
+            with self.assertRaisesRegex(ValueError, "llm.default.new_instance"):
+                profiles.save_system_profile(root, {**plan, "method": aliased}, profile_id=plan["id"], kit=ROOT)
+            plan["method"]["overrides"] = {"vector_store.default.params.dim": 1024}
+            model["roles"]["embedding"]["dimensions"] = 512
+            with self.assertRaisesRegex(ValueError, "vector_store.default.params.dim"):
+                profiles.compile_profile_to_console_config(plan, model, sample="fixture")
+
+    def test_portable_canvas_yaml_preserves_method_and_settings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plan = profiles.save_system_profile(root, {"name": "接入测试", "cutoff": 8, "cutoffs": [4, 8],
+                "method": {"base_preset": "baseline_top50", "engine": "agent", "access_mode": "mcp",
+                           "overrides": {"associator.default.params.associator_deep_discovery": False}}}, kit=ROOT)
+            text = profiles.system_profile_yaml(plan)
+            restored = profiles.parse_system_profile_yaml(text)
+            copy = profiles.save_system_profile(root, restored, kit=ROOT)
+            self.assertEqual(copy["config_fingerprint"], plan["config_fingerprint"])
+            self.assertEqual(profiles.system_profile_yaml(copy), text)
+            with self.assertRaisesRegex(ValueError, "重复"):
+                profiles.parse_system_profile_yaml(text + "\ncutoff: 32\n")
+            with self.assertRaisesRegex(ValueError, "cutof"):
+                profiles.parse_system_profile_yaml(text + "\ncutof: 32\n")
+
     def test_canvas_model_reference_and_aligned_yaml_roundtrip(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

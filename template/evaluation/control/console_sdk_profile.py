@@ -249,6 +249,7 @@ def catalog(*, method=False):
                 unit(ident, label, stage, fixed=True, advanced=True)
             link(parent, ident, label)
         for ident, label, stage, parent in (
+            ("chunker.default", "分块器", "写入与构建", "constructor.default"),
             ("associator.default", "关联器", "写入与构建", "evolver.default"),
             ("feature_extractor.default", "检索特征抽取器", "查询与检索", "query_parser.default"),
             ("dedup.default", "去重器", "写入与构建", "evolver.default"),
@@ -259,6 +260,8 @@ def catalog(*, method=False):
             nodes[ident].update(builtin=False, fixed=True, stage=stage)
             if not any(e["source"] == parent and e["dest"] == ident for e in edges):
                 link(parent, ident, label)
+        for ident in ("chunker.default", "associator.default"):
+            nodes[ident]["target"] = ident + ".target"
     return {"example": EXAMPLE, "nodes": list(nodes.values()), "edges": edges,
             "yaml": yaml.safe_dump(EXAMPLE, allow_unicode=True, sort_keys=False)}
 
@@ -420,6 +423,12 @@ def method_fields(doc):
 
 def assemble(base, doc, bindings, target, sut):
     """Bind the supplied public SDK document to the evaluation model transport and allocated stores."""
+    llm = {key: getattr(target.llm, key) for key in ("model", "temperature", "max_tokens", "reasoning_effort", "thinking_enabled")}
+    return assemble_settings(base, doc, bindings, llm, target.embedding.model, target.system_params, sut)
+
+
+def assemble_settings(base, doc, bindings, llm, embedding_model, system_params, sut):
+    """Produce the native configuration from frozen settings without starting a service."""
     memory = deepcopy(doc)
     if "vector" in memory.get("recaller", {}):
         instance = memory["recaller"]["vector"]
@@ -440,13 +449,13 @@ def assemble(base, doc, bindings, target, sut):
     args["extractor_max_attempts"] = base["extractor"]["default"]["params"]["extractor_max_attempts"]
     if memory["extractor"]["default"]["target"] == "entity_schema":
         args["schema_batch_size"] = args.pop("extract_batch_size")
-    g.update(llm_model=target.llm.model, llm_base_url="${API_BASE}", llm_api_key="${API_KEY}" if g["llm_api_key"] else "no-auth",
-             llm_temperature=target.llm.temperature, llm_max_tokens=target.llm.max_tokens,
-             llm_reasoning_effort=target.llm.reasoning_effort, llm_thinking_enabled=target.llm.thinking_enabled,
+    g.update(llm_model=llm["model"], llm_base_url="${API_BASE}", llm_api_key="${API_KEY}" if g["llm_api_key"] else "no-auth",
+             llm_temperature=llm["temperature"], llm_max_tokens=llm["max_tokens"],
+             llm_reasoning_effort=llm["reasoning_effort"], llm_thinking_enabled=llm["thinking_enabled"],
              llm_token_limit_enabled=doc["globals"]["llm_max_tokens"] is not None,
-             embedder_model=target.embedding.model, embedder_base_url="${EMBED_BASE_URL}",
+             embedder_model=embedding_model, embedder_base_url="${EMBED_BASE_URL}",
              embedder_api_key="${EMBED_API_KEY}" if g["embedder_api_key"] else "no-auth",
-             embedder_send_dimensions=False, add_infer=target.system_params["infer"])
+             embedder_send_dimensions=False, add_infer=system_params["infer"])
     # Reuse the stage-specific model transport, cache, and attempts used by this workbench.
     g.update({k: v for k, v in base["globals"].items() if any(k.startswith(r) for r in
               ("construction_llm_", "qa_llm_", "query_rewrite_llm_", "embedding_", "empty_output_"))})
@@ -458,7 +467,7 @@ def assemble(base, doc, bindings, target, sut):
         if "new_instance" in doc["embedder"]["default"]:
             memory["embedder"]["default"]["new_instance"] = doc["embedder"]["default"]["new_instance"]
     memory["query_parser"]["default"]["params"]["llm"] = "rewrite"
-    if target.system_params["classifier"] == "keyword":
+    if system_params["classifier"] == "keyword":
         memory["classifier"] = {"default": {"target": "keyword"}}
     rank = memory["reranker"]["default"]["params"]
     # Instance values take precedence over global defaults. The stored configuration contains
@@ -470,7 +479,7 @@ def assemble(base, doc, bindings, target, sut):
         put(memory, path, "${" + var + "}")
     if not g["schema_enabled"] and memory["extractor"]["default"]["target"] == "llm":
         args.pop("schema_path", None)
-    apply_engine(memory, target.system_params["engine"])
+    apply_engine(memory, system_params["engine"])
     if doc.get("engine", {}).get("default", {}).get("params"):
         memory["engine"]["default"]["params"].update(doc["engine"]["default"]["params"])
     canvas_features.bind_native(memory, base, dict(flatten(doc)), sut)

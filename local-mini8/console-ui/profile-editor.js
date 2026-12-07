@@ -121,8 +121,9 @@ async function profileEditorPage(gen, page, id, params, defaultsP) {
       <input aria-label="方案名称" placeholder="输入方案名称" maxlength="160" required>
       <button type="submit">完成</button><button type="button" id="cancel-profile-name">取消</button>
     </form><small>${title} · ${escapeHTML(subjectInfo.label)}</small></div>
-    <div class="actions"><button type="button" id="close-profile">关闭方案页</button><button type="button" class="primary" id="save-profile">保存方案</button></div></div>
-    <div id="plan-errors" class="plan-errors" role="alert" hidden></div><section id="cp-canvas-host"></section>`;
+    <div class="actions">${agent ? '<button type="button" id="feature-index">功能清单</button>' : ""}<button type="button" id="profile-text">方案 YAML</button><button type="button" id="close-profile">关闭方案页</button><button type="button" class="primary" id="save-profile">保存方案</button></div></div>
+    <div id="plan-errors" class="plan-errors" role="alert" hidden></div><section id="cp-canvas-host"></section>
+    <dialog class="profile-dialog" id="plan-dialog" aria-labelledby="plan-dialog-title"><div class="rowhead"><h2 id="plan-dialog-title"></h2><button type="button" data-close>关闭</button></div><div data-content></div></dialog>`;
   const host = main.querySelector("#cp-canvas-host"),
     save = main.querySelector("#save-profile");
   const alert = main.querySelector("#plan-errors");
@@ -131,7 +132,8 @@ async function profileEditorPage(gen, page, id, params, defaultsP) {
   const nameInput = nameForm.querySelector("input");
   const editName = main.querySelector("#edit-profile-name");
   const currentName = () => (nameForm.hidden ? plan.name : nameInput.value).trim();
-  activeFormDirtyCheck = () => dirty || currentName() !== plan.name.trim();
+  let pendingText = false;
+  activeFormDirtyCheck = () => dirty || pendingText || currentName() !== plan.name.trim();
   function displayName() {
     nameDisplay.querySelector("h1").textContent = plan.name || "未命名方案";
     document.title = (plan.name || title) + " · " + subjectInfo.label;
@@ -275,6 +277,10 @@ async function profileEditorPage(gen, page, id, params, defaultsP) {
   }
   function properties(id) {
     let html = "";
+    const explicit = (node(id)?.fields || []).filter(f => Object.hasOwn(canonical?.overrides || {}, f.key));
+    if (explicit.length)
+      html += '<details><summary>恢复继承（' + explicit.length + '）</summary>' + explicit.map(f =>
+        `<button type="button" data-inherit="${escapeHTML(f.key)}">${escapeHTML(f.label)}</button>`).join("") + '</details>';
     if (id === "globals") {
       html += field(
         "说明",
@@ -397,7 +403,22 @@ async function profileEditorPage(gen, page, id, params, defaultsP) {
   const opts = {
     engineEditable: agent,
     configured: (key) => Object.hasOwn(canonical?.overrides || {}, key),
-    visibleField: (key) => !key.startsWith("globals.evaluation_mcp_") || plan.access_mode === "mcp",
+    visibleField: (key) => Object.hasOwn(canonical?.overrides || {}, key) ||
+      ((!key.startsWith("globals.evaluation_mcp_") || plan.access_mode === "mcp") &&
+       (!["message_type_key","default_message_type","default_pipeline_name"].some(k => key === "engine.default.params." + k) ||
+        (canvas?.currentEngine() || canonical?.engine) === "cloud")),
+    managedField(key) {
+      if (!agent || Object.hasOwn(canonical.overrides, key)) return;
+      const model = modelsById.get(plan.model) || models.profiles.find(m => m.is_default) || models.profiles[0];
+      if (key === "llm.default.target")
+        return {value: "evaluation_llm", help: "评测通过此适配器调用所选模型。"};
+      if (key === "llm.default.params.reasoning_effort")
+        return {value: model.roles.construction_llm.reasoning_effort || "", help: "继承模型预设的推理强度。"};
+      if (/^vector_store\.(default|schema_entities)\.params\.dim$/.test(key))
+        return {value: model.roles.embedding.dimensions, help: "继承模型预设的 Embedding 维度。"};
+      if (key === "reranker.default.params.reranker_dialect" && model.roles.reranker?.enabled)
+        return {value: model.roles.reranker.dialect, help: "继承模型预设的外部精排协议。"};
+    },
     resetField(key) {
       if (!agent) return;
       delete canonical.overrides[key];
@@ -409,7 +430,7 @@ async function profileEditorPage(gen, page, id, params, defaultsP) {
       if (id === "native") return subjectInfo.label;
     },
     onField(key, value) {
-      if (!agent) return;
+      if (!agent || !(Object.hasOwn(specs, key) || Object.hasOwn(effective, key))) return;
       if (typeof value === "string" && value.startsWith("${")) {
         delete canonical.overrides[key];
         delete effective[key];
@@ -434,6 +455,22 @@ async function profileEditorPage(gen, page, id, params, defaultsP) {
     showErrors();
   }
   host.addEventListener("profilechange", flag);
+  host.addEventListener("click", async (event) => {
+    const key = event.target.closest("[data-inherit]")?.dataset.inherit;
+    if (!key || busy) return;
+    const next = structuredClone(canonical);
+    delete next.overrides[key];
+    lock(true);
+    try {
+      const result = await api("/api/canonical-profile/resolve", next);
+      canonical = result.canonical;
+      effective = flattenProfile(result.resolved, "", {}, specs);
+      canvas.project(projection(result));
+      flag();
+    } catch (error) {
+      putError(owner(key), error.message); showErrors();
+    } finally { lock(false); }
+  });
   host.addEventListener("click", (event) => {
     const add = event.target.closest("[data-add-cutoff]");
     const remove = event.target.closest("[data-drop-cutoff]");
@@ -464,7 +501,7 @@ async function profileEditorPage(gen, page, id, params, defaultsP) {
   });
   function locate(id) {
     if (id === "name") startNaming();
-    else canvas.select(id, true);
+    else canvas.select(id, true, true);
   }
   alert.onclick = (e) => {
     const button = e.target.closest("[data-locate]");
@@ -557,16 +594,7 @@ async function profileEditorPage(gen, page, id, params, defaultsP) {
       showErrors();
     }
   });
-  save.onclick = async () => {
-    if (busy) return;
-    requiredErrors();
-    showErrors();
-    if (errors.size) {
-      locate(errors.values().next().value);
-      return;
-    }
-    lock(true);
-    try {
+  function draft() {
       const collected = canvas.collect();
       const payload = {
         name: currentName(),
@@ -580,6 +608,95 @@ async function profileEditorPage(gen, page, id, params, defaultsP) {
           : { system_params: native },
       };
       payload.cutoffs = [...new Set([...plan.extraCutoffs, plan.cutoff])].sort((a, b) => a - b);
+      return payload;
+  }
+  const dialog = main.querySelector("#plan-dialog");
+  const content = dialog.querySelector("[data-content]");
+  const closeDialog = () => {
+    if (pendingText && !window.confirm("放弃尚未载入画布的 YAML 修改？")) return;
+    pendingText = false;
+    dialog.close();
+  };
+  dialog.querySelector("[data-close]").onclick = closeDialog;
+  dialog.oncancel = (event) => { event.preventDefault(); closeDialog(); };
+  if (agent) main.querySelector("#feature-index").onclick = () => {
+    dialog.querySelector("h2").textContent = "源码功能清单";
+    showFeatureInventory(content, cat, graph, (id) => { dialog.close(); locate(id); });
+    dialog.showModal();
+  };
+  main.querySelector("#profile-text").onclick = async () => {
+    if (busy) return;
+    dialog.querySelector("h2").textContent = "方案 YAML";
+    content.innerHTML = '<label>可编辑的方案文件<textarea aria-label="方案 YAML" rows="16" spellcheck="false"></textarea></label><p data-error role="alert"></p><div class="actions"><button data-copy>复制 YAML</button><button data-import class="primary">校验并载入画布</button></div><details data-native hidden><summary>查看原生配置 YAML</summary><label>任务启动时绑定存储地址、凭据和执行策略。<textarea readonly aria-label="原生配置 YAML" rows="14" spellcheck="false"></textarea></label></details>';
+    const box = content.querySelector("textarea");
+    const info = content.querySelector("[data-error]");
+    const apply = content.querySelector("[data-import]");
+    const copy = content.querySelector("[data-copy]");
+    dialog.showModal();
+    box.disabled = apply.disabled = copy.disabled = true;
+    try {
+      requiredErrors();
+      if (errors.size) throw Error([...errors.keys()].join("；") + "。也可以粘贴已保存的方案。");
+      const result = await api("/api/system-profiles/text", {profile: draft()});
+      if (!dialog.open || !box.isConnected) return;
+      box.value = result.yaml;
+      if (result.memory_yaml) {
+        content.querySelector("[data-native] textarea").value = result.memory_yaml;
+        content.querySelector("[data-native]").hidden = false;
+      }
+    } catch (error) { info.textContent = error.message; }
+    box.disabled = apply.disabled = false;
+    copy.disabled = !box.value;
+    box.oninput = () => { pendingText = true; copy.disabled = !box.value; content.querySelector("[data-native]").hidden = true; };
+    copy.onclick = async () => {
+      try { await navigator.clipboard.writeText(box.value); notify("已复制方案 YAML"); }
+      catch { box.select(); info.textContent = "请复制选中的 YAML。"; }
+    };
+    apply.onclick = async () => {
+      apply.disabled = box.disabled = true;
+      try {
+        const {profile} = await api("/api/system-profiles/text", {yaml: box.value});
+        if (!dialog.open || !box.isConnected) return;
+        if (profile.subject_id !== subject) throw Error("测试对象与当前画布不一致");
+        if (agent) {
+          const res = await api("/api/canonical-profile/resolve", profile.method);
+          if (!dialog.open || !box.isConnected) return;
+          canonical = res.canonical;
+          effective = flattenProfile(res.resolved, "", {}, specs);
+          plan.access_mode = canonical.access_mode;
+          canvas.apply(projection(res));
+          canvas.project(projection(res), canonical.engine);
+          requiredPacks.forEach((key) => decided.add(key));
+        } else {
+          Object.assign(native, profile.method.system_params);
+          missingNative.clear();
+        }
+        Object.assign(plan, {name: profile.name, description: profile.description, cutoff: profile.cutoff,
+          extraCutoffs: profile.cutoffs.filter(k => k !== profile.cutoff), daily_routine: profile.daily_routine,
+          model: profile.preferred_model_profile_id});
+        nameForm.hidden = true;
+        nameDisplay.hidden = false;
+        displayName();
+        canvas.select(null);
+        pendingText = false;
+        dirty = true;
+        requiredErrors(); showErrors(); dialog.close();
+        notify("YAML 已载入画布，可保存方案");
+      } catch (error) { info.textContent = error.message; }
+      finally { apply.disabled = box.disabled = false; }
+    };
+  };
+  save.onclick = async () => {
+    if (busy) return;
+    requiredErrors();
+    showErrors();
+    if (errors.size) {
+      locate(errors.values().next().value);
+      return;
+    }
+    lock(true);
+    try {
+      const payload = draft();
       if (isEdit) payload.expected_updated = record.updated;
       if (isEdit && record.daily_routine && plan.daily_routine)
         for (const key of ["routine_config_group", "routine_target_id", "routine_order"])
@@ -599,10 +716,86 @@ async function profileEditorPage(gen, page, id, params, defaultsP) {
       else location.replace("#/profile-edit/" + encodeURIComponent(saved.id));
     } catch (error) {
       const match = graph.nodes.find((n) => n.fields.some((f) => error.message.includes(f.key)));
-      putError(match?.id || (agent ? "globals" : "native"), (match ? match.label + " · " : "") + error.message);
+      const fallback = error.message.includes("preferred_model_profile_id") ? "llm.default" : agent ? "globals" : "native";
+      putError(error.component || match?.id || fallback, (match ? match.label + " · " : "") + error.message);
       showErrors();
     } finally {
       lock(false);
     }
   };
+}
+
+function showFeatureInventory(host, catalog, graph, locate) {
+  const inventory = catalog.feature_inventory;
+  const nodes = new Map(graph.nodes.map(n => [n.id, n]));
+  const ownerFor = key => graph.nodes.find(n => n.fields.some(f => f.key === key));
+  const rows = inventory.features.map(([name, code, status, owner], i) => ({
+    type: "特性", id: String(i + 1), name, code, status, owner,
+    detail: inventory.limitations?.[i + 1],
+  }));
+  for (const [name, code] of inventory.operations)
+    rows.push({type: "公共 API", name, code, status: "请求操作"});
+  for (const [ns, [name, ...targets]] of Object.entries(inventory.implementations)) {
+    const key = ns + ".default.target";
+    const choices = catalog.sut_schema.parameters[key]?.choices || {};
+    const owner = ownerFor(key)?.id;
+    for (const target of targets) {
+      const engine = ns === "engine" && Object.hasOwn(catalog.engines, target);
+      const selectable = engine || (ns !== "llm" && owner && Object.hasOwn(choices, target));
+      rows.push({type: "原生实现", name, code: ns + "." + target,
+        status: selectable ? "可选择" : ns === "llm" ? "评测使用 evaluation_llm" : "无独立选择器", owner: engine ? "engine" : owner});
+    }
+  }
+  for (const [code, field] of Object.entries(catalog.sut_schema.parameters)) {
+    const owner = ownerFor(code)?.id || field.owner ||
+      packOwners[catalog.feature_packs.find(p => Object.hasOwn(p.patch, code))?.id];
+    rows.push({type: "参数", name: field.label || code, code, status: "方案参数", owner});
+  }
+  host.innerHTML = '<div class="inventory-filters"><input type="search" aria-label="查找源码功能" placeholder="搜索功能或英文名"><select aria-label="查看类别"></select><small></small></div><div class="inventory-rows"></div>';
+  const search = host.querySelector('input');
+  const group = host.querySelector('select');
+  const kinds = ["特性", "原生实现", "公共 API", "参数", "源码读参"];
+  let sourceStatus = "";
+  group.replaceChildren(...["全部", ...kinds].map(v => new Option(v, v)));
+  group.value = "特性";
+  function render() {
+    const query = search.value.trim().toLowerCase();
+    const filtered = rows.filter(r => (group.value === "全部" || r.type === group.value) &&
+      (!query || [r.id, r.name, r.code, r.status, r.detail].join(" ").toLowerCase().includes(query)));
+    host.querySelector("small").textContent = filtered.length + " 项 · 清单 " + inventory.revision.slice(0, 12) + sourceStatus;
+    host.querySelector(".inventory-rows").innerHTML = filtered.map(r => {
+      const owner = nodes.get(r.owner);
+      const action = owner ? '<button type="button" data-owner="' + escapeHTML(owner.id) + '">' + escapeHTML(owner.label) + '</button>' : "";
+      return '<div><span>' + escapeHTML(r.type + (r.id ? " " + r.id : "")) + '</span><strong>' + escapeHTML(r.name) +
+        '<code>' + escapeHTML(r.code) + '</code>' + (r.detail ? '<small>' + escapeHTML(r.detail) + '</small>' : '') +
+        '</strong><span>' + escapeHTML(r.status) + '</span>' + action + '</div>';
+    }).join("") || "没有匹配项";
+  }
+  host.querySelector(".inventory-rows").onclick = event => {
+    const button = event.target.closest("[data-owner]");
+    if (button) locate(button.dataset.owner);
+  };
+  search.oninput = group.onchange = render;
+  render();
+  const output = host.querySelector("small");
+  api("/api/canonical-profile/source-fields").then(({parameters, revision}) => {
+    if (!output.isConnected) return;
+    const byLeaf = new Map();
+    for (const [key, spec] of Object.entries(catalog.sut_schema.parameters)) {
+      const leaf = key.split(".").pop();
+      const matches = byLeaf.get(leaf) || [];
+      matches.push(ownerFor(key)?.id || spec.owner);
+      byLeaf.set(leaf, matches);
+    }
+    for (const [key, sources] of Object.entries(parameters)) {
+      const matches = byLeaf.get(key) || [];
+      rows.push({type: "源码读参", name: key, code: sources.join(" · "),
+        status: matches.length ? "存在同名参数" : "无同名控件",
+        owner: matches.length === 1 ? matches[0] : ""});
+    }
+    if (revision !== inventory.revision) sourceStatus = " · 当前源码 " + revision.slice(0, 12);
+    render();
+  }).catch(error => {
+    if (output.isConnected) { sourceStatus = " · 源码读参加载失败：" + error.message; render(); }
+  });
 }

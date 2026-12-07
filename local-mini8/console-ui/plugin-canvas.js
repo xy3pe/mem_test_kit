@@ -355,7 +355,7 @@ function mountPluginCanvas(panel, catalog, engines, initial, initialEngine, sour
   // legacy YAML editor exposes globals separately from its dependency graph.
   const optional = n => n.id !== "globals" && (!baseUnits.has(n.id) || n.id === "secondary_scorer.default");
   const fields = new Map(catalog.nodes.flatMap(n => n.fields.map(f => [f.key, f])));
-  let profile = structuredClone(initial), engine = initialEngine, selected = null;
+  let profile = structuredClone(initial), engine = initialEngine, selected = null, inspectDetached = false;
   let viewId = copy ? "new" : sourceId || "new", zoom = 0.9, positions = {}, builtins = false;
   const unplaced = new Set(), staged = new Set();
   const width = flowCardWidth, height = flowCardHeight, pad = 36;
@@ -453,8 +453,9 @@ function mountPluginCanvas(panel, catalog, engines, initial, initialEngine, sour
         if (libraryStage !== stage) continue;
         const code = codeName(n);
         const isOptional = optional(n);
-        const settingsOnly = (n.fixed && !n.advanced) || n.stage === "主流程";
-        const hasImplementations = n.target && !n.fixed;
+        const inheritedTarget = n.target && extension.managedField?.(n.target);
+        const settingsOnly = (n.fixed && !n.advanced) || n.stage === "主流程" || inheritedTarget;
+        const hasImplementations = n.target && !n.fixed && !inheritedTarget;
         const special = !hasImplementations && isOptional;
         const section = special ? "专项" : n.label;
         const options = hasImplementations ? Object.keys(fields.get(n.target).choices) : [""];
@@ -494,7 +495,7 @@ function mountPluginCanvas(panel, catalog, engines, initial, initialEngine, sour
     const edges = catalog.edges.filter(e => Object.entries(e.when).every(([key,v]) => get(key) === v));
     assembly = canvasAssembly(enabled, edges, unplaced, staged, builtins);
     const ids = assembly.visible;
-    if (focused() && !ids.has(selected)) selected = null;
+    if (focused() && !ids.has(selected) && !inspectDetached) selected = null;
     visibleEdges = assembly.links.filter(e => ids.has(e.source) && ids.has(e.dest));
     overview = canvasOverview([...ids], visibleEdges);
     const neighbors = new Set(visibleEdges.filter(e => e.source === selected || e.dest === selected)
@@ -557,7 +558,9 @@ function mountPluginCanvas(panel, catalog, engines, initial, initialEngine, sour
     q(".flow-count").textContent = cards.childElementCount + " 个节点 · " + edges.length + " / " + visibleEdges.length + " 条依赖";
   }
   function control(f, n) {
-    const value = get(f.key), disabled = f.targets && !f.targets.includes(get(n.target || n.id + ".target"));
+    const managed = extension.managedField?.(f.key);
+    const value = managed ? managed.value : get(f.key);
+    const disabled = !!managed || (f.targets && !f.targets.includes(get(n.target || n.id + ".target")));
     if (f.type === "records") {
       const rows = f.index ? Object.entries(value || {}).map(([key, row]) =>
         ({...(f.scalar ? {[f.scalar]: row} : row), [f.index]: key})) : value || [];
@@ -581,13 +584,13 @@ function mountPluginCanvas(panel, catalog, engines, initial, initialEngine, sour
     if (f.type === "boolean") input = `<span class="memory-switch"><input type="checkbox" role="switch" ${attrs} ${value ? "checked" : ""}><span aria-hidden="true"></span></span>`;
     else if (f.choices) {
       const choices = Object.entries(f.choices);
-      input = choices.length === 1 ? `<input readonly ${attrs} value="${esc(value)}">` :
+      input = managed || choices.length === 1 ? `<input readonly ${attrs} value="${esc(value)}">` :
         `<select ${attrs}>${choices.map(([v, name]) => opt(v, implLabel(name), value)).join("")}</select>`;
     } else {
       const numeric = ["integer", "number"].includes(f.type);
       input = `<input ${attrs} type="${numeric ? "number" : "text"}" ${numeric ? `step="${f.type === "integer" ? 1 : "any"}" ${f.min != null ? 'min="' + f.min + '"' : ""} ${f.max != null ? 'max="' + f.max + '"' : ""}` : ""} value="${esc(value ?? (f.type === "nullable_integer" ? "null" : ""))}" autocomplete="off">`;
     }
-    const hint = disabled ? "适用于 " + f.targets.join(" / ") : f.help;
+    const hint = managed?.help || (disabled ? "适用于 " + f.targets.join(" / ") : f.help);
     return `<label class="flow-field ${f.type === "boolean" ? "toggle" : ""}" title="${esc(hint)}"><strong>${esc(f.label)}</strong>${input}<small>${esc(hint)}</small></label>`;
   }
   function inspect() {
@@ -618,7 +621,8 @@ function mountPluginCanvas(panel, catalog, engines, initial, initialEngine, sour
       <div class="flow-properties">${orphan ? buttons("dismiss", "移除此游离单元") : ""}${n.detail ? `<p>${esc(n.detail)}</p>` : ""}${n.builtin ? "<p>此依赖由 SDK 或评测装配提供。</p>" : ""}${relations ? `<details class="flow-relations" ${extension.properties ? "" : "open"}><summary>直接关联 · ${links.length}</summary>${relations}</details>` : ""}${sections}
       ${!orphan && (n.target || n.gate || n.advanced) && active(n) ? buttons("remove", "从主流程移除") : ""}</div>`;
   }
-  function select(id, center = false) {
+  function select(id, center = false, allowDetached = false) {
+    inspectDetached = allowDetached;
     selected = id;
     renderCards();
     if (center && id && overview.positions[id]) {
@@ -785,9 +789,17 @@ function mountPluginCanvas(panel, catalog, engines, initial, initialEngine, sour
     const id = f.index ? Object.keys(data)[index] : index;
     if (input.hasAttribute("data-add-row")) {
       if (f.index) {
-        let seq = 1;
-        while (Object.hasOwn(data, "item_" + seq)) seq++;
-        data["item_" + seq] = f.scalar ? (f.columns[f.scalar][1] === "decisions" ? ["add"] : "0.5") : {};
+        const choices = f.columns[f.index][1];
+        let key;
+        if (Array.isArray(choices)) {
+          key = choices.find(choice => !Object.hasOwn(data, choice));
+          if (!key) { feedback("所有选项均已添加"); return; }
+        } else {
+          let seq = 1;
+          while (Object.hasOwn(data, "item_" + seq)) seq++;
+          key = "item_" + seq;
+        }
+        data[key] = f.scalar ? (f.columns[f.scalar][1] === "decisions" ? ["add"] : "0.5") : {};
       } else data.push({});
     } else if (input.hasAttribute("data-remove-row")) {
       if (f.index) delete data[id]; else data.splice(index, 1);
@@ -809,7 +821,7 @@ function mountPluginCanvas(panel, catalog, engines, initial, initialEngine, sour
       } else {
         const path = key.split("."), last = path.pop();
         const target = path.reduce((o, k) => o[k] ??= {}, data[id]);
-        if (input.type === "number" && input.value === "") delete target[last];
+        if (input.value === "" && (input.type === "number" || f.key === "engine.default.params.mode_evolvers")) delete target[last];
         else target[last] = v;
       }
     }
@@ -960,7 +972,11 @@ function mountPluginCanvas(panel, catalog, engines, initial, initialEngine, sour
       renderCards(); library(); feedback("");
     },
     collect() {
-      if (assembly.missing.length) throw Error("请先装入必需插件：" + assembly.missing.map(id => nodes.get(id).label).join("、"));
+      if (assembly.missing.length) {
+        const error = Error("请先装入必需插件：" + assembly.missing.map(id => nodes.get(id).label).join("、"));
+        error.component = assembly.missing[0];
+        throw error;
+      }
       return {engine, profile: structuredClone(profile)};
     },
     saveView
