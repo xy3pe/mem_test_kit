@@ -95,7 +95,7 @@ def now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-DEFAULT_WORKERS = 16
+DEFAULT_WORKERS = 32
 
 
 def default_workers(fallback: int = DEFAULT_WORKERS) -> int:

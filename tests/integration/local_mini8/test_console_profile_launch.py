@@ -158,8 +158,8 @@ class ConsoleProfileHttpAndSuiteTests(unittest.TestCase):
         mp["roles"]["qa_llm"]["model"] = "QA-Special-V1"
         with mock.patch.dict(os.environ, {"MINI8_WORKERS": ""}, clear=False):
             cfg = profiles.compile_profile_to_console_config(sp, mp, sample="mini", bench=self.bench)
-            self.assertEqual(cfg["workers"], 16)
-            self.assertEqual(daily_console.defaults(self.bench)["default_workers"], 16)
+            self.assertEqual(cfg["workers"], 32)
+            self.assertEqual(daily_console.defaults(self.bench)["default_workers"], 32)
         with mock.patch.dict(os.environ, {"MINI8_WORKERS": "20"}, clear=False):
             cfg_env = profiles.compile_profile_to_console_config(sp, mp, sample="mini", bench=self.bench)
             self.assertEqual(cfg_env["workers"], 20)
