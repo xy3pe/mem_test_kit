@@ -1194,53 +1194,79 @@ class Handler(BaseHTTPRequestHandler):
                 ext = match[1]
                 d_root = _daily_reports_root(self.server)
                 target = _safe_daily_child(d_root, f"daily-trend.{ext}")
-                if _daily_reports_catalog(d_root)["days"]:
-                    stale = not target.is_file()
-                    if not stale:
-                        try:
-                            t_mtime = target.stat().st_mtime
-                            src_mtimes = []
-                            for tpl_rel in (
-                                "local-mini8/daily_trend_html.py",
-                                "local-mini8/daily_runner.py",
-                                "local-mini8/report_theme.py",
-                            ):
-                                tpl_p = KIT / tpl_rel
-                                if tpl_p.is_file():
-                                    src_mtimes.append(tpl_p.stat().st_mtime)
-                            for day_dir in d_root.iterdir():
-                                if not day_dir.is_dir() or not DATE_DIR_RE.fullmatch(day_dir.name):
+                stale = not target.is_file()
+                if not stale:
+                    try:
+                        t_mtime = target.stat().st_mtime
+                        src_mtimes = []
+                        for tpl_rel in (
+                            "local-mini8/daily_trend_html.py",
+                            "local-mini8/daily_runner.py",
+                            "local-mini8/report_theme.py",
+                        ):
+                            tpl_p = KIT / tpl_rel
+                            if tpl_p.is_file():
+                                src_mtimes.append(tpl_p.stat().st_mtime)
+                        for day_dir in d_root.iterdir():
+                            if not day_dir.is_dir() or not DATE_DIR_RE.fullmatch(day_dir.name):
+                                continue
+                            src_mtimes.append(day_dir.stat().st_mtime)
+                            for sub in day_dir.iterdir():
+                                if not sub.is_dir() or not RUN_NAME_RE.fullmatch(sub.name):
                                     continue
-                                src_mtimes.append(day_dir.stat().st_mtime)
-                                for sub in day_dir.iterdir():
-                                    if not sub.is_dir() or not RUN_NAME_RE.fullmatch(sub.name):
-                                        continue
-                                    rp = sub / "daily_eval_report.json"
-                                    if rp.is_file():
-                                        src_mtimes.append(rp.stat().st_mtime)
-                            stale = bool(src_mtimes) and t_mtime < max(src_mtimes)
-                        except OSError:
-                            stale = True
-                    if stale:
+                                rp = sub / "daily_eval_report.json"
+                                if rp.is_file():
+                                    src_mtimes.append(rp.stat().st_mtime)
+                        stale = bool(src_mtimes) and t_mtime < max(src_mtimes)
+                    except OSError:
+                        stale = True
+                if not stale and target.is_file():
+                    etag = _file_etag(target.stat(), "trend")
+                    if _etag_matches(self.headers.get("If-None-Match"), etag):
+                        return self._send_not_modified(
+                            etag,
+                            report=True,
+                            cache_control="private, max-age=15, must-revalidate",
+                        )
+                    data = target.read_bytes()
+                    if ext == "html":
+                        data = _inject_console_report_meta(data, route="trend")
+                    return self.respond(
+                        200,
+                        data,
+                        DAILY_REPORT_EXT_MIME[ext],
+                        report=True,
+                        etag=etag,
+                        cache_control="private, max-age=15, must-revalidate",
+                    )
+                if _daily_reports_catalog(d_root)["days"]:
+                    written = False
+                    try:
+                        write_daily_trend(d_root)
+                        written = target.is_file()
+                    except OSError:
                         written = False
-                        try:
-                            write_daily_trend(d_root)
-                            written = target.is_file()
-                        except OSError:
-                            written = False
-                        if not written:
-                            trend_doc = build_daily_trend(d_root)
-                            if ext == "json":
-                                return self.respond(200, json.dumps(sanitize_json_value(trend_doc), ensure_ascii=False, indent=2, allow_nan=False).encode(), "application/json", report=True)
-                            if ext == "md":
-                                return self.respond(200, render_daily_trend_markdown(trend_doc).encode(), "text/plain", report=True)
-                            html_bytes = _inject_console_report_meta(render_daily_trend_html(trend_doc).encode(), route="trend")
-                            return self.respond(200, html_bytes, "text/html", report=True)
+                    if not written:
+                        trend_doc = build_daily_trend(d_root)
+                        if ext == "json":
+                            return self.respond(200, json.dumps(sanitize_json_value(trend_doc), ensure_ascii=False, indent=2, allow_nan=False).encode(), "application/json", report=True)
+                        if ext == "md":
+                            return self.respond(200, render_daily_trend_markdown(trend_doc).encode(), "text/plain", report=True)
+                        html_bytes = _inject_console_report_meta(render_daily_trend_html(trend_doc).encode(), route="trend")
+                        return self.respond(200, html_bytes, "text/html", report=True)
                     if target.is_file():
+                        etag = _file_etag(target.stat(), "trend")
                         data = target.read_bytes()
                         if ext == "html":
                             data = _inject_console_report_meta(data, route="trend")
-                        return self.respond(200, data, DAILY_REPORT_EXT_MIME[ext], report=True)
+                        return self.respond(
+                            200,
+                            data,
+                            DAILY_REPORT_EXT_MIME[ext],
+                            report=True,
+                            etag=etag,
+                            cache_control="private, max-age=15, must-revalidate",
+                        )
                 raise FileNotFoundError("跨天趋势看板尚未生成")
             match = re.fullmatch(r"/daily-reports/(\d{4}-\d{2}-\d{2}(?:_\d{2}-\d{2}-\d{2})?)/daily-suite-index\.md", path)
             if not post and match:
