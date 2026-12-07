@@ -1240,7 +1240,7 @@ def start_daily_run(
     with launch_lock_path.open("a", encoding="utf-8") as launch_lock:
         fcntl.flock(launch_lock, fcntl.LOCK_EX)
         if _is_file_locked(reports_root / _SUITE_LOCK_FILENAME):
-            raise Conflict("当前已有每日例行评测正在运行，请等待完成或先停止后再启动")
+            raise Conflict("当前已有评测批次正在运行，请等待完成或先停止后再启动")
 
         if sut_source.is_custom_sut_source(src_cfg):
             resolved = sut_source.resolve_sut_source(
@@ -1459,7 +1459,7 @@ def start_daily_run(
             try:
                 fcntl.flock(active_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as exc:
-                raise Conflict("当前已有控制台发起的例行评测正在运行，请等待完成或先停止后再启动") from exc
+                raise Conflict("当前已有控制台发起的评测批次正在运行，请等待完成或先停止后再启动") from exc
             with log_path.open("ab") as log_handle:
                 header = (
                     f"=== [{started_at}] console daily trigger source={trigger_source} batch={batch_id} "
@@ -1681,15 +1681,15 @@ def stop_daily_run(reports_root: Path, bench: Path, kit: Path) -> dict[str, Any]
     pid = state.get("pgid") or state.get("pid")
     console_alive = console_locked and type(pid) is int and pid > 1 and _pid_alive(pid)
     if not (suite_locked or console_alive):
-        raise Conflict("当前没有正在运行的每日例行评测")
+        raise Conflict("当前没有正在运行的评测批次")
     if not console_alive:
-        raise Conflict("当前运行中的例行并非由控制台启动，无法从控制台直接停止")
+        raise Conflict("当前运行中的评测批次并非由控制台启动，无法从控制台直接停止")
     try:
         os.killpg(pid, signal.SIGTERM)
     except ProcessLookupError:
         pass
     except PermissionError as exc:
-        raise Conflict("无法向例行进程组发送停止信号") from exc
+        raise Conflict("无法向评测批次进程组发送停止信号") from exc
 
     deadline = time.monotonic() + 1.5
     while time.monotonic() < deadline:
@@ -1709,6 +1709,7 @@ def delete_daily_batch(
     *,
     task_root: Path | None = None,
     confirm_batch_id: str = "",
+    on_trend_invalidate: Callable[[Path], Any] | None = None,
 ) -> dict[str, Any]:
     """Delete a non-running daily/suite batch directory and its linked console shell tasks."""
     if not _DATE_DIR_RE.fullmatch(batch_id or ""):
@@ -1776,6 +1777,11 @@ def delete_daily_batch(
             try:
                 (reports_root / f"daily-trend.{ext}").unlink(missing_ok=True)
             except OSError:
+                pass
+        if on_trend_invalidate is not None:
+            try:
+                on_trend_invalidate(reports_root)
+            except Exception:
                 pass
 
     return {
@@ -2270,8 +2276,10 @@ def _linked_console_tasks_map(task_root: Path | None) -> dict[tuple[str, str], d
             "trigger_source": str(doc.get("trigger_source") or ""),
             "created_by": str(doc.get("created_by") or ""),
             "routine_config_id": str(doc.get("routine_config_id") or ""),
+            "system_profile_id": str(doc.get("system_profile_id") or ""),
             "sampling_preset": str(doc.get("daily_sampling_preset") or ""),
             "is_sweep": bool(doc.get("daily_is_sweep", False)),
+            "planned": doc.get("planned"),
         }
         if target_id:
             mapping[(batch_id, target_id)] = info
@@ -2326,6 +2334,7 @@ def _build_batch_target_entry(
     suite_active: bool,
     linked_map: dict[tuple[str, str], dict[str, str]],
     routine_by_key: Mapping[str, str] | None = None,
+    profile_by_key: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     run_name = target_dir.name
     report_path = target_dir / "daily_eval_report.json"
@@ -2454,6 +2463,14 @@ def _build_batch_target_entry(
         or ""
     )
 
+    profile_id_val = (
+        linked.get("system_profile_id")
+        or (profile_by_key or {}).get(group_key)
+        or (profile_by_key or {}).get(target_id_val)
+        or (profile_by_key or {}).get(run_name)
+        or ""
+    )
+
     return {
         "batch_id": batch_id,
         "run_name": run_name,
@@ -2497,6 +2514,7 @@ def _build_batch_target_entry(
         "md_url": f"/daily-reports/{batch_id}/{run_name}/daily_eval_report.md" if has_md else "",
         "console_task_id": linked.get("task_id", ""),
         "routine_config_id": routine_cfg_id,
+        "profile_id": profile_id_val,
         "linked_trigger_source": linked.get("trigger_source", ""),
         "linked_created_by": linked.get("created_by", ""),
         "linked_sampling_preset": linked.get("sampling_preset", ""),
@@ -2547,12 +2565,18 @@ def _batch_sort_and_aggregate(
     linked_map: dict[tuple[str, str], dict[str, str]],
 ) -> dict[str, Any]:
     routine_by_key: dict[str, str] = {}
+    profile_by_key: dict[str, str] = {}
     for tid_k, spec_v in suite_targets_by_id.items():
         rtid = str(spec_v.get("task_id") or "")
         if rtid:
             routine_by_key[tid_k] = rtid
             if spec_v.get("output_dir"):
                 routine_by_key[str(spec_v["output_dir"])] = rtid
+        pid = str(spec_v.get("profile_id") or "")
+        if pid:
+            profile_by_key[tid_k] = pid
+            if spec_v.get("output_dir"):
+                profile_by_key[str(spec_v["output_dir"])] = pid
 
     raw_entries: list[dict[str, Any]] = []
     if batch_dir is not None and batch_dir.is_dir():
@@ -2575,18 +2599,29 @@ def _batch_sort_and_aggregate(
                     suite_active=is_active,
                     linked_map=linked_map,
                     routine_by_key=routine_by_key,
+                    profile_by_key=profile_by_key,
                 )
             )
 
     # For active batches, append planned targets that haven't created directories yet as `queued`.
     if is_active:
         seen_ids = {e["target_id"] for e in raw_entries} | {e["run_name"] for e in raw_entries}
-        planned_q = 8 if active_status.get("sampling_preset") == "smoke_8" else 422
+        active_preset = str(active_status.get("sampling_preset") or "daily_422")
+        active_src = str(active_status.get("trigger_source") or "")
+        default_planned = 8 if active_preset == "smoke_8" else 422
         for tid in active_status.get("planned_targets") or []:
             if tid in seen_ids:
                 continue
             meta = suite_targets_by_id.get(tid) or {}
             linked = linked_map.get((batch_id, tid)) or {}
+            linked_planned = linked.get("planned")
+            meta_planned = meta.get("planned")
+            if isinstance(linked_planned, int) and linked_planned > 0:
+                target_planned = linked_planned
+            elif active_preset not in {"targeted", "custom"} and isinstance(meta_planned, int) and meta_planned > 0:
+                target_planned = meta_planned
+            else:
+                target_planned = default_planned
             raw_entries.append(
                 {
                     "batch_id": batch_id,
@@ -2601,9 +2636,13 @@ def _batch_sort_and_aggregate(
                     "repo_label": "",
                     "sut_ref": "",
                     "sut_mr": "",
-                    "is_official_main": bool(active_status.get("is_official_main", True)),
-                    "is_smoke": active_status.get("sampling_preset") == "smoke_8",
-                    "is_formal_daily": bool(active_status.get("is_official_main", True)) and active_status.get("sampling_preset") != "smoke_8",
+                    "is_official_main": bool(active_status.get("is_official_main", True)) and active_src != "profile_suite",
+                    "is_smoke": active_preset == "smoke_8",
+                    "is_formal_daily": (
+                        bool(active_status.get("is_official_main", True))
+                        and active_preset != "smoke_8"
+                        and active_src != "profile_suite"
+                    ),
                     "commit": "",
                     "selection_key": "",
                     "cutoff": meta.get("primary_cutoff") or 50,
@@ -2614,7 +2653,7 @@ def _batch_sort_and_aggregate(
                     "note": "",
                     "score": None,
                     "succeeded": 0,
-                    "planned": planned_q,
+                    "planned": target_planned,
                     "jobs": {},
                     "cache": {},
                     "ret_p50_ms": None,
@@ -2630,6 +2669,7 @@ def _batch_sort_and_aggregate(
                     "json_url": "",
                     "md_url": "",
                     "console_task_id": linked.get("task_id", ""),
+                    "profile_id": str(linked.get("system_profile_id") or meta.get("profile_id") or ""),
                     "linked_trigger_source": linked.get("trigger_source", ""),
                     "linked_created_by": linked.get("created_by", ""),
                     "linked_sampling_preset": linked.get("sampling_preset", ""),

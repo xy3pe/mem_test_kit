@@ -48,11 +48,24 @@ def task_catalog(root):
                 continue
             cfg = task.get("config") or {}
             if cfg.get("subject_id", "agent_memory") == "agent_memory" and task.get("status") != "draft":
+                resolved_src = task.get("sut_source_resolved") if isinstance(task.get("sut_source_resolved"), dict) else {}
+                cfg_src = cfg.get("sut_source") if isinstance(cfg.get("sut_source"), dict) else {}
+                commit = str(resolved_src.get("short_commit") or task.get("sut_revision") or "")[:12]
+                sut_ref = str(resolved_src.get("ref") or cfg_src.get("ref") or "")
                 rows.append({
                     "id": task["id"],
                     "name": cfg["name"],
                     "created": task["created"],
+                    "started": task.get("started") or "",
                     "status": task.get("status", ""),
+                    "daily_batch_id": str(task.get("daily_batch_id") or ""),
+                    "trigger_source": str(task.get("trigger_source") or ""),
+                    "daily_is_sweep": bool(task.get("daily_is_sweep", False)),
+                    "cutoff": cfg.get("cutoff"),
+                    "planned": task.get("planned"),
+                    "completed": task.get("completed"),
+                    "commit": commit,
+                    "sut_ref": sut_ref,
                     "backend_mode": cfg.get("backend_mode", "external"),
                     "ephemeral_backend_destroyed": bool(task.get("ephemeral_backend_destroyed")),
                     "has_report": bool(task.get("has_report")) or (path.parent / "run/daily_eval_report.json").is_file(),

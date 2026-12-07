@@ -532,7 +532,7 @@ async function listPage(gen, query, defaultsP) {
          <div class="compare-bar" id="compare-bar" hidden>
            <span class="compare-count" aria-live="polite"></span>
            <button type="button" id="compare-clear" class="btn-sm">清空</button>
-           <button type="button" id="compare-diff" class="primary" disabled title="勾选任意 2 份报告（单任务或例行子报告）发起同题配对 Diff">配对 Diff ↗</button>
+           <button type="button" id="compare-diff" class="primary" disabled title="勾选任意 2 份报告（单任务或批次子报告）发起同题配对 Diff">配对 Diff ↗</button>
          </div>
        </div>
      </div><div id="rows"></div></section>`;
@@ -2107,10 +2107,11 @@ async function detail(id, gen) {
       (t.daily_target_id && item.id === t.daily_target_id) ||
       (t.daily_run_dir && item.output_dir === t.daily_run_dir),
   );
-  const routineProfileId = matchedRoutineTarget?.profile_id || t.system_profile_id || "";
-  const routineConfigId = !routineProfileId ? (t.routine_config_id || matchedRoutineTarget?.task_id || "") : "";
-  const routineEditBtn = routineProfileId
-    ? btn(`#/configs?profile=${encodeURIComponent(routineProfileId)}`, "编辑例行方案")
+  const routineProfileId = matchedRoutineTarget?.profile_id || "";
+  const taskProfileId = routineProfileId || t.system_profile_id || "";
+  const routineConfigId = !taskProfileId ? (t.routine_config_id || matchedRoutineTarget?.task_id || "") : "";
+  const routineEditBtn = taskProfileId
+    ? `<a class="btn" target="_blank" rel="noopener" href="#/profile-edit/${encodeURIComponent(taskProfileId)}">${routineProfileId ? "编辑例行方案 ↗" : "编辑记忆方案 ↗"}</a>`
     : routineConfigId
       ? btn(`#/config/${routineConfigId}`, "编辑例行配置")
       : "";
@@ -2136,7 +2137,7 @@ async function detail(id, gen) {
        ${env ? `<dt>配置环境</dt><dd>${escapeHTML(env.machine)} · ${escapeHTML(settings.environments.python_envs[env.python_env]?.name ?? env.python_env)} · ${escapeHTML(env.backend_image)}</dd>` : ""}
        ${agent && resolvedSrc ? `<dt>代码来源</dt><dd><code>${escapeHTML(resolvedSrc.repo_label || resolvedSrc.repo_url || "官方仓")}</code>${resolvedSrc.ref ? ` @ <code>${escapeHTML(resolvedSrc.ref)}</code>` : ""}${resolvedSrc.short_commit ? ` · <code>${escapeHTML(resolvedSrc.short_commit)}</code>` : ""}${resolvedSrc.deps_warning ? `<br><small class="formerror">${escapeHTML(resolvedSrc.deps_warning)}</small>` : ""}</dd>` : ""}
        ${agent ? `<dt>记忆引擎</dt><dd>${escapeHTML(settings.memory_engines[cfg.engine].label)}</dd>` : ""}
-       ${t.profile_metadata || t.config_fingerprint ? `<dt>方案指纹</dt><dd>${t.system_profile_id ? `<a href="#/configs?profile=${encodeURIComponent(t.system_profile_id)}"><code>${escapeHTML(t.system_profile_id)}</code></a>${t.system_profile_revision ? ` v${escapeHTML(String(t.system_profile_revision))}` : ""} · ` : ""}<code>${escapeHTML(String(t.config_fingerprint || t.profile_metadata?.config_fingerprint || "").slice(0, 12) || "—")}</code>${t.judge_model_fingerprint || t.profile_metadata?.judge_model_fingerprint ? ` · Judge FP <code>${escapeHTML(String(t.judge_model_fingerprint || t.profile_metadata?.judge_model_fingerprint || "").slice(0, 10))}</code>` : ""}</dd>` : ""}
+       ${t.profile_metadata || t.config_fingerprint ? `<dt>方案指纹</dt><dd>${t.system_profile_id ? `<a target="_blank" rel="noopener" href="#/profile-edit/${encodeURIComponent(t.system_profile_id)}"><code>${escapeHTML(t.system_profile_id)}</code> ↗</a>${t.system_profile_revision ? ` v${escapeHTML(String(t.system_profile_revision))}` : ""} · ` : ""}<code>${escapeHTML(String(t.config_fingerprint || t.profile_metadata?.config_fingerprint || "").slice(0, 12) || "—")}</code>${t.judge_model_fingerprint || t.profile_metadata?.judge_model_fingerprint ? ` · Judge FP <code>${escapeHTML(String(t.judge_model_fingerprint || t.profile_metadata?.judge_model_fingerprint || "").slice(0, 10))}</code>` : ""}</dd>` : ""}
        <dt>缓存策略</dt><dd>${Object.entries(cacheLabels)
          .map(([key, label]) => label + (cfg.cache[key] ? "开启" : "关闭"))
          .join(" · ")} · ${escapeHTML(cacheScopeLabels[cfg.cache_scope || "isolated"] || cfg.cache_scope)}</dd>
@@ -2212,7 +2213,8 @@ async function detail(id, gen) {
   const dailyStopBtn = main.querySelector("#daily-stop-btn");
   if (dailyStopBtn) {
     dailyStopBtn.onclick = async () => {
-      if (!window.confirm("确认优雅停止当前运行中的每日例行评测？停止后将产出阶段报告并回收临时容器。")) return;
+      const activeKind = dailyActive ? batchKindInfo(dailyActive).tagLabel : "评测批次";
+      if (!window.confirm(`确认优雅停止当前运行中的${activeKind}？停止后将产出阶段报告并回收临时容器。`)) return;
       dailyStopBtn.disabled = true;
       try {
         await api("/api/daily/runs/stop", {});
@@ -2269,13 +2271,14 @@ function formatClockDuration(secs) {
 
 function renderDailyLiveBar(status) {
   if (!status || !status.active) return "";
+  const liveInfo = batchKindInfo(status);
   const phaseLabels = {
     starting: "正在启动",
     preflight: "环境预检中",
-    running: "评测运行中",
+    running: `${liveInfo.tagLabel}运行中`,
     reporting: "汇总报告生成中",
   };
-  const phaseTxt = phaseLabels[status.phase] || "例行运行中";
+  const phaseTxt = phaseLabels[status.phase] || `${liveInfo.tagLabel}运行中`;
   const src = status.sut_source || {};
   const srcTxt = src.repo_label
     ? `${src.repo_label}${src.ref ? ` @ ${src.ref}` : ""}${src.commit ? ` (${String(src.commit).slice(0, 8)})` : ""}`
@@ -2327,7 +2330,7 @@ function renderDailyLiveBar(status) {
     status.remaining_seconds != null && Number.isFinite(Number(status.remaining_seconds))
       ? ` data-live-until="${Math.round(nowMs + Number(status.remaining_seconds) * 1000)}"`
       : "";
-  return `<section class="daily-live-card" aria-label="例行评测实时进度">
+  return `<section class="daily-live-card" aria-label="${escapeHTML(liveInfo.tagLabel)}实时进度">
     <div class="daily-live-head">
       <div class="daily-live-title">
         <i class="live-dot" aria-hidden="true"></i>
@@ -2344,7 +2347,7 @@ function renderDailyLiveBar(status) {
       ${status.deadline_at ? `<span>截止时间 <strong>${escapeHTML(status.deadline_at)}</strong>${status.remaining_seconds != null ? `（剩余 <span${remainingAttr}>${escapeHTML(formatClockDuration(status.remaining_seconds))}</span>）` : ""}</span>` : ""}
       ${cacheParts.length ? `<span>${escapeHTML(cacheParts.join(" · "))}</span>` : ""}
     </div>
-    ${targetsHtml ? `<div class="daily-live-targets">${targetsHtml}</div>` : '<p class="muted daily-live-empty">正在初始化例行任务目录与环境预检…</p>'}
+    ${targetsHtml ? `<div class="daily-live-targets">${targetsHtml}</div>` : '<p class="muted daily-live-empty">正在初始化批次任务目录与环境预检…</p>'}
     ${logHtml}
   </section>`;
 }
@@ -2477,13 +2480,19 @@ async function dailyPage(gen, query) {
       return;
     }
     batchesEl.innerHTML = filtered
-      .map(({ day, runs }, idx) => {
-        const isOpen = q ? " open" : idx < 3 ? " open" : "";
+      .map(({ day, runs }) => {
+        const isOpen = q ? " open" : "";
         const headLinks = `<span class="daily-batch-actions"><a href="#/suite/${encodeURIComponent(day.date)}">查看完整批次 →</a>${
           day.has_summary
             ? `<a href="/daily-reports/${encodeURIComponent(day.date)}/daily-summary.html" target="_blank" rel="noopener noreferrer">当日汇总对比 ↗</a>`
             : ""
         }</span>`;
+        const primaryRun =
+          runs.find((r) => r.subject_id === "agent_memory" && r.config_group === "baseline_top50" && r.score != null) ||
+          runs.find((r) => r.score != null);
+        const primaryScoreChip = primaryRun
+          ? `<span class="badge succeeded">主基线 ${percent(primaryRun.score)}</span>`
+          : "";
         const rowsHtml = runs
           .map((r) => {
             const rUrl = `/daily-reports/${encodeURIComponent(r.date)}/${encodeURIComponent(r.run_name)}/daily_eval_report.html`;
@@ -2504,7 +2513,7 @@ async function dailyPage(gen, query) {
             </tr>`;
           })
           .join("");
-        return `<details class="daily-batch"${isOpen}><summary class="daily-batch-head"><span class="daily-batch-title"><strong>${escapeHTML(fmtBatchTime(day.date))}</strong><span class="badge">${runs.length} 份报告</span></span>${headLinks}</summary>
+        return `<details class="daily-batch"${isOpen}><summary class="daily-batch-head"><span class="daily-batch-title"><strong>${escapeHTML(fmtBatchTime(day.date))}</strong><span class="badge">${runs.length} 份报告</span>${primaryScoreChip}</span>${headLinks}</summary>
           <div class="tablewrap"><table class="daily-table"><thead><tr><th>对象 / 配置组</th><th class="col-fit num">综合均分</th><th class="col-fit num">检索 P50/P95</th><th class="col-fit num">写入 P50</th><th class="col-fit num">用户 E2E P50</th><th class="col-fit num">LLM Token (实际/等效)</th><th class="col-fit col-actions">操作</th></tr></thead><tbody>${rowsHtml}</tbody></table></div></details>`;
       })
       .join("");

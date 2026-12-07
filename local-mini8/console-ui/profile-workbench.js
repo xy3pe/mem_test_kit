@@ -1091,29 +1091,38 @@ window.mountSweepControls = function mountSweepControls(slot, { selectedProfileI
 
   function syncSelection(pickedProfiles) {
     const picked = Array.isArray(pickedProfiles) ? pickedProfiles : [];
-    const multi = picked.length > 1;
+    const disabled = picked.length !== 1;
     const single = picked.length === 1 ? picked[0] : null;
     const opts = optionsForProfile(single);
     const sig = opts.map(([k]) => k).join("|");
     if (sig !== lastOptionsSig) {
       const prevVal = keySel.value;
+      const hadPrev = Boolean(lastOptionsSig);
       keySel.innerHTML = opts
         .map(([val, label]) => `<option value="${escapeHTML(val)}">${escapeHTML(label)}</option>`)
         .join("");
-      keySel.value = opts.some(([v]) => v === prevVal) ? prevVal : opts[0][0];
+      const nextVal = opts.some(([v]) => v === prevVal) ? prevVal : opts[0][0];
+      keySel.value = nextVal;
       lastOptionsSig = sig;
+      if (hadPrev && nextVal !== prevVal) {
+        valsInp.value = "";
+        _activeSweepState = null;
+      }
       stEl.textContent = "";
       listEl.innerHTML = "";
     }
-    enChk.disabled = multi;
-    keySel.disabled = multi;
-    valsInp.disabled = multi;
-    prevBtn.disabled = multi;
-    if (multi) {
+    enChk.disabled = disabled;
+    keySel.disabled = disabled;
+    valsInp.disabled = disabled;
+    prevBtn.disabled = disabled;
+    if (disabled) {
       enChk.checked = false;
       _activeSweepState = null;
       modeNote.hidden = false;
-      modeNote.textContent = `已勾选 ${picked.length} 个方案，将以多方案对比实验运行；如需 1D 参数扫描请仅保留 1 个基准方案。`;
+      modeNote.textContent =
+        picked.length === 0
+          ? "请先在左侧选择 1 个记忆方案后再配置 1D 参数扫描。"
+          : `已勾选 ${picked.length} 个方案，将以多方案对比实验运行；如需 1D 参数扫描请仅保留 1 个基准方案。`;
     } else {
       modeNote.hidden = true;
       modeNote.textContent = "";
@@ -1121,6 +1130,8 @@ window.mountSweepControls = function mountSweepControls(slot, { selectedProfileI
         const key = keySel.value;
         const vals = parseSweepValues(valsInp.value, key);
         _activeSweepState = vals.length >= 2 ? { param_key: key, values: vals } : null;
+      } else {
+        _activeSweepState = null;
       }
     }
   }

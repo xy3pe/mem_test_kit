@@ -530,6 +530,99 @@ class ConsoleProfileHttpAndSuiteTests(unittest.TestCase):
         self.assertFalse(detail["is_formal_daily"])
         self.assertEqual(detail["kind"], "custom_suite")
 
+    def test_delete_rebuilds_daily_trend_queued_targeted_planned_and_explorer_meta(self):
+        from evaluation.control import daily_trigger
+
+        # 1. Deleting one batch while another formal batch remains immediately rebuilds daily-trend.html
+        keep_bid = "2026-12-03_00-00-01"
+        keep_dir = self.reports / keep_bid / "agent_memory__baseline_top50"
+        keep_dir.mkdir(parents=True, exist_ok=True)
+        (keep_dir / "daily_eval_report.json").write_text(
+            json.dumps({
+                "1_test_subject": {
+                    "subject_id": "agent_memory",
+                    "subject_name": "Agent Memory",
+                    "repository": "https://gitcode.com/openJiuwen/agent-memory.git",
+                    "ref": "mem2.0",
+                    "selection": {"selection_key": "daily_422"},
+                },
+                "2_config_group": {"config_group": "baseline_top50", "primary_cutoff": 50},
+                "3_question_results_and_accuracy": {
+                    "overall_accuracy": {
+                        "planned_questions": 422,
+                        "succeeded_questions": 422,
+                        "overall_mean_score_percent": 55.6,
+                    }
+                },
+            }),
+            encoding="utf-8",
+        )
+        drop_bid = "2026-12-07_09-00-00"
+        (self.reports / drop_bid / "agent_memory__baseline_top50").mkdir(parents=True, exist_ok=True)
+        code, res = self._req("POST", f"/api/daily/runs/{drop_bid}/delete", {})
+        self.assertEqual(code, 200)
+        self.assertTrue(res["deleted"])
+        self.assertTrue((self.reports / "daily-trend.html").is_file())
+        self.assertTrue((self.reports / "daily-trend.json").is_file())
+
+        # 2. Queued placeholder target in active targeted profile_suite uses linked task planned=5
+        # and sets is_formal_daily=False.
+        q_bid = "2026-12-07_11-35-00"
+        q_tid = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        q_folder = self.root / q_tid
+        q_folder.mkdir(parents=True, exist_ok=True)
+        (q_folder / "task.json").write_text(
+            json.dumps({
+                "id": q_tid,
+                "created": "2026-12-07T03:35:00+00:00",
+                "started": "2026-12-07T03:35:05+00:00",
+                "status": "queued",
+                "planned": 5,
+                "completed": 0,
+                "trigger_source": "profile_suite",
+                "daily_batch_id": q_bid,
+                "daily_target_id": "agent_memory__targeted_arm",
+                "daily_run_dir": "agent_memory__targeted_arm",
+                "daily_sampling_preset": "targeted",
+                "sut_revision": "ed2677c270ef1234",
+                "sut_source_resolved": {"ref": "mem2.0", "short_commit": "ed2677c270ef"},
+                "config": dict(daily_console.DEFAULT),
+            }),
+            encoding="utf-8",
+        )
+        linked = daily_trigger._linked_console_tasks_map(self.root)
+        batch = daily_trigger._batch_sort_and_aggregate(
+            q_bid,
+            None,
+            is_active=True,
+            active_status={
+                "active": True,
+                "can_stop": True,
+                "phase": "running",
+                "is_official_main": False,
+                "sampling_preset": "targeted",
+                "trigger_source": "profile_suite",
+                "planned_targets": ["agent_memory__targeted_arm"],
+                "sut_source": {"repo_url": "", "repo_label": "openJiuwen/agent-memory", "ref": "mem2.0"},
+            },
+            suite_targets_by_id={},
+            linked_map=linked,
+        )
+        self.assertEqual(batch["targets"][0]["status"], "queued")
+        self.assertEqual(batch["targets"][0]["planned"], 5)
+        self.assertFalse(batch["targets"][0]["is_formal_daily"])
+
+        # 3. /api/explorer exposes rich task metadata for Memory Inspector picker
+        code, exp = self._req("GET", "/api/explorer")
+        self.assertEqual(code, 200)
+        entry = next((x for x in exp["tasks"] if x["id"] == q_tid), None)
+        self.assertIsNotNone(entry)
+        self.assertEqual(entry["daily_batch_id"], q_bid)
+        self.assertEqual(entry["trigger_source"], "profile_suite")
+        self.assertEqual(entry["planned"], 5)
+        self.assertEqual(entry["commit"], "ed2677c270ef")
+        self.assertEqual(entry["sut_ref"], "mem2.0")
+
 
 if __name__ == "__main__":
     unittest.main()
