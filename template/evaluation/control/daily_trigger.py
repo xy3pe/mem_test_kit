@@ -492,6 +492,13 @@ def resolve_ref_preview(
 
 def _competitor_planned_count(run_dir: Path) -> int:
     candidates = [run_dir / "mini8-selection-manifest.json"]
+    spec_path = run_dir / "run-spec.json"
+    spec_sig = _stat_sig_safe(spec_path)
+    if spec_sig != (0, 0):
+        spec_doc = _read_json_cached(str(spec_path), spec_sig[0], spec_sig[1])
+        frozen_dir = spec_doc.get("frozen_dir") if isinstance(spec_doc, dict) else None
+        if isinstance(frozen_dir, str) and frozen_dir.strip():
+            candidates.append(Path(frozen_dir) / "mini8-selection-manifest.json")
     if run_dir.parent.is_dir():
         candidates.extend(sorted(run_dir.parent.glob("_frozen_selection_*/mini8-selection-manifest.json")))
     for manifest_path in candidates:
@@ -618,7 +625,8 @@ def _read_job_progress(run_dir: Path, *, allow_dir_cache: bool = False) -> dict[
     scores_dir = run_dir / "scores"
     retrieval_dir = run_dir / "retrieval"
     scores_sig = _stat_sig_safe(scores_dir)
-    if scores_sig != (0, 0) or retrieval_dir.is_dir():
+    identity_sig = _stat_sig_safe(run_dir / "identity.json")
+    if scores_sig != (0, 0) or retrieval_dir.is_dir() or identity_sig != (0, 0):
         if allow_dir_cache:
             try:
                 scores_count = len(os.listdir(scores_dir)) if scores_sig != (0, 0) else 0
@@ -629,7 +637,7 @@ def _read_job_progress(run_dir: Path, *, allow_dir_cache: bool = False) -> dict[
                 scores_sig,
                 scores_count,
                 _stat_sig_safe(run_dir / "run-status.json"),
-                _stat_sig_safe(run_dir / "identity.json"),
+                identity_sig,
                 _stat_sig_safe(run_dir / "mini8-selection-manifest.json"),
             )
         else:
@@ -671,7 +679,9 @@ def _iter_cache_event_files(run_dir: Path) -> list[Path]:
 _CACHE_EVENT_LOCK = Lock()
 _CACHE_EVENT_FILE_STATE: dict[str, dict[str, Any]] = {}
 _CACHE_EVENT_FILE_CAP = 4 * 1024 * 1024
-_CACHE_EVENT_STATE_MAX = 1024
+# A 4-target daily batch generates ~1,900 cache-events.jsonl files (530*2 + 423 + 422);
+# keep enough capacity for ~30 targets so polling never thrashes into full re-parses.
+_CACHE_EVENT_STATE_MAX = 16384
 
 
 def _accumulate_cache_event_lines(
@@ -762,54 +772,57 @@ def _read_cache_event_file_incremental(
             offset = 0
             llm_hits = llm_total = embed_hits = embed_total = 0
             stages = {}
-        try:
-            with events_path.open("rb") as handle:
-                if not incremental and size > _CACHE_EVENT_FILE_CAP:
-                    handle.seek(size - _CACHE_EVENT_FILE_CAP)
-                    handle.readline()
-                    offset = handle.tell()
-                elif incremental and offset > 0:
-                    handle.seek(offset)
-                chunk = handle.read(_CACHE_EVENT_FILE_CAP)
-        except OSError:
-            return 0, 0, 0, 0, ()
-        last_nl = chunk.rfind(b"\n")
-        if last_nl >= 0:
-            complete = chunk[: last_nl + 1]
-            new_offset = offset + last_nl + 1
-        elif size == offset + len(chunk):
-            # Single-line or final line without trailing newline
-            complete = chunk
-            new_offset = offset + len(chunk)
-        else:
-            complete = b""
-            new_offset = offset
-        if complete:
-            llm_hits, llm_total, embed_hits, embed_total = _accumulate_cache_event_lines(
-                complete, llm_hits, llm_total, embed_hits, embed_total, stages
-            )
-        result = (
-            llm_hits,
-            llm_total,
-            embed_hits,
-            embed_total,
-            tuple((k, v[0], v[1]) for k, v in stages.items()),
+    try:
+        with events_path.open("rb") as handle:
+            if not incremental and size > _CACHE_EVENT_FILE_CAP:
+                handle.seek(size - _CACHE_EVENT_FILE_CAP)
+                handle.readline()
+                offset = handle.tell()
+            elif incremental and offset > 0:
+                handle.seek(offset)
+            chunk = handle.read(_CACHE_EVENT_FILE_CAP)
+    except OSError:
+        return 0, 0, 0, 0, ()
+    last_nl = chunk.rfind(b"\n")
+    if last_nl >= 0:
+        complete = chunk[: last_nl + 1]
+        new_offset = offset + last_nl + 1
+    elif size == offset + len(chunk):
+        # Single-line or final line without trailing newline
+        complete = chunk
+        new_offset = offset + len(chunk)
+    else:
+        complete = b""
+        new_offset = offset
+    if complete:
+        llm_hits, llm_total, embed_hits, embed_total = _accumulate_cache_event_lines(
+            complete, llm_hits, llm_total, embed_hits, embed_total, stages
         )
-        if len(_CACHE_EVENT_FILE_STATE) >= _CACHE_EVENT_STATE_MAX and path_str not in _CACHE_EVENT_FILE_STATE:
-            _CACHE_EVENT_FILE_STATE.pop(next(iter(_CACHE_EVENT_FILE_STATE)))
-        _CACHE_EVENT_FILE_STATE[path_str] = {
-            "inode": inode,
-            "mtime_ns": mtime_ns,
-            "size": size,
-            "offset": new_offset,
-            "llm_hits": llm_hits,
-            "llm_total": llm_total,
-            "embed_hits": embed_hits,
-            "embed_total": embed_total,
-            "stages": stages,
-            "result": result,
-        }
-        return result
+    result = (
+        llm_hits,
+        llm_total,
+        embed_hits,
+        embed_total,
+        tuple((k, v[0], v[1]) for k, v in stages.items()),
+    )
+    with _CACHE_EVENT_LOCK:
+        cur = _CACHE_EVENT_FILE_STATE.get(path_str)
+        if cur is None or cur["inode"] != inode or new_offset >= cur["offset"]:
+            if len(_CACHE_EVENT_FILE_STATE) >= _CACHE_EVENT_STATE_MAX and path_str not in _CACHE_EVENT_FILE_STATE:
+                _CACHE_EVENT_FILE_STATE.pop(next(iter(_CACHE_EVENT_FILE_STATE)))
+            _CACHE_EVENT_FILE_STATE[path_str] = {
+                "inode": inode,
+                "mtime_ns": mtime_ns,
+                "size": size,
+                "offset": new_offset,
+                "llm_hits": llm_hits,
+                "llm_total": llm_total,
+                "embed_hits": embed_hits,
+                "embed_total": embed_total,
+                "stages": stages,
+                "result": result,
+            }
+    return result
 
 
 def _read_cache_summary(run_dir: Path) -> dict[str, Any]:
@@ -854,6 +867,61 @@ def _read_cache_summary(run_dir: Path) -> dict[str, Any]:
     return summary
 
 
+def _cache_summary_from_report_section(s6: Mapping[str, Any] | None) -> dict[str, Any]:
+    if not isinstance(s6, Mapping) or not s6:
+        return {}
+    cache_summary: dict[str, Any] = {}
+    llm_c = s6.get("llm_cache") if isinstance(s6.get("llm_cache"), Mapping) else {}
+    emb_c = s6.get("embedding_cache") if isinstance(s6.get("embedding_cache"), Mapping) else {}
+    if llm_c.get("hit_rate_percent") is not None:
+        cache_summary["llm"] = {
+            "hits": int(llm_c.get("hits") or 0),
+            "total": int(llm_c.get("lookups") or llm_c.get("total") or 0),
+            "hit_rate_percent": float(llm_c["hit_rate_percent"]),
+        }
+    if emb_c.get("item_hit_rate_percent") is not None or emb_c.get("hit_rate_percent") is not None:
+        rate = (
+            emb_c.get("item_hit_rate_percent")
+            if emb_c.get("item_hit_rate_percent") is not None
+            else emb_c.get("hit_rate_percent")
+        )
+        cache_summary["embedding"] = {
+            "hits": int(emb_c.get("item_hits") or emb_c.get("hits") or 0),
+            "total": int(emb_c.get("item_lookups") or emb_c.get("lookups") or 0),
+            "hit_rate_percent": float(rate),
+        }
+    return cache_summary
+
+
+def _resolve_target_started_at(
+    target_dir: Path,
+    s1: Mapping[str, Any] | None,
+    status_doc: Mapping[str, Any] | None,
+    *,
+    is_running: bool,
+) -> str:
+    if isinstance(s1, Mapping) and s1.get("started_at"):
+        return str(s1["started_at"])
+    if isinstance(status_doc, Mapping) and status_doc.get("started_at"):
+        return str(status_doc["started_at"])
+    timing_path = target_dir / "timing.json"
+    timing_sig = _stat_sig_safe(timing_path)
+    if timing_sig != (0, 0):
+        timing_doc = _read_json_cached(str(timing_path), timing_sig[0], timing_sig[1])
+        if isinstance(timing_doc, dict) and timing_doc.get("started_at"):
+            return str(timing_doc["started_at"])
+    if is_running or (target_dir / "identity.json").is_file():
+        mtimes: list[float] = []
+        for fname in ("identity.json", "run-spec.json"):
+            try:
+                mtimes.append((target_dir / fname).stat().st_mtime)
+            except OSError:
+                pass
+        if mtimes:
+            return datetime.fromtimestamp(min(mtimes), tz=SHANGHAI_TZ).isoformat(timespec="seconds")
+    return ""
+
+
 def _inspect_target_dir(target_dir: Path, *, suite_active: bool = False) -> dict[str, Any]:
     status_doc = _read_json_safe(target_dir / "run-status.json")
     status_doc = status_doc if isinstance(status_doc, dict) else {}
@@ -862,7 +930,8 @@ def _inspect_target_dir(target_dir: Path, *, suite_active: bool = False) -> dict
     subj = spec_doc.get("subject") if isinstance(spec_doc.get("subject"), dict) else {}
     cg = spec_doc.get("config_group") if isinstance(spec_doc.get("config_group"), dict) else {}
     locked = _is_file_locked(target_dir / ".daily-run.lock")
-    has_report = (target_dir / "daily_eval_report.html").is_file()
+    report_json_path = target_dir / "daily_eval_report.json"
+    has_report = (target_dir / "daily_eval_report.html").is_file() or report_json_path.is_file()
     raw_state = str(status_doc.get("state") or "").strip()
     is_competitor_active = (
         suite_active
@@ -877,6 +946,17 @@ def _inspect_target_dir(target_dir: Path, *, suite_active: bool = False) -> dict
     )
     is_running = locked or is_competitor_active
     state = raw_state or ("running" if is_running else ("completed" if has_report else "pending"))
+    report_s1: Mapping[str, Any] = {}
+    cache_summary: dict[str, Any] = {}
+    if has_report and not is_running:
+        rep_sig = _stat_sig_safe(report_json_path)
+        if rep_sig != (0, 0):
+            rep_doc = _read_daily_report_summary_cached(str(report_json_path), rep_sig[0], rep_sig[1])
+            if isinstance(rep_doc, dict):
+                report_s1 = rep_doc.get("1_test_subject") if isinstance(rep_doc.get("1_test_subject"), dict) else {}
+                cache_summary = _cache_summary_from_report_section(rep_doc.get("6_cache_hit_rate_stats"))
+    if not cache_summary:
+        cache_summary = _read_cache_summary(target_dir)
     return {
         "run_name": target_dir.name,
         "target_id": str(spec_doc.get("target_id") or target_dir.name),
@@ -887,12 +967,12 @@ def _inspect_target_dir(target_dir: Path, *, suite_active: bool = False) -> dict
         "commit": str(subj.get("commit") or "")[:12],
         "state": state,
         "is_running": is_running,
-        "started_at": str(status_doc.get("started_at") or ""),
+        "started_at": _resolve_target_started_at(target_dir, report_s1, status_doc, is_running=is_running),
         "updated_at": str(status_doc.get("updated_at") or ""),
         "note": str(status_doc.get("note") or ""),
         "has_report": has_report,
         "jobs": _read_job_progress(target_dir),
-        "cache": _read_cache_summary(target_dir),
+        "cache": cache_summary,
     }
 
 
@@ -2671,24 +2751,8 @@ def _build_batch_target_entry(
     else:
         status = "interrupted"
 
-    cache_summary: dict[str, Any] = {}
-    if s6:
-        llm_c = s6.get("llm_cache") if isinstance(s6.get("llm_cache"), dict) else {}
-        emb_c = s6.get("embedding_cache") if isinstance(s6.get("embedding_cache"), dict) else {}
-        if llm_c.get("hit_rate_percent") is not None:
-            cache_summary["llm"] = {
-                "hits": int(llm_c.get("hits") or 0),
-                "total": int(llm_c.get("lookups") or llm_c.get("total") or 0),
-                "hit_rate_percent": float(llm_c["hit_rate_percent"]),
-            }
-        if emb_c.get("item_hit_rate_percent") is not None or emb_c.get("hit_rate_percent") is not None:
-            rate = emb_c.get("item_hit_rate_percent") if emb_c.get("item_hit_rate_percent") is not None else emb_c.get("hit_rate_percent")
-            cache_summary["embedding"] = {
-                "hits": int(emb_c.get("item_hits") or emb_c.get("hits") or 0),
-                "total": int(emb_c.get("item_lookups") or emb_c.get("lookups") or 0),
-                "hit_rate_percent": float(rate),
-            }
-    elif is_running:
+    cache_summary = _cache_summary_from_report_section(s6)
+    if not cache_summary and is_running:
         cache_summary = (
             dict(preinspected.get("cache") or {})
             if preinspected is not None
@@ -2737,7 +2801,7 @@ def _build_batch_target_entry(
         "cutoff": cutoff,
         "status": status,
         "is_running": is_running,
-        "started_at": str(s1.get("started_at") or status_doc.get("started_at") or ""),
+        "started_at": _resolve_target_started_at(target_dir, s1, status_doc, is_running=is_running),
         "finished_at": "" if is_running else str(s1.get("finished_at") or status_doc.get("updated_at") or ""),
         "note": str(status_doc.get("note") or ""),
         "score": score,

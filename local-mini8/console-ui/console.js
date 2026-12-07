@@ -2195,8 +2195,9 @@ async function configPage(id, copy, gen, requestedSubject, requestedRoutine = fa
     return form;
   }
 }
-async function detail(id, gen) {
-  const [t, dailyActive] = await Promise.all([
+async function detail(id, gen, defaultsP) {
+  const [, t, dailyActive] = await Promise.all([
+    defaultsP || getDefaults(),
     api(`/api/tasks/${id}`),
     api("/api/daily/runs/active").catch(() => null),
   ]);
@@ -2723,7 +2724,12 @@ async function route(opts = {}) {
   });
   const titleMap = { tasks: "任务管理", config: "配置管理", environments: "环境管理", storage: "记忆检视", daily: "日评趋势" };
   document.title = `${page === "launch" ? "发起评测" : titleMap[active]} · Agent Memory`;
-  if (!opts.silent) main.setAttribute("aria-busy", "true");
+  if (!opts.silent) {
+    main.setAttribute("aria-busy", "true");
+    if (!main.children.length) {
+      main.innerHTML = `<div class="empty"><p class="muted">正在加载${escapeHTML(titleMap[active] || "页面")}…</p></div>`;
+    }
+  }
   try {
     const defaultsP = getDefaults();
     if (["profile-new", "profile-edit", "profile-copy"].includes(page)) {
@@ -2734,7 +2740,9 @@ async function route(opts = {}) {
       await profilesPage(gen, query, defaultsP, opts);
     } else if (page === "suite" && id) {
       await suiteDetailPage(decodeURIComponent(id), gen, defaultsP);
-    } else if (!["profile-diff", "daily", "storage", "environments", "config", "copy", "task"].includes(page)) {
+    } else if (page === "task" && id) {
+      await detail(id, gen, defaultsP);
+    } else if (!["profile-diff", "daily", "storage", "environments", "config", "copy"].includes(page)) {
       await listPage(gen, query, defaultsP, opts);
     } else {
       await defaultsP;
@@ -2753,7 +2761,7 @@ async function route(opts = {}) {
           sp.get("routine") === "1" || sp.get("routine") === "true",
           sp.get("from") === "configs",
         );
-      } else if (page === "task" && id) await detail(id, gen);
+      }
     }
     if (gen === generation && opts.preserveScroll != null) {
       window.scrollTo(0, opts.preserveScroll);
