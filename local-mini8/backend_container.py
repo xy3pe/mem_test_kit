@@ -258,6 +258,22 @@ def ephemeral_backend(
         f"mem2.keep_data={'true' if keep_data else 'false'}",
         "-e",
         f"ES_JAVA_OPTS={resolved_es_opts}",
+    ]
+    resolved_redis_appendonly = (
+        os.getenv("MINI8_BACKEND_REDIS_APPENDONLY")
+        or os.getenv("REDIS_APPENDONLY")
+        or ""
+    ).strip()
+    if resolved_redis_appendonly:
+        docker_args.extend(["-e", f"REDIS_APPENDONLY={resolved_redis_appendonly}"])
+    resolved_es_allow_mmap = (
+        os.getenv("MINI8_BACKEND_ES_ALLOW_MMAP")
+        or os.getenv("ES_ALLOW_MMAP")
+        or ""
+    ).strip()
+    if resolved_es_allow_mmap:
+        docker_args.extend(["-e", f"ES_ALLOW_MMAP={resolved_es_allow_mmap}"])
+    docker_args.extend([
         "--mount",
         mount_spec,
         "-p",
@@ -267,7 +283,7 @@ def ephemeral_backend(
         "-p",
         "127.0.0.1:0:19530",
         resolved_image,
-    ]
+    ])
 
     started = False
     try:

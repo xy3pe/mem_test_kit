@@ -188,6 +188,40 @@ class BackendContainerTests(unittest.TestCase):
         self.assertIn("max_map_count >= 262144", text)
         self.assertIn('-Enode.store.allow_mmap="$es_allow_mmap"', text)
 
+    def test_ephemeral_backend_forwards_optional_redis_and_es_io_envs(self) -> None:
+        docker_cmds: list[list[str]] = []
+
+        def fake_run(cmd, *, capture_output, text, check, timeout):
+            docker_cmds.append(list(cmd))
+            if cmd[1] == "ps":
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            if cmd[1] == "run":
+                return subprocess.CompletedProcess(cmd, 0, "cid-io\n", "")
+            if cmd[1] == "inspect":
+                return subprocess.CompletedProcess(cmd, 0, "running healthy\n", "")
+            if cmd[1] == "port":
+                return subprocess.CompletedProcess(cmd, 0, "127.0.0.1:19999\n", "")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(subprocess, "run", side_effect=fake_run):
+                with mock.patch.dict(
+                    os.environ,
+                    {
+                        "MINI8_BACKEND_REDIS_APPENDONLY": "yes",
+                        "MINI8_BACKEND_ES_ALLOW_MMAP": "true",
+                    },
+                    clear=False,
+                ):
+                    with backend_container.ephemeral_backend(
+                        Path(tmp), target_id="io_env_check", keep_data=False
+                    ):
+                        pass
+
+        run_cmd = next(c for c in docker_cmds if len(c) > 1 and c[1] == "run")
+        self.assertIn("REDIS_APPENDONLY=yes", run_cmd)
+        self.assertIn("ES_ALLOW_MMAP=true", run_cmd)
+
 
 if __name__ == "__main__":
     unittest.main()
