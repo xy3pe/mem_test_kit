@@ -156,6 +156,9 @@ class ConsoleProfileHttpAndSuiteTests(unittest.TestCase):
         mp["roles"]["judge_llm"]["model"] = "Judge-Special-V1"
         mp["roles"]["qa_llm"]["model"] = "QA-Special-V1"
         cfg = profiles.compile_profile_to_console_config(sp, mp, sample="mini", bench=self.bench)
+        self.assertEqual(cfg["workers"], 32)
+        self.assertEqual(cfg["backend_mode"], "ephemeral-docker")
+        self.assertEqual(cfg["cache_scope"], "shared_ro")
         meta = profiles.profile_metadata_for_target(sp, mp)
 
         suite_path = daily_console.write_suite(self.root, ROOT, cfg, model_profile=mp, profile_metadata=meta)
@@ -295,6 +298,65 @@ class ConsoleProfileHttpAndSuiteTests(unittest.TestCase):
                 )
             extra2 = m_start2.call_args.kwargs["extra_env"]
             self.assertNotIn("EMBED_API_KEY", extra2)
+
+    def test_static_assets_and_catalog_support_etag_304_revalidation(self):
+        for path in ("/profile-editor.js", "/api/canonical-profile/catalog", "/api/defaults"):
+            with self.subTest(path=path):
+                req1 = Request(self.base + path, headers={"Origin": self.base})
+                with urlopen(req1, timeout=10) as r1:
+                    self.assertEqual(r1.status, 200)
+                    etag = r1.headers.get("ETag")
+                    cc = r1.headers.get("Cache-Control", "")
+                    body = r1.read()
+                self.assertTrue(etag)
+                self.assertIn("no-cache", cc)
+                self.assertGreater(len(body), 100)
+
+                req2 = Request(self.base + path, headers={"Origin": self.base, "If-None-Match": etag})
+                with self.assertRaises(HTTPError) as ctx:
+                    urlopen(req2, timeout=10)
+                self.assertEqual(ctx.exception.code, 304)
+                self.assertEqual(ctx.exception.headers.get("ETag"), etag)
+                self.assertEqual(ctx.exception.read(), b"")
+
+    def test_active_profile_suite_preserves_trigger_source_and_omits_finished_at(self):
+        from evaluation.control import daily_trigger
+
+        batch_id = "2026-12-07_10-01-49"
+        tdir = self.reports / batch_id / "agent_memory__baseline_top50"
+        tdir.mkdir(parents=True, exist_ok=True)
+        (tdir / "run-status.json").write_text(
+            json.dumps({
+                "started_at": "2026-12-07T10:02:59+08:00",
+                "updated_at": "2026-12-07T10:03:00+08:00",
+                "state": "running",
+            }),
+            encoding="utf-8",
+        )
+        batch = daily_trigger._batch_sort_and_aggregate(
+            batch_id,
+            self.reports / batch_id,
+            is_active=True,
+            active_status={
+                "active": True,
+                "can_stop": True,
+                "phase": "running",
+                "is_official_main": False,
+                "sampling_preset": "daily_422",
+                "triggered_by": "admin",
+                "trigger_source": "profile_suite",
+                "started_at": "2026-12-07T10:01:49+08:00",
+                "elapsed_seconds": 600,
+                "sut_source": {"repo_url": "", "repo_label": "openJiuwen/agent-memory", "ref": "mem2.0"},
+                "planned_targets": ["agent_memory__baseline_top50"],
+            },
+            suite_targets_by_id={},
+            linked_map={},
+        )
+        self.assertEqual(batch["trigger_source"], "profile_suite")
+        self.assertEqual(batch["kind"], "custom_suite")
+        self.assertEqual(batch["targets"][0]["status"], "running")
+        self.assertEqual(batch["targets"][0]["finished_at"], "")
 
 
 if __name__ == "__main__":

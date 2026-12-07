@@ -35,8 +35,9 @@ function summarizeMethod(prof) {
     .join(" · ") + ` · Top ${prof.cutoff}`;
 }
 
-async function launchPage(gen, query) {
-  const [spRes, mpRes] = await Promise.all([
+async function launchPage(gen, query, defaultsP) {
+  const [, spRes, mpRes] = await Promise.all([
+    defaultsP || getDefaults(),
     api("/api/system-profiles"),
     api("/api/model-profiles"),
   ]);
@@ -51,7 +52,7 @@ async function launchPage(gen, query) {
   const selectedPlan = preselectedIds.size === 1 && sysProfiles.find(p => preselectedIds.has(p.id));
   const defaultMp = modProfiles.find(m => m.id === selectedPlan?.preferred_model_profile_id) || modProfiles.find((m) => m.is_default) || modProfiles[0];
   const sampleCatalog = settings?.samples || {};
-  const presetSample = params.get("sample") || "mini";
+  const presetSample = params.get("sample") || (sampleCatalog.extended ? "extended" : "mini");
   const initialQueryIds = (params.get("query_ids") || "").split(",").map((s) => s.trim()).filter(Boolean);
   const evalSetId = params.get("eval_set_id") || "";
   const isTargetedInit = Boolean(initialQueryIds.length || evalSetId);
@@ -157,7 +158,7 @@ async function launchPage(gen, query) {
             <div id="launch-model-summary" class="model-summary-box"></div>
 
             <details class="runtime-fold">
-              <summary>运行与存储参数（shared_ro 只读缓存 · ephemeral-docker · 5 Workers）</summary>
+              <summary id="launch-runtime-summary">运行与存储参数（shared_ro 只读缓存 · ephemeral-docker · 32 Workers）</summary>
               <div class="form-row">
                 <label>缓存目录策略
                   <select id="launch-cache-scope">
@@ -173,7 +174,7 @@ async function launchPage(gen, query) {
                   </select>
                 </label>
                 <label>并发 Workers
-                  <input type="number" id="launch-workers" value="5" min="1" max="40" />
+                  <input type="number" id="launch-workers" value="32" min="1" max="40" />
                 </label>
                 <label>截止时间（套件可选，HH:MM）
                   <input type="text" id="launch-deadline" placeholder="如 08:00，留空不限时" />
@@ -220,6 +221,22 @@ async function launchPage(gen, query) {
   const presetSel = document.getElementById("launch-sample-preset");
   const qidsInput = document.getElementById("launch-query-ids");
   const targetedSummary = document.getElementById("launch-targeted-summary");
+  const runtimeSummary = document.getElementById("launch-runtime-summary");
+  const cacheScopeSel = document.getElementById("launch-cache-scope");
+  const backendModeSel = document.getElementById("launch-backend-mode");
+  const workersInput = document.getElementById("launch-workers");
+  function syncRuntimeSummary() {
+    if (!runtimeSummary) return;
+    const scopeLabels = { shared_ro: "shared_ro 只读缓存", shared: "shared 共享读写", isolated: "isolated 独立缓存" };
+    const scopeTxt = scopeLabels[cacheScopeSel?.value] || cacheScopeSel?.value || "shared_ro";
+    const backendTxt = backendModeSel?.value || "ephemeral-docker";
+    const w = Number(workersInput?.value) || 32;
+    runtimeSummary.textContent = `运行与存储参数（${scopeTxt} · ${backendTxt} · ${w} Workers）`;
+  }
+  if (cacheScopeSel) cacheScopeSel.onchange = syncRuntimeSummary;
+  if (backendModeSel) backendModeSel.onchange = syncRuntimeSummary;
+  if (workersInput) workersInput.oninput = syncRuntimeSummary;
+  syncRuntimeSummary();
 
   let sampleMode = isTargetedInit ? "targeted" : "preset";
   const selectedIds = new Set(preselectedIds);
@@ -424,7 +441,7 @@ async function launchPage(gen, query) {
       runtime: {
         cache_scope: document.getElementById("launch-cache-scope").value,
         backend_mode: document.getElementById("launch-backend-mode").value,
-        workers: Number(document.getElementById("launch-workers").value) || 5,
+        workers: Number(document.getElementById("launch-workers").value) || 32,
       },
       service_keys: {
         api_key: document.getElementById("launch-api-key").value.trim(),
@@ -463,8 +480,9 @@ async function launchPage(gen, query) {
 /* =========================================================================
  * #/configs (and #/profiles) — Unified Configuration Management
  * ========================================================================= */
-async function profilesPage(gen, query) {
-  const [spRes, mpRes] = await Promise.all([
+async function profilesPage(gen, query, defaultsP) {
+  const [, spRes, mpRes] = await Promise.all([
+    defaultsP || getDefaults(),
     api("/api/system-profiles"),
     api("/api/model-profiles"),
   ]);

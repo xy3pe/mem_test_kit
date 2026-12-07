@@ -1318,7 +1318,7 @@ def compile_profile_to_console_config(
             "access_mode": legacy_fields.get("access_mode", "sdk"),
             "backend_mode": str(rt.get("backend_mode") or "ephemeral-docker"),
             "sut_source": sut_source.normalize_sut_source(sut_source_cfg, allow_local=allow_local),
-            "workers": int(rt.get("workers") or 5),
+            "workers": int(rt.get("workers") or 32),
             "infer": bool(legacy_fields.get("infer", False)),
             "classifier": str(legacy_fields.get("classifier") or "keyword"),
             "rewrite": bool(legacy_fields.get("rewrite", False)),
