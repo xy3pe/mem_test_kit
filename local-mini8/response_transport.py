@@ -52,6 +52,8 @@ _STORES: dict[Path, ResponseCacheStore] = {}
 _INITIALIZED_VECTOR_DBS: set[Path] = set()
 _INITIALIZED_ADMISSION_DBS: set[Path] = set()
 _KEY_FILE_CACHE: dict[Path, tuple[int, int, tuple[str, ...]]] = {}
+_VECTOR_READERS_LOCAL = threading.local()
+_VECTOR_READERS_ALL: set[sqlite3.Connection] = set()
 _SQLITE_BUSY_RETRIES = 5
 _VECTOR_LOOKUP_CHUNK = 256
 _TELEMETRY_SCOPE: ContextVar[dict[str, Any]] = ContextVar(
@@ -123,6 +125,78 @@ def llm_store(*, read_only: bool = False) -> ResponseCacheStore:
             )
             atexit.register(_STORES[key].close)
         return _STORES[key]
+
+
+def _vector_db_identity(path: Path) -> tuple[int, int] | None:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_dev, st.st_ino)
+
+
+def close_vector_readers() -> None:
+    with _LOCK:
+        conns = list(_VECTOR_READERS_ALL)
+        _VECTOR_READERS_ALL.clear()
+    for conn in conns:
+        try:
+            conn.close()
+        except sqlite3.Error:
+            pass
+    cache = getattr(_VECTOR_READERS_LOCAL, "conns", None)
+    if isinstance(cache, dict):
+        cache.clear()
+
+
+atexit.register(close_vector_readers)
+
+
+def _get_vector_reader(db_path: Path, *, read_only: bool) -> sqlite3.Connection:
+    cache: dict[tuple[Path, bool], tuple[tuple[int, int], sqlite3.Connection]] | None = getattr(
+        _VECTOR_READERS_LOCAL, "conns", None
+    )
+    if cache is None:
+        cache = {}
+        _VECTOR_READERS_LOCAL.conns = cache
+    key = (db_path, read_only)
+    file_id = _vector_db_identity(db_path)
+    cached = cache.get(key)
+    if cached is not None:
+        cached_id, conn = cached
+        if file_id is not None and cached_id == file_id:
+            return conn
+        cache.pop(key, None)
+        with _LOCK:
+            _VECTOR_READERS_ALL.discard(conn)
+        try:
+            conn.close()
+        except sqlite3.Error:
+            pass
+    conn_uri = db_path.as_uri() + "?mode=ro"
+    conn = sqlite3.connect(conn_uri, uri=True, timeout=30)
+    if file_id is None:
+        file_id = _vector_db_identity(db_path) or (0, 0)
+    cache[key] = (file_id, conn)
+    with _LOCK:
+        _VECTOR_READERS_ALL.add(conn)
+    return conn
+
+
+def _evict_vector_reader(db_path: Path, *, read_only: bool) -> None:
+    cache = getattr(_VECTOR_READERS_LOCAL, "conns", None)
+    if not isinstance(cache, dict):
+        return
+    entry = cache.pop((db_path, read_only), None)
+    if entry is None:
+        return
+    _, conn = entry
+    with _LOCK:
+        _VECTOR_READERS_ALL.discard(conn)
+    try:
+        conn.close()
+    except sqlite3.Error:
+        pass
 
 
 def init_vectors(*, read_only: bool = False) -> Path | None:
@@ -409,11 +483,15 @@ def has_reasoning(data: Any) -> bool:
 
 
 def tagged(response: HttpResponse, status: str) -> HttpResponse:
-    return HttpResponse(
-        response.status_code,
-        {**response.headers, "X-Mem2-Cache-Status": status},
-        response.body,
-    )
+    headers = {**response.headers, "X-Mem2-Cache-Status": status}
+    if isinstance(response, HttpResponse):
+        return HttpResponse(
+            response.status_code,
+            headers,
+            response._body,
+            json_payload=response._json_payload,
+        )
+    return HttpResponse(response.status_code, headers, response.body)
 
 
 def error_response(
@@ -765,7 +843,7 @@ class LocalTransport:
                 "usage": row.get("usage", {}),
             }
             return tagged(
-                HttpResponse(200, {}, json.dumps(body, separators=(",", ":")).encode()),
+                HttpResponse(200, {}, json_payload=body),
                 "bypass",
             )
 
@@ -779,29 +857,30 @@ class LocalTransport:
         by_key = dict(zip(keys, texts))
         vectors: dict[bytes, tuple[float, ...]] = {}
         layout = struct.Struct("<" + str(dimension) + "d")
-        db_path = init_vectors(read_only=(mode == "read-only"))
+        read_only = mode == "read-only"
+        db_path = init_vectors(read_only=read_only)
         unique_keys = list(by_key.keys())
         corrupt_pairs: list[tuple[bytes, bytes]] = []
         if db_path is not None:
-            conn_uri = db_path.as_uri() + "?mode=ro" if mode == "read-only" else db_path.as_uri()
             try:
-                with closing(sqlite3.connect(conn_uri, uri=True, timeout=30)) as db:
-                    for start in range(0, len(unique_keys), _VECTOR_LOOKUP_CHUNK):
-                        chunk = unique_keys[start : start + _VECTOR_LOOKUP_CHUNK]
-                        placeholders = ",".join("?" for _ in chunk)
-                        for key, raw_blob in db.execute(
-                            f"SELECT key, value FROM vectors WHERE key IN ({placeholders})",
-                            chunk,
-                        ).fetchall():
-                            try:
-                                vectors[key] = layout.unpack(zlib.decompress(raw_blob))
-                            except (struct.error, zlib.error):
-                                corrupt_pairs.append((key, raw_blob))
-                                row["corrupt_vector_rows"] = (
-                                    row.get("corrupt_vector_rows", 0) + 1
-                                )
+                db = _get_vector_reader(db_path, read_only=read_only)
+                for start in range(0, len(unique_keys), _VECTOR_LOOKUP_CHUNK):
+                    chunk = unique_keys[start : start + _VECTOR_LOOKUP_CHUNK]
+                    placeholders = ",".join("?" for _ in chunk)
+                    for key, raw_blob in db.execute(
+                        f"SELECT key, value FROM vectors WHERE key IN ({placeholders})",
+                        chunk,
+                    ).fetchall():
+                        try:
+                            vectors[key] = layout.unpack(zlib.decompress(raw_blob))
+                        except (struct.error, zlib.error):
+                            corrupt_pairs.append((key, raw_blob))
+                            row["corrupt_vector_rows"] = (
+                                row.get("corrupt_vector_rows", 0) + 1
+                            )
             except sqlite3.OperationalError:
-                if mode != "read-only":
+                _evict_vector_reader(db_path, read_only=read_only)
+                if not read_only:
                     raise
         if corrupt_pairs and mode == "read-write":
             for attempt in range(_SQLITE_BUSY_RETRIES):
@@ -884,7 +963,7 @@ class LocalTransport:
             "usage": row.get("usage", {}),
         }
         return tagged(
-            HttpResponse(200, {}, json.dumps(body, separators=(",", ":")).encode()),
+            HttpResponse(200, {}, json_payload=body),
             status,
         )
 
