@@ -184,8 +184,20 @@
       isCurrent,
     } = opts;
 
-    const catalog = await api("/api/explorer");
-    if (!isCurrent()) return;
+    let catalog = null;
+    const cachedCat = typeof readViewCache === "function" ? readViewCache("explorer-catalog") : null;
+    if (cachedCat) {
+      catalog = cachedCat.value;
+      api("/api/explorer")
+        .then((fresh) => {
+          if (typeof writeViewCache === "function") writeViewCache("explorer-catalog", fresh);
+        })
+        .catch(() => {});
+    } else {
+      catalog = await api("/api/explorer");
+      if (!isCurrent()) return;
+      if (typeof writeViewCache === "function") writeViewCache("explorer-catalog", catalog);
+    }
 
     const fmtShortTime = (iso) => {
       if (!iso) return "";

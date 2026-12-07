@@ -1049,3 +1049,56 @@ class ConsoleTests(unittest.TestCase):
         )
         self.assertEqual(target["system_params"]["sdk_profile_file"], "sdk-profile-0_sdk_custom.json")
         self.assertTrue((sdk_dir / "sdk-profile-0_sdk_custom.json").is_file())
+
+    def test_checkout_revision_caches_and_invalidates_on_new_commit(self):
+        repo = self.root / "git-repo"
+        repo.mkdir()
+        git_env = {
+            "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@e.com",
+            "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@e.com",
+        }
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        (repo / "a.txt").write_text("v1\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(repo), "add", "a.txt"], check=True)
+        subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "c1"], check=True, env=git_env)
+
+        envs._checkout_revision_cached.cache_clear()
+        with patch("evaluation.control.console_environment.subprocess.run", wraps=subprocess.run) as run_spy:
+            rev1 = envs.checkout_revision(repo)
+            rev2 = envs.checkout_revision(repo)
+            self.assertEqual(rev1, rev2)
+            self.assertEqual(len(rev1), 40)
+            self.assertEqual(run_spy.call_count, 1)
+
+        (repo / "a.txt").write_text("v2\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(repo), "add", "a.txt"], check=True)
+        subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "c2"], check=True, env=git_env)
+        rev3 = envs.checkout_revision(repo)
+        self.assertNotEqual(rev3, rev1)
+        self.assertEqual(len(rev3), 40)
+
+    def test_http_gzip_compression_for_large_json(self):
+        import gzip
+
+        bench = self.root / "gz-bench"
+        (bench / "cache").mkdir(parents=True)
+        with console.ThreadingHTTPServer(("127.0.0.1", 0), console.Handler) as server:
+            server.task_root = self.root
+            server.bench = bench
+            server.sut = self.root
+            server.revision = "deadbeef"
+            server.tags = []
+            server.credential = ""
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            self.addCleanup(server.shutdown)
+            host = f"127.0.0.1:{server.server_port}"
+            with closing(http.client.HTTPConnection(host, timeout=5)) as conn:
+                conn.request("GET", "/api/defaults", headers={"Host": host, "Accept-Encoding": "gzip, deflate"})
+                resp = conn.getresponse()
+                raw = resp.read()
+                self.assertEqual(resp.status, 200)
+                self.assertEqual(resp.getheader("Content-Encoding"), "gzip")
+                self.assertIn("Accept-Encoding", resp.getheader("Vary") or "")
+                parsed = json.loads(gzip.decompress(raw).decode("utf-8"))
+                self.assertEqual(parsed["revision"], "deadbeef")

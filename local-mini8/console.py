@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from functools import lru_cache
 import getpass
+import gzip
 import hashlib
 import json
 import os
@@ -160,12 +161,11 @@ def _parse_daily_report_entry(
     }
 
 
-def _batch_suite_non_official(day_dir: Path) -> bool:
-    suite_path = day_dir / ".console-suite" / "suite.json"
-    if not suite_path.is_file():
-        return False
+@lru_cache(maxsize=512)
+def _batch_suite_non_official_cached(suite_path_str: str, mtime_ns: int, size: int) -> bool:
+    del mtime_ns, size
     try:
-        doc = json.loads(suite_path.read_text(encoding="utf-8"))
+        doc = json.loads(Path(suite_path_str).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
     if not isinstance(doc, dict):
@@ -173,6 +173,14 @@ def _batch_suite_non_official(day_dir: Path) -> bool:
     return str(doc.get("trigger_source") or "").strip() == "profile_suite" or (
         doc.get("is_official_main") is False
     )
+
+
+def _batch_suite_non_official(day_dir: Path) -> bool:
+    suite_path = day_dir / ".console-suite" / "suite.json"
+    sig = _stat_sig(suite_path)
+    if sig == (0, 0):
+        return False
+    return _batch_suite_non_official_cached(str(suite_path), sig[0], sig[1])
 
 
 def _profile_suite_batch_ids(task_root: Path | None) -> set[str]:
@@ -498,13 +506,19 @@ class Handler(BaseHTTPRequestHandler):
                 cache_control=cache_control or "private, no-cache",
             )
         data = content if isinstance(content, bytes) else json.dumps(content, ensure_ascii=False).encode()
+        accept_encoding = (self.headers.get("Accept-Encoding") or "").lower()
+        use_gzip = code == 200 and len(data) >= 1024 and "gzip" in accept_encoding
+        if use_gzip:
+            data = gzip.compress(data, compresslevel=5)
         self.send_response(code)
         self.send_header("Content-Type", content_type + "; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
+        if use_gzip:
+            self.send_header("Content-Encoding", "gzip")
+        self.send_header("Vary", "Accept-Encoding")
         if etag:
             self.send_header("ETag", etag)
             self.send_header("Cache-Control", cache_control or "private, no-cache")
-            self.send_header("Vary", "Accept-Encoding")
         else:
             self.send_header("Cache-Control", cache_control or "no-store")
         self._send_security_headers(report=report, explorer_page=explorer_page)
@@ -890,15 +904,18 @@ class Handler(BaseHTTPRequestHandler):
                         )
                     return self.respond(201, created)
                 daily_root = _daily_reports_root(self.server)
-                daily_cat = _daily_reports_catalog(daily_root)
+                daily_cat = None
                 rows = []
                 for p in root.glob("*/task.json"):
                     if not tasks.ID.fullmatch(p.parent.name):
                         continue
                     item = tasks.inspect_task(p.parent, reports_root=daily_root)
-                    matched = _match_daily_baseline(p.parent, item, daily_cat)
-                    if matched is not None:
-                        item["matched_daily_baseline"] = matched
+                    if item.get("has_report"):
+                        if daily_cat is None:
+                            daily_cat = _daily_reports_catalog(daily_root)
+                        matched = _match_daily_baseline(p.parent, item, daily_cat)
+                        if matched is not None:
+                            item["matched_daily_baseline"] = matched
                     rows.append(item)
                 return self.respond(200, sorted(rows, key=lambda t: (t["created"], t["id"]), reverse=True))
             if not post and path == "/api/daily-reports":

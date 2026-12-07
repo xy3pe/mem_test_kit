@@ -871,9 +871,9 @@ def canonical_from_sdk_profile(
 
 def to_console_fields(canonical_doc: Mapping[str, Any]) -> dict[str, Any]:
     """Translate canonical method doc into fields consumed by daily_console/build_target_entry."""
-    res = resolve_canonical_method(canonical_doc)
-    canon = res["canonical"]
-    flat = _flatten_leaf_map(res["resolved"])
+    canon = validate_canonical_method(canonical_doc)
+    resolved_tree = _apply_layers(canon["feature_packs"], canon["overrides"])
+    flat = _flatten_leaf_map(resolved_tree)
     # Determine whether advanced SDK features (schema_temporal, api_rerank, entity_recall, mcp) require SDK pipeline
     needs_sdk_pipeline = (
         canon["access_mode"] == "mcp"
@@ -896,7 +896,7 @@ def to_console_fields(canonical_doc: Mapping[str, Any]) -> dict[str, Any]:
         "canonical_profile": canon,
     }
     if needs_sdk_pipeline:
-        fields["sdk_profile"] = res["sdk_profile"]
+        fields["sdk_profile"] = to_sdk_canvas_projection(resolved_tree)
     return fields
 
 

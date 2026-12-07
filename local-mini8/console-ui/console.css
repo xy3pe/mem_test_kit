@@ -130,6 +130,23 @@ textarea:focus {
 body.is-inspector-page .mast {
   padding: 0 var(--gutter);
 }
+main[aria-busy="true"]::before {
+  content: "";
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  background-size: 40% 100%;
+  animation: console-route-busy 0.9s linear infinite;
+  z-index: 9999;
+  pointer-events: none;
+}
+@keyframes console-route-busy {
+  0% { background-position: -40% 0; }
+  100% { background-position: 140% 0; }
+}
 .brand {
   display: flex;
   align-items: center;

@@ -75,11 +75,31 @@ let settings,
   timer,
   visibilityCleanup = null,
   clockTimer,
+  routeAbort = null,
   generation = 0;
+const viewCache = new Map();
+function readViewCache(key) {
+  return viewCache.has(key) ? viewCache.get(key) : null;
+}
+function writeViewCache(key, value) {
+  const sig = JSON.stringify(value);
+  const entry = { value, at: Date.now(), sig };
+  viewCache.set(key, entry);
+  return entry;
+}
+function invalidateViewCache(prefix = "") {
+  if (!prefix) {
+    viewCache.clear();
+    return;
+  }
+  for (const key of viewCache.keys()) {
+    if (key.startsWith(prefix)) viewCache.delete(key);
+  }
+}
 function getDefaults(force = false) {
   if (!force && settings) return Promise.resolve(settings);
   if (!force && settingsPromise) return settingsPromise;
-  const p = api("/api/defaults").then(
+  const p = api("/api/defaults", undefined, { signal: null }).then(
     (doc) => {
       settings = doc;
       const inst = document.querySelector(".instance");
@@ -99,7 +119,7 @@ function getDefaults(force = false) {
 }
 function getCanonicalCatalog(force = false) {
   if (!force && catalogPromise) return catalogPromise;
-  const p = api("/api/canonical-profile/catalog").catch((err) => {
+  const p = api("/api/canonical-profile/catalog", undefined, { signal: null }).catch((err) => {
     if (catalogPromise === p) catalogPromise = null;
     throw err;
   });
@@ -263,17 +283,20 @@ function openUnifiedDiff(baseKey, headKey) {
   }
   if (url) window.open(url, "_blank", "noopener,noreferrer");
 }
-async function api(path, data) {
-  const response = await fetch(
-    path,
+async function api(path, data, opts = {}) {
+  const fetchOpts =
     data === undefined
       ? {}
       : {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(data),
-        },
-  );
+        };
+  if (data === undefined && opts.signal !== null) {
+    const sig = opts.signal || routeAbort?.signal;
+    if (sig) fetchOpts.signal = sig;
+  }
+  const response = await fetch(path, fetchOpts);
   const rawText = await response.text();
   let obj = null;
   if (rawText) {
@@ -288,6 +311,9 @@ async function api(path, data) {
   }
   if (obj === null) {
     throw Error("服务返回了非 JSON 内容，请稍后刷新重试");
+  }
+  if (data !== undefined) {
+    invalidateViewCache();
   }
   return obj;
 }
@@ -328,13 +354,37 @@ const reportLink = (id) => `<a href="${reportUrl(id)}" target="_blank" rel="noop
 const storageLink = (id) => `<a href="#/storage?task=${id}">记忆检视</a>`;
 const hasStorage = (task) => subjectOf(task.config) === "agent_memory" && task.status !== "draft";
 
-async function listPage(gen, query, defaultsP) {
-  const [, items, dailyRunsResp, schedStatus] = await Promise.all([
-    defaultsP || getDefaults(),
-    api("/api/tasks"),
-    api("/api/daily/runs").catch(() => ({ runs: [], active: null })),
-    api("/api/daily/schedule").catch(() => null),
-  ]);
+async function listPage(gen, query, defaultsP, opts = {}) {
+  const fetchFresh = async () => {
+    const [, items, dailyRunsResp, schedStatus] = await Promise.all([
+      defaultsP || getDefaults(),
+      api("/api/tasks"),
+      api("/api/daily/runs").catch((err) => {
+        if (err?.name === "AbortError") throw err;
+        return { runs: [], active: null };
+      }),
+      api("/api/daily/schedule").catch((err) => {
+        if (err?.name === "AbortError") throw err;
+        return null;
+      }),
+    ]);
+    return { items, dailyRunsResp, schedStatus };
+  };
+  let bundle = opts.prefetched || null;
+  let usedCacheSig = null;
+  if (!bundle && !opts.fresh && settings) {
+    const cached = readViewCache("tasks");
+    if (cached) {
+      bundle = cached.value;
+      usedCacheSig = cached.sig;
+    }
+  }
+  if (!bundle) {
+    bundle = await fetchFresh();
+    if (gen !== generation) return;
+    writeViewCache("tasks", bundle);
+  }
+  const { items, dailyRunsResp, schedStatus } = bundle;
   if (gen !== generation) return;
   const dailyRuns = dailyRunsResp?.runs || [];
   const liveStatus = dailyRunsResp?.active || null;
@@ -1106,6 +1156,29 @@ async function listPage(gen, query, defaultsP) {
   statusSel.onchange = () => { taskFilter.s = statusSel.value; renderRows(); };
   renderRows();
 
+  if (usedCacheSig !== null) {
+    fetchFresh()
+      .then((freshBundle) => {
+        if (gen !== generation) return;
+        const nextEntry = writeViewCache("tasks", freshBundle);
+        if (nextEntry.sig === usedCacheSig) return;
+        const formOpen = !schedPanel.hidden;
+        const focused = document.activeElement;
+        const editingInput =
+          focused &&
+          main.contains(focused) &&
+          focused.matches("input, select, textarea");
+        if (editingInput || formOpen) return;
+        const y = window.scrollY;
+        clearScheduledPoll();
+        clearInterval(clockTimer);
+        listPage(gen, query, defaultsP, { prefetched: freshBundle, fresh: true }).then(() => {
+          if (gen === generation) window.scrollTo(0, y);
+        });
+      })
+      .catch(() => {});
+  }
+
   if (runningExecCount > 0) {
     function refresh() {
       const formOpen = !schedPanel.hidden;
@@ -1117,7 +1190,7 @@ async function listPage(gen, query, defaultsP) {
       if (editingInput || formOpen) {
         scheduleVisiblePoll(refresh, 5000);
       } else {
-        route({ preserveScroll: window.scrollY });
+        route({ preserveScroll: window.scrollY, fresh: true });
       }
     }
     scheduleVisiblePoll(refresh, 5000);
@@ -1372,42 +1445,43 @@ function cacheSize({ bytes, databases }, scope = "shared") {
   return `${size.toLocaleString("zh-CN", { maximumFractionDigits: 1 })} ${units[unit]} · ${databases} 个库`;
 }
 async function environmentPage(gen) {
-  const fresh = await api("/api/defaults").catch(() => null);
-  if (gen !== generation) return;
-  if (fresh) settings = fresh;
+  function renderEnvTables(catalog) {
+    const pythons = Object.values(catalog.python_envs)
+      .map((p) => {
+        const verTxt = p.installed ? (p.version || "已就绪") : (p.optional ? "—" : "未读取");
+        const badgeCls = p.installed ? "succeeded" : "";
+        const badgeTxt = p.installed ? "已安装" : (p.optional ? "复用日评" : "未安装");
+        const badgeTitle = p.optional && !p.installed ? ' title="默认复用日评环境（可选独立安装）"' : "";
+        return `<tr><th scope="row" class="col-fit">${escapeHTML(p.name)}</th><td class="col-fit">${escapeHTML(verTxt)}</td><td><code>${escapeHTML(p.executable)}</code></td><td class="col-fit col-actions"><span class="badge ${badgeCls}"${badgeTitle}>${badgeTxt}</span></td></tr>`;
+      })
+      .join("");
+    const dockerBackends = Object.entries(catalog.backends).filter(([, b]) => b.components.length);
+    const sharedComponents = dockerBackends[0]?.[1]?.components || [];
+    const backendTagsHtml = dockerBackends
+      .map(([id, b]) => {
+        const readyTxt = b.local_ready === true ? "已就绪" : (b.local_ready === false ? "未拉取" : "状态未知");
+        const readyCls = b.local_ready === true ? "succeeded" : (b.local_ready === false ? "failed" : "");
+        return `<span class="env-image-pill"><code>${escapeHTML(id)}</code>${dockerBackends.length > 1 && id.includes(":v2") ? '<span class="source-tag routine">推荐</span>' : ""}<span class="badge ${readyCls}">${readyTxt}</span></span>`;
+      })
+      .join("");
+    const backendsHtml = dockerBackends.length
+      ? `<div class="rowhead"><h2>检索后端镜像</h2></div>
+         <div class="env-image-tags">${backendTagsHtml}</div>
+         <div class="tablewrap"><table><thead><tr><th class="col-fit">组件</th><th class="col-fit">镜像版本</th><th>基础镜像</th></tr></thead><tbody>
+         ${sharedComponents.map((c) => `<tr><th scope="row" class="col-fit">${escapeHTML(c.name)}</th><td class="col-fit">${escapeHTML(c.version)}</td><td><code>${escapeHTML(c.image)}</code></td></tr>`).join("")}</tbody></table></div>`
+      : "";
+    return { pythons, backendsHtml };
+  }
   const catalog = settings.environments;
-  const pythons = Object.values(catalog.python_envs)
-    .map((p) => {
-      const verTxt = p.installed ? (p.version || "已就绪") : (p.optional ? "—" : "未读取");
-      const badgeCls = p.installed ? "succeeded" : "";
-      const badgeTxt = p.installed ? "已安装" : (p.optional ? "复用日评" : "未安装");
-      const badgeTitle = p.optional && !p.installed ? ' title="默认复用日评环境（可选独立安装）"' : "";
-      return `<tr><th scope="row" class="col-fit">${escapeHTML(p.name)}</th><td class="col-fit">${escapeHTML(verTxt)}</td><td><code>${escapeHTML(p.executable)}</code></td><td class="col-fit col-actions"><span class="badge ${badgeCls}"${badgeTitle}>${badgeTxt}</span></td></tr>`;
-    })
-    .join("");
-  const dockerBackends = Object.entries(catalog.backends).filter(([, b]) => b.components.length);
-  const sharedComponents = dockerBackends[0]?.[1]?.components || [];
-  const backendTagsHtml = dockerBackends
-    .map(([id, b]) => {
-      const readyTxt = b.local_ready === true ? "已就绪" : (b.local_ready === false ? "未拉取" : "状态未知");
-      const readyCls = b.local_ready === true ? "succeeded" : (b.local_ready === false ? "failed" : "");
-      return `<span class="env-image-pill"><code>${escapeHTML(id)}</code>${dockerBackends.length > 1 && id.includes(":v2") ? '<span class="source-tag routine">推荐</span>' : ""}<span class="badge ${readyCls}">${readyTxt}</span></span>`;
-    })
-    .join("");
-  const backendsHtml = dockerBackends.length
-    ? `<div class="rowhead"><h2>检索后端镜像</h2></div>
-       <div class="env-image-tags">${backendTagsHtml}</div>
-       <div class="tablewrap"><table><thead><tr><th class="col-fit">组件</th><th class="col-fit">镜像版本</th><th>基础镜像</th></tr></thead><tbody>
-       ${sharedComponents.map((c) => `<tr><th scope="row" class="col-fit">${escapeHTML(c.name)}</th><td class="col-fit">${escapeHTML(c.version)}</td><td><code>${escapeHTML(c.image)}</code></td></tr>`).join("")}</tbody></table></div>`
-    : "";
+  const { pythons, backendsHtml } = renderEnvTables(catalog);
   const nodeHost = catalog.hostname || catalog.machines[0] || "localhost";
   const regHosts = (catalog.machines || []).join(" · ");
   main.innerHTML =
     header("环境管理", "查看当前执行节点、本地评测依赖与检索后端镜像状态。") +
     `<div class="env-host-strip"><span>当前节点 <code>${escapeHTML(nodeHost)}</code></span>${regHosts ? `<span>登记地址 <code>${escapeHTML(regHosts)}</code></span>` : ""}<small>任务由当前控制台所在节点直接调度启动。</small></div>
-    <div class="env-panels"><section class="panel"><div class="rowhead"><h2>Python 执行环境</h2></div><div class="tablewrap"><table><thead><tr><th class="col-fit">环境</th><th class="col-fit">Python 版本</th><th>解释器路径</th><th class="col-fit col-actions">本地状态</th></tr></thead><tbody>${pythons}</tbody></table></div>
+    <div class="env-panels"><section class="panel" id="env-py-panel"><div class="rowhead"><h2>Python 执行环境</h2></div><div class="tablewrap"><table><thead><tr><th class="col-fit">环境</th><th class="col-fit">Python 版本</th><th>解释器路径</th><th class="col-fit col-actions">本地状态</th></tr></thead><tbody id="env-py-tbody">${pythons}</tbody></table></div>
     <p class="help">路径相对于本机评测依赖目录。竞品默认直接复用「日评环境」，仅在依赖隔离需要时才需单独安装竞品检索环境。</p></section>
-    <section class="panel">${backendsHtml}<p class="help">Agent Memory 使用此镜像组合。Resurface 和 mnemotree 使用任务独立的 SQLite。</p></section>
+    <section class="panel" id="env-backends-panel"><div id="env-backends-slot">${backendsHtml}</div><p class="help">Agent Memory 使用此镜像组合。Resurface 和 mnemotree 使用任务独立的 SQLite。</p></section>
     <section class="panel cache-panel"><div class="rowhead"><h2>缓存管理</h2><button type="button" id="refresh-cache">刷新统计</button></div>
     <div class="tablewrap"><table><thead><tr><th>缓存类型</th><th class="col-fit num">日评共享缓存</th><th class="col-fit num">任务独立缓存</th><th class="col-fit col-actions">新任务默认</th></tr></thead><tbody>
     ${Object.entries(cacheLabels)
@@ -1424,21 +1498,14 @@ async function environmentPage(gen) {
   const panel = main.querySelector(".cache-panel");
   const refresh = panel.querySelector("#refresh-cache");
   const status = panel.querySelector(".cache-error");
-  async function loadCache() {
-    refresh.disabled = true;
-    panel.querySelectorAll("input").forEach((input) => (input.disabled = true));
-    const [policy, usage] = await Promise.allSettled([
-      api("/api/cache-defaults"),
-      api("/api/cache-usage"),
-    ]);
-    if (!panel.isConnected) return;
+  function applyCache(policyVal, usageVal, policyErr = false, usageErr = false) {
     const errors = [];
     for (const [key, label] of Object.entries(cacheLabels)) {
       const cell = panel.querySelector(`[data-policy="${key}"]`);
-      if (policy.status === "fulfilled") {
+      if (!policyErr && policyVal) {
         cell.innerHTML = cacheSwitch(
           key,
-          policy.value[key],
+          policyVal[key],
           `新任务默认启用${label}`,
         );
       } else {
@@ -1446,16 +1513,37 @@ async function environmentPage(gen) {
       }
       for (const scope of ["shared", "tasks"]) {
         panel.querySelector(`[data-usage="${scope}-${key}"]`).textContent =
-          usage.status === "fulfilled"
-            ? cacheSize(usage.value[scope][key], scope)
+          !usageErr && usageVal
+            ? cacheSize(usageVal[scope][key], scope)
             : "读取失败";
       }
     }
-    if (policy.status === "rejected") errors.push("默认开关读取失败");
-    if (usage.status === "rejected") errors.push("缓存统计读取失败");
+    if (policyErr) errors.push("默认开关读取失败");
+    if (usageErr) errors.push("缓存统计读取失败");
     status.textContent = errors.length
       ? errors.join("，") + "，请刷新重试。"
       : "";
+  }
+  const cachedEnvCache = readViewCache("env-cache")?.value;
+  if (cachedEnvCache) {
+    applyCache(cachedEnvCache.policy, cachedEnvCache.usage);
+  }
+  async function loadCache(showBusy = true) {
+    if (showBusy) {
+      refresh.disabled = true;
+      panel.querySelectorAll("input").forEach((input) => (input.disabled = true));
+    }
+    const [policy, usage] = await Promise.allSettled([
+      api("/api/cache-defaults"),
+      api("/api/cache-usage"),
+    ]);
+    if (!panel.isConnected || gen !== generation) return;
+    const pOk = policy.status === "fulfilled";
+    const uOk = usage.status === "fulfilled";
+    applyCache(pOk ? policy.value : null, uOk ? usage.value : null, !pOk, !uOk);
+    if (pOk && uOk) {
+      writeViewCache("env-cache", { policy: policy.value, usage: usage.value });
+    }
     refresh.disabled = false;
   }
   panel.onchange = async (event) => {
@@ -1481,11 +1569,30 @@ async function environmentPage(gen) {
         .forEach((control) => (control.disabled = false));
     }
   };
-  refresh.onclick = loadCache;
-  await loadCache();
-  if (gen !== generation) return;
+  refresh.onclick = () => loadCache(true);
+  const envGrid = main.querySelector(".env-panels");
+  const bgJobs = [
+    loadCache(!cachedEnvCache),
+    api("/api/defaults")
+      .then((fresh) => {
+        if (!fresh || gen !== generation || !panel.isConnected) return;
+        const prevEnvSig = JSON.stringify(settings.environments);
+        settings = fresh;
+        if (JSON.stringify(fresh.environments) !== prevEnvSig) {
+          const updated = renderEnvTables(fresh.environments);
+          const pyBody = document.getElementById("env-py-tbody");
+          const bkSlot = document.getElementById("env-backends-slot");
+          if (pyBody) pyBody.innerHTML = updated.pythons;
+          if (bkSlot) bkSlot.innerHTML = updated.backendsHtml;
+        }
+      })
+      .catch(() => {}),
+  ];
   if (typeof window.mountEnvironmentOpsPanels === "function") {
-    await window.mountEnvironmentOpsPanels(main.querySelector(".env-panels"));
+    bgJobs.push(window.mountEnvironmentOpsPanels(envGrid));
+  }
+  if (!cachedEnvCache) {
+    await Promise.allSettled(bgJobs);
   }
 }
 function subjectTabs(initial, container, show, canSwitch = null) {
@@ -2353,9 +2460,35 @@ function renderDailyLiveBar(status) {
   </section>`;
 }
 
-async function dailyPage(gen, query) {
-  const catalog = await api("/api/daily-reports?official_only=1");
+async function dailyPage(gen, query, opts = {}) {
+  let catalog = opts.prefetched || null;
+  let usedCacheSig = null;
+  if (!catalog && !opts.fresh) {
+    const cached = readViewCache("daily-reports");
+    if (cached) {
+      catalog = cached.value;
+      usedCacheSig = cached.sig;
+    }
+  }
+  if (!catalog) {
+    catalog = await api("/api/daily-reports?official_only=1");
+    if (gen !== generation) return;
+    writeViewCache("daily-reports", catalog);
+  }
   if (gen !== generation) return;
+  if (usedCacheSig !== null) {
+    api("/api/daily-reports?official_only=1")
+      .then((freshCatalog) => {
+        if (gen !== generation) return;
+        const nextEntry = writeViewCache("daily-reports", freshCatalog);
+        if (nextEntry.sig === usedCacheSig) return;
+        const y = window.scrollY;
+        dailyPage(gen, query, { prefetched: freshCatalog, fresh: true }).then(() => {
+          if (gen === generation) window.scrollTo(0, y);
+        });
+      })
+      .catch(() => {});
+  }
   const days = catalog.days || [];
   const allKeys = new Set();
   for (const d of days) {
@@ -2547,6 +2680,8 @@ async function dailyPage(gen, query) {
 async function route(opts = {}) {
   clearScheduledPoll();
   clearInterval(clockTimer);
+  if (routeAbort) routeAbort.abort();
+  routeAbort = new AbortController();
   activeFormDirtyCheck = null;
   lastHash = location.hash;
   if (dailyResizeListener) {
@@ -2583,16 +2718,16 @@ async function route(opts = {}) {
     } else if (page === "launch" && typeof launchPage === "function") {
       await launchPage(gen, query, defaultsP);
     } else if ((page === "configs" || page === "profiles") && typeof profilesPage === "function") {
-      await profilesPage(gen, query, defaultsP);
+      await profilesPage(gen, query, defaultsP, opts);
     } else if (page === "suite" && id) {
       await suiteDetailPage(decodeURIComponent(id), gen, defaultsP);
     } else if (!["profile-diff", "daily", "storage", "environments", "config", "copy", "task"].includes(page)) {
-      await listPage(gen, query, defaultsP);
+      await listPage(gen, query, defaultsP, opts);
     } else {
       await defaultsP;
       if (gen !== generation) return;
       if (page === "profile-diff") await profileDiffPage(gen, new URLSearchParams(query));
-      else if (page === "daily") await dailyPage(gen, query);
+      else if (page === "daily") await dailyPage(gen, query, opts);
       else if (page === "storage") await storagePage(gen, query);
       else if (page === "environments") await environmentPage(gen);
       else if (page === "config" || page === "copy") {
@@ -2611,8 +2746,8 @@ async function route(opts = {}) {
       window.scrollTo(0, opts.preserveScroll);
     }
   } catch (err) {
-    if (gen === generation)
-      main.innerHTML = empty(err.message, btn("#/tasks", "返回任务列表"));
+    if (err?.name === "AbortError" || gen !== generation) return;
+    main.innerHTML = empty(err.message, btn("#/tasks", "返回任务列表"));
   } finally {
     if (gen === generation) main.setAttribute("aria-busy", "false");
   }
