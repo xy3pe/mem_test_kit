@@ -2480,13 +2480,19 @@ async function dailyPage(gen, query) {
       return;
     }
     batchesEl.innerHTML = filtered
-      .map(({ day, runs }, idx) => {
-        const isOpen = q ? " open" : idx < 3 ? " open" : "";
+      .map(({ day, runs }) => {
+        const isOpen = q ? " open" : "";
         const headLinks = `<span class="daily-batch-actions"><a href="#/suite/${encodeURIComponent(day.date)}">查看完整批次 →</a>${
           day.has_summary
             ? `<a href="/daily-reports/${encodeURIComponent(day.date)}/daily-summary.html" target="_blank" rel="noopener noreferrer">当日汇总对比 ↗</a>`
             : ""
         }</span>`;
+        const primaryRun =
+          runs.find((r) => r.subject_id === "agent_memory" && r.config_group === "baseline_top50" && r.score != null) ||
+          runs.find((r) => r.score != null);
+        const primaryScoreChip = primaryRun
+          ? `<span class="badge succeeded">主基线 ${percent(primaryRun.score)}</span>`
+          : "";
         const rowsHtml = runs
           .map((r) => {
             const rUrl = `/daily-reports/${encodeURIComponent(r.date)}/${encodeURIComponent(r.run_name)}/daily_eval_report.html`;
@@ -2507,7 +2513,7 @@ async function dailyPage(gen, query) {
             </tr>`;
           })
           .join("");
-        return `<details class="daily-batch"${isOpen}><summary class="daily-batch-head"><span class="daily-batch-title"><strong>${escapeHTML(fmtBatchTime(day.date))}</strong><span class="badge">${runs.length} 份报告</span></span>${headLinks}</summary>
+        return `<details class="daily-batch"${isOpen}><summary class="daily-batch-head"><span class="daily-batch-title"><strong>${escapeHTML(fmtBatchTime(day.date))}</strong><span class="badge">${runs.length} 份报告</span>${primaryScoreChip}</span>${headLinks}</summary>
           <div class="tablewrap"><table class="daily-table"><thead><tr><th>对象 / 配置组</th><th class="col-fit num">综合均分</th><th class="col-fit num">检索 P50/P95</th><th class="col-fit num">写入 P50</th><th class="col-fit num">用户 E2E P50</th><th class="col-fit num">LLM Token (实际/等效)</th><th class="col-fit col-actions">操作</th></tr></thead><tbody>${rowsHtml}</tbody></table></div></details>`;
       })
       .join("");
