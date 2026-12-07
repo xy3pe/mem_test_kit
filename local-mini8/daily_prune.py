@@ -39,6 +39,7 @@ PRUNED_MANIFEST_NAME = "pruned-manifest.json"
 _HEAVY_SUBDIRS = (
     "canonical-worker",
     "artifacts/canonical/history-builds",
+    "artifacts/canonical/history-query-indexes",
     "artifacts/canonical/histories",
     "artifacts/canonical/queries",
     "artifacts/canonical/query-results",

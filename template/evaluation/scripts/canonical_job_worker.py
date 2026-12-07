@@ -40,6 +40,7 @@ from evaluation.control.sut_config import (
 from evaluation.control.canonical_launcher import (
     history_build_path,
     history_from_mapping,
+    history_query_index_path,
     query_from_mapping,
     query_result_path,
     retrieval_snapshot_path,
@@ -122,19 +123,21 @@ def _write_json(
     *,
     fsync: bool = True,
     indent: int | None = 2,
+    already_snapshotted: bool = False,
 ) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".tmp")
+    data = payload if already_snapshotted else snapshot_value(payload)
     with temporary.open("w", encoding="utf-8") as handle:
         if indent is None:
             json.dump(
-                snapshot_value(payload),
+                data,
                 handle,
                 ensure_ascii=False,
                 separators=(",", ":"),
             )
         else:
-            json.dump(snapshot_value(payload), handle, ensure_ascii=False, indent=indent)
+            json.dump(data, handle, ensure_ascii=False, indent=indent)
         handle.write("\n")
         handle.flush()
         if fsync:
@@ -720,6 +723,7 @@ def _history_job(args: argparse.Namespace) -> int:
         "turns": turns, "usage": sum_add_usage(turns),
     })
     persisted = harness.persisted_units(scope)
+    observer_snapshot = harness._observer.snapshot() if harness._observer else {}
     query_ids = [
         str(item["query_id"])
         for item in class_payload.get("queries", ())
@@ -728,7 +732,7 @@ def _history_job(args: argparse.Namespace) -> int:
         scope,
         query_ids,
         persisted,
-        harness._observer.snapshot() if harness._observer else {},
+        observer_snapshot,
     )
     key_sessions = {
         seed.key: ([seed.source_session_id] if seed.source_session_id else [])
@@ -736,6 +740,9 @@ def _history_job(args: argparse.Namespace) -> int:
     }
     provenance = harness.sut.provenance()
     persisted_payloads = [snapshot_value(item) for item in persisted]
+    key2ids_snapshot = snapshot_value(harness._key2ids)
+    provenance_snapshot = snapshot_value(provenance)
+    allocation_snapshot = snapshot_value(allocation)
     with open_memory_store_backends(allocation) as backends:
         manifest = lifecycle.seal(
             allocation,
@@ -758,26 +765,38 @@ def _history_job(args: argparse.Namespace) -> int:
             elasticsearch_client=backends.elasticsearch_client,
             milvus_client=backends.milvus_client,
         )
+    artifact_root = Path(args.artifact_root)
     _write_json(
-        Path(args.artifact_root) / history_build_path(history.history_id),
+        artifact_root / history_build_path(history.history_id),
         {
             "schema_version": 2,
             "history_id": history.history_id,
             "source_id": class_payload["source_id"],
             "sample_id": sample_id,
-            "key2ids": snapshot_value(harness._key2ids),
+            "key2ids": key2ids_snapshot,
             "key_sessions": key_sessions,
-            "persisted_units": snapshot_value(persisted),
-            "observer": (
-                harness._observer.snapshot() if harness._observer else {}
-            ),
-            "provenance": snapshot_value(provenance),
-            "allocation": snapshot_value(allocation),
+            "persisted_units": persisted_payloads,
+            "observer": observer_snapshot,
+            "provenance": provenance_snapshot,
+            "allocation": allocation_snapshot,
             "manifest_sha256": canonical_manifest_sha256(manifest),
             "add_infer": memory_payload["globals"]["add_infer"],
             "seeded_event_count": len(seeds),
             "query_ids": query_ids,
         },
+        indent=None,
+        already_snapshotted=True,
+    )
+    _write_json(
+        artifact_root / history_query_index_path(history.history_id),
+        _build_query_index_payload(
+            history.history_id,
+            key_sessions=key_sessions,
+            key2ids=key2ids_snapshot,
+            persisted_payloads=persisted_payloads,
+        ),
+        indent=None,
+        already_snapshotted=True,
     )
     return 0
 
@@ -884,6 +903,13 @@ def _inverse_units(key2ids: Mapping[str, list[str]]) -> dict[str, list[str]]:
 
 
 def _provenance_index(build: Mapping[str, Any]) -> dict[str, tuple[str, ...]]:
+    precomputed = build.get("provenance_index")
+    if isinstance(precomputed, Mapping):
+        return {
+            str(uid): tuple(str(ev) for ev in events)
+            for uid, events in precomputed.items()
+            if isinstance(events, (list, tuple))
+        }
     direct = _inverse_units(build["key2ids"])
     units = {unit["id"]: unit for unit in build["persisted_units"]}
     resolved: dict[str, tuple[str, ...]] = {}
@@ -902,6 +928,78 @@ def _provenance_index(build: Mapping[str, Any]) -> dict[str, tuple[str, ...]]:
     for uid in units.keys() | direct.keys():
         resolved[uid] = resolve(uid, frozenset())
     return resolved
+
+
+def _compact_unit_metadata(unit: Mapping[str, Any]) -> dict[str, str]:
+    uid = str(unit.get("id") or "")
+    segments = unit.get("segments")
+    content_parts = [
+        str(seg.get("content") or "").strip()
+        for seg in (segments if isinstance(segments, (list, tuple)) else ())
+        if isinstance(seg, Mapping) and str(seg.get("content") or "").strip()
+    ]
+    content = " ".join(content_parts).strip()
+    if len(content) > 400:
+        content = content[:399].rstrip() + "…"
+    temporal = unit.get("temporal") if isinstance(unit.get("temporal"), Mapping) else {}
+    sys_meta = (
+        unit.get("system_metadata")
+        if isinstance(unit.get("system_metadata"), Mapping)
+        else {}
+    )
+    ts = str(
+        temporal.get("t_event")
+        or temporal.get("t_message")
+        or sys_meta.get("timestamp")
+        or ""
+    )
+    return {
+        "unit_id": uid,
+        "content": content,
+        "timestamp": ts,
+        "speaker": str(sys_meta.get("speaker") or ""),
+        "session_id": str(sys_meta.get("session_id") or ""),
+        "turn_id": str(sys_meta.get("turn_id") or ""),
+    }
+
+
+def _build_query_index_payload(
+    history_id: str,
+    *,
+    key_sessions: Mapping[str, list[str]],
+    key2ids: Mapping[str, list[str]],
+    persisted_payloads: list[dict[str, Any]],
+) -> dict[str, Any]:
+    provenance = _provenance_index(
+        {"key2ids": key2ids, "persisted_units": persisted_payloads}
+    )
+    units_by_id: dict[str, dict[str, str]] = {}
+    for unit in persisted_payloads:
+        if not isinstance(unit, Mapping):
+            continue
+        uid = str(unit.get("id") or "")
+        if uid:
+            units_by_id[uid] = _compact_unit_metadata(unit)
+    return {
+        "schema_version": 1,
+        "history_id": history_id,
+        "key_sessions": dict(key_sessions),
+        "provenance_index": {uid: list(events) for uid, events in provenance.items()},
+        "units_by_id": units_by_id,
+    }
+
+
+def _load_query_build_payload(
+    artifact_root: Path,
+    history_id: str,
+    *,
+    allow_index: bool = True,
+) -> Mapping[str, Any]:
+    if allow_index:
+        index_path = artifact_root / history_query_index_path(history_id)
+        if index_path.is_file():
+            return _read_json(index_path)
+    return _read_json(artifact_root / history_build_path(history_id))
 
 
 def _ranked_event_sessions(
@@ -1096,9 +1194,15 @@ def _query_evaluation(
 def _query_job(args: argparse.Namespace) -> int:
     history_payload = _read_json(args.history_artifact)
     query_payload = _read_json(args.query_artifact)
-    build_payload = _read_json(
-        Path(args.artifact_root)
-        / history_build_path(str(history_payload["history"]["history_id"]))
+    sut_config, evaluator_config = _load_comparison_configs(args)
+    use_query_index = (
+        (sut_config is None or sut_config.spec.kind == "jiuwen")
+        and not getattr(args, "reuse_result_root", None)
+    )
+    build_payload = _load_query_build_payload(
+        Path(args.artifact_root),
+        str(history_payload["history"]["history_id"]),
+        allow_index=use_query_index,
     )
     history = history_from_mapping(history_payload["history"])
     scope = _runtime_scope(history_payload)
@@ -1126,7 +1230,6 @@ def _query_job(args: argparse.Namespace) -> int:
         query_id=query.query_id, metadata={"history_id": history.history_id}
     )
     inverse = _provenance_index(build_payload)
-    sut_config, evaluator_config = _load_comparison_configs(args)
     top_ns = _top_ns(evaluator_config)
     if evaluator_config is not None:
         configured_model = os.getenv("ANSWER_JUDGE_MODEL", "")

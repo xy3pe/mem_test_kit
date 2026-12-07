@@ -86,13 +86,13 @@ fulltext_store:
     params:
       hosts: ${AML_ES_URL}
       index: ${AML_ES_INDEX}
-      refresh: wait_for
+      refresh: "false"
   schema_entities:
     target: elasticsearch
     params:
       hosts: ${AML_ES_URL}
       index: ${AML_SCHEMA_ENTITY_ES_INDEX}
-      refresh: wait_for
+      refresh: "false"
 vector_store:
   default:
     target: milvus
@@ -100,7 +100,7 @@ vector_store:
       uri: ${AML_MILVUS_URI}
       collection: ${AML_MILVUS_COLLECTION}
       dim: 1024
-      metric_type: COSINE
+      metric_type: IP
       consistency_level: Strong
   schema_entities:
     target: milvus
@@ -108,7 +108,7 @@ vector_store:
       uri: ${AML_MILVUS_URI}
       collection: ${AML_SCHEMA_ENTITY_MILVUS_COLLECTION}
       dim: 1024
-      metric_type: COSINE
+      metric_type: IP
       consistency_level: Strong
 query_parser:
   default:
