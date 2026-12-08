@@ -28,8 +28,14 @@ authentication, admission, key lifecycle, one transparent upstream forward, and 
 - The top-level LLM `request_timeout_seconds` is the hard Gateway cap. The selected upstream budget is
   `min(remaining request budget, upstream.request_timeout_seconds)`.
 - Response cache is opt-in through the single allowlisted business-supplied profile header
-  `exact-chat-v1`. Lookup happens before admission and key selection, and only a complete canonical
-  cache key can hit.
+  `exact-chat-v1`, with explicit cache action header `X-Mem2-Cache-Action: default | bypass | refresh`
+  (unknown actions fail closed with 400; `refresh` skips lookup and overwrites with `INSERT OR REPLACE`
+  in writable modes, or downgrades to bypass in `read-only` mode). Lookup happens before admission and
+  key selection, and only a complete canonical cache key can hit. Gateway echoes `X-Mem2-Cache-Action`
+  and opaque `X-Mem2-Cache-Key-Sha256` on cacheable responses, and records row provenance
+  (`upstream_id`, `provider_model`, `orig_upstream_elapsed_ms`) in SQLite schema v2.
+- Multiple distinct `provider_model` values may map to one `canonical_model_id` only when explicitly
+  declared in `equivalent_provider_models` in `llm` Gateway config; undeclared sharing fails closed.
 - Gateway never derives a cache profile from prompt content and never rewrites user messages. The
   only request mutation is the explicit selected-upstream `model` rewrite in LLM schema 3.
 - Cache write rejections (`CacheResponseInvalid`) are recorded on `proxy_request` audit rows via

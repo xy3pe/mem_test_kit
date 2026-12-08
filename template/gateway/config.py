@@ -8,7 +8,7 @@ import json
 import re
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping
 from urllib.parse import urlsplit
@@ -27,6 +27,18 @@ DEFAULT_CACHE_PATH = (
 CACHE_MODES = {"bypass", "read-only", "read-write", "read-write-required"}
 
 _SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_VERSION_ANCHOR_RE = re.compile(
+    r"(?:^|[-_.@/])(?:v\d+|\d+(?:\.\d+)+|\d{4,8})(?:$|[-_.@/])",
+    re.IGNORECASE,
+)
+
+
+def canonical_model_id_has_version_anchor(canonical_model_id: str) -> bool:
+    """Return True if canonical_model_id includes an explicit version/date anchor."""
+    text = str(canonical_model_id or "").strip()
+    if not text:
+        return False
+    return _VERSION_ANCHOR_RE.search(text) is not None
 
 @dataclass(frozen=True)
 class LLMUpstream:
@@ -65,6 +77,9 @@ class LLMGatewayConfig:
     cache_zlib_level: int
     cache_busy_timeout_ms: int
     cache_write_wait_seconds: float
+    equivalent_provider_models: Mapping[str, tuple[str, ...]] = field(
+        default_factory=dict
+    )
 
 
 @dataclass(frozen=True)
@@ -91,11 +106,16 @@ class GatewayManifestProvider:
 
 
 def _strict_object(
-    raw: Any, allowed: set[str], name: str
+    raw: Any,
+    allowed: set[str],
+    name: str,
+    *,
+    optional: set[str] | None = None,
 ) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise ConfigError(f"{name} config must be a JSON object")
-    unknown = set(raw) - allowed
+    opt = optional or set()
+    unknown = set(raw) - (allowed | opt)
     missing = allowed - set(raw)
     if unknown:
         raise ConfigError(f"unknown {name} config field: {sorted(unknown)[0]}")
@@ -192,6 +212,10 @@ def _llm_upstreams(value: Any) -> tuple[LLMUpstream, ...]:
             item["canonical_model_id"],
             f"llm.upstreams[{index}].canonical_model_id",
         )
+        if any(ch.isspace() or ord(ch) < 32 for ch in canonical):
+            raise ConfigError(
+                f"llm.upstreams[{index}].canonical_model_id must not contain whitespace or control characters"
+            )
         existing = aliases.get(alias)
         if existing is not None and existing != canonical:
             raise ConfigError(
@@ -307,6 +331,55 @@ def _reset_time(value: Any) -> str:
     return value
 
 
+def _equivalent_provider_models(
+    value: Any,
+    upstreams: tuple[LLMUpstream, ...],
+) -> dict[str, tuple[str, ...]]:
+    declared: dict[str, tuple[str, ...]] = {}
+    if value is not None:
+        if not isinstance(value, dict):
+            raise ConfigError(
+                "llm.equivalent_provider_models must be a JSON object"
+            )
+        for raw_canonical, raw_models in value.items():
+            canonical = _nonempty_string(
+                raw_canonical, "llm.equivalent_provider_models key"
+            )
+            if not isinstance(raw_models, list) or len(raw_models) < 2:
+                raise ConfigError(
+                    f"llm.equivalent_provider_models[{canonical!r}] must list at least two provider models"
+                )
+            parsed_models: list[str] = []
+            for item in raw_models:
+                model_name = _nonempty_string(
+                    item, f"llm.equivalent_provider_models[{canonical!r}]"
+                )
+                if model_name not in parsed_models:
+                    parsed_models.append(model_name)
+            if len(parsed_models) < 2:
+                raise ConfigError(
+                    f"llm.equivalent_provider_models[{canonical!r}] must contain at least two distinct provider models"
+                )
+            declared[canonical] = tuple(parsed_models)
+
+    by_canonical: dict[str, set[str]] = {}
+    for upstream in upstreams:
+        by_canonical.setdefault(upstream.canonical_model_id, set()).add(
+            upstream.model
+        )
+    for canonical, models in sorted(by_canonical.items()):
+        if len(models) > 1:
+            allowed_models = set(declared.get(canonical, ()))
+            if not models.issubset(allowed_models):
+                missing = sorted(models - allowed_models)
+                raise ConfigError(
+                    f"multiple distinct provider models {sorted(models)} map to "
+                    f"canonical_model_id {canonical!r} without explicit "
+                    f"equivalent_provider_models declaration (missing: {missing})"
+                )
+    return declared
+
+
 def parse_llm_config(raw: Any) -> LLMGatewayConfig:
     allowed = {
         "schema_version",
@@ -329,7 +402,9 @@ def parse_llm_config(raw: Any) -> LLMGatewayConfig:
         "cache_busy_timeout_ms",
         "cache_write_wait_seconds",
     }
-    value = _strict_object(raw, allowed, "llm")
+    value = _strict_object(
+        raw, allowed, "llm", optional={"equivalent_provider_models"}
+    )
     if value["schema_version"] != 3:
         raise ConfigError("llm.schema_version must be 3")
     timezone = value["quota_reset_timezone"]
@@ -345,6 +420,9 @@ def parse_llm_config(raw: Any) -> LLMGatewayConfig:
             "llm.cache_mode must be bypass, read-only, read-write, or read-write-required"
         )
     upstreams = _llm_upstreams(value["upstreams"])
+    equivalent_provider_models = _equivalent_provider_models(
+        value.get("equivalent_provider_models"), upstreams
+    )
     credentials = _llm_credentials(value["credentials"], upstreams)
     model_routes = _llm_model_routes(value["model_routes"], upstreams)
     max_upstream_concurrency = _positive_int(
@@ -398,6 +476,7 @@ def parse_llm_config(raw: Any) -> LLMGatewayConfig:
             value["cache_write_wait_seconds"],
             "llm.cache_write_wait_seconds",
         ),
+        equivalent_provider_models=equivalent_provider_models,
     )
 
 

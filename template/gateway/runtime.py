@@ -29,13 +29,15 @@ from .cache_profiles import (
 )
 from .response_cache import ResponseCacheStore
 from .shared import (
+    ADMISSION_WAIT_HEADER,
+    CACHE_ACTION_HEADER,
+    CACHE_KEY_SHA256_HEADER,
     CACHE_PROFILE_HEADER,
     CACHE_STATUS_HEADER,
     CORRELATION_ID_HEADER,
     KEY_ID_HEADER,
     KEY_STATE_HEADER,
     SCHEDULER_REASON_HEADER,
-    ADMISSION_WAIT_HEADER,
     UPSTREAM_ELAPSED_HEADER,
     GatewayError,
     RequestTooLarge,
@@ -43,6 +45,7 @@ from .shared import (
     bearer_token,
     filtered_response_headers,
     opaque_sha256,
+    parse_cache_action,
     request_stage,
     request_timeout_seconds,
 )
@@ -879,6 +882,8 @@ class ForwardResult:
     upstream_elapsed_ms: float
     scheduler_reason: str
     cache_status: str
+    cache_action: str = "default"
+    cache_key_sha256: str = ""
 
 
 def next_quota_reset_monotonic(
@@ -1198,11 +1203,24 @@ class GatewayRuntime:
             )
         timeout_seconds = self.effective_timeout_seconds(headers)
         deadline = started + timeout_seconds
-        cache_identity, cache_mode, cache_store = self._prepare_cache(
-            body, headers
+        cache_identity, cache_mode, cache_store, cache_action = (
+            self._prepare_cache(body, headers)
         )
-        cache_status = "miss" if cache_identity is not None else "bypass"
-        if cache_identity is not None and cache_store is not None:
+        cache_key_sha256 = (
+            cache_identity.cache_key.hex()
+            if cache_identity is not None
+            else ""
+        )
+        cache_status = (
+            "miss"
+            if cache_identity is not None and cache_store is not None
+            else "bypass"
+        )
+        if (
+            cache_identity is not None
+            and cache_store is not None
+            and cache_action == "default"
+        ):
             cached = cache_store.lookup(
                 cache_identity.cache_key,
                 expected_source_count=cache_identity.source_count,
@@ -1222,11 +1240,17 @@ class GatewayRuntime:
                         "cache_profile_sha256": opaque_sha256(
                             headers.get(CACHE_PROFILE_HEADER, "")
                         ),
+                        "cache_key_sha256": cache_key_sha256,
                         "cache_status": "hit",
+                        "cache_action": cache_action,
                         "canonical_model_id": cache_identity.canonical_payload.get(
                             "model"
                         ),
                         "source_count": cache_identity.source_count,
+                        "cached_created_at": cached.created_at,
+                        "cached_upstream_id": cached.upstream_id,
+                        "cached_provider_model": cached.provider_model,
+                        "cached_orig_upstream_elapsed_ms": cached.orig_upstream_elapsed_ms,
                         "admission_wait_ms": 0.0,
                         "upstream_elapsed_ms": 0.0,
                         "usage": usage,
@@ -1242,6 +1266,8 @@ class GatewayRuntime:
                     upstream_elapsed_ms=0.0,
                     scheduler_reason="cache_hit",
                     cache_status="hit",
+                    cache_action=cache_action,
+                    cache_key_sha256=cache_key_sha256,
                 )
         self.admission.acquire(timeout_seconds)
         try:
@@ -1317,6 +1343,16 @@ class GatewayRuntime:
                 if transitioned:
                     self.state_store.save(pool)
                 cache_write_rejected: str | None = None
+                upstream_id_value = (
+                    lease.record.upstream.id
+                    if lease.record.upstream is not None
+                    else ""
+                )
+                provider_model_value = (
+                    lease.record.upstream.model
+                    if lease.record.upstream is not None
+                    else ""
+                )
                 if (
                     cache_identity is not None
                     and cache_store is not None
@@ -1331,7 +1367,14 @@ class GatewayRuntime:
                     except CacheResponseInvalid as exc:
                         cache_write_rejected = exc.reason
                     else:
-                        if not cache_store.enqueue(cache_identity, validated_response):
+                        if not cache_store.enqueue(
+                            cache_identity,
+                            validated_response,
+                            replace=(cache_action == "refresh"),
+                            upstream_id=upstream_id_value,
+                            provider_model=provider_model_value,
+                            orig_upstream_elapsed_ms=round(upstream_ms, 3),
+                        ):
                             cache_write_rejected = "cache_write_dropped"
                 usage = self._usage_from_body(response.content)
                 prompt_tokens = int(usage.get("prompt_tokens") or 0)
@@ -1378,6 +1421,12 @@ class GatewayRuntime:
                     "upstream_elapsed_ms": upstream_ms,
                     "scheduler_reason": "least_inflight_round_robin",
                     "cache_status": cache_status,
+                    "cache_action": cache_action,
+                    **(
+                        {"cache_key_sha256": cache_key_sha256}
+                        if cache_key_sha256
+                        else {}
+                    ),
                     "usage": usage,
                 }
                 if cache_write_rejected is not None:
@@ -1398,6 +1447,8 @@ class GatewayRuntime:
                     upstream_elapsed_ms=upstream_ms,
                     scheduler_reason="least_inflight_round_robin",
                     cache_status=cache_status,
+                    cache_action=cache_action,
+                    cache_key_sha256=cache_key_sha256,
                 )
             finally:
                 lease.release()
@@ -1411,11 +1462,12 @@ class GatewayRuntime:
         self,
         body: bytes,
         headers: Mapping[str, str],
-    ) -> tuple[Any | None, str, ResponseCacheStore | None]:
+    ) -> tuple[Any | None, str, ResponseCacheStore | None, str]:
+        cache_action = parse_cache_action(headers)
         profile_id = str(headers.get(CACHE_PROFILE_HEADER, "")).strip()
-        if not profile_id:
+        if not profile_id or cache_action == "bypass":
             self.cache_metrics.bypass()
-            return None, "bypass", None
+            return None, "bypass", None, cache_action
         try:
             cache_profile(profile_id)
         except CacheProfileError as exc:
@@ -1431,7 +1483,7 @@ class GatewayRuntime:
         cache_mode = getattr(config, "cache_mode", "bypass")
         if cache_mode == "bypass":
             self.cache_metrics.bypass()
-            return None, "bypass", None
+            return None, "bypass", None, cache_action
         if cache_store is None:
             raise GatewayError(
                 503,
@@ -1452,7 +1504,12 @@ class GatewayRuntime:
                 "invalid_cache_request",
                 str(exc),
             ) from exc
-        return identity, cache_mode, cache_store
+        if cache_action == "refresh":
+            if cache_mode == "read-only":
+                self.cache_metrics.bypass()
+                return identity, cache_mode, None, cache_action
+            self.cache_metrics.refresh()
+        return identity, cache_mode, cache_store, cache_action
 
     def mark_auth_failure(self, record: KeyRecord) -> bool:
         assert self.pool is not None
@@ -1885,6 +1942,9 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
                 continue
             self.send_header(name, value)
         self.send_header(CACHE_STATUS_HEADER, result.cache_status)
+        self.send_header(CACHE_ACTION_HEADER, result.cache_action)
+        if result.cache_key_sha256:
+            self.send_header(CACHE_KEY_SHA256_HEADER, result.cache_key_sha256)
         self.send_header(KEY_ID_HEADER, result.key_id)
         self.send_header(KEY_STATE_HEADER, result.key_state)
         self.send_header(ADMISSION_WAIT_HEADER, f"{result.admission_wait_ms:.3f}")

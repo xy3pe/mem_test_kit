@@ -8,6 +8,7 @@ from pathlib import Path
 from template.gateway.config import (
     ConfigError,
     HotReloadWatcher,
+    canonical_model_id_has_version_anchor,
     initialize_runtime,
     load_embedding_config,
     load_gateway_manifest,
@@ -102,6 +103,52 @@ class ConfigSchemaTests(unittest.TestCase):
             with self.subTest(field=field, value=value):
                 with self.assertRaises(ConfigError):
                     parse_llm_config({**llm_config(), field: value})
+
+    def test_multiple_provider_models_sharing_canonical_id_require_explicit_equivalence(
+        self,
+    ) -> None:
+        raw = llm_config()
+        raw["upstreams"].append(
+            {
+                "id": "secondary",
+                "url": "http://127.0.0.1:9001/v1/chat/completions",
+                "model": "vendor/test-model",
+                "canonical_model_id": "test-model-v1",
+                "request_timeout_seconds": 60,
+            }
+        )
+        raw["credentials"].append(
+            {
+                "id": "key-c",
+                "api_key": "llm-c",
+                "upstream_id": "secondary",
+                "max_inflight": 10,
+            }
+        )
+        with self.assertRaisesRegex(ConfigError, "equivalent_provider_models"):
+            parse_llm_config(raw)
+
+        raw["equivalent_provider_models"] = {
+            "test-model-v1": ["test-model", "vendor/test-model"]
+        }
+        parsed = parse_llm_config(raw)
+        self.assertEqual(
+            parsed.equivalent_provider_models["test-model-v1"],
+            ("test-model", "vendor/test-model"),
+        )
+
+        # Whitespace in canonical_model_id is rejected fail-closed.
+        bad_ws = llm_config()
+        bad_ws["upstreams"][0]["canonical_model_id"] = "test model v1"
+        bad_ws["model_routes"] = {"test-model": "test model v1"}
+        with self.assertRaisesRegex(ConfigError, "whitespace"):
+            parse_llm_config(bad_ws)
+
+        self.assertTrue(canonical_model_id_has_version_anchor("DeepSeek-V4.1-Flash-1017"))
+        self.assertTrue(canonical_model_id_has_version_anchor("test-model-v1"))
+        self.assertTrue(canonical_model_id_has_version_anchor("glm-5.2"))
+        self.assertFalse(canonical_model_id_has_version_anchor("deepseek"))
+        self.assertFalse(canonical_model_id_has_version_anchor("default-model"))
 
     def test_initialization_writes_independent_files_and_refuses_overwrite(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

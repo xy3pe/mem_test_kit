@@ -14,6 +14,7 @@ class FakeUpstream:
     def __init__(self):
         self.calls = []
         self.reasoning = False
+        self.content = "recorded text"
 
     def post_json(self, url, *, headers, payload, timeout):
         self.calls.append((url, payload))
@@ -22,7 +23,7 @@ class FakeUpstream:
                     for i, text in reversed(list(enumerate(payload["input"])))]
             doc = {"data": data}
         else:
-            message = {"content": "recorded text"}
+            message = {"content": self.content}
             if self.reasoning:
                 message["reasoning_content"] = "unexpected"
             doc = {"id": "full-response", "choices": [{"message": message, "finish_reason": "stop"}],
@@ -86,3 +87,63 @@ class CacheIntegrationTest(unittest.TestCase):
         self.assertEqual(self.embed(["ccc","bb"]).header("X-Mem2-Cache-Status"),"hit")
         with patch.dict(os.environ, {"MINI8_EMBED_DIGEST":"different-digest"}):
             self.assertEqual(self.embed(["a"]).header("X-Mem2-Cache-Status"),"miss")
+
+    def test_cache_action_refresh_overwrites_row_and_records_provenance(self):
+        self.upstream.content = "first-answer"
+        first = self.chat()
+        self.assertEqual(first.header("X-Mem2-Cache-Status"), "miss")
+        key_hex = first.header("X-Mem2-Cache-Key-Sha256")
+        self.assertEqual(len(key_hex), 64)
+
+        self.upstream.content = "refreshed-answer"
+        refreshed = self.transport.post_json(
+            "http://example.invalid/v1/chat/completions",
+            headers={
+                "X-Mem2-Stage": "answer",
+                "X-Mem2-Cache-Profile": "exact-chat-v1",
+                "X-Mem2-Cache-Action": "refresh",
+            },
+            payload={
+                "model": cache.MODEL,
+                "messages": [{"role": "user", "content": "hi"}],
+                "max_tokens": 65536,
+            },
+            timeout=1,
+        )
+        self.assertEqual(refreshed.header("X-Mem2-Cache-Status"), "miss")
+        self.assertEqual(refreshed.header("X-Mem2-Cache-Action"), "refresh")
+        self.assertEqual(refreshed.header("X-Mem2-Cache-Key-Sha256"), key_hex)
+        self.assertEqual(
+            refreshed.json()["choices"][0]["message"]["content"],
+            "refreshed-answer",
+        )
+
+        self.restart()
+        hit = self.chat()
+        self.assertEqual(hit.header("X-Mem2-Cache-Status"), "hit")
+        self.assertEqual(
+            hit.json()["choices"][0]["message"]["content"],
+            "refreshed-answer",
+        )
+        store = cache.llm_store(read_only=True)
+        row = store.lookup(bytes.fromhex(key_hex))
+        self.assertIsNotNone(row)
+        self.assertEqual(row.upstream_id, "http://example.invalid/v1/chat/completions")
+        self.assertEqual(row.provider_model, cache.MODEL)
+        self.assertIsNotNone(row.orig_upstream_elapsed_ms)
+
+        bad = self.transport.post_json(
+            "http://example.invalid/v1/chat/completions",
+            headers={
+                "X-Mem2-Stage": "answer",
+                "X-Mem2-Cache-Profile": "exact-chat-v1",
+                "X-Mem2-Cache-Action": "bogus",
+            },
+            payload={
+                "model": cache.MODEL,
+                "messages": [{"role": "user", "content": "hi"}],
+                "max_tokens": 65536,
+            },
+            timeout=1,
+        )
+        self.assertEqual(bad.status_code, 400)

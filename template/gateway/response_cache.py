@@ -31,12 +31,21 @@ CREATE TABLE IF NOT EXISTS llm_responses (
   response_sha256 BLOB NOT NULL,
   raw_size INTEGER NOT NULL,
   source_count INTEGER NOT NULL,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  upstream_id TEXT NOT NULL DEFAULT '',
+  provider_model TEXT NOT NULL DEFAULT '',
+  orig_upstream_elapsed_ms REAL
 ) WITHOUT ROWID;
 
 CREATE INDEX IF NOT EXISTS llm_responses_prompt_input
   ON llm_responses(profile_id, system_context_sha256, user_input_sha256);
 """
+
+_PROVENANCE_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("upstream_id", "TEXT NOT NULL DEFAULT ''"),
+    ("provider_model", "TEXT NOT NULL DEFAULT ''"),
+    ("orig_upstream_elapsed_ms", "REAL"),
+)
 
 _INSERT = """
 INSERT OR IGNORE INTO llm_responses(
@@ -51,8 +60,31 @@ INSERT OR IGNORE INTO llm_responses(
   response_sha256,
   raw_size,
   source_count,
-  created_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  created_at,
+  upstream_id,
+  provider_model,
+  orig_upstream_elapsed_ms
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+"""
+
+_REPLACE = """
+INSERT OR REPLACE INTO llm_responses(
+  cache_key,
+  schema_version,
+  profile_id,
+  system_context_sha256,
+  user_input_sha256,
+  request_semantics_sha256,
+  response_codec,
+  response_blob,
+  response_sha256,
+  raw_size,
+  source_count,
+  created_at,
+  upstream_id,
+  provider_model,
+  orig_upstream_elapsed_ms
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 """
 
 _STOP = object()
@@ -72,6 +104,10 @@ def _is_busy_error(exc: sqlite3.Error) -> bool:
 class CachedResponse:
     body: bytes
     source_count: int
+    created_at: int = 0
+    upstream_id: str = ""
+    provider_model: str = ""
+    orig_upstream_elapsed_ms: float | None = None
 
 
 @dataclass(frozen=True)
@@ -86,6 +122,10 @@ class _CacheWrite:
     raw_size: int
     source_count: int
     created_at: int
+    upstream_id: str = ""
+    provider_model: str = ""
+    orig_upstream_elapsed_ms: float | None = None
+    replace: bool = False
 
 
 class ResponseCacheStore:
@@ -133,6 +173,7 @@ class ResponseCacheStore:
         self._now = now
         self._closed = False
         self._missing_readonly_db = False
+        self._has_provenance_columns = True
         self._lifecycle = threading.Lock()
         self._writer_queue: queue.Queue[Any] = queue.Queue(self.writer_queue_size)
         self._readers: queue.Queue[sqlite3.Connection] = queue.Queue()
@@ -179,7 +220,7 @@ class ResponseCacheStore:
                 version = int(
                     connection.execute("PRAGMA user_version").fetchone()[0]
                 )
-                if version not in {0, CACHE_DB_SCHEMA_VERSION}:
+                if version not in {0, 1, CACHE_DB_SCHEMA_VERSION}:
                     raise RuntimeError(
                         f"unsupported response cache schema version: {version}"
                     )
@@ -191,6 +232,16 @@ class ResponseCacheStore:
                 )
                 if not table_exists:
                     self._missing_readonly_db = True
+                else:
+                    cols = {
+                        str(row[1])
+                        for row in connection.execute(
+                            "PRAGMA table_info(llm_responses)"
+                        ).fetchall()
+                    }
+                    self._has_provenance_columns = all(
+                        name in cols for name, _ in _PROVENANCE_COLUMNS
+                    )
             finally:
                 connection.close()
             return
@@ -201,7 +252,7 @@ class ResponseCacheStore:
                 version = int(
                     connection.execute("PRAGMA user_version").fetchone()[0]
                 )
-                if version not in {0, CACHE_DB_SCHEMA_VERSION}:
+                if version not in {0, 1, CACHE_DB_SCHEMA_VERSION}:
                     raise RuntimeError(
                         f"unsupported response cache schema version: {version}"
                     )
@@ -215,10 +266,34 @@ class ResponseCacheStore:
                     connection.execute("PRAGMA journal_mode=WAL")
                     connection.execute("PRAGMA synchronous=NORMAL")
                     connection.executescript(_SCHEMA)
-                    if version == 0:
+                    connection.execute(
+                        f"PRAGMA user_version={CACHE_DB_SCHEMA_VERSION}"
+                    )
+                elif version == 1:
+                    connection.execute("BEGIN IMMEDIATE")
+                    try:
+                        cols = {
+                            str(row[1])
+                            for row in connection.execute(
+                                "PRAGMA table_info(llm_responses)"
+                            ).fetchall()
+                        }
+                        for col_name, col_def in _PROVENANCE_COLUMNS:
+                            if col_name not in cols:
+                                connection.execute(
+                                    f"ALTER TABLE llm_responses ADD COLUMN {col_name} {col_def}"
+                                )
                         connection.execute(
                             f"PRAGMA user_version={CACHE_DB_SCHEMA_VERSION}"
                         )
+                        connection.commit()
+                    except Exception:
+                        try:
+                            connection.rollback()
+                        except sqlite3.Error:
+                            pass
+                        raise
+                self._has_provenance_columns = True
                 break
             except sqlite3.Error as exc:
                 last_error = exc
@@ -285,17 +360,41 @@ class ResponseCacheStore:
         connection: sqlite3.Connection | None = None
         try:
             connection = self._readers.get(timeout=self.busy_timeout_seconds)
-            row = connection.execute(
-                """
-                SELECT response_codec, response_blob, response_sha256, raw_size, source_count
-                FROM llm_responses
-                WHERE cache_key = ?
-                """,
-                (cache_key,),
-            ).fetchone()
+            if self._has_provenance_columns:
+                row = connection.execute(
+                    """
+                    SELECT response_codec, response_blob, response_sha256, raw_size,
+                           source_count, created_at, upstream_id, provider_model,
+                           orig_upstream_elapsed_ms
+                    FROM llm_responses
+                    WHERE cache_key = ?
+                    """,
+                    (cache_key,),
+                ).fetchone()
+            else:
+                base_row = connection.execute(
+                    """
+                    SELECT response_codec, response_blob, response_sha256, raw_size,
+                           source_count, created_at
+                    FROM llm_responses
+                    WHERE cache_key = ?
+                    """,
+                    (cache_key,),
+                ).fetchone()
+                row = (*base_row, "", "", None) if base_row is not None else None
             if row is None:
                 return None
-            codec, blob, expected_sha256, expected_size, source_count = row
+            (
+                codec,
+                blob,
+                expected_sha256,
+                expected_size,
+                source_count,
+                created_at,
+                upstream_id,
+                provider_model,
+                orig_upstream_elapsed_ms,
+            ) = row
             if codec != "zlib-v1":
                 raise ValueError(f"unsupported response codec: {codec!r}")
             body = zlib.decompress(blob)
@@ -309,7 +408,18 @@ class ResponseCacheStore:
             ):
                 raise ValueError("cached response source count mismatch")
             hit = True
-            return CachedResponse(body=body, source_count=int(source_count))
+            return CachedResponse(
+                body=body,
+                source_count=int(source_count),
+                created_at=int(created_at or 0),
+                upstream_id=str(upstream_id or ""),
+                provider_model=str(provider_model or ""),
+                orig_upstream_elapsed_ms=(
+                    float(orig_upstream_elapsed_ms)
+                    if orig_upstream_elapsed_ms is not None
+                    else None
+                ),
+            )
         except queue.Empty:
             self.metrics.read_error()
             return None
@@ -338,6 +448,11 @@ class ResponseCacheStore:
         self,
         identity: CacheRequestIdentity,
         normalized_body: bytes,
+        *,
+        replace: bool = False,
+        upstream_id: str = "",
+        provider_model: str = "",
+        orig_upstream_elapsed_ms: float | None = None,
     ) -> _CacheWrite | None:
         self.metrics.write_candidate()
         try:
@@ -345,6 +460,14 @@ class ResponseCacheStore:
         except zlib.error:
             self.metrics.write_error()
             return None
+        elapsed_val: float | None = None
+        if (
+            orig_upstream_elapsed_ms is not None
+            and isinstance(orig_upstream_elapsed_ms, (int, float))
+            and not isinstance(orig_upstream_elapsed_ms, bool)
+            and float(orig_upstream_elapsed_ms) >= 0.0
+        ):
+            elapsed_val = float(orig_upstream_elapsed_ms)
         return _CacheWrite(
             cache_key=identity.cache_key,
             profile_id=identity.profile.profile_id,
@@ -356,17 +479,33 @@ class ResponseCacheStore:
             raw_size=len(normalized_body),
             source_count=identity.source_count,
             created_at=int(self._now()),
+            upstream_id=str(upstream_id or ""),
+            provider_model=str(provider_model or ""),
+            orig_upstream_elapsed_ms=elapsed_val,
+            replace=bool(replace),
         )
 
     def put_sync(
         self,
         identity: CacheRequestIdentity,
         normalized_body: bytes,
+        *,
+        replace: bool = False,
+        upstream_id: str = "",
+        provider_model: str = "",
+        orig_upstream_elapsed_ms: float | None = None,
     ) -> bool:
         """Persist one cache row synchronously using a short busy-retried transaction."""
         if self.read_only:
             return False
-        item = self._build_write_item(identity, normalized_body)
+        item = self._build_write_item(
+            identity,
+            normalized_body,
+            replace=replace,
+            upstream_id=upstream_id,
+            provider_model=provider_model,
+            orig_upstream_elapsed_ms=orig_upstream_elapsed_ms,
+        )
         if item is None:
             return False
         with self._lifecycle:
@@ -399,12 +538,31 @@ class ResponseCacheStore:
         self,
         identity: CacheRequestIdentity,
         normalized_body: bytes,
+        *,
+        replace: bool = False,
+        upstream_id: str = "",
+        provider_model: str = "",
+        orig_upstream_elapsed_ms: float | None = None,
     ) -> bool:
         if self.read_only:
             return False
         if self._writer_thread is None:
-            return self.put_sync(identity, normalized_body)
-        item = self._build_write_item(identity, normalized_body)
+            return self.put_sync(
+                identity,
+                normalized_body,
+                replace=replace,
+                upstream_id=upstream_id,
+                provider_model=provider_model,
+                orig_upstream_elapsed_ms=orig_upstream_elapsed_ms,
+            )
+        item = self._build_write_item(
+            identity,
+            normalized_body,
+            replace=replace,
+            upstream_id=upstream_id,
+            provider_model=provider_model,
+            orig_upstream_elapsed_ms=orig_upstream_elapsed_ms,
+        )
         if item is None:
             return False
         with self._lifecycle:
@@ -454,8 +612,8 @@ class ResponseCacheStore:
         connection: sqlite3.Connection,
         batch: list[_CacheWrite],
     ) -> bool:
-        rows = [
-            (
+        def _row_tuple(item: _CacheWrite) -> tuple[Any, ...]:
+            return (
                 item.cache_key,
                 CACHE_DB_SCHEMA_VERSION,
                 item.profile_id,
@@ -468,21 +626,36 @@ class ResponseCacheStore:
                 item.raw_size,
                 item.source_count,
                 item.created_at,
+                item.upstream_id,
+                item.provider_model,
+                item.orig_upstream_elapsed_ms,
             )
-            for item in batch
-        ]
+
         for attempt in range(_SQLITE_BUSY_RETRIES):
             try:
                 connection.execute("BEGIN IMMEDIATE")
-                before_changes = connection.total_changes
-                connection.executemany(_INSERT, rows)
+                inserted = 0
+                existing = 0
+                replaced = 0
+                for item in batch:
+                    row = _row_tuple(item)
+                    if item.replace:
+                        connection.execute(_REPLACE, row)
+                        replaced += 1
+                    else:
+                        before_changes = connection.total_changes
+                        connection.execute(_INSERT, row)
+                        if connection.total_changes > before_changes:
+                            inserted += 1
+                        else:
+                            existing += 1
                 connection.commit()
-                inserted = max(0, connection.total_changes - before_changes)
-                existing = len(batch) - inserted
                 for _ in range(inserted):
                     self.metrics.write_result("inserted")
                 for _ in range(existing):
                     self.metrics.write_result("existing")
+                for _ in range(replaced):
+                    self.metrics.write_result("replaced")
                 return True
             except sqlite3.Error as exc:
                 try:
