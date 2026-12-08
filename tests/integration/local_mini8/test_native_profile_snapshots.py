@@ -117,3 +117,48 @@ class NativeProfileSnapshots(unittest.TestCase):
         self.assertEqual(restored["globals"]["embedder_base_url"], "http://localhost:9000/v1")
         self.assertEqual(restored["globals"]["embedder_dim"], 1536)
         self.assertEqual(restored["vector_store"]["default"]["params"]["dim"], 1536)
+
+    def test_native_baseline_top50_binds_dedup_and_merge_stage_llms_without_echo(self):
+        """Regression for 2026-12-08_15-08-56: native orchestrating -> orchestrating_evaluation must bind dedup/merge LLMs."""
+        prepared = yaml.safe_load((ROOT / "template/evaluation/configs/longmemeval_0804.yml").read_bytes())["memory_api"]
+        native_doc = native_profiles.from_method({"base_preset": "baseline_top50"})
+        self.assertEqual(native_doc["evolver"]["default"]["target"], "orchestrating")
+
+        bound = native_profiles.bind_for_evaluation(native_doc, prepared, ROOT)
+        evolver = bound["evolver"]["default"]
+        self.assertEqual(evolver["target"], "orchestrating_evaluation")
+        self.assertEqual(evolver["params"]["dedup_single_llm"], "dedup")
+        self.assertEqual(evolver["params"]["dedup_batch_llm"], "dedup_batch")
+        self.assertEqual(evolver["params"]["merge_llm"], "merge")
+        self.assertEqual(bound["classifier"]["default"]["params"]["llm"], "classify")
+        self.assertEqual(bound["query_parser"]["default"]["params"]["llm"], "rewrite")
+        self.assertEqual(bound["llm"]["dedup"]["target"], "evaluation_llm")
+        self.assertEqual(bound["llm"]["dedup"]["params"]["stage"], "dedup.single")
+        self.assertEqual(bound["llm"]["dedup_batch"]["params"]["stage"], "dedup.batch")
+        self.assertEqual(bound["llm"]["merge"]["params"]["stage"], "merge")
+
+        # Custom evolver LLM must be preserved across all three stage slots.
+        custom_doc = deepcopy(native_doc)
+        custom_doc["llm"]["custom_evo"] = {"target": "openai", "params": {"llm_model": "custom-evo-model"}}
+        custom_doc["evolver"]["default"]["params"]["llm"] = "custom_evo"
+        custom_bound = native_profiles.bind_for_evaluation(custom_doc, prepared, ROOT)
+        self.assertEqual(custom_bound["evolver"]["default"]["params"]["dedup_single_llm"], "custom_evo")
+        self.assertEqual(custom_bound["evolver"]["default"]["params"]["dedup_batch_llm"], "custom_evo")
+        self.assertEqual(custom_bound["evolver"]["default"]["params"]["merge_llm"], "custom_evo")
+        self.assertEqual(custom_bound["llm"]["custom_evo"]["params"]["llm_model"], "custom-evo-model")
+
+        # Validator fails closed if any stage binding is missing or points to echo.
+        broken = deepcopy(bound)
+        del broken["evolver"]["default"]["params"]["dedup_single_llm"]
+        with self.assertRaisesRegex(ValueError, "dedup_single_llm"):
+            native_profiles.validate_evaluation_memory_bindings(broken)
+
+        echo_broken = deepcopy(bound)
+        echo_broken["evolver"]["default"]["params"]["merge_llm"] = "echo"
+        with self.assertRaisesRegex(ValueError, "echo"):
+            native_profiles.validate_evaluation_memory_bindings(echo_broken)
+
+        extractor_broken = deepcopy(bound)
+        extractor_broken["extractor"]["default"]["params"].pop("llm", None)
+        with self.assertRaisesRegex(ValueError, "extractor.default.params.llm"):
+            native_profiles.validate_evaluation_memory_bindings(extractor_broken)

@@ -14,7 +14,7 @@ import subprocess
 import sys
 import time
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -671,6 +671,44 @@ def _live_completed_count(run: Path) -> int | None:
     return None
 
 
+def _resolve_bridged_ended_at(run: Path, task: dict, run_status: dict, raw_state: str) -> str:
+    """Resolve terminal timestamp without using stale 'running'/'preflight' run-status updated_at."""
+    status_updated = str(run_status.get("updated_at") or "").strip()
+    if raw_state not in {"", "running", "preflight"} and status_updated:
+        return status_updated
+    index_path = run.parent / "daily-suite-index.json"
+    if index_path.is_file():
+        try:
+            doc = read_json(index_path)
+        except (OSError, ValueError):
+            doc = None
+        if isinstance(doc, dict):
+            target_id = str(task.get("daily_target_id") or "")
+            for row in doc.get("reports") or ():
+                if not isinstance(row, dict):
+                    continue
+                if row.get("output_dir") != run.name and (not target_id or row.get("target_id") != target_id):
+                    continue
+                finished = str(row.get("finished_at") or "").strip()
+                if finished:
+                    return finished
+                elapsed = row.get("elapsed_seconds")
+                started_raw = str(run_status.get("started_at") or task.get("started") or "").strip()
+                if (
+                    started_raw
+                    and isinstance(elapsed, (int, float))
+                    and not isinstance(elapsed, bool)
+                    and elapsed >= 0
+                ):
+                    try:
+                        started_dt = datetime.fromisoformat(started_raw.replace("Z", "+00:00"))
+                        return (started_dt + timedelta(seconds=float(elapsed))).isoformat(timespec="seconds")
+                    except ValueError:
+                        pass
+                break
+    return now()
+
+
 def _inspect_daily_bridged_task(folder: Path, task: dict, reports_root: Path | None) -> dict:
     run_link = folder / "run"
     run = run_link.resolve(strict=False)
@@ -743,16 +781,17 @@ def _inspect_daily_bridged_task(folder: Path, task: dict, reports_root: Path | N
         if _reconcile_daily_report(task, run):
             write_json(folder / "task.json", task)
             return task
+        ended_at = _resolve_bridged_ended_at(run, task, run_status, raw_state)
         if raw_state == "failed":
             task.update(
                 status="failed",
-                ended=str(run_status.get("updated_at") or now()),
+                ended=ended_at,
                 detail=str(run_status.get("note") or "评测执行失败，请查看日志。"),
             )
         else:
             task.update(
                 status="interrupted",
-                ended=str(run_status.get("updated_at") or now()),
+                ended=ended_at,
                 detail=str(
                     run_status.get("note")
                     or (

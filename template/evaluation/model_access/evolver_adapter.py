@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextvars import ContextVar
 from typing import Any
 
+from jiuwen_memory.common.errors import ValidationError
 from jiuwen_memory.common.llm.base import LLM, LlmProducer
 from jiuwen_memory.common.type_def import ChatMessage, DedupDecision, MemoryUnit
 from jiuwen_memory.construction.abstractor import AbstractorProducer
@@ -112,6 +113,58 @@ class EvaluationEvolver(OrchestratingEvolver):
             _ACTIVE_LLM.reset(token)
 
 
+def _is_echo_llm(llm: object) -> bool:
+    return type(llm).__name__ == "EchoLLM"
+
+
+def _is_explicit_echo_spec(spec: object, ctx: Any) -> bool:
+    if isinstance(spec, dict):
+        return spec.get("target") == "echo"
+    if isinstance(spec, str):
+        if spec == "echo":
+            return True
+        llm_ns = ctx.namespaces.get(LlmProducer.TOP_NAME, {})
+        raw = llm_ns.get(spec)
+        if isinstance(raw, str):
+            return raw == "echo"
+        if isinstance(raw, dict):
+            return raw.get("target") == "echo"
+        return getattr(raw, "target", None) == "echo"
+    return False
+
+
+def _resolve_stage_llm(config: Any, param_name: str, stage_instance: str) -> LLM:
+    """Resolve an evaluation evolver stage LLM without ever silently falling back to EchoLLM."""
+    ctx = config.ctx
+    llm_ns = ctx.namespaces.get(LlmProducer.TOP_NAME, {})
+    explicit = config.params.get(param_name)
+    if explicit is not None:
+        llm = LlmProducer.dep(config, param_name)
+        explicitly_echo = _is_explicit_echo_spec(explicit, ctx)
+    elif config.params.get("llm") is not None:
+        shared = config.params.get("llm")
+        if shared == "default" and stage_instance in llm_ns:
+            llm = LlmProducer.build_named(stage_instance, ctx)
+            explicitly_echo = _is_explicit_echo_spec(stage_instance, ctx)
+        else:
+            llm = LlmProducer.dep(config, "llm")
+            explicitly_echo = _is_explicit_echo_spec(shared, ctx)
+    elif stage_instance in llm_ns:
+        llm = LlmProducer.build_named(stage_instance, ctx)
+        explicitly_echo = _is_explicit_echo_spec(stage_instance, ctx)
+    else:
+        raise ValidationError(
+            f"orchestrating_evaluation requires {param_name!r} or 'llm' "
+            f"(or llm.{stage_instance}); refusing silent fallback to 'echo'"
+        )
+    if _is_echo_llm(llm) and not explicitly_echo:
+        raise ValidationError(
+            f"orchestrating_evaluation resolved {param_name!r} to EchoLLM unexpectedly; "
+            f"refusing silent fallback to 'echo'"
+        )
+    return llm
+
+
 @EvolverProducer.register("orchestrating_evaluation")
 def _build(config):
     vector_on = config.get("vector_enabled", True)
@@ -132,10 +185,13 @@ def _build(config):
     extras = {key: config.params[key] for key in ("dedup_extract", "recent_originals_limit", "related_memories_top_k")
               if key in config.params}
     index_builder = IndexBuilderProducer.dep(config, "index_builder", default=index_builder_default)
+    dedup_single_llm = _resolve_stage_llm(config, "dedup_single_llm", "dedup")
+    dedup_batch_llm = _resolve_stage_llm(config, "dedup_batch_llm", "dedup_batch")
+    merge_llm = _resolve_stage_llm(config, "merge_llm", "merge")
     if str((config.get("policies") or {}).get("hierarchy.enabled", "false")).lower() == "true":
         from jiuwen_memory.construction.hierarchy_assembly import optional_hierarchy_composer
         extras["hierarchy_composer"] = optional_hierarchy_composer(
-            config, index_builder=index_builder, llm=LlmProducer.dep(config, "merge_llm", default="echo"))
+            config, index_builder=index_builder, llm=merge_llm)
     return EvaluationEvolver(
         extractor=ExtractorProducer.dep(config, default="keyword"),
         abstractor=AbstractorProducer.dep(config, default="concat"),
@@ -144,13 +200,9 @@ def _build(config):
         storage=StoreManagerProducer.resolve(config),
         message_store=_resolve_message_store(config),
         dedup=DedupProducer.dep(config, default=dedup_default),
-        dedup_single_llm=LlmProducer.dep(
-            config, "dedup_single_llm", default="echo"
-        ),
-        dedup_batch_llm=LlmProducer.dep(
-            config, "dedup_batch_llm", default="echo"
-        ),
-        merge_llm=LlmProducer.dep(config, "merge_llm", default="echo"),
+        dedup_single_llm=dedup_single_llm,
+        dedup_batch_llm=dedup_batch_llm,
+        merge_llm=merge_llm,
         layer_annotator=optional_layer_annotator(),
         router=optional_router(config),
         dedup_medium_similarity=config.get("dedup_medium_similarity", 0.7),

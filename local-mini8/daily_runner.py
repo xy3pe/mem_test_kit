@@ -230,6 +230,7 @@ def _summarize_report_for_index(
     exit_code: int,
     elapsed_seconds: float | None = None,
     error: str | None = None,
+    finished_at: str | None = None,
 ) -> dict[str, Any]:
     out_dir = out_dir.resolve()
     date_dir = date_dir.resolve()
@@ -242,6 +243,9 @@ def _summarize_report_for_index(
         "elapsed_seconds": round(elapsed_seconds, 2)
         if elapsed_seconds is not None
         else None,
+        "finished_at": finished_at
+        if finished_at is not None
+        else datetime.now(SHANGHAI_TZ).isoformat(timespec="seconds"),
         "error": error,
         "report_json": os.path.relpath(json_path, date_dir)
         if json_path.is_file()
@@ -317,6 +321,7 @@ def _merge_date_index_entries(
                         exit_code=int(prev.get("exit_code", 0) or 0),
                         elapsed_seconds=prev.get("elapsed_seconds"),
                         error=prev.get("error"),
+                        finished_at=prev.get("finished_at") or "",
                     )
                     merged[out_rel] = refreshed
                 except (OSError, ValueError, KeyError, TypeError, AttributeError):
@@ -1102,10 +1107,47 @@ def _validate_frozen_dir(
         )
 
 
+def _finalize_stale_run_status(
+    out_dir: Path,
+    *,
+    status: str,
+    elapsed_seconds: float,
+    error: str | None = None,
+) -> None:
+    """Ensure run-status.json never stays frozen in 'running'/'preflight' after process exit."""
+    status_path = out_dir / "run-status.json"
+    if not status_path.is_file():
+        return
+    try:
+        doc = json.loads(status_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if not isinstance(doc, dict):
+        return
+    raw_state = str(doc.get("state") or "").strip().lower()
+    if raw_state not in {"", "running", "preflight"}:
+        return
+    terminal = "interrupted" if status in {"interrupted", "time_boxed"} else "failed"
+    doc["state"] = terminal
+    doc["completion_reason"] = terminal
+    doc["updated_at"] = datetime.now(SHANGHAI_TZ).isoformat(timespec="seconds")
+    doc["elapsed_seconds"] = round(max(0.0, float(elapsed_seconds)), 2)
+    if not doc.get("note"):
+        doc["note"] = (
+            "评测进程已中断；保留本次运行产物。"
+            if terminal == "interrupted"
+            else str(error or "评测执行失败。")
+        )
+    try:
+        _atomic_write(status_path, json.dumps(doc, ensure_ascii=False, indent=2) + "\n")
+    except OSError:
+        pass
+
+
 def _terminate_process_group(
     proc: subprocess.Popen[bytes] | subprocess.Popen[str],
     *,
-    grace_seconds: float = 10.0,
+    grace_seconds: float = 15.0,
 ) -> None:
     if proc.poll() is not None:
         return
@@ -1644,6 +1686,13 @@ def run_daily_suite(
             else:
                 status = "failed"
                 any_failed = True
+            if interrupted_by_signal or rc != 0:
+                _finalize_stale_run_status(
+                    out_dir,
+                    status="interrupted" if interrupted_by_signal else status,
+                    elapsed_seconds=elapsed,
+                    error=err_msg,
+                )
             entries.append(
                 _summarize_report_for_index(
                     out_dir,
