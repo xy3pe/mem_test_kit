@@ -496,7 +496,7 @@ async function listPage(gen, query, defaultsP, opts = {}) {
             <strong>Agent Memory 代码来源（定时批次统一覆盖所有 Agent Memory 例行目标）</strong>
             <div class="sut-mode-tabs" role="group" aria-label="定时代码来源模式">
               <button type="button" data-sched-sut-mode="branch" aria-pressed="${sched.sut_mode !== "mr"}">官方 / Fork 分支</button>
-              <button type="button" data-sched-sut-mode="mr" aria-pressed="${sched.sut_mode === "mr"}">MR 号 / 链接</button>
+              <button type="button" data-sched-sut-mode="mr" aria-pressed="${sched.sut_mode === "mr"}">PR 号 / 链接</button>
             </div>
           </div>
           <div id="sched-remote-fields">
@@ -623,10 +623,10 @@ async function listPage(gen, query, defaultsP, opts = {}) {
     schedRepoWrap.hidden = schedSutMode === "mr" && !mrHasCustomRepo;
     schedRecentChips.hidden = schedSutMode === "mr";
     if (schedSutMode === "mr") {
-      schedRefLabel.textContent = "MR 号或链接";
-      schedForm.elements.sched_sut_ref.placeholder = "如 !559、MR#559 或直接粘贴 MR 网页链接";
+      schedRefLabel.textContent = "PR 号或链接";
+      schedForm.elements.sched_sut_ref.placeholder = "如 PR#559、!559 或直接粘贴 PR 网页链接";
       if (schedForm.elements.sched_sut_ref.value === defaultRef) schedForm.elements.sched_sut_ref.value = "";
-      if (schedResolveBtn) schedResolveBtn.textContent = "校验 MR";
+      if (schedResolveBtn) schedResolveBtn.textContent = "校验 PR";
     } else {
       schedRefLabel.textContent = "分支 / Commit";
       schedForm.elements.sched_sut_ref.placeholder = "如 mem2.0、feat/my-branch 或 commit SHA";
@@ -705,7 +705,7 @@ async function listPage(gen, query, defaultsP, opts = {}) {
     let sutRef = "";
     if (schedSutMode === "mr") {
       sutRef = schedForm.elements.sched_sut_ref.value.trim();
-      if (!sutRef) throw Error("MR 模式请填写 MR 号或链接");
+      if (!sutRef) throw Error("PR 模式请填写 PR 号或链接");
       sutRepo = /^https?:\/\//i.test(sutRef) ? "" : schedForm.elements.sched_sut_repo.value.trim();
     } else {
       sutRepo = schedForm.elements.sched_sut_repo.value.trim();
@@ -1760,10 +1760,10 @@ async function configPage(id, copy, gen, requestedSubject, requestedRoutine = fa
           agent
             ? `<section class="panel sut-source-panel"><div class="sut-source-box" id="sut-source-box">
           <div class="sut-source-head">
-            <strong>代码来源（启动时自动拉取所选分支 / MR）</strong>
+            <strong>代码来源（启动时自动拉取所选分支 / PR）</strong>
             <div class="sut-mode-tabs" role="group" aria-label="代码来源模式">
               <button type="button" data-sut-mode="branch" aria-pressed="true">官方 / Fork 分支</button>
-              <button type="button" data-sut-mode="mr" aria-pressed="false">MR 号 / 链接</button>
+              <button type="button" data-sut-mode="mr" aria-pressed="false">PR 号 / 链接</button>
             </div>
           </div>
           ${recentChipsHtml}
@@ -1919,10 +1919,10 @@ async function configPage(id, copy, gen, requestedSubject, requestedRoutine = fa
         sutRepoWrap.hidden = sutMode === "mr" && !mrHasCustomRepo;
         if (recentChipsBox) recentChipsBox.hidden = sutMode === "mr";
         if (sutMode === "mr") {
-          sutRefLabel.textContent = "MR 号或链接";
-          sutRefInput.placeholder = "如 !559、MR#559 或直接粘贴 MR 网页链接";
+          sutRefLabel.textContent = "PR 号或链接";
+          sutRefInput.placeholder = "如 PR#559、!559 或直接粘贴 PR 网页链接";
           if (sutRefInput.value === "mem2.0") sutRefInput.value = "";
-          sutResolveBtn.textContent = "校验 MR";
+          sutResolveBtn.textContent = "校验 PR";
         } else {
           sutRefLabel.textContent = "分支 / Commit";
           sutRefInput.placeholder = "如 mem2.0、feat/my-recall 或 commit SHA";
@@ -2105,7 +2105,7 @@ async function configPage(id, copy, gen, requestedSubject, requestedRoutine = fa
         if (sutMode === "mr") {
           const mrVal = String(raw.get("sut_ref") || "").trim();
           if (!mrVal) {
-            msg.textContent = "请填写 MR 号（如 !559）或粘贴 MR 网页链接";
+            msg.textContent = "请填写 PR 号（如 PR#559、!559）或粘贴 PR 网页链接";
             return;
           }
           const mrRepo = /^https?:\/\//i.test(mrVal)
@@ -2544,7 +2544,7 @@ async function dailyPage(gen, query, opts = {}) {
            </div>
          </div>
          <div id="daily-batches"></div>
-         <p class="daily-foot">Fork / 个人分支 / MR 及 8 题冒烟批次已隔离，请前往 <a href="#/tasks">任务管理</a> 查看与配对 Diff。</p>
+         <p class="daily-foot">Fork / 个人分支 / PR 及 8 题冒烟批次已隔离，请前往 <a href="#/tasks">任务管理</a> 查看与配对 Diff。</p>
        </section>
      </div>`;
 

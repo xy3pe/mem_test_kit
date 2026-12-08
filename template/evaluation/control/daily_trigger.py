@@ -53,6 +53,11 @@ _CONSOLE_ACTIVE_LOCK_FILENAME = ".console-daily-active.lock"
 _SUITE_LOCK_FILENAME = ".daily-suite.lock"
 _SCHEDULE_FILENAME = ".daily-schedule.json"
 _SCHEDULE_LOCK_FILENAME = ".daily-schedule.lock"
+_REPORT_SUMMARY_CACHE_FILENAME = ".console-report-summary-cache.json"
+_REPORT_SUMMARY_CACHE_SCHEMA = 1
+_REPORT_SUMMARY_CACHE_MAX_ENTRIES = 2048
+_REPORT_SUMMARY_CACHE_LOCK = Lock()
+_REPORT_SUMMARY_DISK_CACHE: dict[str, dict[str, Any]] = {}
 
 SAMPLING_PRESETS: dict[str, dict[str, str]] = {
     "daily_422": {
@@ -1035,12 +1040,10 @@ def _inspect_target_dir(target_dir: Path, *, suite_active: bool = False) -> dict
     report_s1: Mapping[str, Any] = {}
     cache_summary: dict[str, Any] = {}
     if has_report and not is_running:
-        rep_sig = _stat_sig_safe(report_json_path)
-        if rep_sig != (0, 0):
-            rep_doc = _read_daily_report_summary_cached(str(report_json_path), rep_sig[0], rep_sig[1])
-            if isinstance(rep_doc, dict):
-                report_s1 = rep_doc.get("1_test_subject") if isinstance(rep_doc.get("1_test_subject"), dict) else {}
-                cache_summary = _cache_summary_from_report_section(rep_doc.get("6_cache_hit_rate_stats"))
+        rep_doc = read_daily_report_summary(report_json_path)
+        if rep_doc:
+            report_s1 = rep_doc.get("1_test_subject") if isinstance(rep_doc.get("1_test_subject"), dict) else {}
+            cache_summary = _cache_summary_from_report_section(rep_doc.get("6_cache_hit_rate_stats"))
     if not cache_summary:
         cache_summary = _read_cache_summary(target_dir)
     return {
@@ -2429,7 +2432,7 @@ def save_daily_schedule(
         raw_repo = str(payload.get("sut_repo") or "").strip()
         raw_ref = str(payload.get("sut_ref") or "").strip()
         if sut_mode == "mr" and not raw_ref:
-            raise ValueError("MR 模式必须填写 MR 号（如 !559）或 MR 链接")
+            raise ValueError("PR 模式必须填写 PR 号（如 PR#559、!559）或 PR 链接")
         src_cfg = sut_source.normalize_sut_source(
             {"repo_url": "" if (sut_mode == "mr" and re.match(r"^https?://", raw_ref, re.I)) else raw_repo, "ref": raw_ref},
             allow_local=allow_local,
@@ -2708,15 +2711,92 @@ def _linked_console_tasks_map(task_root: Path | None) -> dict[tuple[str, str], d
     return mapping
 
 
-@lru_cache(maxsize=256)
+def _report_summary_cache_locator(resolved_report: Path) -> tuple[Path, str] | None:
+    """Return `(cache_file, relative_key)` for reports under `<reports_root>/<batch>/<run>/daily_eval_report.json`."""
+    if len(resolved_report.parents) >= 3 and _DATE_DIR_RE.fullmatch(resolved_report.parents[1].name):
+        cache_file = resolved_report.parents[2] / _REPORT_SUMMARY_CACHE_FILENAME
+        rel_key = f"{resolved_report.parents[1].name}/{resolved_report.parent.name}/{resolved_report.name}"
+        return cache_file, rel_key
+    return None
+
+
+def _load_disk_summary_bucket_locked(cache_file: Path) -> dict[str, dict[str, Any]]:
+    key = str(cache_file)
+    sig = _stat_sig_safe(cache_file)
+    state = _REPORT_SUMMARY_DISK_CACHE.get(key)
+    if state is not None and state.get("sig") == sig:
+        return state["entries"]
+    entries: dict[str, dict[str, Any]] = {}
+    if sig != (0, 0):
+        raw = _read_json_safe(cache_file)
+        if isinstance(raw, dict) and raw.get("schema_version") == _REPORT_SUMMARY_CACHE_SCHEMA:
+            raw_entries = raw.get("entries")
+            if isinstance(raw_entries, dict):
+                for rk, rv in raw_entries.items():
+                    if (
+                        isinstance(rk, str)
+                        and isinstance(rv, dict)
+                        and isinstance(rv.get("mtime_ns"), int)
+                        and isinstance(rv.get("size"), int)
+                        and isinstance(rv.get("summary"), dict)
+                    ):
+                        entries[rk] = rv
+    _REPORT_SUMMARY_DISK_CACHE[key] = {"sig": sig, "entries": entries}
+    return entries
+
+
+def _lookup_disk_report_summary(resolved_report: Path, mtime_ns: int, size: int) -> dict[str, Any] | None:
+    locator = _report_summary_cache_locator(resolved_report)
+    if locator is None:
+        return None
+    cache_file, rel_key = locator
+    with _REPORT_SUMMARY_CACHE_LOCK:
+        entries = _load_disk_summary_bucket_locked(cache_file)
+        hit = entries.get(rel_key)
+        if hit is not None and hit.get("mtime_ns") == mtime_ns and hit.get("size") == size:
+            return hit["summary"]
+    return None
+
+
+def _store_disk_report_summary(
+    resolved_report: Path,
+    mtime_ns: int,
+    size: int,
+    summary: dict[str, Any],
+) -> None:
+    locator = _report_summary_cache_locator(resolved_report)
+    if locator is None:
+        return
+    cache_file, rel_key = locator
+    with _REPORT_SUMMARY_CACHE_LOCK:
+        entries = _load_disk_summary_bucket_locked(cache_file)
+        entries[rel_key] = {"mtime_ns": mtime_ns, "size": size, "summary": summary}
+        if len(entries) > _REPORT_SUMMARY_CACHE_MAX_ENTRIES:
+            keep = sorted(entries.keys(), reverse=True)[:_REPORT_SUMMARY_CACHE_MAX_ENTRIES]
+            entries = {k: entries[k] for k in keep}
+            _REPORT_SUMMARY_DISK_CACHE[str(cache_file)]["entries"] = entries
+        try:
+            _write_json_atomic(
+                cache_file,
+                {"schema_version": _REPORT_SUMMARY_CACHE_SCHEMA, "entries": entries},
+            )
+            _REPORT_SUMMARY_DISK_CACHE[str(cache_file)]["sig"] = _stat_sig_safe(cache_file)
+        except OSError:
+            pass
+
+
+@lru_cache(maxsize=2048)
 def _read_daily_report_summary_cached(
     report_path_str: str,
     mtime_ns: int,
     size: int,
 ) -> dict[str, Any]:
     """Parse only summary sections of a multi-MB `daily_eval_report.json` once per file version."""
-    del mtime_ns, size
-    doc = _read_json_safe(Path(report_path_str))
+    resolved_report = Path(report_path_str)
+    disk_hit = _lookup_disk_report_summary(resolved_report, mtime_ns, size)
+    if disk_hit is not None:
+        return disk_hit
+    doc = _read_json_safe(resolved_report)
     if not isinstance(doc, dict):
         return {}
     s1 = doc.get("1_test_subject") if isinstance(doc.get("1_test_subject"), dict) else {}
@@ -2725,7 +2805,7 @@ def _read_daily_report_summary_cached(
     s4 = doc.get("4_question_token_usage_by_stage") if isinstance(doc.get("4_question_token_usage_by_stage"), dict) else {}
     s5 = doc.get("5_question_duration_by_stage") if isinstance(doc.get("5_question_duration_by_stage"), dict) else {}
     s6 = doc.get("6_cache_hit_rate_stats") if isinstance(doc.get("6_cache_hit_rate_stats"), dict) else {}
-    return {
+    summary = {
         "1_test_subject": s1,
         "2_config_group": s2,
         "3_question_results_and_accuracy": {
@@ -2740,6 +2820,18 @@ def _read_daily_report_summary_cached(
         },
         "6_cache_hit_rate_stats": s6,
     }
+    _store_disk_report_summary(resolved_report, mtime_ns, size, summary)
+    return summary
+
+
+def read_daily_report_summary(report_path: Path) -> dict[str, Any]:
+    """Read compact summary sections for a `daily_eval_report.json`, deduplicating symlinks."""
+    try:
+        resolved = report_path.resolve()
+        st = resolved.stat()
+    except OSError:
+        return {}
+    return _read_daily_report_summary_cached(str(resolved), st.st_mtime_ns, st.st_size)
 
 
 def _build_batch_target_entry(
@@ -2755,15 +2847,7 @@ def _build_batch_target_entry(
 ) -> dict[str, Any]:
     run_name = target_dir.name
     report_path = target_dir / "daily_eval_report.json"
-    try:
-        report_stat = report_path.stat()
-    except OSError:
-        report_stat = None
-    report_doc = (
-        _read_daily_report_summary_cached(str(report_path), report_stat.st_mtime_ns, report_stat.st_size)
-        if report_stat is not None
-        else {}
-    )
+    report_doc = read_daily_report_summary(report_path) if report_path.is_file() else {}
     spec_doc = _read_json_safe(target_dir / "run-spec.json")
     spec_doc = spec_doc if isinstance(spec_doc, dict) else {}
     status_doc = _read_json_safe(target_dir / "run-status.json")
