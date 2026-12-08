@@ -232,9 +232,7 @@ def _group_summary(
                     ),
                 }
             )
-            if result.get("cache_hit_rate") is None and isinstance(
-                total.get("cache"), Mapping
-            ):
+            if isinstance(total.get("cache"), Mapping):
                 cache_counts = total["cache"]
                 total_calls = sum(
                     int(value)
@@ -477,7 +475,54 @@ def _latency_comparability(
     }
 
 
-def _arm_cache_hit_rate(arm: ArmReport) -> float | None:
+def _arm_cache_hit_rate(
+    arm: ArmReport,
+    audited_query_costs: Mapping[str, Any] | None = None,
+) -> float | None:
+    if isinstance(audited_query_costs, Mapping):
+        by_stage = audited_query_costs.get("by_stage")
+        if isinstance(by_stage, Mapping):
+            audited_hits = 0
+            audited_total = 0
+            for values in by_stage.values():
+                if not isinstance(values, Mapping):
+                    continue
+                cache = values.get("cache")
+                if not isinstance(cache, Mapping):
+                    continue
+                for key, value in cache.items():
+                    if isinstance(value, int) and not isinstance(value, bool):
+                        audited_total += value
+                        if key == "hit":
+                            audited_hits += value
+            if audited_total > 0:
+                return audited_hits / audited_total
+
+    query_costs = arm.extra.get("query_costs")
+    if isinstance(query_costs, Mapping) and isinstance(
+        query_costs.get("by_stage"), Mapping
+    ):
+        stage_hits = 0
+        stage_attempts = 0
+        has_upstream_field = False
+        for values in query_costs["by_stage"].values():
+            if not isinstance(values, Mapping):
+                continue
+            attempts = values.get("attempts")
+            upstream = values.get("upstream_requests")
+            if (
+                isinstance(attempts, int)
+                and not isinstance(attempts, bool)
+                and isinstance(upstream, int)
+                and not isinstance(upstream, bool)
+                and attempts >= upstream >= 0
+            ):
+                has_upstream_field = True
+                stage_attempts += attempts
+                stage_hits += attempts - upstream
+        if has_upstream_field and stage_attempts > 0:
+            return stage_hits / stage_attempts
+
     hits = 0
     total = 0
     for group in arm.groups:
@@ -637,7 +682,10 @@ def build_canonical_comparison(
             }
         )
 
-    arm_hit_rates = {arm.name: _arm_cache_hit_rate(arm) for arm in arms}
+    arm_hit_rates = {
+        arm.name: _arm_cache_hit_rate(arm, audited_query_costs[arm.name])
+        for arm in arms
+    }
     overall_latency_comparability = {
         f"{previous.name}->{current.name}": _latency_comparability(
             arm_hit_rates[previous.name],

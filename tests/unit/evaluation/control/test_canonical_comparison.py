@@ -533,6 +533,111 @@ class CanonicalComparisonTests(unittest.TestCase):
             )
             self.assertNotIn("not_comparable_due_to_cache", render_markdown(clean))
 
+    def test_audited_partial_cache_hit_triggers_not_comparable_due_to_cache(
+        self,
+    ):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            roots = {}
+            for name, rewrite_status in (("A", "bypass"), ("B", "hit")):
+                root = base / name
+                report_path = root / "experiment/report.json"
+                report_path.parent.mkdir(parents=True)
+                report = _report(
+                    run_id=name,
+                    feature_arm=name,
+                    recall=0.5,
+                    primary=0.5,
+                    context_tokens=10,
+                )
+                # Query-level cache status looks 0% hit because answer bypassed.
+                report["groups"][0]["metrics"]["cache"] = {
+                    "counts": {"bypass": 1},
+                    "hit_rate": 0.0,
+                    "upstream_requests": 1,
+                }
+                report["groups"][0]["metrics"]["cache_hit_rate"] = 0.0
+                report["extra"]["query_costs"] = {}
+                report_path.write_text(json.dumps(report), encoding="utf-8")
+
+                query_path = root / "artifacts/canonical/queries/q1.json"
+                query_path.parent.mkdir(parents=True)
+                query_path.write_text(
+                    json.dumps(
+                        {
+                            "source_id": "longmemeval",
+                            "query": {
+                                "query_id": "q1",
+                                "canonical_family": "single_fact_recall",
+                            },
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                audit_path = (
+                    root
+                    / "experiment/canonical-worker/query_eval/job/api_audit.jsonl"
+                )
+                audit_path.parent.mkdir(parents=True)
+                audit_path.write_text(
+                    "\n".join(
+                        json.dumps(row)
+                        for row in (
+                            {
+                                "event": "model_call_attempt",
+                                "query_id": "q1",
+                                "stage": "query_rewrite",
+                                "status": "success",
+                                "cache_status": rewrite_status,
+                                "elapsed_ms": 1.0 if rewrite_status == "hit" else 120.0,
+                                "usage": {
+                                    "prompt_tokens": 10,
+                                    "completion_tokens": 5,
+                                    "total_tokens": 15,
+                                },
+                            },
+                            {
+                                "event": "model_call_attempt",
+                                "query_id": "q1",
+                                "stage": "answer",
+                                "status": "success",
+                                "cache_status": "bypass",
+                                "elapsed_ms": 200.0,
+                                "usage": {
+                                    "prompt_tokens": 20,
+                                    "completion_tokens": 10,
+                                    "total_tokens": 30,
+                                },
+                            },
+                        )
+                    )
+                    + "\n",
+                    encoding="utf-8",
+                )
+                roots[name] = root
+
+            output = build_canonical_comparison(
+                [
+                    ArmSpec("A", roots["A"] / "experiment"),
+                    ArmSpec("B", roots["B"] / "experiment"),
+                ]
+            )
+            self.assertEqual(output["arms"][0]["cache_hit_rate"], 0.0)
+            self.assertEqual(output["arms"][1]["cache_hit_rate"], 0.5)
+            self.assertEqual(
+                output["latency_comparability"]["A->B"]["status"],
+                "not_comparable_due_to_cache",
+            )
+            self.assertEqual(
+                output["groups"][0]["arms"]["B"]["cache_hit_rate"], 0.5
+            )
+            self.assertEqual(
+                output["groups"][0]["deltas"]["A->B"]["latency_comparability"][
+                    "status"
+                ],
+                "not_comparable_due_to_cache",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

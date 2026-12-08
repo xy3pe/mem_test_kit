@@ -401,6 +401,27 @@ class LLMResponseCacheIntegrationTests(unittest.TestCase):
         still_clean = self.post(request_payload())
         self.assertEqual(still_clean.headers["X-Mem2-Cache-Status"], "hit")
         self.assertEqual(still_clean.content, clean_body)
+        # Unversioned canonical_model_id ("glm-test", "other-model") surfaces in policy & audit warning.
+        self.assertEqual(
+            self.runtime.snapshot()["policy"]["unversioned_canonical_models"],
+            ["glm-test", "other-model"],
+        )
+        audit_all = [
+            json.loads(line)
+            for line in (self.root / "runtime/llm-audit.jsonl")
+            .read_text(encoding="utf-8")
+            .splitlines()
+        ]
+        anchor_warnings = [
+            r
+            for r in audit_all
+            if r.get("event") == "config_canonical_model_anchor_warning"
+        ]
+        self.assertTrue(anchor_warnings)
+        self.assertEqual(
+            anchor_warnings[-1]["unversioned_canonical_models"],
+            ["glm-test", "other-model"],
+        )
 
 
 if __name__ == "__main__":

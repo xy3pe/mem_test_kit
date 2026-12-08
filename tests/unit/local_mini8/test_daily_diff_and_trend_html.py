@@ -803,6 +803,86 @@ class UnifiedReportThemeTests(unittest.TestCase):
                 "not_comparable_due_to_cache", render_daily_diff_html(clean_diff)
             )
 
+    def test_daily_diff_both_cold_e2e_excludes_warm_retrieval_rows(self) -> None:
+        base_doc = _make_report_doc(
+            run_date="2026-12-01",
+            commit="aaaa1111",
+            questions=[
+                _make_q("longmemeval", "q1", score=1.0, passed=True, diag_code="passed"),
+                _make_q("longmemeval", "q2", score=1.0, passed=True, diag_code="passed"),
+            ],
+        )
+        head_doc = _make_report_doc(
+            run_date="2026-12-02",
+            commit="bbbb2222",
+            questions=[
+                _make_q("longmemeval", "q1", score=1.0, passed=True, diag_code="passed"),
+                _make_q("longmemeval", "q2", score=1.0, passed=True, diag_code="passed"),
+            ],
+        )
+        # q1: answer cold on both sides, but retrieval is warm on head -> MUST be excluded.
+        # q2: answer cold and retrieval cold on both sides -> MUST be included.
+        base_doc["5_question_duration_by_stage"]["questions"] = [
+            {
+                "source_id": "longmemeval",
+                "query_id": "q1",
+                "top_k": 50,
+                "retrieval_ms": 100.0,
+                "retrieval_net_ms": 100.0,
+                "retrieval_cache_state": "cold",
+                "answer_cache_state": "cold",
+                "user_e2e_seconds": 2.0,
+                "user_e2e_net_seconds": 2.0,
+            },
+            {
+                "source_id": "longmemeval",
+                "query_id": "q2",
+                "top_k": 50,
+                "retrieval_ms": 120.0,
+                "retrieval_net_ms": 120.0,
+                "retrieval_cache_state": "cold",
+                "answer_cache_state": "cold",
+                "user_e2e_seconds": 3.0,
+                "user_e2e_net_seconds": 3.0,
+            },
+        ]
+        head_doc["5_question_duration_by_stage"]["questions"] = [
+            {
+                "source_id": "longmemeval",
+                "query_id": "q1",
+                "top_k": 50,
+                "retrieval_ms": 10.0,
+                "retrieval_net_ms": 10.0,
+                "retrieval_cache_state": "warm",
+                "answer_cache_state": "cold",
+                "user_e2e_seconds": 1.1,
+                "user_e2e_net_seconds": 1.1,
+            },
+            {
+                "source_id": "longmemeval",
+                "query_id": "q2",
+                "top_k": 50,
+                "retrieval_ms": 130.0,
+                "retrieval_net_ms": 130.0,
+                "retrieval_cache_state": "cold",
+                "answer_cache_state": "cold",
+                "user_e2e_seconds": 3.2,
+                "user_e2e_net_seconds": 3.2,
+            },
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            base_path = Path(tmp) / "base.json"
+            head_path = Path(tmp) / "head.json"
+            base_path.write_text(json.dumps(base_doc), encoding="utf-8")
+            head_path.write_text(json.dumps(head_doc), encoding="utf-8")
+            diff_doc = diff_runs(base_path, head_path)
+            cold_e2e = diff_doc["latency_comparison"][
+                "user_e2e_paired_both_cold_seconds"
+            ]
+            self.assertEqual(cold_e2e["paired_count"], 1)
+            self.assertAlmostEqual(cold_e2e["base"]["p50"], 3.0)
+            self.assertAlmostEqual(cold_e2e["head"]["p50"], 3.2)
+
 
 if __name__ == "__main__":
     unittest.main()

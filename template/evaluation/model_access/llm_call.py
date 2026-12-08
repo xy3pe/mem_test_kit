@@ -390,6 +390,7 @@ class LLMCall:
                     failure=failure,
                     started_at=attempt_started,
                     response=response,
+                    protocol_issue_value=issue,
                 )
                 last_failure = failure
                 if attempts < self._policy.max_attempts:
@@ -511,6 +512,7 @@ class LLMCall:
         failure: ModelCallError,
         started_at: float,
         response: HttpResponse | None = None,
+        protocol_issue_value: str = "",
     ) -> None:
         body = response.text if response is not None else ""
         component_hashes = request_component_hashes(request)
@@ -558,6 +560,7 @@ class LLMCall:
                     else ""
                 ),
                 "response_chars": len(body),
+                "protocol_issue": protocol_issue_value,
                 "http_status": failure.status_code,
                 **dict(gateway_fields),
                 "provider_type": failure.provider_type,

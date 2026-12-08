@@ -729,6 +729,14 @@ def _execute_case(
         completion_tokens=execution.completion_tokens,
         upstream_requests=execution.upstream_requests,
         latency_ms=execution.answer_latency_ms + execution.judge_latency_ms,
+        upstream_latency_ms=(
+            execution.answer_latency_ms + execution.judge_latency_ms
+            if (
+                execution.cache_status != "hit"
+                and not getattr(execution, "has_cache_hit", False)
+            )
+            else None
+        ),
         metrics={
             "answer_latency_ms": execution.answer_latency_ms,
             "judge_latency_ms": execution.judge_latency_ms,
@@ -801,6 +809,7 @@ def _evaluation_from_result(payload: Mapping[str, Any]) -> QueryEvaluation:
         completion_tokens=int(raw.get("completion_tokens", 0)),
         upstream_requests=int(raw.get("upstream_requests", 0)),
         latency_ms=raw.get("latency_ms"),
+        upstream_latency_ms=raw.get("upstream_latency_ms"),
         metrics={
             str(key): float(value)
             for key, value in raw.get("metrics", {}).items()

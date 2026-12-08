@@ -190,6 +190,80 @@ class ExtractPassthroughAdapterTests(unittest.TestCase):
         )
         self.assertEqual(result.content, response)
 
+    def test_structured_stage_adapter_retries_protocol_issue_with_refresh_and_audits(
+        self,
+    ) -> None:
+        import tempfile
+        from pathlib import Path
+
+        from template.evaluation.model_access.common_call import ModelCallError
+
+        with tempfile.TemporaryDirectory() as tmp:
+            audit_file = Path(tmp) / "api_audit.jsonl"
+            transport = ScriptedTransport(
+                ["not-json", '[{"content":"healed","source_id":"1"}]']
+            )
+            adapter = LLMAdapter(
+                stage=LLMStage.EXTRACT,
+                model="Qwen3.8-Flash",
+                base_url="http://gateway.test/v1",
+                api_key="local-token",
+                policy=CallPolicy(
+                    max_attempts=2,
+                    deadline_seconds=60,
+                    attempt_timeout_seconds=5,
+                    empty_output_max_attempts=1,
+                    backoff_seconds=(0,),
+                ),
+                thinking_enabled=False,
+                transport=transport,
+                audit_file=audit_file,
+            )
+            result = adapter.chat_result(
+                [{"role": "user", "content": "extract this"}]
+            )
+            self.assertEqual(result.attempts, 2)
+            self.assertEqual(
+                transport.calls[0]["headers"]["X-Mem2-Cache-Action"], "default"
+            )
+            self.assertEqual(
+                transport.calls[1]["headers"]["X-Mem2-Cache-Action"], "refresh"
+            )
+            self.assertEqual(
+                transport.calls[1]["headers"]["X-Mem2-Cache-Profile"],
+                "exact-chat-v1",
+            )
+
+            # When all attempts fail with protocol_issue, error audit records protocol_issue.
+            fail_audit = Path(tmp) / "fail_audit.jsonl"
+            fail_transport = ScriptedTransport(["still-not-json", "still-bad"])
+            fail_adapter = LLMAdapter(
+                stage=LLMStage.DEDUP_SINGLE,
+                model="Qwen3.8-Flash",
+                base_url="http://gateway.test/v1",
+                api_key="local-token",
+                policy=CallPolicy(
+                    max_attempts=2,
+                    deadline_seconds=60,
+                    attempt_timeout_seconds=5,
+                    empty_output_max_attempts=1,
+                    backoff_seconds=(0,),
+                ),
+                thinking_enabled=False,
+                transport=fail_transport,
+                audit_file=fail_audit,
+            )
+            with self.assertRaises(ModelCallError):
+                fail_adapter.chat_result([{"role": "user", "content": "dedup"}])
+            error_rows = [
+                json.loads(line)
+                for line in fail_audit.read_text(encoding="utf-8").splitlines()
+                if json.loads(line).get("event") == "model_call_attempt"
+            ]
+            self.assertEqual(len(error_rows), 2)
+            self.assertEqual(error_rows[0]["protocol_issue"], "invalid_json")
+            self.assertEqual(error_rows[1]["protocol_issue"], "invalid_json")
+
 
 if __name__ == "__main__":
     unittest.main()
