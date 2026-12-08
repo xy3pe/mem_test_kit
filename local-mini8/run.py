@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 import uuid
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -1064,13 +1065,23 @@ def main(argv=None) -> int:
             os.environ["MINI8_PREFIX_" + var] = value
         method_params.update(sdk_profile=sdk.method_fields(sdk_doc), reranker_model=bindings["rank"]["reranker_model"],
                              schema_sha256=resolved_memory_cfg["entity_schema_sha256"])
+    from evaluation.control import native_profiles
+    selected_profile = bool(target.profile_metadata.get("config_snapshot"))
+    snapshot, document = native_profiles.target_snapshot(
+        target, out, resolved_memory_cfg["memory_api"],
+        copy_from=Path(args.suite_config).resolve().parent / "snapshots" / target.id,
+    )
+    target = replace(target, profile_metadata={**target.profile_metadata, "config_snapshot": snapshot})
+    if selected_profile:
+        resolved_memory_cfg["memory_api"] = native_profiles.bind_for_evaluation(
+            document, resolved_memory_cfg["memory_api"], sut)
     memory_config = out / "mini8-memory.json"
     write_immutable(memory_config, resolved_memory_cfg)
     from evaluation.control.canvas_features import split_launch_identity
 
     method_params, method_memory, component_deployment = split_launch_identity(method_params, resolved_memory_cfg)
     memory_digest = sha(memory_config)
-    if sdk_doc is None and method_memory != resolved_memory_cfg:
+    if method_memory != resolved_memory_cfg:
         method_bytes = json.dumps(method_memory, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
         memory_digest = hashlib.sha256(method_bytes.encode()).hexdigest()
 
@@ -1089,7 +1100,8 @@ def main(argv=None) -> int:
             "cache_transport": sha(HERE / "response_transport.py"),
             "kit": kit_rev,
             "sut": sut_rev,
-            "memory_config": memory_digest if sdk_doc is None else canonical_sha256(method_params),
+            "memory_config": (native_profiles.method_digest(document) if selected_profile else
+                              memory_digest if sdk_doc is None else canonical_sha256(method_params)),
             "manifest": sha(manifest_path),
             "llm": {
                 "model": target.llm.model,

@@ -52,7 +52,7 @@
 - `memory_overrides.py` 定义有来源的配置树、父子激活关系与参数边界，在方法身份计算前组装有效 Jiuwen 配置。
 - `console_sdk_profile.py` 提供 SDK 插件、实例字段与有向依赖目录，校验完整开源 SDK 文档并将其绑定到任务的模型、Schema 与隔离存储。
 - `canvas_features.py` 将组件目录的类型、结构化规则与依赖映射成 SUT 启动配置；认证、传输和 TLS 选择归入部署身份。
-- `console_profiles.py` 管理四维正交的 `SystemProfile`（可选模型预设引用、逐行 YAML 对比、版本号、纯方法 `config_fingerprint`、结构化 diff、1D 安全变体展开）与 5 角色 `ModelProfile`（语义/传输/Judge 指纹分离、仅保存环境变量别名，禁止明文密钥落盘）。
+- `console_profiles.py` 管理四维正交的 `SystemProfile`（保存时必填的模型预设引用、逐行 YAML 对比、版本号、纯方法 `config_fingerprint`、结构化 diff、1D 安全变体展开）与 5 角色 `ModelProfile`（语义/传输/Judge 指纹分离、仅保存环境变量别名，禁止明文密钥落盘）。
 - `canonical_method_profile.py` 定义 Agent Memory 单一开放式纯方法真源（`base_preset + feature_packs + sparse overrides`），支持 8 个能力包联动/互斥、完整 YAML 与相对基线 Diff 双向同步、画布投影及 `run.py` 统一编译。
 - `sut_schema.py` 以零代码执行方式只读解析被测仓静态 `config_schema.json`（过滤部署与密钥字段），缺失或损坏时回退内置 Schema。
 - `console_ops.py` 封装 `daily_prune` 磁盘清理（默认 dry-run）与回归门禁 Webhook 策略持久化及环境变量透传。
@@ -83,3 +83,5 @@
 先更新 Phase 指南并补对应不变量测试。
 
 工作台 MCP 任务通过 `mcp_services.py` 管理与历史存储绑定的回环服务。连接信息按任务隔离，凭据仅在运行期间可用。接入方式随配置冻结，控制层不调用记忆工具。
+
+`native_profiles.py` 在原生配置和画布控件间转换，任务使用冻结的命名实例装配 SDK 或 MCP。方案版本和任务运行目录分别持有独立的配置文件。

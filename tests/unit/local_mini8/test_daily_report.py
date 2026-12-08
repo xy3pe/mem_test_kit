@@ -8,6 +8,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import yaml
+
 MINI8_DIR = Path(__file__).resolve().parents[3] / "local-mini8"
 if str(MINI8_DIR) not in sys.path:
     sys.path.insert(0, str(MINI8_DIR))
@@ -440,6 +442,74 @@ def _sample_run_data(*, cutoffs=(50,), primary_cutoff=50) -> SubjectRunData:
 
 
 class DailyReportTests(unittest.TestCase):
+    def test_snapshot_page_embeds_only_the_archived_native_document(self):
+        from evaluation.storage.profile_yaml import freeze
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            document = {"llm":{"archived":{"target":"openai","params":{"llm_model":"</script><bad>"}}}}
+            ref = freeze(root, "冻结时的名称", document)
+            report = build_daily_report(_sample_run_data())
+            report["2_config_group"]["profile_metadata"] = {"config_snapshot":ref}
+            paths = write_daily_report(report, root)
+            detail = Path(paths["config_path"]).read_text()
+            content = detail.split('id="snapshot-data">', 1)[1].split("</script>", 1)[0]
+            snapshot = json.loads(content)
+            self.assertEqual(snapshot["record"]["native_config"], document)
+            self.assertEqual(snapshot["yaml"], (root / ref["file"]).read_text())
+            self.assertEqual(snapshot["record"]["name"], "冻结时的名称")
+            self.assertIn("mountProfileDetail(", detail)
+            self.assertNotIn("mountSnapshotCanvas(", detail)
+            self.assertIn(ref["file"], detail)
+            self.assertIn('data-nav="config"', detail)
+            self.assertNotIn("</script><bad>", detail)
+            self.assertIn('rel="noopener noreferrer">冻结时的名称</a>', Path(paths["html_path"]).read_text())
+            (root / ref["file"]).write_text("globals: {}")
+            with self.assertRaisesRegex(ValueError, "校验失败"):
+                write_daily_report(report, root)
+
+    def test_report_links_to_its_own_readonly_configuration(self) -> None:
+        report = build_daily_report(_sample_run_data())
+        config = report["2_config_group"]
+        config["system_params"]["canonical_profile"] = {"overrides": {"example": "<script>unsafe()</script>"}}
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = write_daily_report(report, tmp)
+            html = Path(paths["html_path"]).read_text()
+            link = '<a href="daily_eval_config.html" target="_blank" rel="noopener noreferrer">baseline_top50</a>'
+            self.assertEqual(html.count(link), 2)
+            self.assertIn(f"{link} — Default baseline", html)
+            detail = (Path(tmp) / "daily_eval_config.html").read_text()
+            for value in ("只读", "Agent Memory", "baseline_top50", "mf-abc", "canonical_profile",
+                          "DeepSeek-V4.1-Flash-1017", "embedding", "llm_cache_mode"):
+                self.assertIn(value, detail)
+            self.assertNotIn("<script>unsafe()", detail)
+            payload = json.loads(detail.split('id="snapshot-data">', 1)[1].split("</script>", 1)[0])
+            self.assertTrue(payload["partial"])
+            self.assertEqual(yaml.safe_load(payload["yaml"]), {
+                "globals": {"add_infer": True}, "classifier": {"default": {"target": "llm"}},
+            })
+            self.assertEqual(yaml.safe_load(payload["yaml"]), payload["record"]["native_config"])
+            self.assertIn("部分配置", payload["yaml"].splitlines()[0])
+            self.assertIn("mountProfileDetail(", detail)
+
+    def test_old_sdk_detail_requires_the_public_profile_used_by_the_target(self) -> None:
+        from evaluation.control import console_sdk_profile as sdk
+        from report_config import _snapshot_data
+        report = build_daily_report(_sample_run_data())
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "run"
+            root.mkdir()
+            public = {"profile": sdk.EXAMPLE, "bindings": {"prefix": "not-part-of-yaml"}}
+            path = root.parent / "sdk-profile.json"
+            path.write_text(json.dumps(public))
+            report["2_config_group"]["system_params"]["sdk_profile_digest"] = sdk.digest(public)
+            snapshot = _snapshot_data(report, root)
+            self.assertEqual(snapshot["record"]["native_config"], sdk.EXAMPLE)
+            self.assertNotIn("not-part-of-yaml", snapshot["yaml"])
+            public["bindings"] = {}
+            path.write_text(json.dumps(public))
+            with self.assertRaisesRegex(ValueError, "校验失败"):
+                _snapshot_data(report, root)
+
     def test_fixed_six_sections_and_exact_reconciliation(self) -> None:
         data = _sample_run_data()
         report = build_daily_report(data, generated_at="2026-11-30T02:05:00+08:00")

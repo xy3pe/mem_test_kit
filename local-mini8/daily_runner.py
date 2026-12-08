@@ -1217,6 +1217,18 @@ def run_daily_suite(
 
         date_dir.mkdir(parents=True, exist_ok=True)
         env = os.environ.copy()
+        model_envs = json.loads(env.pop("MINI8_TARGET_MODEL_KEYS", "{}"))
+
+        def target_environment(target: TargetConfig) -> dict[str, str]:
+            child = env.copy()
+            if model_envs:
+                overrides = model_envs[target.profile_metadata["model_profile_id"]]
+                if overrides.get("API_KEY"):
+                    child.pop("MINI8_PROVIDER_KEYS_FILE", None)
+                    child.pop("MINI8_PROVIDER_KEYS", None)
+                child.update(overrides)
+            return child
+
         py = sys.executable
         frozen_override = frozen_dir_override.resolve() if frozen_dir_override else None
         # Keyed by (sampling_config_sha256, longmemeval_granularity) so 8-question smoke
@@ -1341,7 +1353,9 @@ def run_daily_suite(
                 raise RuntimeError(
                     "Cannot auto-prepare frozen canonical fixtures without an agent_memory target or --frozen-dir"
                 )
-            prep_env = {**env, "MINI8_SAMPLING_CONFIG": str(target.sampling_config)}
+            # Competitor-only suites add a fixture-preparation target without a model binding.
+            prep_env = target_environment(prep_target if prep_target.profile_metadata.get("model_profile_id") else target)
+            prep_env["MINI8_SAMPLING_CONFIG"] = str(target.sampling_config)
             prep_rc = executor(
                 [
                     py,
@@ -1376,6 +1390,14 @@ def run_daily_suite(
             out_dir = _allocate_append_only_out_dir(
                 date_dir, target, run_tag=run_tag, retry_failed=retry_failed
             )
+            snapshot = target.profile_metadata.get("config_snapshot")
+            if snapshot:
+                template = str(Path(os.getenv("MINI8_KIT", HERE.parent)) / "template")
+                if template not in sys.path:
+                    sys.path.insert(0, template)
+                from evaluation.storage.profile_yaml import read_snapshot, write_once
+                data = read_snapshot(suite.config_path.parent / "snapshots" / target.id, snapshot)
+                write_once(out_dir / snapshot["file"], data)
             if soft_deadline is not None and time.time() >= soft_deadline:
                 any_time_boxed = True
                 entries.append(
@@ -1416,7 +1438,7 @@ def run_daily_suite(
             )
             rc = 1
             err_msg: str | None = None
-            target_env = dict(env)
+            target_env = target_environment(target)
             try:
                 if target.subject_type == "agent_memory":
                     if retry_failed:

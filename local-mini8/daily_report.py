@@ -55,6 +55,7 @@ from report_theme import (
     render_topbar_html,
     sanitize_json_value,
 )
+from report_config import CONFIG_FILENAME, render_report_config
 
 DAILY_REPORT_SCHEMA_VERSION = 1
 DAILY_REPORT_KIND = "daily_subject_evaluation_report"
@@ -85,6 +86,7 @@ REPORT_FILENAMES = (
     "daily_eval_report.json",
     "daily_eval_report.md",
     "daily_eval_report.html",
+    CONFIG_FILENAME,
 )
 
 
@@ -2724,6 +2726,25 @@ def render_daily_report_markdown(report: Mapping[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _config_name(group):
+    ref = (group.get("profile_metadata") or {}).get("config_snapshot") or {}
+    return ref.get("name") or group["config_group"]
+
+
+@dataclass(frozen=True)
+class _ConfigGroupLink:
+    name: str
+    suffix: str = ""
+
+    def html(self) -> str:
+        return (f'<a href="{CONFIG_FILENAME}" target="_blank" rel="noopener noreferrer">'
+                f'{escape(self.name)}</a>{escape(self.suffix)}')
+
+
+def _html_value(value: Any) -> str:
+    return value.html() if isinstance(value, _ConfigGroupLink) else escape(str(value))
+
+
 def _html_table(
     headers: Sequence[str],
     rows: Sequence[Sequence[Any]],
@@ -2752,7 +2773,7 @@ def _html_table(
                 else ""
             )
             cls_attr = f' class="{cls}"' if cls else ""
-            tds.append(f"<td{cls_attr}>{escape(str(c))}</td>")
+            tds.append(f"<td{cls_attr}>{_html_value(c)}</td>")
         body_parts.append("<tr>" + "".join(tds) + "</tr>")
     tbl_cls = f' class="{table_class}"' if table_class else ""
     return f'<div class="scroll"><table{tbl_cls}><thead><tr>{head}</tr></thead><tbody>{"".join(body_parts)}</tbody></table></div>'
@@ -3189,7 +3210,7 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
             ("MCP 独立服务" if s1.get("access_mode") == "mcp" else "SDK 进程内调用")
             if s1["subject_type"] == "agent_memory" else "竞品",
         ),
-        ("配置组", s2["config_group"], f"主评 Top {s2['primary_cutoff']}"),
+        ("配置组", _ConfigGroupLink(_config_name(s2)), f"主评 Top {s2['primary_cutoff']}"),
         (
             "总正确率（均分）",
             _fmt_pct(acc["overall_mean_score_percent"]),
@@ -3222,7 +3243,7 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
         '<div class="cards">'
         + "".join(
             f'<div class="card"><div class="label">{escape(label)}</div>'
-            f'<div class="val">{escape(str(val))}</div>'
+            f'<div class="val">{_html_value(val)}</div>'
             f'<div class="sub">{escape(str(sub))}</div></div>'
             for label, val, sub in cards
         )
@@ -3265,7 +3286,7 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
     sec2 = _html_table(
         ["配置项", "配置值"],
         [
-            ["配置组", f"{s2['config_group']} — {s2['description'] or '—'}"],
+            ["配置组", _ConfigGroupLink(_config_name(s2), f" — {s2['description'] or '—'}")],
             [
                 "检索深度档位",
                 ", ".join(f"Top {k}" for k in s2["cutoffs"])
@@ -4664,11 +4685,14 @@ def write_daily_report(
         json.dumps(sanitize_json_value(report), ensure_ascii=False, indent=2, allow_nan=False) + "\n",
     )
     _atomic_write_text(md_path, render_daily_report_markdown(report))
+    config_path = root / CONFIG_FILENAME
+    _atomic_write_text(config_path, render_report_config(report, root))
     _atomic_write_text(html_path, render_daily_report_html(report))
     return {
         "json_path": str(json_path.resolve()),
         "markdown_path": str(md_path.resolve()),
         "html_path": str(html_path.resolve()),
+        "config_path": str(config_path.resolve()),
     }
 
 

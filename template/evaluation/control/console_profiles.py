@@ -28,6 +28,7 @@ import yaml
 
 from . import console_environment as environments
 from . import console_sdk_profile as sdk
+from . import native_profiles as native
 from . import sut_source
 from .memory_overrides import (
     DEFAULT_ENGINE,
@@ -743,6 +744,51 @@ def _system_profiles_dir(root: Path) -> Path:
     return Path(root) / "system-profiles"
 
 
+def native_document(profile, sut=None):
+    method = profile["method"]
+    if profile["subject_id"] != "agent_memory":
+        return deepcopy(method["system_params"])
+    if "native_config" not in profile:
+        return native.from_method(method, sut)
+    doc = native.validate(profile["native_config"])
+    baseline = profile.get("source_method") or native.canvas_method(doc, method.get("access_mode", "sdk"))
+    return native.with_canvas_changes(doc, baseline, method, sut)
+
+
+def _store_profile_file(path, profile, sut=None):
+    index = dict(profile)
+    document = native.validate(native_document(index, sut), index["subject_id"])
+    index["config_fingerprint"] = native_method_fingerprint({**profile, "native_config": document,
+                                                            "source_method": profile["method"]})
+    method = index.pop("method")
+    index.pop("native_config", None)
+    index.pop("source_method", None)
+    index["native_sha256"] = native.store(path.with_suffix(""), document)
+    history = []
+    for item in index.get("history", ()):
+        item = dict(item)
+        if "method" in item:
+            old = {"subject_id": index["subject_id"], "method": item.pop("method")}
+            item["native_sha256"] = native.store(path.with_suffix(""), native.validate(
+                native_document(old, sut), old["subject_id"]))
+        history.append(item)
+    index["history"] = history
+    if index["subject_id"] == "agent_memory":
+        index["access_mode"] = method.get("access_mode", "sdk")
+    _write_json_atomic(path, index)
+    return index
+
+
+def _load_profile_file(path, sut=None):
+    index = _read_json(path)
+    if "native_sha256" not in index:
+        index = _store_profile_file(path, index, sut)
+    doc = native.load(path.with_suffix(""), index["native_sha256"])
+    method = (native.canvas_method(doc, index.get("access_mode", "sdk"))
+              if index["subject_id"] == "agent_memory" else {"system_params": doc})
+    return {**index, "native_config": doc, "method": method, "source_method": deepcopy(method)}
+
+
 def _normalize_slug(raw: str, fallback: str) -> str:
     cleaned = _SLUG_RE.sub("_", str(raw or "").strip().lower()).strip("_")[:48].strip("_")
     return cleaned or fallback
@@ -892,7 +938,7 @@ def validate_system_profile(
     method = _validate_system_method(subject_id, raw_method, extra_specs=extra_specs)
     preferred_model = payload.get("preferred_model_profile_id", (existing or {}).get("preferred_model_profile_id", ""))
     if preferred_model:
-        preferred_model = _validate_slug_id(preferred_model, "模型预设 ID")
+        preferred_model = _validate_slug_id(preferred_model, "LLM 组件的模型预设 ID")
     daily_routine = payload.get("daily_routine", False)
     if type(daily_routine) is not bool:
         raise ValueError("daily_routine 必须是布尔值")
@@ -961,7 +1007,7 @@ def _profile_from_legacy_task_doc(task_doc: Mapping[str, Any]) -> dict[str, Any]
     group = str(task_doc.get("routine_config_group") or "")
     tid = str(task_doc.get("routine_target_id") or "")
     pid = _normalize_slug(tid or f"{subject}__{group}" or str(task_doc.get("id") or "")[:12], f"sp_{uuid4().hex[:8]}")
-    return validate_system_profile(
+    profile = validate_system_profile(
         {
             "id": pid,
             "name": str(cfg.get("name") or group or pid),
@@ -977,6 +1023,9 @@ def _profile_from_legacy_task_doc(task_doc: Mapping[str, Any]) -> dict[str, Any]
         },
         profile_id=pid,
     )
+    if subject == "agent_memory" and cfg.get("sdk_profile"):
+        profile.update(native_config=native.from_method(legacy_method), source_method=deepcopy(method))
+    return profile
 
 
 def _seed_system_profiles_unlocked(root: Path, kit: Path | None = None) -> None:
@@ -1008,7 +1057,7 @@ def _seed_system_profiles_unlocked(root: Path, kit: Path | None = None) -> None:
             except ValueError:
                 continue
             prof.update(revision=1, created=tdoc.get("created") or now, updated=now, created_by=tdoc.get("created_by") or "system-seed", history=[])
-            _write_json_atomic(sdir / f"{prof['id']}.json", prof)
+            _store_profile_file(sdir / f"{prof['id']}.json", prof)
             seeded.append(prof["id"])
     else:
         # 2. Fall back to daily_suite.yml enabled targets
@@ -1055,13 +1104,14 @@ def _seed_system_profiles_unlocked(root: Path, kit: Path | None = None) -> None:
                     profile_id=pid,
                 )
                 prof.update(revision=1, created=now, updated=now, created_by="system-seed", history=[])
-                _write_json_atomic(sdir / f"{prof['id']}.json", prof)
+                _store_profile_file(sdir / f"{prof['id']}.json", prof)
                 seeded.append(prof["id"])
 
     _write_json_atomic(marker, {"seeded_at": now, "profile_ids": seeded})
 
 
-def list_system_profiles(root: Path, *, kit: Path | None = None, subject_id: str | None = None, routine_only: bool = False) -> list[dict[str, Any]]:
+def list_system_profiles(root: Path, *, kit: Path | None = None, subject_id: str | None = None,
+                         routine_only: bool = False, sut: Path | None = None) -> list[dict[str, Any]]:
     root = Path(root)
     with _file_lock(root / ".system-profiles.lock"):
         _seed_system_profiles_unlocked(root, kit)
@@ -1071,9 +1121,9 @@ def list_system_profiles(root: Path, *, kit: Path | None = None, subject_id: str
             if fpath.name.startswith("."):
                 continue
             try:
-                doc = _read_json(fpath)
-            except (OSError, ValueError):
-                continue
+                doc = _load_profile_file(fpath, sut)
+            except (OSError, ValueError) as error:
+                raise ValueError(f"无法读取方案 {fpath.stem}：{error}") from error
             if not isinstance(doc, dict) or not doc.get("id"):
                 continue
             if subject_id and doc.get("subject_id") != subject_id:
@@ -1099,7 +1149,7 @@ def get_system_profile(root: Path, profile_id: str, *, kit: Path | None = None) 
         fpath = _system_profiles_dir(root) / f"{pid}.json"
         if not fpath.is_file():
             raise FileNotFoundError(f"记忆方案不存在: {pid}")
-        return _read_json(fpath)
+        return _load_profile_file(fpath)
 
 
 def save_system_profile(
@@ -1120,7 +1170,7 @@ def save_system_profile(
         _seed_system_profiles_unlocked(root, kit)
         sdir = _system_profiles_dir(root)
         fpath = sdir / f"{target_pid}.json"
-        existing = _read_json(fpath) if fpath.is_file() else None
+        existing = _load_profile_file(fpath) if fpath.is_file() else None
         if "expected_updated" in payload and (existing is None or existing.get("updated") != payload["expected_updated"]):
             raise ValueError("该方案已在其他页面修改或删除。请打开最新方案核对后再保存。")
         validated = validate_system_profile(
@@ -1129,19 +1179,23 @@ def save_system_profile(
             existing=existing,
             extra_specs=extra_specs,
         )
-        check_profile_configuration(root, validated, kit=kit, sut=sut, extra_specs=extra_specs)
+        source = {**payload, **validated}
+        document = native.validate(native_document(source, sut), validated["subject_id"])
+        validated.update(native_config=document, source_method=deepcopy(validated["method"]))
+        check_profile_configuration(root, validated, kit=kit, sut=sut, extra_specs=extra_specs, validate_only=True)
+        validated["config_fingerprint"] = native_method_fingerprint(validated)
         now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
         if existing is not None:
             history = list(existing.get("history") or [])
             prev_fp = existing.get("config_fingerprint")
             prev_rev = int(existing.get("revision") or 1)
-            if prev_fp != validated["config_fingerprint"]:
+            if prev_fp != validated["config_fingerprint"] or existing.get("native_config") != document:
                 history.append({
                     "revision": prev_rev,
                     "config_fingerprint": prev_fp,
                     "updated": existing.get("updated"),
                     "cutoff": existing.get("cutoff"),
-                    "method": existing.get("method"),
+                    "native_sha256": existing["native_sha256"],
                 })
                 history = history[-MAX_PROFILE_HISTORY:]
                 revision = prev_rev + 1
@@ -1162,7 +1216,7 @@ def save_system_profile(
                 created_by=created_by,
                 history=[],
             )
-        _write_json_atomic(fpath, validated)
+        validated["native_sha256"] = _store_profile_file(fpath, validated)["native_sha256"]
     return deepcopy(validated)
 
 
@@ -1231,43 +1285,32 @@ def diff_profile_dicts(
 
 def _semantic_snapshot_for_diff(profile: Mapping[str, Any]) -> dict[str, Any]:
     subject = str(profile.get("subject_id") or "agent_memory")
-    method = deepcopy(dict(profile.get("method") or {}))
-    if subject == "agent_memory" and method.get("sdk_profile"):
-        method["sdk_profile"] = sdk.method_fields(method["sdk_profile"])
     return {
         "subject_id": subject,
         "cutoff": profile.get("cutoff"),
         "cutoffs": profile.get("cutoffs"),
-        "method": method,
+        "access_mode": profile["method"].get("access_mode"),
+        "native": native_document(profile),
     }
 
 
-_FILE_FIELDS = ("name", "description", "subject_id", "cutoff", "cutoffs", "daily_routine",
-                "preferred_model_profile_id", "method")
+def native_method_fingerprint(profile):
+    default_mode = "sdk" if profile["subject_id"] == "agent_memory" else None
+    return _canonical_sha256([profile["subject_id"], profile.get("cutoffs") or [profile["cutoff"]], profile["cutoff"],
+                              profile["method"].get("access_mode", default_mode), native.method_digest(native_document(profile))])
 
 
 def system_profile_yaml(profile):
-    """Portable editable scheme. Storage identity, timestamps and history belong to the library."""
-    data = {key: profile[key] for key in _FILE_FIELDS if key in profile}
-    if profile["subject_id"] == "agent_memory" and "base_preset" not in profile["method"]:
-        from .canonical_method_profile import migrate_legacy_method_to_canonical
-        data["method"] = migrate_legacy_method_to_canonical(profile["method"])
-    return yaml.safe_dump(data,
-                          allow_unicode=True, sort_keys=False, width=4096)
+    return native.dump(native_document(profile))
 
 
-def parse_system_profile_yaml(text):
+def parse_system_profile_yaml(text, *, subject="agent_memory", access_mode="sdk"):
     from .canonical_method_profile import parse_config_yaml
 
-    profile = parse_config_yaml(text)
-    unknown = profile.keys() - set(_FILE_FIELDS)
-    if unknown:
-        raise ValueError("方案 YAML 含未知字段 " + "、".join(sorted(unknown)))
-    if not isinstance(profile.get("method"), dict):
-        raise ValueError("方案 YAML 缺少 method 配置")
-    if profile.get("subject_id", "agent_memory") == "agent_memory" and "base_preset" not in profile["method"]:
-        raise ValueError("方案 YAML 缺少 method.base_preset")
-    return profile
+    document = native.validate(parse_config_yaml(text), subject)
+    method = (native.canvas_method(document, access_mode) if subject == "agent_memory"
+              else _validate_system_method(subject, {"system_params": document}))
+    return {"subject_id": subject, "method": method, "source_method": deepcopy(method), "native_config": document}
 
 
 def _check_model_choices(method, model):
@@ -1288,17 +1331,22 @@ def _check_model_choices(method, model):
         raise ValueError(f"{key} 与模型预设的精排协议 {rank['dialect']} 不一致")
 
 
-def check_profile_configuration(root, profile, *, kit=None, sut=None, extra_specs=None):
+def check_profile_configuration(root, profile, *, kit=None, sut=None, extra_specs=None, validate_only=False):
     from . import canonical_method_profile as canonical
 
     preferred = profile.get("preferred_model_profile_id")
-    model = get_model_profile(root, preferred, kit) if preferred else None
+    if not preferred:
+        raise ValueError("LLM · 请选择模型预设（preferred_model_profile_id）")
+    model = get_model_profile(root, preferred, kit)
     method = profile["method"]
     if profile["subject_id"] != "agent_memory" or "base_preset" not in method:
         return
-    model = model or list_model_profiles(root, kit)[0]
     _check_model_choices(method, model)
     canonical.check_canvas_configuration(method, extra_specs=extra_specs, sut=sut)
+    if "native_config" in profile:
+        sdk.canvas_features.validate_pipeline_references(profile["native_config"], method["overrides"])
+        if validate_only or sut is None:
+            return {"memory_api": profile["native_config"]}
     if sut is not None:
         base = yaml.safe_load((Path(__file__).resolve().parents[1] / "configs/longmemeval_0804.yml").read_text())["memory_api"]
         options = compile_profile_to_console_config(profile, model, sample=None)
@@ -1312,6 +1360,8 @@ def check_profile_configuration(root, profile, *, kit=None, sut=None, extra_spec
             else:
                 compiled = canonical.compile_canonical_to_memory_api(base, method, sut=sut,
                     embedding_dimensions=model["roles"]["embedding"]["dimensions"])
+            if "native_config" in profile:
+                compiled["memory_api"] = native.bind_for_evaluation(profile["native_config"], compiled["memory_api"], sut)
             sdk.canvas_features.validate_pipeline_references(compiled["memory_api"], method["overrides"])
             return {"memory_api": compiled["memory_api"]}
         except FileNotFoundError as error:
@@ -1404,6 +1454,7 @@ def compile_profile_to_console_config(
             legacy_fields = method
         from . import daily_console as dc_mod
 
+        document = native_document(system_profile)
         base_cfg.update({
             "engine": legacy_fields.get("engine", DEFAULT_ENGINE),
             "access_mode": legacy_fields.get("access_mode", "sdk"),
@@ -1435,6 +1486,12 @@ def compile_profile_to_console_config(
             if "schema_entities" in sdk_doc.get("vector_store", {}):
                 sdk_doc["vector_store"]["schema_entities"]["params"]["dim"] = int(roles["embedding"]["dimensions"])
             reranker_role = roles.get("reranker") or {}
+            instance = document.get("reranker", {}).get("default", {})
+            params = instance.get("params", {}) if isinstance(instance, dict) else {}
+            for key in ("reranker_model", "reranker_base_url", "reranker_ssl_verify", "reranker_dialect"):
+                value = params.get(key, document.get("globals", {}).get(key))
+                if value is not None and "${" not in str(value):
+                    g[key] = sdk_doc["reranker"]["default"]["params"][key] = value
             if reranker_role.get("enabled") and reranker_role.get("model") and reranker_role.get("base_url"):
                 g["reranker_model"] = reranker_role["model"]
                 g["reranker_base_url"] = reranker_role["base_url"]
@@ -1444,6 +1501,7 @@ def compile_profile_to_console_config(
                 rparams["reranker_base_url"] = reranker_role["base_url"]
                 rparams["reranker_dialect"] = reranker_role.get("dialect", "cohere")
             base_cfg["sdk_profile"] = sdk_doc
+        base_cfg["native_config"] = document
     else:
         base_cfg["system_params"] = dict(method["system_params"])
 
@@ -1463,6 +1521,14 @@ def profile_metadata_for_target(
         "config_fingerprint": str(system_profile["config_fingerprint"]),
         "model_profile_id": model_profile["id"],
         "model_profile_name": model_profile["name"],
+        "profile_details": {
+            "description": system_profile.get("description", ""),
+            "daily_routine": bool(system_profile.get("daily_routine")),
+            "access_mode": system_profile.get("method", {}).get("access_mode"),
+            "roles": {name: {key: role[key] for key in
+                             ("model", "enabled", "dimensions", "reasoning_effort", "dialect") if key in role}
+                      for name, role in roles.items() if role},
+        },
         "sut_model_fingerprint": str(model_profile["sut_model_fingerprint"]),
         "judge_model_fingerprint": str(model_profile["judge_model_fingerprint"]),
         "judge_model": str(roles["judge_llm"]["model"]),
@@ -1529,6 +1595,8 @@ def preview_1d_sweep(
             clone["method"] = {"system_params": sp}
 
         validated = validate_system_profile(clone, profile_id=clone["id"])
+        validated.update(native_config=native_document(clone), source_method=deepcopy(validated["method"]))
+        validated["config_fingerprint"] = native_method_fingerprint(validated)
         validated["revision"] = int(system_profile.get("revision") or 1)
         duplicate = validated["config_fingerprint"] in seen_fps
         seen_fps.add(validated["config_fingerprint"])

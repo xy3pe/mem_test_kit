@@ -76,7 +76,7 @@ class ConsoleTests(unittest.TestCase):
 
     def _assemble_canvas_method(self, mode, overrides, *, method=None):
         base = yaml.safe_load((ROOT / "template/evaluation/configs/longmemeval_0804.yml").read_text())["memory_api"]
-        system = profiles.save_system_profile(self.root, {"name": "关联器验证", "method": method or {
+        system = profiles.save_system_profile(self.root, {"name": "关联器验证", "preferred_model_profile_id": "default", "method": method or {
             "base_preset": "baseline_top50", "access_mode": mode, "overrides": overrides}}, kit=ROOT)
         model = profiles.list_model_profiles(self.root, kit=ROOT)[0]
         fields = profiles.compile_profile_to_console_config(system, model, sample=self.cfg["sample"])
@@ -123,7 +123,7 @@ class ConsoleTests(unittest.TestCase):
             message_time=in_2020, ingest_time=in_2020, valid_from=None, valid_to=None, lifecycle=LifecycleState.ARCHIVED,
         ))
         for mode in ("sdk", "mcp"):
-            profile = profiles.save_system_profile(self.root, {"name": "原生组件", "method": {
+            profile = profiles.save_system_profile(self.root, {"name": "原生组件", "preferred_model_profile_id": "default", "method": {
                 "base_preset": "schema_temporal", "access_mode": mode, "engine": "cloud", "overrides": {
                     "chunker.default.target": "recursive", "engine.default.params.default_message_type": "audit",
                     "engine.default.params.mode_evolvers": {"forget": {"evolver": "default"}},

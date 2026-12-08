@@ -29,6 +29,7 @@ from .memory_overrides import (DEFAULT_ENGINE, ENGINES, FEATURES, PARAMETERS, RE
 from .console_sampling import catalog, sample_count, sampling_contract, validate_sample
 from . import console_environment as environments
 from . import console_profiles as profiles
+from . import native_profiles as native_profiles
 from . import console_sdk_profile as sdk
 from . import sut_source
 from ..storage.evaluation_jobs import EvaluationJobStore
@@ -159,6 +160,7 @@ def config_from_json(
     if not isinstance(payload, dict):
         raise ValueError("任务配置必须是对象")
     cfg = {"subject_id": "agent_memory", **payload}
+    native_document = cfg.pop("native_config", None)
     subject = cfg["subject_id"]
     if not isinstance(subject, str) or subject not in subject_catalog():
         raise ValueError("未知的测试对象")
@@ -226,6 +228,8 @@ def config_from_json(
         from . import canonical_method_profile as cmp_mod
 
         cfg["canonical_profile"] = cmp_mod.validate_canonical_method(canonical_profile_doc)
+    if native_document is not None:
+        cfg["native_config"] = native_profiles.validate(native_document, subject)
     return cfg
 
 
@@ -878,6 +882,28 @@ def _check_external_port_conflicts(root, cfg, *, exclude_id=None):
             lock.close()
 
 
+def freeze_task_config(folder, cfg, metadata=None):
+    metadata = dict(metadata or {})
+    subject = cfg.get("subject_id", "agent_memory")
+    document = cfg.get("native_config")
+    if document is None and subject == "agent_memory":
+        if cfg.get("sdk_profile"):
+            document = deepcopy(cfg["sdk_profile"])
+            document.setdefault("globals", {})["add_infer"] = cfg["infer"]
+            from .memory_overrides import apply_engine
+            params = document.get("engine", {}).get("default", {}).get("params", {})
+            apply_engine(document, cfg["engine"])
+            document["engine"]["default"]["params"].update(params)
+            native_profiles.complete_instances(document)
+        else:
+            document = native_profiles.from_method(cfg.get("canonical_profile") or cfg)
+    if document is None:
+        document = cfg["system_params"]
+    metadata["config_snapshot"] = native_profiles.freeze(
+        folder, metadata.get("system_profile_name") or cfg["name"], native_profiles.validate(document, subject))
+    return metadata
+
+
 def start(
     folder,
     script,
@@ -942,6 +968,7 @@ def start(
         task.update(status="running", started=now(), sut_revision=effective_revision, config=cfg,
                     launch_environment={**cfg["environment"], "launch_node": socket.gethostname(),
                                         "python_version": python["version"]})
+        task["profile_metadata"] = freeze_task_config(folder / "run", cfg, task.get("profile_metadata"))
         if resolved_source is not None:
             task["sut_source_resolved"] = {
                 "repo_url": resolved_source["repo_url"],

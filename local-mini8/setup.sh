@@ -43,11 +43,14 @@ case "${1:-}" in
       'fastapi>=0.115' 'uvicorn>=0.30' 'tiktoken>=0.7' 'openai>=1.50' \
       'pyyaml>=6' 'pyarrow==23.0.1' 'huggingface_hub>=1,<2'
     if [[ ! "$example_dir" -ef "$MINI8_WORK" ]]; then
-      mkdir -p "$MINI8_WORK/competitors"
+      mkdir -p "$MINI8_WORK/competitors" "$MINI8_WORK/console-ui"
       for file in daily.sh schedule_daily.sh local.env.example sampling.yml daily_suite.yml \
-                  suite_config.py failure_diagnosis.py latency_stats.py report_theme.py daily_report.py daily_summary.py daily_diff.py daily_trend_html.py daily_prune.py daily_update.py backend_container.py daily_runner.py run.py launch.py backend-up.sh \
+                  suite_config.py failure_diagnosis.py latency_stats.py report_theme.py report_config.py daily_report.py daily_summary.py daily_diff.py daily_trend_html.py daily_prune.py daily_update.py backend_container.py daily_runner.py run.py launch.py backend-up.sh \
                   deepseek_worker.py response_transport.py daily_query.py daily_metrics.py finish_campaign.py; do
         cp -p "$example_dir/$file" "$MINI8_WORK/$file"
+      done
+      for file in index.html console.css console-format.js plugin-canvas.js plugin-canvas.css native-canvas.js profile-editor.js; do
+        cp -p "$example_dir/console-ui/$file" "$MINI8_WORK/console-ui/$file"
       done
       for file in memory_run.py score.py report.py; do
         cp -p "$example_dir/competitors/$file" "$MINI8_WORK/competitors/$file"

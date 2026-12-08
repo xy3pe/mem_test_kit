@@ -31,6 +31,7 @@ from evaluation.control import sut_source
 from evaluation.sut.explorer_backends import BackendError, local_url
 from daily_diff import diff_runs, render_daily_diff_html, render_daily_diff_markdown
 from daily_report import DATASET_LABELS, TASK_FAMILY_LABELS
+from report_config import CONFIG_FILENAME, render_report_config
 from daily_runner import build_daily_trend, render_daily_trend_markdown, write_daily_trend
 from daily_summary import build_task_comparison, render_daily_summary_html
 from daily_trend_html import render_daily_trend_html
@@ -373,10 +374,12 @@ def _match_daily_baseline(folder: Path, task: dict, daily_catalog: dict) -> dict
 
 ASSETS = Path(__file__).with_name("console-ui")
 STATIC = {"/": ("index.html", "text/html"), "/console.css": ("console.css", "text/css"),
+          "/console-format.js": ("console-format.js", "text/javascript"),
           "/console.js": ("console.js", "text/javascript"),
           "/profile-workbench.js": ("profile-workbench.js", "text/javascript"),
           "/profile-editor.js": ("profile-editor.js", "text/javascript"),
           "/plugin-canvas.js": ("plugin-canvas.js", "text/javascript"),
+          "/native-canvas.js": ("native-canvas.js", "text/javascript"),
           "/plugin-canvas.css": ("plugin-canvas.css", "text/css"),
           "/sample-editor.js": ("sample-editor.js", "text/javascript"),
           "/memory-editor.js": ("memory-editor.js", "text/javascript"),
@@ -391,6 +394,7 @@ def _inject_console_report_meta(
     *,
     task_id: str | None = None,
     route: str = "daily",
+    config_href: str = "",
 ) -> bytes:
     """Inject console-only <meta> markers into HTML reports served by console.py.
 
@@ -402,6 +406,28 @@ def _inject_console_report_meta(
         tags.append(f'<meta name="mem2-console-route" content="{route}">')
     if task_id and re.fullmatch(r"[a-f0-9]{32}", str(task_id)):
         tags.append(f'<meta name="mem2-console-task" content="{task_id}">')
+    if config_href:
+        relative_href = f'href="{CONFIG_FILENAME}"'.encode()
+        if relative_href in raw:
+            # The task report also has an extensionless URL, where a sibling link resolves differently.
+            raw = raw.replace(relative_href, f'href="{config_href}"'.encode())
+        else:
+            # Add native links to the original archived markup without rewriting the file.
+            tags.append(f"""<script>document.addEventListener('DOMContentLoaded', () => {{
+  const row = [...document.querySelectorAll('#s2 tbody tr')].find(r => r.cells[0]?.textContent === '配置组');
+  const cell = row?.cells[1];
+  if (!cell || cell.querySelector('a')) return;
+  const name = cell.textContent.split(' — ')[0];
+  if (!name) return;
+  const link = document.createElement('a');
+  link.href = '{config_href}';
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  link.textContent = name;
+  cell.replaceChildren(link, cell.textContent.slice(name.length));
+  const card = [...document.querySelectorAll('.card')].find(c => c.querySelector('.label')?.textContent === '配置组');
+  card?.querySelector('.val')?.replaceChildren(link.cloneNode(true));
+}});</script>""")
     inject = ("\n" + "\n".join(tags)).encode("utf-8")
     marker = b"<head>"
     idx = raw.find(marker)
@@ -474,6 +500,18 @@ class ConsoleHTTPServer(ThreadingHTTPServer):
 
 class Handler(BaseHTTPRequestHandler):
     disable_nagle_algorithm = True
+
+    def report_config(self, run_dir: Path):
+        source = _safe_daily_child(run_dir, "daily_eval_report.json")
+        if source.is_file():
+            report = json.loads(source.read_bytes())
+            if not isinstance(report, dict) or not isinstance(report.get("1_test_subject"), dict) or not (report.get("2_config_group") or {}).get("config_group"):
+                raise FileNotFoundError("该报告缺少配置快照")
+            data = render_report_config(report, run_dir, sut=self.server.sut).encode()
+        else:
+            data = _safe_daily_child(run_dir, CONFIG_FILENAME).read_bytes()
+        etag = _bytes_etag(data)
+        return self.respond(200, data, "text/html", report=True, etag=etag)
 
     def _send_security_headers(self, *, report: bool = False, explorer_page: bool = False) -> None:
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -555,7 +593,8 @@ class Handler(BaseHTTPRequestHandler):
                 if req_origin not in allowed_origins or self.headers.get_content_type() != "application/json":
                     return self.respond(403, {"error": "仅接受同源页面提交的 JSON"})
                 length = int(self.headers.get("Content-Length") or 0)
-                if not 0 < length <= 262144:
+                limit = 2 * 1024 * 1024 if path.startswith("/api/system-profiles") else 262144
+                if not 0 < length <= limit:
                     return self.respond(413, {"error": "无效的请求长度"})
                 body = json.loads(self.rfile.read(length))
                 if not isinstance(body, dict):
@@ -689,16 +728,21 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("请指定两份需要对比的记忆方案 ID（a 与 b）")
                 return self.respond(200, profiles.diff_system_profiles(root, id_a, id_b, kit=KIT))
             if post and path == "/api/system-profiles/text":
-                if set(body) not in ({"yaml"}, {"profile"}):
-                    raise ValueError("请选择 YAML 文本或方案")
-                draft = profiles.parse_system_profile_yaml(body["yaml"]) if "yaml" in body else body["profile"]
-                specs = sut_schema.load_sut_schema(self.server.sut)["parameters"]
-                profile = profiles.validate_system_profile(draft, extra_specs=specs)
-                native = profiles.check_profile_configuration(root, profile, kit=KIT, sut=self.server.sut, extra_specs=specs)
-                response = {"yaml": profiles.system_profile_yaml(profile), "profile": profile}
-                if native:
-                    response["memory_yaml"] = yaml.safe_dump(native, allow_unicode=True, sort_keys=False)
-                return self.respond(200, response)
+                if "yaml" in body:
+                    profile = profiles.parse_system_profile_yaml(body["yaml"], subject=body.get("subject", "agent_memory"),
+                                                                access_mode=body.get("access_mode", "sdk"))
+                else:
+                    draft = body.get("profile")
+                    if not isinstance(draft, dict):
+                        raise ValueError("请选择原生 YAML 或画布方案")
+                    profile = {**draft, **profiles.validate_system_profile(
+                        {**draft, "name": draft.get("name") or "未命名方案"},
+                        extra_specs=sut_schema.load_sut_schema(self.server.sut)["parameters"])}
+                profile["native_config"] = profiles.native.validate(profiles.native_document(profile, self.server.sut),
+                                                                    profile["subject_id"])
+                profile["source_method"] = profile["method"]
+                return self.respond(200, {"yaml": profiles.native.dump(profile["native_config"]),
+                                          "profile": profile})
             if path == "/api/system-profiles":
                 if post:
                     extra_specs = sut_schema.load_sut_schema(self.server.sut).get("parameters")
@@ -795,7 +839,6 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("请选择至少一个记忆方案（profile_ids）")
                 pid_list = list(dict.fromkeys(x.strip() for x in raw_pids))
                 sys_profs = [profiles.get_system_profile(root, pid, kit=KIT) for pid in pid_list]
-                preferred = sys_profs[0].get("preferred_model_profile_id") if len(sys_profs) == 1 else None
                 sweep_spec = body.get("sweep")
                 if isinstance(sweep_spec, dict) and sweep_spec.get("param_key"):
                     if len(sys_profs) != 1:
@@ -806,9 +849,6 @@ class Handler(BaseHTTPRequestHandler):
                         sweep_spec.get("values"),
                     )
                     sys_profs = [v["profile"] for v in variants]
-                mp_id = body.get("model_profile_id") or preferred
-                mod_prof = (profiles.get_model_profile(root, str(mp_id).strip(), kit=KIT, bench=self.server.bench) if mp_id
-                            else profiles.list_model_profiles(root, kit=KIT, bench=self.server.bench)[0])
                 sample_spec = body.get("sample", "mini")
                 sut_src_cfg = body.get("sut_source")
                 rt_cfg = body.get("runtime") if isinstance(body.get("runtime"), dict) else {}
@@ -837,7 +877,13 @@ class Handler(BaseHTTPRequestHandler):
                     svc_keys = raw_svc_keys
                 allow_local_sut = bool(getattr(self.server, "allow_local_sut", False))
                 is_sweep_launch = bool(isinstance(sweep_spec, dict) and sweep_spec.get("param_key"))
+                mp_id = body.get("model_profile_id")
+                if len(sys_profs) == 1 and not mp_id:
+                    mp_id = sys_profs[0].get("preferred_model_profile_id")
+                mod_prof = profiles.get_model_profile(root, str(mp_id).strip(), kit=KIT, bench=self.server.bench) if mp_id else None
                 if len(sys_profs) == 1:
+                    if mod_prof is None:
+                        mod_prof = profiles.list_model_profiles(root, kit=KIT, bench=self.server.bench)[0]
                     started = tasks.launch_from_profile(
                         root,
                         Path(__file__).resolve(),
@@ -1290,17 +1336,20 @@ class Handler(BaseHTTPRequestHandler):
                 d_root = _daily_reports_root(self.server)
                 target = _safe_daily_child(d_root, match[1], f"daily-summary.{match[2]}")
                 return self.respond(200, target.read_bytes(), DAILY_REPORT_EXT_MIME[match[2]], report=True)
-            match = re.fullmatch(r"/daily-reports/(\d{4}-\d{2}-\d{2}(?:_\d{2}-\d{2}-\d{2})?)/([A-Za-z0-9][A-Za-z0-9._-]{0,160})/daily_eval_report\.(html|json|md)", path)
-            if not post and match:
+            match = re.fullmatch(r"/daily-reports/(\d{4}-\d{2}-\d{2}(?:_\d{2}-\d{2}-\d{2})?)/([A-Za-z0-9][A-Za-z0-9._-]{0,160})/(?:daily_eval_report\.(html|json|md)|daily_eval_config\.html)", path)
+            if not post and not delete and match:
                 d_root = _daily_reports_root(self.server)
+                if match[3] is None:
+                    return self.report_config(_safe_daily_child(d_root, match[1], match[2]))
                 target = _safe_daily_child(d_root, match[1], match[2], f"daily_eval_report.{match[3]}")
                 resolved_tid = explorer.resolve_report_task(root, date=match[1], run_name=match[2]) if match[3] == "html" else ""
-                etag = _file_etag(target.stat(), resolved_tid or "")
+                etag = _file_etag(target.stat(), f"config-link-v1-{resolved_tid or ''}" if match[3] == "html" else "")
                 if _etag_matches(self.headers.get("If-None-Match"), etag):
                     return self._send_not_modified(etag, report=True)
                 data = target.read_bytes()
                 if match[3] == "html":
-                    data = _inject_console_report_meta(data, task_id=resolved_tid, route="daily")
+                    data = _inject_console_report_meta(data, task_id=resolved_tid, route="daily",
+                                                       config_href=f"/daily-reports/{match[1]}/{match[2]}/{CONFIG_FILENAME}")
                 return self.respond(200, data, DAILY_REPORT_EXT_MIME[match[3]], report=True, etag=etag)
             match = re.fullmatch(r"/comparisons/([a-f0-9]{32})/([a-f0-9]{32})", path)
             if not post and match:
@@ -1313,18 +1362,21 @@ class Handler(BaseHTTPRequestHandler):
                     selected.append((ident, task["config"]["name"], folder / "run"))
                 summary = build_task_comparison(selected)
                 return self.respond(200, render_daily_summary_html(summary).encode(), "text/html", report=True)
-            match = re.fullmatch(r"/reports/([a-f0-9]{32})(?:/daily_eval_report\.(html|json|md))?", path)
-            if not post and match:
+            match = re.fullmatch(r"/reports/([a-f0-9]{32})(?:/(?:daily_eval_report\.(html|json|md)|daily_eval_config\.html))?", path)
+            if not post and not delete and match:
                 folder = tasks.task_dir(root, match[1])
+                if path.endswith("/" + CONFIG_FILENAME):
+                    return self.report_config(folder / "run")
                 ext = match[2] or "html"
                 mime = {"html": "text/html", "md": "text/plain", "json": "application/json"}[ext]
                 target = folder / "run" / f"daily_eval_report.{ext}"
-                etag = _file_etag(target.stat(), match[1] if ext == "html" else "")
+                etag = _file_etag(target.stat(), f"config-link-v1-{match[1]}" if ext == "html" else "")
                 if _etag_matches(self.headers.get("If-None-Match"), etag):
                     return self._send_not_modified(etag, report=True)
                 data = target.read_bytes()
                 if ext == "html":
-                    data = _inject_console_report_meta(data, task_id=match[1], route="task")
+                    data = _inject_console_report_meta(data, task_id=match[1], route="task",
+                                                       config_href=f"/reports/{match[1]}/{CONFIG_FILENAME}")
                 return self.respond(200, data, mime, report=True, etag=etag)
             match = re.fullmatch(r"/api/tasks/([a-f0-9]{32})(?:/(save|start|stop|routine|delete))?", path)
             if match:
@@ -1521,6 +1573,7 @@ def main():
         tasks.ensure_default_routine_configs(
             root, bench, KIT, allow_local_sut=http.allow_local_sut
         )
+        profiles.list_system_profiles(root, kit=KIT, sut=sut)
         scheduler = daily_trigger.DailyScheduler(
             http.daily_reports,
             bench,

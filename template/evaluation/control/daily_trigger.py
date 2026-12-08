@@ -1224,7 +1224,8 @@ def _materialize_routine_suite(
             base_suite=base_suite,
             artifact_suffix=f"{idx}_{item['config_group']}",
             model_profile=item.get("model_profile") or model_profile,
-            profile_metadata=item.get("profile_metadata"),
+            profile_metadata=daily_console.freeze_task_config(suite_dir / "snapshots" / item["id"],
+                                                             cfg, item.get("profile_metadata")),
         )
         built_targets.append(entry)
     if not has_agent_target and built_targets:
@@ -1695,36 +1696,21 @@ def start_daily_run(
             for ek, ev in extra_env.items():
                 if ev is not None and str(ev):
                     env[str(ek)] = str(ev)
-                    post_env_overrides[str(ek)] = str(ev)
+                    if ek != "MINI8_TARGET_MODEL_KEYS":
+                        post_env_overrides[str(ek)] = str(ev)
 
         effective_mp = model_profile
-        if not isinstance(effective_mp, dict):
+        if not isinstance(effective_mp, dict) and "MINI8_TARGET_MODEL_KEYS" not in env:
             effective_mp = next(
                 (t.get("model_profile") for t in selected_targets if isinstance(t.get("model_profile"), dict)),
                 None,
             )
         if isinstance(effective_mp, dict):
             cred_env = profiles.effective_credential_env(env, kit=run_kit, bench=bench)
-            resolved_mp_keys = profiles.resolve_model_profile_credentials(
-                effective_mp,
-                cred_env,
-                fallback_credential=credential,
-            )
-            for env_key, res_key, skip_placeholder in (
-                ("API_KEY", "api_key", False),
-                ("MINI8_PROVIDER_KEY", "api_key", False),
-                ("QA_API_KEY", "qa_api_key", False),
-                ("JUDGE_API_KEY", "judge_api_key", False),
-                ("EMBED_API_KEY", "embedding_api_key", True),
-                ("MINI8_RERANK_KEY", "reranker_api_key", True),
-            ):
-                if env_key in post_env_overrides:
-                    continue
-                val = str(resolved_mp_keys.get(res_key) or "").strip()
-                if not val or (skip_placeholder and val == "no-auth"):
-                    continue
-                env[env_key] = val
-                post_env_overrides[env_key] = val
+            for key, value in _model_credential_overrides(effective_mp, cred_env, credential).items():
+                if key not in post_env_overrides:
+                    env[key] = value
+                    post_env_overrides[key] = value
 
         local_env = _locate_local_env(run_kit, bench)
         if local_env is not None:
@@ -1852,6 +1838,27 @@ def start_daily_run(
     }
 
 
+def _model_credential_overrides(
+    model: Mapping[str, Any],
+    env: Mapping[str, str],
+    credential: str,
+    service_keys: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    keys = profiles.resolve_model_profile_credentials(
+        model, env, fallback_credential=credential, ephemeral_keys=service_keys,
+    )
+    overrides = {
+        "API_KEY": keys["api_key"],
+        "MINI8_PROVIDER_KEY": keys["api_key"],
+        "QA_API_KEY": keys["qa_api_key"],
+        "JUDGE_API_KEY": keys["judge_api_key"],
+    }
+    for key, role in (("EMBED_API_KEY", "embedding_api_key"), ("MINI8_RERANK_KEY", "reranker_api_key")):
+        if keys[role] != "no-auth":
+            overrides[key] = keys[role]
+    return {key: value for key, value in overrides.items() if value}
+
+
 def launch_profile_suite(
     reports_root: Path,
     bench: Path,
@@ -1859,7 +1866,7 @@ def launch_profile_suite(
     sut: Path,
     *,
     system_profiles: list[dict[str, Any]],
-    model_profile: dict[str, Any],
+    model_profile: dict[str, Any] | None,
     sample: Any,
     sut_source_cfg: Mapping[str, Any] | None = None,
     runtime: Mapping[str, Any] | None = None,
@@ -1874,12 +1881,25 @@ def launch_profile_suite(
     """Launch 2..N SystemProfiles as a single comparison suite batch via daily_runner."""
     if not system_profiles:
         raise ValueError("请至少选择一个记忆方案")
+    if model_profile is not None:
+        available = [model_profile]
+    elif task_root is not None:
+        available = profiles.list_model_profiles(task_root, kit=kit, bench=bench)
+    else:
+        raise ValueError("加载记忆方案的模型预设需要任务目录")
+    models_by_id = {m["id"]: m for m in available}
+    used_models: dict[str, dict[str, Any]] = {}
     custom_targets: list[dict[str, Any]] = []
     seen_groups: set[str] = set()
     for idx, sp in enumerate(system_profiles):
+        model_id = model_profile["id"] if model_profile else sp.get("preferred_model_profile_id") or available[0]["id"]
+        if model_id not in models_by_id:
+            raise profiles.ModelProfileNotFound(f"{sp['name']} 的 LLM 组件引用的模型预设 {model_id} 不存在")
+        model = models_by_id[model_id]
+        used_models[model["id"]] = model
         cfg = profiles.compile_profile_to_console_config(
             sp,
-            model_profile,
+            model,
             sample=sample,
             sut_source_cfg=sut_source_cfg,
             runtime=runtime,
@@ -1894,7 +1914,7 @@ def launch_profile_suite(
             group = f"{group[:38]}_{idx}"
         seen_groups.add(group)
         tid = f"{subject}__{group}"
-        meta = profiles.profile_metadata_for_target(sp, model_profile)
+        meta = profiles.profile_metadata_for_target(sp, model)
         custom_targets.append({
             "id": tid,
             "enabled": True,
@@ -1908,28 +1928,17 @@ def launch_profile_suite(
             "primary_cutoff": int(sp["cutoff"]),
             "from_console_config": True,
             "config": cfg,
-            "model_profile": model_profile,
+            "model_profile": model,
             "profile_metadata": meta,
         })
     cred_env = profiles.effective_credential_env(os.environ, kit=kit, bench=bench)
-    resolved_keys = profiles.resolve_model_profile_credentials(
-        model_profile,
-        cred_env,
-        fallback_credential=credential,
-        ephemeral_keys=service_keys,
-    )
-    extra_env = {
-        "API_KEY": resolved_keys.get("api_key", ""),
-        "MINI8_PROVIDER_KEY": resolved_keys.get("api_key", ""),
-        "QA_API_KEY": resolved_keys.get("qa_api_key", ""),
-        "JUDGE_API_KEY": resolved_keys.get("judge_api_key", ""),
+    model_envs = {
+        mid: _model_credential_overrides(model, cred_env, credential, service_keys)
+        for mid, model in used_models.items()
     }
-    embed_key = str(resolved_keys.get("embedding_api_key") or "").strip()
-    if embed_key and embed_key != "no-auth":
-        extra_env["EMBED_API_KEY"] = embed_key
-    rerank_key = str(resolved_keys.get("reranker_api_key") or "").strip()
-    if rerank_key and rerank_key != "no-auth":
-        extra_env["MINI8_RERANK_KEY"] = rerank_key
+    shared_model = next(iter(used_models.values())) if len(used_models) == 1 else None
+    extra_env = (model_envs[shared_model["id"]] if shared_model is not None
+                 else {"MINI8_TARGET_MODEL_KEYS": json.dumps(model_envs)})
     if sample == "mini":
         sample_kind = "mini"
     elif sample == "extended":
@@ -1957,10 +1966,10 @@ def launch_profile_suite(
         task_root=task_root,
         triggered_by=triggered_by,
         trigger_source="profile_suite",
-        credential=resolved_keys.get("api_key") or credential,
+        credential=extra_env.get("API_KEY") or credential,
         allow_local=allow_local,
         custom_targets=custom_targets,
-        model_profile=model_profile,
+        model_profile=shared_model,
         extra_env=extra_env,
     )
 
