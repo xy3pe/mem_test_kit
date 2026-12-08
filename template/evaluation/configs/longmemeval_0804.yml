@@ -156,6 +156,10 @@ memory_api:
         # L2-normalized vectors, so IP preserves cosine ordering and score
         # direction without adding any query-time work.
         metric_type: IP
+        # Each history_build worker runs in its own subprocess against an isolated
+        # Milvus collection, so Session guarantees read-your-own-writes without
+        # cross-worker Strong barrier stalls; query_eval upgrades reads to Strong.
+        consistency_level: Session
     layers_l0:
       target: milvus
       params:
@@ -163,6 +167,7 @@ memory_api:
         collection: "${MEM2_MILVUS_COLLECTION_L0:-longmemeval_0804_vectors_l0}"
         dim: 1024
         metric_type: IP
+        consistency_level: Session
     layers_l1:
       target: milvus
       params:
@@ -170,6 +175,7 @@ memory_api:
         collection: "${MEM2_MILVUS_COLLECTION_L1:-longmemeval_0804_vectors_l1}"
         dim: 1024
         metric_type: IP
+        consistency_level: Session
 
   fuser:
     default:

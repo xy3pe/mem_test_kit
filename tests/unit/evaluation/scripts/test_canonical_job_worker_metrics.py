@@ -3,8 +3,11 @@ import os
 import sys
 import tempfile
 import unittest
+from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
+
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 for _p in (str(REPO_ROOT / "local-mini8"), str(REPO_ROOT / "template")):
@@ -22,9 +25,13 @@ from template.evaluation.scripts.canonical_job_worker import (  # noqa: E402
     _RUNNING_METRICS_FLUSH_SECONDS,
     _RUNNING_METRICS_FLUSH_TURNS,
     _build_query_index_payload,
+    _load_memory_config,
     _load_query_build_payload,
     _provenance_index,
+    _query_read_config_payload,
+    _refresh_elasticsearch_indexes,
     _should_flush_running_metrics,
+    _with_strong_milvus_config,
     _write_json,
 )
 
@@ -113,10 +120,147 @@ class WorkerMetricsFlushTests(unittest.TestCase):
         self.assertEqual(sdk.EXAMPLE["fulltext_store"]["schema_entities"]["params"]["refresh"], "false")
         self.assertEqual(sdk.EXAMPLE["vector_store"]["default"]["params"]["metric_type"], "IP")
         self.assertEqual(sdk.EXAMPLE["vector_store"]["schema_entities"]["params"]["metric_type"], "IP")
+        self.assertEqual(sdk.EXAMPLE["vector_store"]["default"]["params"]["consistency_level"], "Session")
+        self.assertEqual(sdk.EXAMPLE["vector_store"]["schema_entities"]["params"]["consistency_level"], "Session")
+        entity_params = sdk.EXAMPLE["entity_store"]["default"]["params"]
+        self.assertEqual(entity_params["number_of_shards"], 1)
+        self.assertEqual(entity_params["number_of_replicas"], 0)
+        self.assertEqual(entity_params["refresh_interval"], "100ms")
         catalog = sdk.catalog()
         self.assertIn("yaml", catalog)
         self.assertIn("refresh: 'false'", catalog["yaml"])
         self.assertIn("metric_type: IP", catalog["yaml"])
+        self.assertIn("consistency_level: Session", catalog["yaml"])
+        self.assertIn("number_of_replicas: 0", catalog["yaml"])
+        self.assertIn("refresh_interval: 100ms", catalog["yaml"])
+
+        # Validate default profile, custom valid values, legacy omission, and invalid rejections.
+        sdk.validate(deepcopy(sdk.EXAMPLE))
+        for ok_interval in ("50ms", " 250MS ", "1s", "9s", ""):
+            candidate = deepcopy(sdk.EXAMPLE)
+            candidate["entity_store"]["default"]["params"]["refresh_interval"] = ok_interval
+            sdk.validate(candidate)
+        legacy = deepcopy(sdk.EXAMPLE)
+        legacy["entity_store"]["default"]["params"].pop("number_of_replicas")
+        legacy["entity_store"]["default"]["params"].pop("refresh_interval")
+        sdk.validate(legacy)
+        for bad_interval in ("-1", "0ms", "1.5s", "1\uff10ms", "10s", "1m", "abc", 100, True):
+            broken = deepcopy(sdk.EXAMPLE)
+            broken["entity_store"]["default"]["params"]["refresh_interval"] = bad_interval
+            with self.subTest(bad_interval=bad_interval), self.assertRaises(ValueError):
+                sdk.validate(broken)
+        bad_replicas = deepcopy(sdk.EXAMPLE)
+        bad_replicas["entity_store"]["default"]["params"]["number_of_replicas"] = -1
+        with self.assertRaises(ValueError):
+            sdk.validate(bad_replicas)
+
+        # Daily base config also uses Session consistency for isolated history_build workers.
+        daily_base = yaml.safe_load(
+            (REPO_ROOT / "template/evaluation/configs/longmemeval_0804.yml").read_text(
+                encoding="utf-8"
+            )
+        )
+        for slot in ("default", "layers_l0", "layers_l1"):
+            self.assertEqual(
+                daily_base["memory_api"]["vector_store"][slot]["params"]["consistency_level"],
+                "Session",
+            )
+
+    def test_refresh_elasticsearch_indexes_flushes_existing_and_skips_missing(self) -> None:
+        class _NotFound(Exception):
+            status_code = 404
+
+        class _Boom(Exception):
+            status_code = 500
+
+        class _FakeIndices:
+            def __init__(self, existing: set[str], *, fail_on: dict[str, Exception] | None = None) -> None:
+                self.existing = existing
+                self.fail_on = fail_on or {}
+                self.refreshed: list[str] = []
+
+            def exists(self, *, index: str) -> bool:
+                return index in self.existing
+
+            def refresh(self, *, index: str) -> None:
+                if index in self.fail_on:
+                    raise self.fail_on[index]
+                self.refreshed.append(index)
+
+        class _FakeClient:
+            def __init__(self, indices: _FakeIndices) -> None:
+                self.indices = indices
+
+        client = _FakeClient(
+            _FakeIndices(
+                {"idx_default", "idx_l1", "idx_race_404"},
+                fail_on={"idx_race_404": _NotFound("missing")},
+            )
+        )
+        done = _refresh_elasticsearch_indexes(
+            client, ("idx_l0", "idx_l1", "idx_default", "idx_race_404", "")
+        )
+        self.assertEqual(done, ["idx_l1", "idx_default"])
+        self.assertEqual(client.indices.refreshed, ["idx_l1", "idx_default"])
+
+        failing = _FakeClient(_FakeIndices({"idx_default"}, fail_on={"idx_default": _Boom("500")}))
+        with self.assertRaises(_Boom):
+            _refresh_elasticsearch_indexes(failing, ("idx_default",))
+
+    def test_query_read_config_upgrades_milvus_to_strong_without_mutating_source(self) -> None:
+        raw = {
+            "globals": {"add_infer": True, "vector_enabled": True},
+            "vector_store": {
+                "default": {"target": "milvus", "params": {"uri": "http://127.0.0.1:19530", "consistency_level": "Session"}},
+                "schema_entities": {"target": "milvus", "params": {"uri": "http://127.0.0.1:19530"}},
+                "pg": {"target": "pgvector", "params": {"dsn": "postgresql://localhost/db"}},
+                "sharded": {
+                    "target": "shard_routed",
+                    "params": {
+                        "inner": {"target": "milvus", "params": {"consistency_level": "Session"}},
+                        "shards": {
+                            "s1": {"target": "milvus", "params": {"consistency_level": "Bounded"}},
+                        },
+                    },
+                },
+            },
+        }
+        snapshot_before = deepcopy(raw)
+        upgraded = _query_read_config_payload(raw)
+        self.assertEqual(raw, snapshot_before)
+        self.assertNotIn("add_infer", upgraded["globals"])
+        self.assertEqual(upgraded["vector_store"]["default"]["params"]["consistency_level"], "Strong")
+        self.assertEqual(upgraded["vector_store"]["schema_entities"]["params"]["consistency_level"], "Strong")
+        self.assertNotIn("consistency_level", upgraded["vector_store"]["pg"]["params"])
+        self.assertEqual(
+            upgraded["vector_store"]["sharded"]["params"]["inner"]["params"]["consistency_level"],
+            "Strong",
+        )
+        self.assertEqual(
+            upgraded["vector_store"]["sharded"]["params"]["shards"]["s1"]["params"]["consistency_level"],
+            "Strong",
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            cfg_path = Path(directory) / "memory.json"
+            cfg_path.write_text(json.dumps({"memory_api": raw}), encoding="utf-8")
+            build_cfg, payload = _load_memory_config(cfg_path)
+            query_cfg = _with_strong_milvus_config(build_cfg, payload)
+            self.assertEqual(payload["vector_store"]["default"]["params"]["consistency_level"], "Session")
+            self.assertEqual(
+                build_cfg.context().namespaces["vector_store"]["default"].params["consistency_level"],
+                "Session",
+            )
+            self.assertEqual(
+                query_cfg.context().namespaces["vector_store"]["default"].params["consistency_level"],
+                "Strong",
+            )
+            self.assertEqual(
+                query_cfg.context().namespaces["vector_store"]["schema_entities"].params["consistency_level"],
+                "Strong",
+            )
+            sentinel = object()
+            self.assertIs(_with_strong_milvus_config(sentinel, payload), sentinel)
 
 
 if __name__ == "__main__":

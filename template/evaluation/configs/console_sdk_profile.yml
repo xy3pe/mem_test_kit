@@ -101,7 +101,7 @@ vector_store:
       collection: ${AML_MILVUS_COLLECTION}
       dim: 1024
       metric_type: IP
-      consistency_level: Strong
+      consistency_level: Session
   schema_entities:
     target: milvus
     params:
@@ -109,7 +109,7 @@ vector_store:
       collection: ${AML_SCHEMA_ENTITY_MILVUS_COLLECTION}
       dim: 1024
       metric_type: IP
-      consistency_level: Strong
+      consistency_level: Session
 query_parser:
   default:
     target: simple
@@ -168,3 +168,5 @@ entity_store:
       hosts: ${AML_ES_URL}
       index: ${AML_ENTITY_ES_INDEX}
       number_of_shards: 1
+      number_of_replicas: 0
+      refresh_interval: "100ms"

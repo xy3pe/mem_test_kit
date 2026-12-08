@@ -46,7 +46,8 @@ LABELS = {
     "layers_index_enabled": "分层索引", "rerank_enabled": "启用精排", "log_level": "日志级别",
     "target": "组件实现", "hosts": "ES 服务地址", "index": "索引前缀", "collection": "集合前缀",
     "dim": "向量维度", "metric_type": "距离度量", "consistency_level": "一致性级别", "refresh": "刷新策略",
-    "number_of_shards": "主分片数", "reasoning_effort": "推理强度", "rewrite_enabled": "查询改写",
+    "number_of_shards": "主分片数", "number_of_replicas": "副本数", "refresh_interval": "刷新间隔",
+    "reasoning_effort": "推理强度", "rewrite_enabled": "查询改写",
     "url": "Redis 地址", "uri": "Milvus 地址", "auto_enabled": "自动时序检索",
     "entity_top_k": "实体召回数", "property_top_k": "属性召回数", "property_top_n": "属性保留数",
     "rrf_k": "时序融合常数", "max_properties_per_entity": "单实体属性上限",
@@ -68,7 +69,9 @@ HELP = {
     "uri": "指定托管此集合的 Milvus 服务。", "url": "指定 Redis 服务和数据库编号。",
     "dim": "设置集合的向量维度，需与 Embedding 输出一致。", "metric_type": "选择比较向量时使用的距离度量。",
     "consistency_level": "选择查询可见的 Milvus 写入一致性级别。", "refresh": "选择 ES 写入后何时让文档可被检索。",
-    "number_of_shards": "设置创建实体索引时的主分片数。", "rewrite_enabled": "调用 LLM 将问题改写为检索文本。",
+    "number_of_shards": "设置创建实体索引时的主分片数。", "number_of_replicas": "设置创建实体索引时的副本数（单节点评测建议设为 0）。",
+    "refresh_interval": "设置新建实体索引的定时刷新间隔（如 50ms、100ms、1s，需短于 10s，留空沿用 ES 默认 1s）。",
+    "rewrite_enabled": "调用 LLM 将问题改写为检索文本。",
     "auto_enabled": "允许检索器根据查询判断是否启用时序分支。", "formatting_enabled": "将命中的时序属性格式化为查询上下文。",
     "source_fallback_enabled": "按照原文补充策略回查消息。", "property_rerank_enabled": "对命中的时序属性重新评分。",
     "direct_property_rerank_enabled": "对直接召回的属性候选重新评分。", "entity_rerank_enabled": "对时序检索召回的实体重新评分。",
@@ -91,6 +94,24 @@ PORTS = {"kv_store.default.params.url": "REDIS_URL",
 NAMES = {"fulltext_store.default.params.index": "ES_FULLTEXT_INDEX",
          "fulltext_store.schema_entities.params.index": "ES_FULLTEXT_INDEX_L0", "entity_store.default.params.index": "ES_FULLTEXT_INDEX_L1",
          "vector_store.default.params.collection": "MEM2_MILVUS_COLLECTION", "vector_store.schema_entities.params.collection": "MEM2_MILVUS_COLLECTION_L0"}
+_OPTIONAL_BASE_KEYS = frozenset({
+    "entity_store.default.params.number_of_replicas",
+    "entity_store.default.params.refresh_interval",
+})
+_REFRESH_INTERVAL_RE = re.compile(r"([1-9][0-9]*)(ms|s|m|h)")
+_REFRESH_UNIT_SECONDS = {"ms": 0.001, "s": 1.0, "m": 60.0, "h": 3600.0}
+
+
+def _valid_refresh_interval(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    normalized = value.strip().lower()
+    if not normalized:
+        return True
+    match = _REFRESH_INTERVAL_RE.fullmatch(normalized)
+    if not match:
+        return False
+    return int(match.group(1)) * _REFRESH_UNIT_SECONDS[match.group(2)] < 10.0
 
 
 def flatten(doc, prefix=""):
@@ -131,7 +152,7 @@ def spec(path, default):
     if key == "llm_temperature":
         kind = "temperature"
     bounds = PARAMETERS.get(path, {})
-    low = bounds.get("min", 0 if key in {"min_results", "recall_max"} or kind == "number" else 1)
+    low = bounds.get("min", 0 if key in {"min_results", "recall_max", "number_of_replicas"} or kind == "number" else 1)
     high = bounds.get("max", 1 if key.endswith("_ratio") else 1000000)
     short = key.removeprefix("schema_temporal_")
     name = LABELS.get(short, LABELS.get(key, key))
@@ -286,7 +307,10 @@ def valid_address(path, value):
 
 def validate(doc):
     values = dict(flatten(doc))
-    keys = sorted((BASE.keys() - values.keys()) | (values.keys() - BASE.keys() - OPTIONAL.keys()))
+    keys = sorted(
+        (BASE.keys() - _OPTIONAL_BASE_KEYS - values.keys())
+        | (values.keys() - BASE.keys() - OPTIONAL.keys())
+    )
     if keys:
         raise ValueError("SDK 配置字段缺失或未知：" + ", ".join(keys[:8]))
     for path, value in values.items():
@@ -309,6 +333,8 @@ def validate(doc):
             valid = valid_address(path, value)
         elif path in NAMES:
             valid = isinstance(value, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,31}", value)
+        elif path.endswith(".refresh_interval"):
+            valid = _valid_refresh_interval(value)
         elif path in canvas_features.PARAMETERS:
             valid = isinstance(value, str) and len(value) <= 240 and "$" not in value and all(ord(c) >= 32 for c in value)
         else:

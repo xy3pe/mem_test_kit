@@ -155,6 +155,90 @@ def _should_flush_running_metrics(
     )
 
 
+def _is_elasticsearch_not_found(exc: Exception) -> bool:
+    if getattr(exc, "status_code", None) == 404:
+        return True
+    info = getattr(exc, "info", None)
+    return isinstance(info, Mapping) and info.get("status") == 404
+
+
+def _refresh_elasticsearch_indexes(
+    client: Any, indexes: tuple[str, ...] | list[str]
+) -> list[str]:
+    """Flush pending ES refresh='false' writes once before seal() and query_eval."""
+    indices = getattr(client, "indices", None)
+    refresh = getattr(indices, "refresh", None)
+    if not callable(refresh):
+        return []
+    exists = getattr(indices, "exists", None)
+    refreshed: list[str] = []
+    for index_name in indexes:
+        if not index_name:
+            continue
+        if callable(exists):
+            try:
+                if not exists(index=index_name):
+                    continue
+            except Exception as exc:
+                if _is_elasticsearch_not_found(exc):
+                    continue
+                raise
+        try:
+            refresh(index=index_name)
+        except Exception as exc:
+            if _is_elasticsearch_not_found(exc):
+                continue
+            raise
+        refreshed.append(index_name)
+    return refreshed
+
+
+def _set_milvus_strong_consistency(spec: Any) -> None:
+    if not isinstance(spec, dict):
+        return
+    target = spec.get("target")
+    params = spec.get("params")
+    if target == "milvus":
+        if not isinstance(params, dict):
+            params = {}
+            spec["params"] = params
+        params["consistency_level"] = "Strong"
+        return
+    if target == "shard_routed" and isinstance(params, dict):
+        for nested_key in ("inner", "table_template"):
+            _set_milvus_strong_consistency(params.get(nested_key))
+        shards = params.get("shards")
+        if isinstance(shards, dict):
+            for shard_spec in shards.values():
+                _set_milvus_strong_consistency(shard_spec)
+        elif isinstance(shards, list):
+            for shard_spec in shards:
+                _set_milvus_strong_consistency(shard_spec)
+
+
+def _query_read_config_payload(memory_payload: Mapping[str, Any]) -> dict[str, Any]:
+    """Force Strong Milvus reads in fresh query_eval subprocesses (session_ts=0)."""
+    from copy import deepcopy
+
+    payload = deepcopy(dict(memory_payload))
+    globals_cfg = payload.get("globals")
+    if isinstance(globals_cfg, dict):
+        globals_cfg.pop("add_infer", None)
+    vector_stores = payload.get("vector_store")
+    if isinstance(vector_stores, dict):
+        for store_spec in vector_stores.values():
+            _set_milvus_strong_consistency(store_spec)
+    return payload
+
+
+def _with_strong_milvus_config(
+    config: Any, memory_payload: Mapping[str, Any]
+) -> Any:
+    if isinstance(config, Config):
+        return Config.from_dict(_query_read_config_payload(memory_payload))
+    return config
+
+
 def _load_memory_config(path: str | Path) -> tuple[Config, Mapping[str, Any]]:
     config, payload, _arm = load_jiuwen_config(path)
     return config, payload
@@ -744,6 +828,10 @@ def _history_job(args: argparse.Namespace) -> int:
     provenance_snapshot = snapshot_value(provenance)
     allocation_snapshot = snapshot_value(allocation)
     with open_memory_store_backends(allocation) as backends:
+        _refresh_elasticsearch_indexes(
+            backends.elasticsearch_client,
+            allocation.elasticsearch.indexes,
+        )
         manifest = lifecycle.seal(
             allocation,
             sut_commit=str(provenance.get("sut_commit", "")),
@@ -1223,6 +1311,7 @@ def _query_job(args: argparse.Namespace) -> int:
         for key, values in build_payload["key_sessions"].items()
     }
     config, memory_payload = _load_memory_config(args.memory_config)
+    config = _with_strong_milvus_config(config, memory_payload)
     settings = memory_payload.get("globals", {})
     schema_enabled = settings.get("schema_temporal_enabled") is True
     extensions = method_query_extensions(query.question, settings)
