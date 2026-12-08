@@ -424,6 +424,42 @@ def routine_suite_targets(
     return out
 
 
+_TARGETS_CACHE_LOCK = Lock()
+_TARGETS_CACHE: dict[tuple[str, str, str], tuple[tuple[tuple[str, int, int], ...], list[dict[str, Any]]]] = {}
+
+
+def _targets_cache_signature(kit: Path, task_root: Path | None) -> tuple[tuple[str, int, int], ...]:
+    watched: list[Path] = [kit / "local-mini8" / "daily_suite.yml"]
+    if task_root is not None and task_root.is_dir():
+        watched.append(task_root)
+        for sub in ("configs", "system-profiles", "model-profiles"):
+            d = task_root / sub
+            if d.is_dir():
+                watched.append(d)
+                try:
+                    for child in sorted(d.iterdir()):
+                        if child.is_file():
+                            watched.append(child)
+                except OSError:
+                    pass
+        try:
+            for child in sorted(task_root.iterdir()):
+                if child.is_dir():
+                    tj = child / "task.json"
+                    if tj.is_file():
+                        watched.append(tj)
+        except OSError:
+            pass
+    sig: list[tuple[str, int, int]] = []
+    for p in watched:
+        try:
+            st = p.stat()
+            sig.append((str(p), st.st_mtime_ns, st.st_size))
+        except OSError:
+            sig.append((str(p), 0, 0))
+    return tuple(sig)
+
+
 def available_daily_targets(
     kit: Path,
     task_root: Path | None = None,
@@ -431,10 +467,25 @@ def available_daily_targets(
     bench: Path | None = None,
 ) -> list[dict[str, Any]]:
     """Prefer console-managed routine configs when present; otherwise fall back to daily_suite.yml."""
+    import copy
+
+    key = (
+        str(Path(kit).resolve()),
+        str(Path(task_root).resolve()) if task_root is not None else "",
+        str(Path(bench).resolve()) if bench is not None else "",
+    )
+    sig = _targets_cache_signature(Path(kit), Path(task_root) if task_root is not None else None)
+    with _TARGETS_CACHE_LOCK:
+        cached = _TARGETS_CACHE.get(key)
+        if cached is not None and cached[0] == sig:
+            return copy.deepcopy(cached[1])
     routine_targets = routine_suite_targets(task_root, kit, bench=bench)
-    if routine_targets:
-        return routine_targets
-    return daily_suite_targets(kit)
+    result = routine_targets if routine_targets else daily_suite_targets(kit)
+    with _TARGETS_CACHE_LOCK:
+        if len(_TARGETS_CACHE) > 32:
+            _TARGETS_CACHE.clear()
+        _TARGETS_CACHE[key] = (sig, copy.deepcopy(result))
+    return result
 
 
 def _public_target_item(item: Mapping[str, Any]) -> dict[str, Any]:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -9,6 +10,8 @@ import socket
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -167,6 +170,41 @@ def _pid_alive(pid: int) -> bool:
         except (OSError, subprocess.SubprocessError):
             pass
     return True
+
+
+def _configure_es_disk_watermarks(
+    host: str, es_port: int, *, timeout: float = 5.0
+) -> bool:
+    """Switch ephemeral ES disk watermarks from percentages (85%/90%/95%) to absolute free bytes.
+
+    On large host volumes (e.g. 200 GB at 90% full with 20 GB free), ES's default
+    90% high watermark blocks primary shard allocation and makes every create_index
+    call hit ReadTimeoutError even though plenty of space remains for ephemeral runs.
+    """
+    low = os.getenv("MINI8_BACKEND_ES_DISK_LOW", "4gb").strip() or "4gb"
+    high = os.getenv("MINI8_BACKEND_ES_DISK_HIGH", "2gb").strip() or "2gb"
+    flood = os.getenv("MINI8_BACKEND_ES_DISK_FLOOD", "1gb").strip() or "1gb"
+    payload = json.dumps(
+        {
+            "transient": {
+                "cluster.routing.allocation.disk.threshold_enabled": True,
+                "cluster.routing.allocation.disk.watermark.low": low,
+                "cluster.routing.allocation.disk.watermark.high": high,
+                "cluster.routing.allocation.disk.watermark.flood_stage": flood,
+            }
+        }
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        f"http://{host}:{es_port}/_cluster/settings",
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="PUT",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return 200 <= int(getattr(resp, "status", 200)) < 300
+    except (OSError, urllib.error.URLError, ValueError):
+        return False
 
 
 def _parse_docker_port(raw_output: str, container_port: str) -> int:
@@ -460,6 +498,7 @@ def ephemeral_backend(
                 _run_docker(docker_bin, ["port", container_name, "19530/tcp"]).stdout,
                 "19530/tcp",
             )
+        _configure_es_disk_watermarks(host, es_port)
         yield EphemeralBackendEndpoints(
             container_name=container_name,
             redis_port=redis_port,
