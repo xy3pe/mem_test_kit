@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass
 from enum import Enum
-from typing import Callable
+from typing import Callable, Iterable, Mapping
 
 from .common_call import CallPolicy
+
+LLM_CACHE_BYPASS_STAGES_ENV = "EVAL_LLM_CACHE_BYPASS_STAGES"
+MINI8_LLM_CACHE_BYPASS_STAGES_ENV = "MINI8_LLM_CACHE_BYPASS_STAGES"
 
 
 class LLMStage(str, Enum):
@@ -48,7 +52,69 @@ _STAGE_CACHE_PROFILE = {
 }
 
 
-def cache_profile_for_stage(stage: LLMStage) -> str:
+def parse_cache_bypass_stages(
+    raw: str | Iterable[LLMStage | str] | None,
+) -> frozenset[LLMStage]:
+    """Parse runtime-only per-stage LLM cache bypass overrides.
+
+    Accepts a comma-separated string (e.g. ``"answer,judge"`` or ``"all"``) or
+    an iterable of stage names / ``LLMStage`` values. Unknown stage names fail
+    closed with ``ValueError``.
+    """
+    if raw is None:
+        return frozenset()
+    if isinstance(raw, str):
+        tokens = [token.strip() for token in raw.split(",") if token.strip()]
+    else:
+        tokens = []
+        for item in raw:
+            if isinstance(item, LLMStage):
+                tokens.append(item.value)
+            elif isinstance(item, str):
+                text = item.strip()
+                if text:
+                    tokens.append(text)
+            else:
+                raise ValueError(
+                    f"cache bypass stage entry must be LLMStage or str, got {type(item).__name__}"
+                )
+    resolved: set[LLMStage] = set()
+    for token in tokens:
+        if token.lower() in {"all", "*"}:
+            return frozenset(LLMStage)
+        resolved.add(parse_stage(token))
+    return frozenset(resolved)
+
+
+def bypass_cache_stages_from_env(
+    environ: Mapping[str, str] | None = None,
+) -> frozenset[LLMStage]:
+    """Read per-stage cache bypass policy from runtime environment.
+
+    ``EVAL_LLM_CACHE_BYPASS_STAGES`` takes precedence (even if set to ``""``)
+    over ``MINI8_LLM_CACHE_BYPASS_STAGES``. This is runtime operational policy
+    and must never enter ``method_fingerprint``.
+    """
+    env = os.environ if environ is None else environ
+    if LLM_CACHE_BYPASS_STAGES_ENV in env:
+        return parse_cache_bypass_stages(env[LLM_CACHE_BYPASS_STAGES_ENV])
+    if MINI8_LLM_CACHE_BYPASS_STAGES_ENV in env:
+        return parse_cache_bypass_stages(env[MINI8_LLM_CACHE_BYPASS_STAGES_ENV])
+    return frozenset()
+
+
+def cache_profile_for_stage(
+    stage: LLMStage,
+    *,
+    bypass_stages: str | Iterable[LLMStage | str] | None = None,
+) -> str:
+    bypassed = (
+        bypass_cache_stages_from_env()
+        if bypass_stages is None
+        else parse_cache_bypass_stages(bypass_stages)
+    )
+    if stage in bypassed:
+        return ""
     return _STAGE_CACHE_PROFILE.get(stage, "")
 
 

@@ -1628,6 +1628,16 @@ class CanonicalLauncher:
                         if isinstance(value.get("latency_ms_sum"), (int, float))
                     ]
                 ),
+                "upstream_latency_ms": _distribution(
+                    [
+                        float(value["upstream_latency_ms_sum"])
+                        for value in values
+                        if int(value.get("upstream_latency_count", 0)) > 0
+                        and isinstance(
+                            value.get("upstream_latency_ms_sum"), (int, float)
+                        )
+                    ]
+                ),
             }
         return result
 
@@ -1679,6 +1689,7 @@ def _evaluation_from_mapping(payload: Mapping[str, Any]) -> QueryEvaluation:
         completion_tokens=int(payload.get("completion_tokens", 0)),
         upstream_requests=int(payload.get("upstream_requests", 0)),
         latency_ms=payload.get("latency_ms"),
+        upstream_latency_ms=payload.get("upstream_latency_ms"),
         metrics=dict(payload.get("metrics", {})),
     )
 

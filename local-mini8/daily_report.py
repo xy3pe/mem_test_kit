@@ -933,6 +933,13 @@ def build_daily_report(
     user_e2e_warm_ans_samples: list[float] = []
     answer_cold_count = 0
     answer_warm_count = 0
+    judge_cold_count = 0
+    judge_warm_count = 0
+    upstream_stage_duration_samples: dict[str, list[float]] = {
+        "answer": [],
+        "judge": [],
+        "query_total": [],
+    }
     has_run_retrieval_telemetry = any(
         ev.phase == "retrieval" and is_finite_number(ev.raw.get("wall_ms"))
         for ev in data.events
@@ -1085,6 +1092,8 @@ def build_daily_report(
             ret_tel = query_cutoff_stage_telemetry.get((q.query_id, None, "retrieval"))
             ans_tel_key = (q.query_id, k if has_tagged_cutoffs else None, "answer")
             ans_tel = query_cutoff_stage_telemetry.get(ans_tel_key)
+            jdg_tel_key = (q.query_id, k if has_tagged_cutoffs else None, "judge")
+            jdg_tel = query_cutoff_stage_telemetry.get(jdg_tel_key)
 
             ret_transport_ms = float(ret_tel["transport_wall_ms"]) if ret_tel else 0.0
             ret_upstream_ms = float(ret_tel["upstream_http_ms"]) if ret_tel else 0.0
@@ -1118,6 +1127,15 @@ def build_daily_report(
                 else (
                     "warm"
                     if (ans_tel and ans_tel["lookups"] > 0)
+                    else "unknown"
+                )
+            )
+            jdg_cache_state = (
+                "cold"
+                if (jdg_tel and jdg_tel["upstream_calls"] > 0)
+                else (
+                    "warm"
+                    if (jdg_tel and jdg_tel["lookups"] > 0)
                     else "unknown"
                 )
             )
@@ -1180,6 +1198,9 @@ def build_daily_report(
                     stage_duration_samples["answer"].append(float(ans_sec))
                     if ans_cache_state == "cold":
                         answer_cold_count += 1
+                        upstream_stage_duration_samples["answer"].append(
+                            float(ans_sec)
+                        )
                     elif ans_cache_state == "warm":
                         answer_warm_count += 1
                 if user_e2e_sec is not None:
@@ -1192,8 +1213,28 @@ def build_daily_report(
                         user_e2e_warm_ans_samples.append(user_e2e_net_sec)
                 if jdg_sec is not None:
                     stage_duration_samples["judge"].append(float(jdg_sec))
+                    if jdg_cache_state == "cold":
+                        judge_cold_count += 1
+                        upstream_stage_duration_samples["judge"].append(
+                            float(jdg_sec)
+                        )
+                    elif jdg_cache_state == "warm":
+                        judge_warm_count += 1
                 if query_total_sec is not None:
                     stage_duration_samples["query_total"].append(float(query_total_sec))
+                    if (
+                        ans_cache_state != "warm"
+                        and jdg_cache_state != "warm"
+                        and ret_cache_state != "warm"
+                        and (
+                            ans_cache_state == "cold"
+                            or jdg_cache_state == "cold"
+                            or ret_cache_state == "cold"
+                        )
+                    ):
+                        upstream_stage_duration_samples["query_total"].append(
+                            float(query_total_sec)
+                        )
 
             duration_rows.append(
                 {
@@ -1215,6 +1256,7 @@ def build_daily_report(
                     "retrieval_local_ms": _round_opt(ret_local_ms_val, 2),
                     "retrieval_cache_state": ret_cache_state,
                     "answer_cache_state": ans_cache_state,
+                    "judge_cache_state": jdg_cache_state,
                     "user_e2e_seconds": _round_opt(user_e2e_sec, 3),
                     "user_e2e_net_seconds": _round_opt(user_e2e_net_sec, 3),
                     "query_total_seconds": _round_opt(query_total_sec, 3),
@@ -1279,6 +1321,13 @@ def build_daily_report(
         if ans_classified > 0
         else None
     )
+    jdg_classified = judge_cold_count + judge_warm_count
+    jdg_cache_hit_pct = (
+        round(judge_warm_count * 100.0 / jdg_classified, 2)
+        if jdg_classified > 0
+        else None
+    )
+    llm_cache_summary_total = _finalize_llm_cache(llm_cache_total)
     stage_sum_s = {
         "history_build": sum(stage_duration_samples["history_build"]),
         "retrieval": sum(stage_duration_samples["retrieval"]),
@@ -1399,6 +1448,23 @@ def build_daily_report(
             "answer_cold_count": answer_cold_count,
             "answer_warm_count": answer_warm_count,
             "answer_cache_hit_rate_percent": ans_cache_hit_pct,
+        },
+        "llm_upstream": {
+            "answer_seconds": compute_distribution(
+                upstream_stage_duration_samples["answer"], digits=4
+            ),
+            "judge_seconds": compute_distribution(
+                upstream_stage_duration_samples["judge"], digits=4
+            ),
+            "query_total_seconds": compute_distribution(
+                upstream_stage_duration_samples["query_total"], digits=4
+            ),
+            "answer_cold_count": answer_cold_count,
+            "answer_warm_count": answer_warm_count,
+            "answer_cache_hit_rate_percent": ans_cache_hit_pct,
+            "judge_cold_count": judge_cold_count,
+            "judge_warm_count": judge_warm_count,
+            "judge_cache_hit_rate_percent": jdg_cache_hit_pct,
         },
         "benchmark_wall": {
             "run_wall_seconds": _round_opt(data.total_wall_seconds, 3),
@@ -1536,6 +1602,46 @@ def build_daily_report(
                 "by_stage_seconds": {
                     name: _percentile_summary(values)
                     for name, values in stage_duration_samples.items()
+                },
+                "upstream_only_by_stage_seconds": {
+                    "answer": {
+                        **_percentile_summary(
+                            upstream_stage_duration_samples["answer"]
+                        ),
+                        "upstream_sample_count": len(
+                            upstream_stage_duration_samples["answer"]
+                        ),
+                        "wall_sample_count": len(
+                            stage_duration_samples["answer"]
+                        ),
+                        "cache_hit_rate_percent": ans_cache_hit_pct,
+                    },
+                    "judge": {
+                        **_percentile_summary(
+                            upstream_stage_duration_samples["judge"]
+                        ),
+                        "upstream_sample_count": len(
+                            upstream_stage_duration_samples["judge"]
+                        ),
+                        "wall_sample_count": len(
+                            stage_duration_samples["judge"]
+                        ),
+                        "cache_hit_rate_percent": jdg_cache_hit_pct,
+                    },
+                    "query_total": {
+                        **_percentile_summary(
+                            upstream_stage_duration_samples["query_total"]
+                        ),
+                        "upstream_sample_count": len(
+                            upstream_stage_duration_samples["query_total"]
+                        ),
+                        "wall_sample_count": len(
+                            stage_duration_samples["query_total"]
+                        ),
+                        "cache_hit_rate_percent": llm_cache_summary_total.get(
+                            "hit_rate_percent"
+                        ),
+                    },
                 },
             },
             "latency_profile": latency_profile,

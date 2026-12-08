@@ -86,6 +86,7 @@ class QueryEvaluation:
     completion_tokens: int = 0
     upstream_requests: int = 0
     latency_ms: float | None = None
+    upstream_latency_ms: float | None = None
     metrics: Mapping[str, float] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -174,6 +175,17 @@ class QueryEvaluation:
             or self.latency_ms < 0
         ):
             raise ContractError("latency_ms must be non-negative or None")
+        if self.upstream_latency_ms is not None and (
+            not isinstance(self.upstream_latency_ms, (int, float))
+            or isinstance(self.upstream_latency_ms, bool)
+            or not math.isfinite(float(self.upstream_latency_ms))
+            or self.upstream_latency_ms < 0
+        ):
+            raise ContractError("upstream_latency_ms must be non-negative or None")
+        if self.cache_status == "hit" and self.upstream_latency_ms is not None:
+            raise ContractError(
+                "cache hit evaluation cannot report upstream_latency_ms"
+            )
         if not isinstance(self.metrics, Mapping) or any(
             not isinstance(key, str)
             or not isinstance(value, (int, float))
@@ -474,6 +486,30 @@ def _group_metrics(evaluations: Sequence[QueryEvaluation]) -> dict[str, Any]:
         for name, value in item.metrics.items():
             extra[name].append(float(value))
     cache_requests = sum(cache_counts.values())
+    cache_hit_rate = (
+        cache_counts.get("hit", 0) / cache_requests if cache_requests else None
+    )
+    wall_latency_dist = _distribution(
+        [
+            float(item.latency_ms)
+            for item in formal
+            if item.latency_ms is not None
+        ]
+    )
+    upstream_latencies = [
+        float(
+            item.upstream_latency_ms
+            if item.upstream_latency_ms is not None
+            else item.latency_ms
+        )
+        for item in formal
+        if item.cache_status != "hit"
+        and (
+            item.upstream_latency_ms is not None
+            or item.latency_ms is not None
+        )
+    ]
+    upstream_latency_dist = _distribution(upstream_latencies)
     return {
         "status_counts": dict(sorted(status_counts.items())),
         "retrieval_query_count": len(retrieval),
@@ -500,15 +536,12 @@ def _group_metrics(evaluations: Sequence[QueryEvaluation]) -> dict[str, Any]:
         "primary_scores": primary_scores,
         "cache": {
             "counts": dict(sorted(cache_counts.items())),
-            "hit_rate": (
-                cache_counts.get("hit", 0) / cache_requests
-                if cache_requests
-                else None
-            ),
+            "hit_rate": cache_hit_rate,
             "upstream_requests": sum(
                 item.upstream_requests for item in cost_items
             ),
         },
+        "cache_hit_rate": cache_hit_rate,
         "usage": {
             "observed_query_count": len(cost_items),
             "missing_query_count": len(evaluations) - len(cost_items),
@@ -518,13 +551,10 @@ def _group_metrics(evaluations: Sequence[QueryEvaluation]) -> dict[str, Any]:
                 item.prompt_tokens + item.completion_tokens for item in cost_items
             ),
         },
-        "latency_ms": _distribution(
-            [
-                float(item.latency_ms)
-                for item in formal
-                if item.latency_ms is not None
-            ]
-        ),
+        "latency_ms": wall_latency_dist,
+        "wall_latency_ms": dict(wall_latency_dist),
+        "upstream_latency_ms": upstream_latency_dist,
+        "upstream_sample_count": len(upstream_latencies),
         "extra_metrics": {
             name: {"count": len(values), "mean": _mean(values)}
             for name, values in sorted(extra.items())

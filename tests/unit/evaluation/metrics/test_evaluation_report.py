@@ -285,6 +285,84 @@ class EvaluationReportTests(unittest.TestCase):
             self.assertEqual(len(written["json_sha256"]), 64)
             self.assertEqual(len(written["markdown_sha256"]), 64)
 
+    def test_wall_and_upstream_latency_split_excludes_cache_hits(self) -> None:
+        with self.assertRaises(ContractError):
+            QueryEvaluation(
+                query_id="bad-hit",
+                source_id="longmemeval",
+                history_id="h1",
+                canonical_family=TaskFamily.SINGLE_FACT_RECALL,
+                raw_family="single-session-user",
+                protocol_id="longmemeval_default",
+                context_profile_id="longmemeval_s",
+                feature_arm="baseline",
+                top_k=50,
+                cache_status="hit",
+                latency_ms=2.0,
+                upstream_latency_ms=2.0,
+            )
+
+        evaluations = [
+            QueryEvaluation(
+                query_id="q-hit",
+                source_id="longmemeval",
+                history_id="h1",
+                canonical_family=TaskFamily.SINGLE_FACT_RECALL,
+                raw_family="single-session-user",
+                protocol_id="longmemeval_default",
+                context_profile_id="longmemeval_s",
+                feature_arm="baseline",
+                top_k=50,
+                primary_metric_name="semantic_accuracy",
+                primary_metric_value=1.0,
+                cache_status="hit",
+                latency_ms=2.0,
+            ),
+            QueryEvaluation(
+                query_id="q-miss-1",
+                source_id="longmemeval",
+                history_id="h1",
+                canonical_family=TaskFamily.SINGLE_FACT_RECALL,
+                raw_family="single-session-user",
+                protocol_id="longmemeval_default",
+                context_profile_id="longmemeval_s",
+                feature_arm="baseline",
+                top_k=50,
+                primary_metric_name="semantic_accuracy",
+                primary_metric_value=1.0,
+                cache_status="miss",
+                upstream_requests=1,
+                latency_ms=100.0,
+                upstream_latency_ms=100.0,
+            ),
+            QueryEvaluation(
+                query_id="q-bypass-2",
+                source_id="longmemeval",
+                history_id="h1",
+                canonical_family=TaskFamily.SINGLE_FACT_RECALL,
+                raw_family="single-session-user",
+                protocol_id="longmemeval_default",
+                context_profile_id="longmemeval_s",
+                feature_arm="baseline",
+                top_k=50,
+                primary_metric_name="semantic_accuracy",
+                primary_metric_value=0.0,
+                cache_status="bypass",
+                upstream_requests=1,
+                latency_ms=300.0,
+            ),
+        ]
+        report = build_evaluation_report(evaluations)
+        metrics = report["groups"][0]["metrics"]
+        self.assertEqual(metrics["wall_latency_ms"]["count"], 3)
+        self.assertEqual(metrics["wall_latency_ms"]["p50"], 100.0)
+        self.assertEqual(metrics["latency_ms"], metrics["wall_latency_ms"])
+        self.assertEqual(metrics["upstream_sample_count"], 2)
+        self.assertEqual(metrics["upstream_latency_ms"]["count"], 2)
+        self.assertEqual(metrics["upstream_latency_ms"]["p50"], 200.0)
+        self.assertAlmostEqual(metrics["cache_hit_rate"], 1.0 / 3.0)
+        self.assertAlmostEqual(metrics["cache"]["hit_rate"], 1.0 / 3.0)
+
 
 if __name__ == "__main__":
     unittest.main()

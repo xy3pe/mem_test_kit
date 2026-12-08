@@ -25,6 +25,7 @@ from template.evaluation.scripts.canonical_job_worker import (  # noqa: E402
     _RUNNING_METRICS_FLUSH_SECONDS,
     _RUNNING_METRICS_FLUSH_TURNS,
     _build_query_index_payload,
+    _collect_query_usage,
     _load_memory_config,
     _load_query_build_payload,
     _provenance_index,
@@ -261,6 +262,53 @@ class WorkerMetricsFlushTests(unittest.TestCase):
             )
             sentinel = object()
             self.assertIs(_with_strong_milvus_config(sentinel, payload), sentinel)
+
+    def test_collect_query_usage_splits_upstream_and_wall_latencies(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            audit_path = Path(directory) / "api_audit.jsonl"
+            audit_path.write_text(
+                "\n".join(
+                    json.dumps(row)
+                    for row in (
+                        {
+                            "event": "model_call_attempt",
+                            "query_id": "q1",
+                            "stage": "answer",
+                            "status": "success",
+                            "cache_status": "hit",
+                            "elapsed_ms": 1.5,
+                            "usage": {"prompt_tokens": 20, "completion_tokens": 5},
+                        },
+                        {
+                            "event": "model_call_attempt",
+                            "query_id": "q1",
+                            "stage": "judge",
+                            "status": "success",
+                            "cache_status": "miss",
+                            "elapsed_ms": 240.0,
+                            "usage": {"prompt_tokens": 30, "completion_tokens": 4},
+                        },
+                    )
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            usage = _collect_query_usage(audit_path, "q1")
+            self.assertAlmostEqual(usage["latency_ms_sum"], 241.5)
+            self.assertAlmostEqual(usage["upstream_latency_ms_sum"], 240.0)
+            self.assertEqual(usage["upstream_latency_count"], 1)
+            self.assertEqual(
+                usage["by_stage"]["answer"]["upstream_latency_count"], 0
+            )
+            self.assertAlmostEqual(
+                usage["by_stage"]["answer"]["upstream_latency_ms_sum"], 0.0
+            )
+            self.assertEqual(
+                usage["by_stage"]["judge"]["upstream_latency_count"], 1
+            )
+            self.assertAlmostEqual(
+                usage["by_stage"]["judge"]["upstream_latency_ms_sum"], 240.0
+            )
 
 
 if __name__ == "__main__":

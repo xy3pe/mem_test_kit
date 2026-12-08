@@ -17,6 +17,7 @@ Use this structure for the launch gate. Keep it short enough for review, but pre
 - Arm: <B0 | TS | ES | future-arm-id>
 - Baseline: <arm-id and run-id>
 - Purpose: <paired question to answer>
+- Evaluation intent: quality_replay | latency_benchmark | variance_check
 - Run type: formal | smoke | replay | retrieval-only
 - SUT repo: <repo-url>
 - SUT branch/commit: <branch @ full commit>
@@ -50,7 +51,8 @@ Use this structure for the launch gate. Keep it short enough for review, but pre
 - Gateway/runtime policy: <workers, concurrency, per-key limit, RPM/TPM, cooldown, timeout>
 - Response cache:
   - Mode/path: <...>
-  - Expected behavior: <expected hit/miss and whether cache key changes>
+  - Per-stage bypass: <none | EVAL_LLM_CACHE_BYPASS_STAGES / MINI8_LLM_CACHE_BYPASS_STAGES>
+  - Expected behavior: <expected hit/miss and whether cache key changes; must be bypass for latency_benchmark / variance_check>
 
 ## Benchmark And Selection
 - Sampling config: <path and version>
