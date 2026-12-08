@@ -1349,6 +1349,7 @@ def execute(folder, kit, bench, sut):
         snapshot_staging_dir = None
         fp_info = None
         reuse_policy = None
+        env.pop("MINI8_REUSED_HISTORY_STORE_DIR", None)
         if use_ephemeral:
             from . import history_store_cache as hsc
 

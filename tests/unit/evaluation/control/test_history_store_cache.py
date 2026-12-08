@@ -28,7 +28,12 @@ from evaluation.contracts.benchmark import (
     TaskFamily,
 )
 from evaluation.contracts.specs import canonical_sha256
-from evaluation.control.canonical_launcher import CanonicalLauncher, CanonicalRunIdentity
+from evaluation.control.canonical_launcher import (
+    CanonicalLauncher,
+    CanonicalRunIdentity,
+    history_build_path,
+    history_query_index_path,
+)
 from evaluation.control import history_store_cache as hsc
 from evaluation.storage.artifact_store import ArtifactStore
 from evaluation.storage.evaluation_jobs import EvaluationJobStore
@@ -201,11 +206,10 @@ class HistoryStoreCacheTests(unittest.TestCase):
                 bdata = rdir / "backend-data"
                 (bdata / "redis").mkdir(parents=True)
                 (bdata / "redis" / "dump.rdb").write_bytes(b"REDIS-RDB-" + name.encode())
-                builds = rdir / "artifacts" / "canonical" / "history_builds"
-                builds.mkdir(parents=True)
                 for hid in history_ids:
-                    fname = hsc._history_build_filename(hid)
-                    (builds / fname).write_text(
+                    bpath = rdir / "artifacts" / history_build_path(hid)
+                    bpath.parent.mkdir(parents=True, exist_ok=True)
+                    bpath.write_text(
                         json.dumps({"history_id": hid, "key_sessions": {"k1": ["s1"]}, "key2ids": {}}),
                         encoding="utf-8",
                     )
@@ -310,12 +314,15 @@ class HistoryStoreCacheTests(unittest.TestCase):
             src_run = root / "src"
             bdata = src_run / "backend-data"
             (bdata / "redis").mkdir(parents=True)
-            builds = src_run / "artifacts" / "canonical" / "history_builds"
-            builds.mkdir(parents=True)
-            (builds / hsc._history_build_filename("h1")).write_text(
+            bpath = src_run / "artifacts" / history_build_path("h1")
+            bpath.parent.mkdir(parents=True, exist_ok=True)
+            bpath.write_text(
                 json.dumps({"history_id": "h1", "key_sessions": {"k1": ["s1"]}, "key2ids": {}}),
                 encoding="utf-8",
             )
+            qipath = src_run / "artifacts" / history_query_index_path("h1")
+            qipath.parent.mkdir(parents=True, exist_ok=True)
+            qipath.write_text(json.dumps({"history_id": "h1", "units": 3}), encoding="utf-8")
             snap_dir = hsc.publish_snapshot(
                 cache_dir,
                 construction_fingerprint="fp-reuse",
@@ -339,6 +346,21 @@ class HistoryStoreCacheTests(unittest.TestCase):
                 method_fingerprint="m" * 64,
                 deployment_id="d" * 64,
             )
+            loaded_collections: list[str] = []
+
+            class _FakeMilvus:
+                @staticmethod
+                def has_collection(*, collection_name: str) -> bool:
+                    return True
+
+                @staticmethod
+                def load_collection(*, collection_name: str) -> None:
+                    loaded_collections.append(collection_name)
+
+                @staticmethod
+                def release_collection(*, collection_name: str) -> None:
+                    return None
+
             launcher = CanonicalLauncher(
                 identity=identity,
                 run_store=run_store,
@@ -350,6 +372,7 @@ class HistoryStoreCacheTests(unittest.TestCase):
                 workers=1,
                 lease_seconds=60.0,
                 reused_history_store_dir=snap_dir,
+                milvus_client_factory=lambda _uri: _FakeMilvus(),
             )
             launcher.prepare()
 
@@ -362,9 +385,25 @@ class HistoryStoreCacheTests(unittest.TestCase):
             self.assertEqual(len(query_jobs), 1)
             self.assertEqual(query_jobs[0].status, "queued")
 
-            # Verify add_metrics.json marks status='reused' for daily_report.py compatibility.
+            # Verify add_metrics.json marks status='reused' + inherited_source for daily_report.py & CanonicalLauncher,
+            # materialized artifacts match canonical_launcher.history_build_path / history_query_index_path,
+            # and runtime_scope.org binds to snapshot.source_run_id (not the new run_id!).
             am_path = new_exp / "canonical-worker" / "history_build" / hist_jobs[0].job_id / "add_metrics.json"
-            self.assertEqual(json.loads(am_path.read_text(encoding="utf-8"))["status"], "reused")
+            am_doc = json.loads(am_path.read_text(encoding="utf-8"))
+            self.assertEqual(am_doc["status"], "reused")
+            self.assertIn("inherited_source", am_doc)
+            self.assertTrue((new_exp / "artifacts" / history_build_path("h1")).is_file())
+            self.assertTrue((new_exp / "artifacts" / history_query_index_path("h1")).is_file())
+            self.assertEqual(
+                json.loads((new_exp / "artifacts" / history_build_path("h1")).read_text(encoding="utf-8"))["build_mode"],
+                "ephemeral_snapshot_reuse",
+            )
+            hist_art = json.loads(
+                (new_exp / "artifacts" / launcher.artifacts.history_paths["h1"]).read_text(encoding="utf-8")  # type: ignore[union-attr]
+            )
+            self.assertEqual(hist_art["runtime_scope"]["org"], "eval:daily-source-run-abc:org1")
+            reused_summary = launcher._collect_reuse_metrics()
+            self.assertEqual(reused_summary["reused_history_count"], 1)
 
             # Claiming next job yields query_eval directly (history_build is skipped!),
             # and _job_environment uses source_run_id namespace + REDIS_HOST!
@@ -372,7 +411,16 @@ class HistoryStoreCacheTests(unittest.TestCase):
             self.assertIsNotNone(claimed)
             assert claimed is not None
             self.assertEqual(claimed.kind, "query_eval")
-            with mock.patch.dict(os.environ, {"REDIS_HOST": "172.17.0.9", "REDIS_PORT": "6379"}, clear=False):
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "REDIS_HOST": "172.17.0.9",
+                    "REDIS_PORT": "6379",
+                    "MILVUS_LOW": "http://172.17.0.9:19530",
+                    "MILVUS_HIGH": "http://172.17.0.9:19530",
+                },
+                clear=False,
+            ):
                 env = launcher._job_environment(
                     run_id=launcher._reused_snapshot.source_run_id,  # type: ignore[union-attr]
                     history_id="h1",
@@ -387,6 +435,11 @@ class HistoryStoreCacheTests(unittest.TestCase):
             raw_prefix = f"canon_{hashlib.sha256(b'daily-source-run-abc').hexdigest()[:10]}"
             self.assertTrue(env["ES_FULLTEXT_INDEX"].startswith(raw_prefix))
             self.assertTrue(env["MEM2_MILVUS_COLLECTION"].startswith(raw_prefix))
+            # On-demand Milvus loader loads source collections once per history and deduplicates repeats.
+            launcher._ensure_reused_history_loaded("h1", env)
+            launcher._ensure_reused_history_loaded("h1", env)
+            self.assertEqual(len(loaded_collections), 3)
+            self.assertTrue(all(name.startswith(raw_prefix) for name in loaded_collections))
             del expected_prefix
 
     def test_daily_diff_marks_write_not_comparable_when_history_reused(self) -> None:

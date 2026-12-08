@@ -9,6 +9,7 @@ import json
 import math
 import os
 import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -1503,6 +1504,7 @@ def run_daily_suite(
                         in {"1", "true", "yes", "on"}
                     )
                     use_ephemeral = backend_mode == "ephemeral-docker"
+                    target_env.pop("MINI8_REUSED_HISTORY_STORE_DIR", None)
                     reuse_lease = None
                     reused_seed_dir: Path | None = None
                     snapshot_staging_dir: Path | None = None
@@ -1513,6 +1515,11 @@ def run_daily_suite(
                         or (HERE / "cache")
                     )
                     if use_ephemeral and executor is _default_subprocess_exec:
+                        template_dir = str(
+                            Path(os.getenv("MINI8_KIT", HERE.parent)) / "template"
+                        )
+                        if template_dir not in sys.path:
+                            sys.path.insert(0, template_dir)
                         from evaluation.control.history_store_cache import (
                             copy_snapshot_backend_data,
                             lookup_snapshot,
