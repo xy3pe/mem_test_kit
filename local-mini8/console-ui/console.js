@@ -68,30 +68,101 @@ let settings,
   routeAbort = null,
   generation = 0;
 const viewCache = new Map();
+const SESSION_CACHE_PREFIX = "mem2.vc.v1:";
+const SESSION_DEFAULTS_KEY = "mem2.defaults.v1";
+const SESSION_PERSIST_KEYS = new Set(["tasks", "daily-reports"]);
+function _shouldPersistCacheKey(key) {
+  return SESSION_PERSIST_KEYS.has(key) || key.startsWith("suite:");
+}
+function _hydrateDefaultsFromSession() {
+  try {
+    const raw = window.sessionStorage?.getItem(SESSION_DEFAULTS_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && parsed.subjects) {
+      settings = parsed;
+      const inst = document.querySelector(".instance");
+      if (inst && settings.current_user) {
+        inst.innerHTML = `<i></i> ${escapeHTML(settings.current_user)}`;
+      }
+    }
+  } catch { /* ignore private mode / quota errors */ }
+}
+_hydrateDefaultsFromSession();
 function readViewCache(key) {
-  return viewCache.has(key) ? viewCache.get(key) : null;
+  if (viewCache.has(key)) return viewCache.get(key);
+  if (_shouldPersistCacheKey(key)) {
+    try {
+      const raw = window.sessionStorage?.getItem(SESSION_CACHE_PREFIX + key);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object" && "value" in parsed && typeof parsed.sig === "string") {
+          viewCache.set(key, parsed);
+          return parsed;
+        }
+      }
+    } catch { /* ignore */ }
+  }
+  return null;
 }
 function writeViewCache(key, value) {
   const sig = JSON.stringify(value);
   const entry = { value, at: Date.now(), sig };
   viewCache.set(key, entry);
+  if (_shouldPersistCacheKey(key)) {
+    try {
+      window.sessionStorage?.setItem(SESSION_CACHE_PREFIX + key, JSON.stringify(entry));
+    } catch { /* ignore quota exceeded */ }
+  }
   return entry;
 }
 function invalidateViewCache(prefix = "") {
   if (!prefix) {
     viewCache.clear();
+    try {
+      if (window.sessionStorage) {
+        const toRemove = [];
+        for (let i = 0; i < window.sessionStorage.length; i += 1) {
+          const k = window.sessionStorage.key(i);
+          if (k && k.startsWith(SESSION_CACHE_PREFIX)) toRemove.push(k);
+        }
+        toRemove.forEach((k) => window.sessionStorage.removeItem(k));
+      }
+    } catch { /* ignore */ }
     return;
   }
   for (const key of viewCache.keys()) {
     if (key.startsWith(prefix)) viewCache.delete(key);
   }
+  try {
+    if (window.sessionStorage) {
+      const fullPrefix = SESSION_CACHE_PREFIX + prefix;
+      const toRemove = [];
+      for (let i = 0; i < window.sessionStorage.length; i += 1) {
+        const k = window.sessionStorage.key(i);
+        if (k && k.startsWith(fullPrefix)) toRemove.push(k);
+      }
+      toRemove.forEach((k) => window.sessionStorage.removeItem(k));
+    }
+  } catch { /* ignore */ }
 }
+let _defaultsRefreshedThisLoad = false;
 function getDefaults(force = false) {
-  if (!force && settings) return Promise.resolve(settings);
+  if (!force && settings) {
+    if (!_defaultsRefreshedThisLoad) {
+      _defaultsRefreshedThisLoad = true;
+      getDefaults(true).catch(() => {});
+    }
+    return Promise.resolve(settings);
+  }
   if (!force && settingsPromise) return settingsPromise;
   const p = api("/api/defaults", undefined, { signal: null }).then(
     (doc) => {
       settings = doc;
+      _defaultsRefreshedThisLoad = true;
+      try {
+        window.sessionStorage?.setItem(SESSION_DEFAULTS_KEY, JSON.stringify(doc));
+      } catch { /* ignore */ }
       const inst = document.querySelector(".instance");
       if (inst && settings.current_user) {
         inst.innerHTML = `<i></i> ${escapeHTML(settings.current_user)}`;

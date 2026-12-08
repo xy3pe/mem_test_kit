@@ -13,6 +13,7 @@ import re
 import subprocess
 import sys
 from threading import Lock, Thread
+import time
 import yaml
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -389,6 +390,9 @@ STATIC.update({"/explorer": ("explorer/index.html", "text/html"),
 _ASSET_VERSION_RE = re.compile(rb'((?:href|src)=")(/[^"?]+\.(?:css|js))(")')
 _TREND_REBUILD_LOCK = Lock()
 _TREND_REBUILDING: set[str] = set()
+_DEFAULTS_CACHE_LOCK = Lock()
+_DEFAULTS_CACHE: dict[tuple, tuple[float, bytes, str]] = {}
+_DEFAULTS_CACHE_TTL_SECONDS = 15.0
 
 
 def _render_versioned_html(raw: bytes) -> bytes:
@@ -995,14 +999,38 @@ class Handler(BaseHTTPRequestHandler):
                 live_rev, live_tags = sut_source.latest_official_main_revision(
                     self.server.bench, self.server.revision, self.server.tags
                 )
-                payload = {**tasks.defaults(self.server.bench, cache=tasks.cache_defaults(root)),
-                           "revision": live_rev, "tags": live_tags,
-                           "dataset_labels": DATASET_LABELS, "family_labels": TASK_FAMILY_LABELS,
-                           "sdk_profile": tasks.sdk.catalog(), "key_available": bool(self.server.credential),
-                           "current_user": remote_user,
-                           "max_concurrent": getattr(self.server, "max_concurrent", 0)}
-                raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-                return self.respond(200, raw, etag=_bytes_etag(raw))
+                cache_key = (
+                    str(Path(self.server.bench).resolve()),
+                    str(Path(root).resolve()),
+                    live_rev,
+                    tuple(live_tags),
+                    bool(self.server.credential),
+                    remote_user,
+                    getattr(self.server, "max_concurrent", 0),
+                    _stat_sig(Path(root) / "cache-defaults.json"),
+                )
+                now = time.monotonic()
+                cached_resp = None
+                with _DEFAULTS_CACHE_LOCK:
+                    entry = _DEFAULTS_CACHE.get(cache_key)
+                    if entry is not None and (now - entry[0]) < _DEFAULTS_CACHE_TTL_SECONDS:
+                        cached_resp = (entry[1], entry[2])
+                if cached_resp is not None:
+                    raw, etag = cached_resp
+                else:
+                    payload = {**tasks.defaults(self.server.bench, cache=tasks.cache_defaults(root)),
+                               "revision": live_rev, "tags": live_tags,
+                               "dataset_labels": DATASET_LABELS, "family_labels": TASK_FAMILY_LABELS,
+                               "sdk_profile": tasks.sdk.catalog(), "key_available": bool(self.server.credential),
+                               "current_user": remote_user,
+                               "max_concurrent": getattr(self.server, "max_concurrent", 0)}
+                    raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                    etag = _bytes_etag(raw)
+                    with _DEFAULTS_CACHE_LOCK:
+                        if len(_DEFAULTS_CACHE) > 32:
+                            _DEFAULTS_CACHE.clear()
+                        _DEFAULTS_CACHE[cache_key] = (now, raw, etag)
+                return self.respond(200, raw, etag=etag)
             if path == "/api/tasks":
                 allow_local_sut = bool(getattr(self.server, "allow_local_sut", False))
                 if post:
