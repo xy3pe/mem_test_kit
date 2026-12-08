@@ -34,6 +34,7 @@ class ProtocolExecution:
     upstream_requests: int
     answer_latency_ms: float
     judge_latency_ms: float
+    has_cache_hit: bool = False
 
 
 def _usage_tokens(result: LLMResult) -> tuple[int, int]:
@@ -163,6 +164,10 @@ class TaskProtocolRunner:
             upstream_requests=answer_upstream_requests + judge_upstream_requests,
             answer_latency_ms=answer_latency_ms,
             judge_latency_ms=judge_latency_ms,
+            has_cache_hit=(
+                answer_result.cache_status == "hit"
+                or any(item.cache_status == "hit" for item in judge_results)
+            ),
         )
 
 

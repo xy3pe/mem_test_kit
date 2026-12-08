@@ -34,6 +34,14 @@ def _build_llm(config):
             config.get("llm_thinking_enabled", True),
             name="llm_thinking_enabled",
         ),
+        retry_protocol_issue=(
+            bool_from_config(
+                config.get("retry_protocol_issue"),
+                name="retry_protocol_issue",
+            )
+            if config.get("retry_protocol_issue") is not None
+            else None
+        ),
     )
 
 

@@ -17,8 +17,11 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from .config import HotReloadWatcher
-from .config import HotReloadWatcher, LLMUpstream
+from .config import (
+    HotReloadWatcher,
+    LLMUpstream,
+    canonical_model_id_has_version_anchor,
+)
 from .cache_metrics import CacheMetrics
 from .cache_profiles import (
     CacheProfileError,
@@ -1070,6 +1073,23 @@ class GatewayRuntime:
             self.rate_limiters = self._build_rate_limiters(config)
             self.config = config
             self.state_store.save(self.pool)
+        unversioned = sorted(
+            {
+                upstream.canonical_model_id
+                for upstream in getattr(config, "upstreams", ())
+                if not canonical_model_id_has_version_anchor(
+                    upstream.canonical_model_id
+                )
+            }
+        )
+        if unversioned:
+            self.audit(
+                {
+                    "event": "config_canonical_model_anchor_warning",
+                    "revision": getattr(config, "revision", None),
+                    "unversioned_canonical_models": unversioned,
+                }
+            )
 
     def _cache_signature(self, config: Any) -> tuple[Any, ...] | None:
         if not hasattr(config, "cache_mode"):
@@ -1760,6 +1780,15 @@ class GatewayRuntime:
                 "cache_mode": cache_mode,
                 "cache_reader_connections": getattr(
                     config, "cache_reader_connections", None
+                ),
+                "unversioned_canonical_models": sorted(
+                    {
+                        upstream.canonical_model_id
+                        for upstream in getattr(config, "upstreams", ())
+                        if not canonical_model_id_has_version_anchor(
+                            upstream.canonical_model_id
+                        )
+                    }
                 ),
             },
             "key_pool": pool_snapshot,

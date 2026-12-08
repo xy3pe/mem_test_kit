@@ -25,6 +25,7 @@
   store/ingest 证据，恢复 scope/locator 并实时校验三后端；验证失败必须 fail closed，不得回退重新 ingest。
 - `audit_observability.py` 只读聚合 per-attempt business audit、Gateway audit 和 diagnostic capture；
   聚合结果不是 RunStore 状态源，不得修复或重写 audit。
+- `cache_doctor.py` 默认只读溯源审计日志与 SQLite 响应缓存（`trace`/`scan`）；离线清理（`evict`）默认 dry-run，必须指定筛选条件并显式确认后才可执行删除。
 - `canonical_comparison.py` 只读多个 terminal canonical report；先验证 selection/query/frozen
   manifest 一致，再输出按 source/family/N 分组的效果、成本、延迟、上下文和相邻 arm 差值。
 - `native_comparison.py` 校验原 A/B/C 冻结输入、模型和 Prompt，装配隔离原生 smoke；不重写正式结果。
@@ -68,6 +69,7 @@
 - `console_explorer.py`：只读解析工作台任务的分配清单、记忆快照与执行日志，绑定单个任务范围或显式配置的回环 MCP Explorer。
 - `memory_store_reuse.py`：terminal run 的逐样本 source resolver、read-only reuse provenance 和 live backends gate。
 - `audit_observability.py`：run health 的 append-only audit 只读聚合和窗口统计。
+- `cache_doctor.py`：SQLite 响应缓存的只读样本溯源、完整性/协议扫描与受控离线清理。
 - `canonical_comparison.py`：多个 canonical report 的兼容性校验、配对汇总和 Markdown 渲染。
 - `dedup_feasibility.py`：raw/shadow key 复用统计、capture/audit/hash 校验和 feasibility 决策。
 - `qa_replay_report.py`：只读导出已完成 QA replay 的统一 report/CSV/JSONL/run metadata；不重建指标状态或修改源结果。

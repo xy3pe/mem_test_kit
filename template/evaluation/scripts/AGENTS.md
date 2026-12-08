@@ -12,6 +12,7 @@
 - `compare_canonical_runs.py` 只解析重复的 `NAME=REPORT` 参数并调用 control 对比器写出 JSON/Markdown。
 - `serve_memory_sut.py` 装配单 kind 原生服务；`run_native_sut_smoke.py` 装配冻结四源 smoke，业务规则归 control/sut。
 - `export_qa_replay_report.py` 只调用 control 导出器并输出结果摘要；不实现指标或 artifact 解析。
+- `cache_doctor.py` 只解析 `trace`/`scan`/`evict` 参数并调用 `evaluation.control.cache_doctor`；默认只读/dry-run，不直接操作 SQLite。
 - 脚本之间不互相 import 私有实现。共享行为提取到对应模块。
 - CLI 参数名是对外接口；新增、重命名或删除时同步 manifest、run.env、README 和测试。
 - formal/probe/replay 由显式参数选择，默认行为必须偏保守，不把诊断结果写入 formal 报告。

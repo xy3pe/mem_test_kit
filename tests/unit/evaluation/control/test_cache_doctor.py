@@ -233,6 +233,124 @@ class CacheDoctorTests(unittest.TestCase):
             self.assertEqual(after["total_rows"], 1)
             self.assertEqual(after["dirty_count"], 0)
 
+    def test_sample_field_self_healed_audit_untruncated_keys_and_chunked_evict(
+        self,
+    ) -> None:
+        from template.evaluation.model_access.common_call import ModelCallContext
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db_path = root / "cache.sqlite3"
+            audit_file = root / "api_audit.jsonl"
+
+            healed_id = _identity("healed prompt")
+            old_dirty_body = _chat_body("bad-not-json")
+            new_clean_body = _chat_body('[{"content":"healed"}]')
+            still_dirty_ids = [_identity(f"still-dirty-{i}") for i in range(3)]
+
+            store = ResponseCacheStore(db_path, start_writer=False)
+            try:
+                # Row was previously dirty, then refreshed to clean body.
+                self.assertTrue(store.put_sync(healed_id, old_dirty_body))
+                self.assertTrue(
+                    store.put_sync(
+                        healed_id,
+                        new_clean_body,
+                        replace=True,
+                        upstream_id="up-healed",
+                        provider_model="DeepSeek-V4.1-Flash-1017",
+                        orig_upstream_elapsed_ms=95.0,
+                    )
+                )
+                for item in still_dirty_ids:
+                    self.assertTrue(
+                        store.put_sync(item, _chat_body("still-broken-json"))
+                    )
+            finally:
+                store.close()
+
+            ctx = ModelCallContext(
+                run_id="r1", sample_id="real-sample-99", query_id="q-99"
+            )
+            audit_rows = [
+                {
+                    "event": "model_call_attempt",
+                    **ctx.audit_fields(),
+                    "stage": "extract",
+                    "status": "error",
+                    "attempt": 1,
+                    "model": "DeepSeek-V4.1-Flash-1017",
+                    "cache_status": "hit",
+                    "gateway_cache_action": "default",
+                    "cache_key_sha256": healed_id.cache_key.hex(),
+                    "response_body_sha256": hashlib.sha256(
+                        old_dirty_body
+                    ).hexdigest(),
+                    "protocol_issue": "invalid_json",
+                    "elapsed_ms": 1.0,
+                },
+                {
+                    "event": "model_call_attempt",
+                    **ctx.audit_fields(),
+                    "stage": "extract",
+                    "status": "success",
+                    "attempt": 2,
+                    "model": "DeepSeek-V4.1-Flash-1017",
+                    "cache_status": "miss",
+                    "gateway_cache_action": "refresh",
+                    "cache_key_sha256": healed_id.cache_key.hex(),
+                    "response_body_sha256": hashlib.sha256(
+                        new_clean_body
+                    ).hexdigest(),
+                    "protocol_issue": "",
+                    "elapsed_ms": 95.0,
+                },
+            ]
+            audit_file.write_text(
+                "\n".join(json.dumps(r) for r in audit_rows) + "\n",
+                encoding="utf-8",
+            )
+
+            # 1. trace_sample matches real ModelCallContext.audit_fields() ("sample" key).
+            traced = trace_sample(
+                [audit_file], sample_id="real-sample-99", cache_db=db_path
+            )
+            self.assertEqual(traced["attempt_count"], 2)
+            self.assertEqual(
+                traced["attempts"][1]["cache_row"]["upstream_id"], "up-healed"
+            )
+
+            # 2. Healed row is NOT falsely flagged by historical audit protocol_issue,
+            #    and dirty_keys stays untruncated even when limit_dirty=1.
+            scanned = scan_cache(
+                db_path,
+                audit_paths=[audit_file],
+                stage="extract",
+                limit_dirty=1,
+            )
+            self.assertNotIn(healed_id.cache_key.hex(), scanned["dirty_keys"])
+            self.assertEqual(scanned["dirty_count"], 3)
+            self.assertEqual(len(scanned["dirty_rows"]), 1)
+            self.assertTrue(scanned["dirty_rows_truncated"])
+            self.assertEqual(len(scanned["dirty_keys"]), 3)
+            self.assertEqual(
+                set(scanned["dirty_keys"]),
+                {item.cache_key.hex() for item in still_dirty_ids},
+            )
+
+            # 3. Chunked eviction handles >500 keys without hitting SQLite variable limit.
+            many_keys = [
+                hashlib.sha256(f"synthetic-key-{i}".encode()).hexdigest()
+                for i in range(620)
+            ]
+            many_keys.extend(item.cache_key.hex() for item in still_dirty_ids)
+            evicted = evict_cache_keys(
+                db_path, cache_keys=many_keys, confirm=True
+            )
+            self.assertEqual(evicted["matched_count"], 3)
+            self.assertEqual(evicted["deleted_count"], 3)
+            self.assertEqual(scan_cache(db_path)["total_rows"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1703,7 +1703,10 @@ def _query_job(args: argparse.Namespace) -> int:
                     + execution.answer_latency_ms
                     + execution.judge_latency_ms
                 )
-                has_cache_hit = int(usage.get("cache", {}).get("hit", 0)) > 0
+                has_cache_hit = (
+                    int(usage.get("cache", {}).get("hit", 0)) > 0
+                    or bool(getattr(execution, "has_cache_hit", False))
+                )
                 upstream_latency_ms = (
                     wall_latency_ms
                     if (evaluation.cache_status != "hit" and not has_cache_hit)

@@ -15,7 +15,7 @@ from .common_call import (
 )
 from .llm_call import LLMCall, LLMResult
 from .llm_request import LLMRequest, messages_from_chat_messages
-from .llm_stage import LLMStage, parse_stage
+from .llm_stage import LLMStage, STRUCTURED_PROTOCOL_STAGES, parse_stage
 
 
 class LLMAdapter:
@@ -36,6 +36,7 @@ class LLMAdapter:
         thinking_enabled: bool = True,
         transport: Any | None = None,
         audit_file: Path | None = None,
+        retry_protocol_issue: bool | None = None,
     ) -> None:
         self._stage = parse_stage(stage.value if isinstance(stage, LLMStage) else stage)
         self._model = model
@@ -51,6 +52,15 @@ class LLMAdapter:
         self._thinking_enabled = thinking_enabled
         self._transport = transport or HttpxTransport()
         self._audit_file = audit_file or _audit_file_from_environment()
+        if retry_protocol_issue is None:
+            self._retry_protocol_issue = (
+                self._stage in STRUCTURED_PROTOCOL_STAGES
+                and self._policy.max_attempts > 1
+            )
+        else:
+            if not isinstance(retry_protocol_issue, bool):
+                raise ValueError("retry_protocol_issue must be boolean or None")
+            self._retry_protocol_issue = retry_protocol_issue
 
     @property
     def stage(self) -> LLMStage:
@@ -117,6 +127,7 @@ class LLMAdapter:
             policy=self._policy,
             transport=self._transport,
             audit_file=self._audit_file,
+            retry_protocol_issue=self._retry_protocol_issue,
         ).execute(request, current_model_call_context())
 
     def chat(self, messages: list[object], **options: object) -> str:

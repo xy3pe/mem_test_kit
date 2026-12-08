@@ -24,6 +24,15 @@ class LLMStage(str, Enum):
     JUDGE = "judge"
 
 
+STRUCTURED_PROTOCOL_STAGES: frozenset[LLMStage] = frozenset(
+    {
+        LLMStage.EXTRACT,
+        LLMStage.DEDUP_SINGLE,
+        LLMStage.DEDUP_BATCH,
+    }
+)
+
+
 @dataclass(frozen=True)
 class StagePolicy:
     stage: LLMStage

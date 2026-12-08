@@ -855,7 +855,12 @@ def diff_runs(
             paired_e2e_head.append(h_e2e)
             b_ans_state = str((b_row or {}).get("answer_cache_state") or "")
             h_ans_state = str((h_row or {}).get("answer_cache_state") or "")
-            if b_ans_state == "cold" and h_ans_state == "cold":
+            if (
+                b_ans_state == "cold"
+                and h_ans_state == "cold"
+                and b_state != "warm"
+                and h_state != "warm"
+            ):
                 paired_e2e_cold_base.append(b_e2e)
                 paired_e2e_cold_head.append(h_e2e)
 

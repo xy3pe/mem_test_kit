@@ -350,18 +350,37 @@ class EvaluationReportTests(unittest.TestCase):
                 cache_status="bypass",
                 upstream_requests=1,
                 latency_ms=300.0,
+                upstream_latency_ms=300.0,
+            ),
+            QueryEvaluation(
+                query_id="q-partial-hit",
+                source_id="longmemeval",
+                history_id="h1",
+                canonical_family=TaskFamily.SINGLE_FACT_RECALL,
+                raw_family="single-session-user",
+                protocol_id="longmemeval_default",
+                context_profile_id="longmemeval_s",
+                feature_arm="baseline",
+                top_k=50,
+                primary_metric_name="semantic_accuracy",
+                primary_metric_value=1.0,
+                cache_status="unknown",
+                upstream_requests=1,
+                latency_ms=80.0,
+                upstream_latency_ms=None,
             ),
         ]
         report = build_evaluation_report(evaluations)
         metrics = report["groups"][0]["metrics"]
-        self.assertEqual(metrics["wall_latency_ms"]["count"], 3)
-        self.assertEqual(metrics["wall_latency_ms"]["p50"], 100.0)
+        self.assertEqual(metrics["wall_latency_ms"]["count"], 4)
+        self.assertEqual(metrics["wall_latency_ms"]["p50"], 90.0)
         self.assertEqual(metrics["latency_ms"], metrics["wall_latency_ms"])
+        # Partial-hit query (upstream_latency_ms=None) must NOT silently fall back to wall latency_ms.
         self.assertEqual(metrics["upstream_sample_count"], 2)
         self.assertEqual(metrics["upstream_latency_ms"]["count"], 2)
         self.assertEqual(metrics["upstream_latency_ms"]["p50"], 200.0)
-        self.assertAlmostEqual(metrics["cache_hit_rate"], 1.0 / 3.0)
-        self.assertAlmostEqual(metrics["cache"]["hit_rate"], 1.0 / 3.0)
+        self.assertAlmostEqual(metrics["cache_hit_rate"], 1.0 / 4.0)
+        self.assertAlmostEqual(metrics["cache"]["hit_rate"], 1.0 / 4.0)
 
 
 if __name__ == "__main__":

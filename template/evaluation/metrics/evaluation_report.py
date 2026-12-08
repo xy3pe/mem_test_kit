@@ -497,17 +497,10 @@ def _group_metrics(evaluations: Sequence[QueryEvaluation]) -> dict[str, Any]:
         ]
     )
     upstream_latencies = [
-        float(
-            item.upstream_latency_ms
-            if item.upstream_latency_ms is not None
-            else item.latency_ms
-        )
+        float(item.upstream_latency_ms)
         for item in formal
         if item.cache_status != "hit"
-        and (
-            item.upstream_latency_ms is not None
-            or item.latency_ms is not None
-        )
+        and item.upstream_latency_ms is not None
     ]
     upstream_latency_dist = _distribution(upstream_latencies)
     return {

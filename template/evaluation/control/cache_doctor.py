@@ -148,7 +148,8 @@ def trace_sample(
                         continue
                     if target_query and str(row.get("query_id") or "") != target_query:
                         continue
-                    if target_sample and str(row.get("sample_id") or "") != target_sample:
+                    row_sample = str(row.get("sample") or row.get("sample_id") or "")
+                    if target_sample and row_sample != target_sample:
                         continue
                     stage = str(row.get("stage") or "unknown")
                     cache_status = str(row.get("cache_status") or "unknown")
@@ -220,44 +221,46 @@ def _validate_stored_response(
     expected_sha256: bytes,
     expected_size: int,
     stage: str = "",
-) -> str:
+) -> tuple[str, list[str]]:
     if codec != "zlib-v1":
-        return f"unsupported_codec:{codec}"
+        return f"unsupported_codec:{codec}", []
     try:
         body = zlib.decompress(blob)
     except zlib.error:
-        return "zlib_decompress_error"
+        return "zlib_decompress_error", []
     if len(body) != int(expected_size):
-        return "raw_size_mismatch"
+        return "raw_size_mismatch", []
     if hashlib.sha256(body).digest() != bytes(expected_sha256):
-        return "response_sha256_mismatch"
+        return "response_sha256_mismatch", []
     try:
         payload = json.loads(body)
     except (json.JSONDecodeError, UnicodeDecodeError):
-        return "response_body_not_json"
+        return "response_body_not_json", []
     if not isinstance(payload, Mapping):
-        return "response_body_not_object"
+        return "response_body_not_object", []
     choices = payload.get("choices")
     if not isinstance(choices, list) or not choices:
-        return "response_choices_missing"
+        return "response_choices_missing", []
+    contents: list[str] = []
     for choice in choices:
         if not isinstance(choice, Mapping):
-            return "response_choice_not_object"
+            return "response_choice_not_object", []
         finish_reason = str(choice.get("finish_reason", "") or "").strip().lower()
         if finish_reason in {"length", "content_filter"}:
-            return f"response_finish_reason_{finish_reason}"
+            return f"response_finish_reason_{finish_reason}", []
         message = choice.get("message")
         if not isinstance(message, Mapping):
-            return "response_message_missing"
+            return "response_message_missing", []
         content = message.get("content")
         if not isinstance(content, str) or not content.strip():
-            return "response_content_empty"
+            return "response_content_empty", []
+        contents.append(content)
         if stage:
             parsed_stage = parse_stage(stage)
             issue = protocol_issue(parsed_stage, content)
             if issue:
-                return f"protocol_issue:{issue}"
-    return ""
+                return f"protocol_issue:{issue}", contents
+    return "", contents
 
 
 def _collect_audit_protocol_issue_keys(
@@ -284,11 +287,46 @@ def _collect_audit_protocol_issue_keys(
                         "stage": str(row.get("stage") or ""),
                         "protocol_issue": issue,
                         "query_id": str(row.get("query_id") or ""),
-                        "sample_id": str(row.get("sample_id") or ""),
+                        "sample_id": str(
+                            row.get("sample") or row.get("sample_id") or ""
+                        ),
                         "cache_status": str(row.get("cache_status") or ""),
+                        "response_body_sha256": str(
+                            row.get("response_body_sha256") or ""
+                        )
+                        .strip()
+                        .lower(),
                     }
                 )
     return flagged
+
+
+def _active_audit_hits_for_row(
+    audit_hits: Sequence[Mapping[str, Any]],
+    *,
+    current_body_sha256: str,
+    stored_contents: Sequence[str],
+) -> list[dict[str, Any]]:
+    """Filter historical audit protocol issues down to those still matching the stored row."""
+    active: list[dict[str, Any]] = []
+    for hit in audit_hits:
+        recorded_sha = str(hit.get("response_body_sha256") or "").strip().lower()
+        if recorded_sha:
+            if recorded_sha == current_body_sha256:
+                active.append(dict(hit))
+            continue
+        hit_stage = str(hit.get("stage") or "").strip()
+        if hit_stage and stored_contents:
+            try:
+                parsed_stage = parse_stage(hit_stage)
+            except ValueError:
+                active.append(dict(hit))
+                continue
+            if any(protocol_issue(parsed_stage, text) for text in stored_contents):
+                active.append(dict(hit))
+            continue
+        active.append(dict(hit))
+    return active
 
 
 def scan_cache(
@@ -313,6 +351,7 @@ def scan_cache(
     provenance_counts: Counter[tuple[str, str]] = Counter()
     reason_counts: Counter[str] = Counter()
     dirty_rows: list[dict[str, Any]] = []
+    all_dirty_keys: list[str] = []
     min_created_at: int | None = None
     max_created_at: int | None = None
 
@@ -385,18 +424,31 @@ def scan_cache(
                 else max(max_created_at, created_int)
             )
             key_hex = bytes(key_bytes).hex()
-            reason = _validate_stored_response(
+            current_body_sha256 = bytes(expected_sha256).hex()
+            reason, stored_contents = _validate_stored_response(
                 codec=str(codec or ""),
                 blob=bytes(blob),
                 expected_sha256=bytes(expected_sha256),
                 expected_size=int(raw_size or 0),
                 stage=stage,
             )
-            audit_hits = audit_flagged.get(key_hex, ())
-            if not reason and audit_hits:
-                reason = f"audit_protocol_issue:{audit_hits[0]['protocol_issue']}"
+            raw_audit_hits = audit_flagged.get(key_hex, ())
+            active_audit_hits = (
+                _active_audit_hits_for_row(
+                    raw_audit_hits,
+                    current_body_sha256=current_body_sha256,
+                    stored_contents=stored_contents,
+                )
+                if raw_audit_hits
+                else []
+            )
+            if not reason and active_audit_hits:
+                reason = (
+                    f"audit_protocol_issue:{active_audit_hits[0]['protocol_issue']}"
+                )
             if reason:
                 reason_counts[reason] += 1
+                all_dirty_keys.append(key_hex)
                 if len(dirty_rows) < max(0, int(limit_dirty)):
                     dirty_rows.append(
                         {
@@ -410,7 +462,7 @@ def scan_cache(
                                 if orig_elapsed_ms is not None
                                 else None
                             ),
-                            "audit_matches": list(audit_hits),
+                            "audit_matches": list(active_audit_hits),
                         }
                     )
     finally:
@@ -439,7 +491,8 @@ def scan_cache(
             )
         ],
         "dirty_rows": dirty_rows,
-        "dirty_keys": [row["cache_key_sha256"] for row in dirty_rows],
+        "dirty_rows_truncated": len(all_dirty_keys) > len(dirty_rows),
+        "dirty_keys": all_dirty_keys,
     }
 
 
@@ -462,6 +515,9 @@ def _normalize_key_hexes(keys: Iterable[str]) -> list[bytes]:
             seen.add(key_bytes)
             result.append(key_bytes)
     return result
+
+
+_EVICT_KEY_CHUNK_SIZE = 500
 
 
 def evict_cache_keys(
@@ -495,32 +551,48 @@ def evict_cache_keys(
             raise ValueError(
                 "cache database is schema v1 without upstream_id/provider_model columns"
             )
-        clauses: list[str] = []
-        params: list[Any] = []
-        if normalized_keys:
-            placeholders = ", ".join("?" for _ in normalized_keys)
-            clauses.append(f"cache_key IN ({placeholders})")
-            params.extend(normalized_keys)
+        base_clauses: list[str] = []
+        base_params: list[Any] = []
         if upstream_id:
-            clauses.append("upstream_id = ?")
-            params.append(upstream_id)
+            base_clauses.append("upstream_id = ?")
+            base_params.append(upstream_id)
         if provider_model:
-            clauses.append("provider_model = ?")
-            params.append(provider_model)
+            base_clauses.append("provider_model = ?")
+            base_params.append(provider_model)
         if after_ts is not None:
-            clauses.append("created_at >= ?")
-            params.append(int(after_ts))
+            base_clauses.append("created_at >= ?")
+            base_params.append(int(after_ts))
         if before_ts is not None:
-            clauses.append("created_at <= ?")
-            params.append(int(before_ts))
-        where_sql = " AND ".join(clauses)
-        matched = [
-            bytes(row[0])
+            base_clauses.append("created_at <= ?")
+            base_params.append(int(before_ts))
+
+        matched: list[bytes] = []
+        matched_seen: set[bytes] = set()
+        if normalized_keys:
+            for offset in range(0, len(normalized_keys), _EVICT_KEY_CHUNK_SIZE):
+                chunk = normalized_keys[offset : offset + _EVICT_KEY_CHUNK_SIZE]
+                placeholders = ", ".join("?" for _ in chunk)
+                clauses = [f"cache_key IN ({placeholders})", *base_clauses]
+                params = [*chunk, *base_params]
+                where_sql = " AND ".join(clauses)
+                for row in connection.execute(
+                    f"SELECT cache_key FROM llm_responses WHERE {where_sql}",
+                    params,
+                ).fetchall():
+                    key_bytes = bytes(row[0])
+                    if key_bytes not in matched_seen:
+                        matched_seen.add(key_bytes)
+                        matched.append(key_bytes)
+        else:
+            where_sql = " AND ".join(base_clauses)
             for row in connection.execute(
                 f"SELECT cache_key FROM llm_responses WHERE {where_sql}",
-                params,
-            ).fetchall()
-        ]
+                base_params,
+            ).fetchall():
+                key_bytes = bytes(row[0])
+                if key_bytes not in matched_seen:
+                    matched_seen.add(key_bytes)
+                    matched.append(key_bytes)
     finally:
         connection.close()
 
