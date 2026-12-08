@@ -416,6 +416,69 @@ class LLMCallTests(unittest.TestCase):
         ]
         self.assertEqual([row["status"] for row in rows], ["success", "parse_failure"])
 
+    def test_per_stage_cache_bypass_env_clears_profile_only_for_selected_stages(
+        self,
+    ) -> None:
+        from template.evaluation.model_access.llm_stage import (
+            cache_profile_for_stage,
+            parse_cache_bypass_stages,
+        )
+
+        with patch.dict(
+            os.environ,
+            {"EVAL_LLM_CACHE_BYPASS_STAGES": "answer, judge"},
+            clear=False,
+        ):
+            self.assertEqual(cache_profile_for_stage(LLMStage.ANSWER), "")
+            self.assertEqual(cache_profile_for_stage(LLMStage.JUDGE), "")
+            self.assertEqual(
+                cache_profile_for_stage(LLMStage.EXTRACT), "exact-chat-v1"
+            )
+            answer_transport = FakeTransport([success("42")])
+            self.call(answer_transport, stage=LLMStage.ANSWER).execute(
+                request(), ModelCallContext(run_id="run")
+            )
+            self.assertEqual(
+                answer_transport.calls[0]["headers"]["X-Mem2-Cache-Profile"],
+                "",
+            )
+            extract_transport = FakeTransport([success('[{"content":"ok"}]')])
+            self.call(extract_transport, stage=LLMStage.EXTRACT).execute(
+                request(), ModelCallContext(run_id="run")
+            )
+            self.assertEqual(
+                extract_transport.calls[0]["headers"]["X-Mem2-Cache-Profile"],
+                "exact-chat-v1",
+            )
+
+        with patch.dict(
+            os.environ,
+            {"MINI8_LLM_CACHE_BYPASS_STAGES": "answer"},
+            clear=False,
+        ):
+            os.environ.pop("EVAL_LLM_CACHE_BYPASS_STAGES", None)
+            self.assertEqual(cache_profile_for_stage(LLMStage.ANSWER), "")
+            self.assertEqual(
+                cache_profile_for_stage(LLMStage.JUDGE), "exact-chat-v1"
+            )
+
+        with patch.dict(
+            os.environ,
+            {
+                "MINI8_LLM_CACHE_BYPASS_STAGES": "answer",
+                "EVAL_LLM_CACHE_BYPASS_STAGES": "",
+            },
+            clear=False,
+        ):
+            self.assertEqual(
+                cache_profile_for_stage(LLMStage.ANSWER), "exact-chat-v1"
+            )
+
+        self.assertEqual(parse_cache_bypass_stages("all"), frozenset(LLMStage))
+        self.assertEqual(parse_cache_bypass_stages("*"), frozenset(LLMStage))
+        with self.assertRaises(ValueError):
+            parse_cache_bypass_stages("answer,not_a_stage")
+
 
 if __name__ == "__main__":
     unittest.main()

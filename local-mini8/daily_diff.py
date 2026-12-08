@@ -828,6 +828,8 @@ def diff_runs(
     paired_warm_head: list[float] = []
     paired_e2e_base: list[float] = []
     paired_e2e_head: list[float] = []
+    paired_e2e_cold_base: list[float] = []
+    paired_e2e_cold_head: list[float] = []
     for pr in paired_rows:
         pkey = (pr["source_id"], pr["query_id"])
         b_row = base_dur_rows.get(pkey)
@@ -851,6 +853,11 @@ def diff_runs(
         if b_e2e is not None and h_e2e is not None:
             paired_e2e_base.append(b_e2e)
             paired_e2e_head.append(h_e2e)
+            b_ans_state = str((b_row or {}).get("answer_cache_state") or "")
+            h_ans_state = str((h_row or {}).get("answer_cache_state") or "")
+            if b_ans_state == "cold" and h_ans_state == "cold":
+                paired_e2e_cold_base.append(b_e2e)
+                paired_e2e_cold_head.append(h_e2e)
 
     def _dist_pair(b_vals: list[float], h_vals: list[float], digits: int = 2) -> dict[str, Any]:
         bd = compute_distribution(b_vals, digits=digits)
@@ -870,6 +877,7 @@ def diff_runs(
     ret_cold_cmp = _dist_pair(paired_cold_base, paired_cold_head, digits=1)
     ret_warm_cmp = _dist_pair(paired_warm_base, paired_warm_head, digits=1)
     e2e_cmp = _dist_pair(paired_e2e_base, paired_e2e_head, digits=3)
+    e2e_cold_cmp = _dist_pair(paired_e2e_cold_base, paired_e2e_cold_head, digits=3)
 
     # Choose fairest retrieval gate basis: matched cold/warm cache state -> local engine -> net retrieval
     if ret_cold_cmp["paired_count"] >= DEFAULT_LATENCY_GATE_MIN_SAMPLES:
@@ -963,6 +971,45 @@ def diff_runs(
             }
         )
 
+    base_hit_pct = (
+        float(base_meta["llm_cache_hit_rate_percent"])
+        if _is_finite_number(base_meta.get("llm_cache_hit_rate_percent"))
+        else None
+    )
+    head_hit_pct = (
+        float(head_meta["llm_cache_hit_rate_percent"])
+        if _is_finite_number(head_meta.get("llm_cache_hit_rate_percent"))
+        else None
+    )
+    hit_delta_pct = _opt_delta(base_hit_pct, head_hit_pct, 2)
+    cache_warnings: list[str] = []
+    if (base_hit_pct is not None and base_hit_pct > 0.0) or (
+        head_hit_pct is not None and head_hit_pct > 0.0
+    ):
+        cache_warnings.append("cache_hit_rate_nonzero")
+    if hit_delta_pct is not None and abs(hit_delta_pct) > 5.0:
+        cache_warnings.append("cache_hit_rate_diff_exceeds_5pct")
+    cache_comparable = len(cache_warnings) == 0
+    cache_comparability = {
+        "comparable": cache_comparable,
+        "status": (
+            "comparable" if cache_comparable else "not_comparable_due_to_cache"
+        ),
+        "warnings": cache_warnings,
+        "base_llm_cache_hit_rate_percent": base_hit_pct,
+        "head_llm_cache_hit_rate_percent": head_hit_pct,
+        "delta_llm_cache_hit_rate_percent": hit_delta_pct,
+        "message": (
+            ""
+            if cache_comparable
+            else (
+                f"LLM 缓存命中率 Base={_fmt_pct(base_hit_pct)} / Head={_fmt_pct(head_hit_pct)}"
+                f"（差值 {_fmt_pct(hit_delta_pct, signed=True)}）；含缓存命中的端到端/总耗时变化不可直接归因为算法加速，"
+                "请优先参考双冷/本地引擎口径或在 cache_mode=bypass 下复测。"
+            )
+        ),
+    }
+
     latency_comparison = {
         "write": {
             "base_mode": base_w_mode,
@@ -989,6 +1036,8 @@ def diff_runs(
         "retrieval_gate_basis": ret_gate_basis,
         "retrieval_gate": ret_gate_eval,
         "user_e2e_paired_seconds": e2e_cmp,
+        "user_e2e_paired_both_cold_seconds": e2e_cold_cmp,
+        "cache_comparability": cache_comparability,
     }
 
     cost_comparison = {
@@ -1261,11 +1310,29 @@ def render_daily_diff_markdown(diff_doc: Mapping[str, Any]) -> str:
         lr = lat_cmp.get("retrieval_paired_net_ms") or {}
         ll = lat_cmp.get("retrieval_paired_local_ms") or {}
         le = lat_cmp.get("user_e2e_paired_seconds") or {}
+        le_cold = lat_cmp.get("user_e2e_paired_both_cold_seconds") or {}
+        cache_cmp = lat_cmp.get("cache_comparability") or {}
         ret_basis_note = _fmt_latency_gate_basis_note(lat_cmp)
+        cache_warn_lines = (
+            [
+                f"> **⚠️ 时延不可直接对比（`{cache_cmp.get('status')}`）**：{cache_cmp.get('message')}",
+                "",
+            ]
+            if isinstance(cache_cmp, Mapping) and not cache_cmp.get("comparable", True)
+            else []
+        )
+        cold_e2e_lines = (
+            [
+                f"| 配对用户侧 E2E P50 / P95（s，双冷无缓存） | {le_cold.get('paired_count', 0)} | {_fmt_num((le_cold.get('base') or {}).get('p50'), digits=2)} / {_fmt_num((le_cold.get('base') or {}).get('p95'), digits=2)} | {_fmt_num((le_cold.get('head') or {}).get('p50'), digits=2)} / {_fmt_num((le_cold.get('head') or {}).get('p95'), digits=2)} | {_fmt_pct(le_cold.get('delta_p95_pct'), signed=True)} (P95) |",
+            ]
+            if (le_cold.get("paired_count") or 0) > 0
+            else []
+        )
         lines.extend(
             [
                 "## 配对时延对比（写入 / 检索 / 用户侧 E2E）",
                 "",
+                *cache_warn_lines,
                 *([] if not ret_basis_note else [f"> {ret_basis_note}", ""]),
                 "| 指标 | 样本数 | Base | Head | 相对变化 |",
                 "| --- | ---: | ---: | ---: | ---: |",
@@ -1274,6 +1341,7 @@ def render_daily_diff_markdown(diff_doc: Mapping[str, Any]) -> str:
                 f"| 配对检索净耗时 P50 / P95（ms） | {lr.get('paired_count', 0)} | {_fmt_num((lr.get('base') or {}).get('p50'), digits=1)} / {_fmt_num((lr.get('base') or {}).get('p95'), digits=1)} | {_fmt_num((lr.get('head') or {}).get('p50'), digits=1)} / {_fmt_num((lr.get('head') or {}).get('p95'), digits=1)} | {_fmt_pct(lr.get('delta_p95_pct'), signed=True)} (P95) |",
                 f"| 配对检索本地引擎 P50 / P95（ms） | {ll.get('paired_count', 0)} | {_fmt_num((ll.get('base') or {}).get('p50'), digits=1)} / {_fmt_num((ll.get('base') or {}).get('p95'), digits=1)} | {_fmt_num((ll.get('head') or {}).get('p50'), digits=1)} / {_fmt_num((ll.get('head') or {}).get('p95'), digits=1)} | {_fmt_pct(ll.get('delta_p95_pct'), signed=True)} (P95) |",
                 f"| 配对用户侧 E2E P50 / P95（s，不含判分） | {le.get('paired_count', 0)} | {_fmt_num((le.get('base') or {}).get('p50'), digits=2)} / {_fmt_num((le.get('base') or {}).get('p95'), digits=2)} | {_fmt_num((le.get('head') or {}).get('p50'), digits=2)} / {_fmt_num((le.get('head') or {}).get('p95'), digits=2)} | {_fmt_pct(le.get('delta_p95_pct'), signed=True)} (P95) |",
+                *cold_e2e_lines,
                 "",
             ]
         )
@@ -1575,6 +1643,8 @@ def render_daily_diff_html(
         lr_warm = lat_cmp.get("retrieval_paired_both_warm_ms") or {}
         ll = lat_cmp.get("retrieval_paired_local_ms") or {}
         le = lat_cmp.get("user_e2e_paired_seconds") or {}
+        le_cold = lat_cmp.get("user_e2e_paired_both_cold_seconds") or {}
+        cache_cmp = lat_cmp.get("cache_comparability") or {}
         lat_rows = [
             (
                 "写入单轮接口返回（ms/turn）",
@@ -1634,6 +1704,16 @@ def render_daily_diff_html(
                 le.get("delta_p95_pct"),
             ),
         ])
+        if (le_cold.get("paired_count") or 0) > 0:
+            lat_rows.append(
+                (
+                    "配对用户侧 E2E P50 / P95（s，双冷无缓存）",
+                    str(le_cold.get("paired_count", 0)),
+                    f"{_fmt_num((le_cold.get('base') or {}).get('p50'), digits=2)} / {_fmt_num((le_cold.get('base') or {}).get('p95'), digits=2)}",
+                    f"{_fmt_num((le_cold.get('head') or {}).get('p50'), digits=2)} / {_fmt_num((le_cold.get('head') or {}).get('p95'), digits=2)}",
+                    le_cold.get("delta_p95_pct"),
+                )
+            )
         lat_tr = "".join(
             f'<tr><td class="col-nowrap"><strong>{escape(lbl)}</strong></td>'
             f'<td class="num">{escape(cnt)}</td>'
@@ -1648,8 +1728,17 @@ def render_daily_diff_html(
             if lat_basis_note
             else ""
         )
+        cache_warn_html = (
+            '<div class="warn-banner" style="margin:8px 0">'
+            f'<strong>时延不可直接对比（<code>{escape(str(cache_cmp.get("status") or "not_comparable_due_to_cache"))}</code>）</strong>'
+            f'<div>{escape(str(cache_cmp.get("message") or ""))}</div>'
+            '</div>'
+            if isinstance(cache_cmp, Mapping) and not cache_cmp.get("comparable", True)
+            else ""
+        )
         lat_section_html = (
             '<h2>配对时延对比（下降为绿 / 上升为红）</h2>'
+            f'{cache_warn_html}'
             f'{lat_basis_html}'
             '<div class="scroll"><table><thead><tr>'
             '<th class="col-nowrap">时延指标</th><th class="num">配对样本</th>'

@@ -746,6 +746,63 @@ class UnifiedReportThemeTests(unittest.TestCase):
             self.assertIn("stacked-bar", report_html)
             self.assertIn('target="_blank" rel="noopener noreferrer">HTML</a>', summary_html)
 
+    def test_daily_diff_flags_cache_contamination_and_renders_warning_in_md_and_html(
+        self,
+    ) -> None:
+        base_doc = _make_report_doc(
+            run_date="2026-12-01",
+            commit="aaaa1111",
+            questions=[
+                _make_q("longmemeval", "q1", score=1.0, passed=True, diag_code="passed")
+            ],
+        )
+        head_doc = _make_report_doc(
+            run_date="2026-12-02",
+            commit="bbbb2222",
+            questions=[
+                _make_q("longmemeval", "q1", score=1.0, passed=True, diag_code="passed")
+            ],
+        )
+        base_doc["6_cache_hit_rate_stats"]["llm_cache"]["hit_rate_percent"] = 0.0
+        head_doc["6_cache_hit_rate_stats"]["llm_cache"]["hit_rate_percent"] = 82.5
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base_path = Path(tmp) / "base.json"
+            head_path = Path(tmp) / "head.json"
+            base_path.write_text(json.dumps(base_doc), encoding="utf-8")
+            head_path.write_text(json.dumps(head_doc), encoding="utf-8")
+
+            diff_doc = diff_runs(base_path, head_path)
+            cache_cmp = diff_doc["latency_comparison"]["cache_comparability"]
+            self.assertFalse(cache_cmp["comparable"])
+            self.assertEqual(cache_cmp["status"], "not_comparable_due_to_cache")
+            self.assertEqual(
+                set(cache_cmp["warnings"]),
+                {"cache_hit_rate_nonzero", "cache_hit_rate_diff_exceeds_5pct"},
+            )
+            self.assertEqual(cache_cmp["delta_llm_cache_hit_rate_percent"], 82.5)
+
+            md = render_daily_diff_markdown(diff_doc)
+            html = render_daily_diff_html(diff_doc)
+            self.assertIn("not_comparable_due_to_cache", md)
+            self.assertIn("not_comparable_due_to_cache", html)
+            self.assertIn('class="warn-banner"', html)
+
+            # Both runs at 0% cache hit rate -> comparable and no cache warning banner.
+            head_doc["6_cache_hit_rate_stats"]["llm_cache"]["hit_rate_percent"] = 0.0
+            head_path.write_text(json.dumps(head_doc), encoding="utf-8")
+            clean_diff = diff_runs(base_path, head_path)
+            clean_cmp = clean_diff["latency_comparison"]["cache_comparability"]
+            self.assertTrue(clean_cmp["comparable"])
+            self.assertEqual(clean_cmp["status"], "comparable")
+            self.assertEqual(clean_cmp["warnings"], [])
+            self.assertNotIn(
+                "not_comparable_due_to_cache", render_daily_diff_markdown(clean_diff)
+            )
+            self.assertNotIn(
+                "not_comparable_due_to_cache", render_daily_diff_html(clean_diff)
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

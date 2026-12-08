@@ -70,6 +70,9 @@ No schema extractor/evolver artifact exists
 
 ## Store And Cache Checks
 
+- Bind evaluation intent to cache mode (fail-closed):
+  - `latency_benchmark` and `variance_check` MUST use `cache_mode == "bypass"` for both LLM and embedding caches; otherwise mark the gate `BLOCKED`.
+  - `quality_replay` may use `read-write` / `read-only` cache and may selectively bypass stages via `EVAL_LLM_CACHE_BYPASS_STAGES` / `MINI8_LLM_CACHE_BYPASS_STAGES` (e.g. `answer,judge`) without altering `method_fingerprint`.
 - New construction semantics require a new store. Example: enabling schema extraction changes persisted objects, so B0 and TS cannot use the same memory store.
 - Answer/judge-only changes can reuse an already completed history/store when construction and retrieval membership are unchanged.
 - Do not reuse a store unless Redis, ES, and Milvus are all present and readable.

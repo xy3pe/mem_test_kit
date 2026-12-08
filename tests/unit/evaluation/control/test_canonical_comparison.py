@@ -436,6 +436,103 @@ class CanonicalComparisonTests(unittest.TestCase):
             output["groups"][0]["arms"]["A"]["query_upstream_requests"], 1
         )
 
+    def test_comparison_flags_not_comparable_due_to_cache_and_exposes_upstream_latency(
+        self,
+    ):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            arm_a = _report(
+                run_id="A",
+                feature_arm="A",
+                recall=0.5,
+                primary=0.5,
+                context_tokens=10,
+            )
+            arm_b = _report(
+                run_id="B",
+                feature_arm="B",
+                recall=0.6,
+                primary=0.6,
+                context_tokens=10,
+            )
+            arm_a["groups"][0]["metrics"].update(
+                {
+                    "cache": {"counts": {"bypass": 10}, "hit_rate": 0.0, "upstream_requests": 10},
+                    "cache_hit_rate": 0.0,
+                    "latency_ms": {"count": 10, "p50": 200.0},
+                    "wall_latency_ms": {"count": 10, "p50": 200.0},
+                    "upstream_latency_ms": {"count": 10, "p50": 200.0},
+                    "upstream_sample_count": 10,
+                }
+            )
+            arm_b["groups"][0]["metrics"].update(
+                {
+                    "cache": {
+                        "counts": {"hit": 5, "miss": 5},
+                        "hit_rate": 0.5,
+                        "upstream_requests": 5,
+                    },
+                    "cache_hit_rate": 0.5,
+                    "latency_ms": {"count": 10, "p50": 50.0},
+                    "wall_latency_ms": {"count": 10, "p50": 50.0},
+                    "upstream_latency_ms": {"count": 5, "p50": 190.0},
+                    "upstream_sample_count": 5,
+                }
+            )
+            path_a = root / "a.json"
+            path_b = root / "b.json"
+            path_a.write_text(json.dumps(arm_a), encoding="utf-8")
+            path_b.write_text(json.dumps(arm_b), encoding="utf-8")
+
+            output = build_canonical_comparison(
+                [ArmSpec("A", path_a), ArmSpec("B", path_b)]
+            )
+            group = output["groups"][0]
+            self.assertEqual(group["arms"]["B"]["wall_latency_ms"], 50.0)
+            self.assertEqual(group["arms"]["B"]["upstream_latency_ms"], 190.0)
+            self.assertEqual(group["arms"]["B"]["upstream_sample_count"], 5)
+            self.assertEqual(group["arms"]["B"]["cache_hit_rate"], 0.5)
+            delta = group["deltas"]["A->B"]
+            self.assertEqual(delta["wall_latency_ms"], -150.0)
+            self.assertEqual(delta["upstream_latency_ms"], -10.0)
+            self.assertEqual(
+                delta["latency_comparability"]["status"],
+                "not_comparable_due_to_cache",
+            )
+            self.assertFalse(delta["latency_comparability"]["comparable"])
+            self.assertEqual(
+                set(delta["latency_comparability"]["warnings"]),
+                {"cache_hit_rate_nonzero", "cache_hit_rate_diff_exceeds_5pct"},
+            )
+            self.assertEqual(
+                output["latency_comparability"]["A->B"]["status"],
+                "not_comparable_due_to_cache",
+            )
+            md = render_markdown(output)
+            self.assertIn("not_comparable_due_to_cache", md)
+            self.assertIn("upstream ms (n)", md)
+
+            # Both arms at 0% cache hit rate -> comparable.
+            arm_b["groups"][0]["metrics"]["cache"] = {
+                "counts": {"bypass": 10},
+                "hit_rate": 0.0,
+                "upstream_requests": 10,
+            }
+            arm_b["groups"][0]["metrics"]["cache_hit_rate"] = 0.0
+            path_b.write_text(json.dumps(arm_b), encoding="utf-8")
+            clean = build_canonical_comparison(
+                [ArmSpec("A", path_a), ArmSpec("B", path_b)]
+            )
+            self.assertTrue(
+                clean["groups"][0]["deltas"]["A->B"]["latency_comparability"][
+                    "comparable"
+                ]
+            )
+            self.assertEqual(
+                clean["latency_comparability"]["A->B"]["status"], "comparable"
+            )
+            self.assertNotIn("not_comparable_due_to_cache", render_markdown(clean))
+
 
 if __name__ == "__main__":
     unittest.main()

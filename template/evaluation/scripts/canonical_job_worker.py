@@ -1132,6 +1132,9 @@ def _collect_query_usage(
             "missing_usage": 0,
             "latency_ms_sum": 0.0,
             "latency_ms_max": 0.0,
+            "upstream_latency_ms_sum": 0.0,
+            "upstream_latency_ms_max": 0.0,
+            "upstream_latency_count": 0,
             "cache": {"hit": 0, "miss": 0, "bypass": 0, "unknown": 0},
         }
 
@@ -1177,6 +1180,12 @@ def _collect_query_usage(
                 target["latency_ms_max"] = max(
                     target["latency_ms_max"], float(latency)
                 )
+                if cache_status != "hit":
+                    target["upstream_latency_ms_sum"] += float(latency)
+                    target["upstream_latency_ms_max"] = max(
+                        target["upstream_latency_ms_max"], float(latency)
+                    )
+                    target["upstream_latency_count"] += 1
         usage = row.get("usage") or {}
         prompt = usage.get("prompt_tokens")
         completion = usage.get("completion_tokens")
@@ -1647,6 +1656,34 @@ def _query_job(args: argparse.Namespace) -> int:
                         ),
                         "answer_latency_ms": execution.answer_latency_ms,
                         "judge_latency_ms": execution.judge_latency_ms,
+                        **(
+                            {
+                                "answer_upstream_latency_ms": float(
+                                    usage["by_stage"]["answer"][
+                                        "upstream_latency_ms_sum"
+                                    ]
+                                )
+                            }
+                            if usage.get("by_stage", {})
+                            .get("answer", {})
+                            .get("upstream_latency_count", 0)
+                            > 0
+                            else {}
+                        ),
+                        **(
+                            {
+                                "judge_upstream_latency_ms": float(
+                                    usage["by_stage"]["judge"][
+                                        "upstream_latency_ms_sum"
+                                    ]
+                                )
+                            }
+                            if usage.get("by_stage", {})
+                            .get("judge", {})
+                            .get("upstream_latency_count", 0)
+                            > 0
+                            else {}
+                        ),
                         "retrieved_context_count": float(len(contents)),
                         **_sut_usage_metrics(sut_usage),
                         **{
@@ -1661,13 +1698,21 @@ def _query_job(args: argparse.Namespace) -> int:
                         },
                     },
                 )
+                wall_latency_ms = (
+                    public_wall_ms
+                    + execution.answer_latency_ms
+                    + execution.judge_latency_ms
+                )
+                has_cache_hit = int(usage.get("cache", {}).get("hit", 0)) > 0
+                upstream_latency_ms = (
+                    wall_latency_ms
+                    if (evaluation.cache_status != "hit" and not has_cache_hit)
+                    else None
+                )
                 evaluation = replace(
                     evaluation,
-                    latency_ms=(
-                        public_wall_ms
-                        + execution.answer_latency_ms
-                        + execution.judge_latency_ms
-                    ),
+                    latency_ms=wall_latency_ms,
+                    upstream_latency_ms=upstream_latency_ms,
                 )
                 rows[str(top_k)].update(
                     {

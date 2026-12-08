@@ -10,6 +10,9 @@ from pathlib import Path
 from typing import Any
 
 
+CACHE_HIT_RATE_DIFF_WARN_THRESHOLD = 0.05
+
+
 class CanonicalComparisonError(RuntimeError):
     """Canonical reports cannot be compared without changing evaluation semantics."""
 
@@ -173,11 +176,35 @@ def _group_summary(
         "answer_latency_ms": _metric_value(
             group, ("extra_metrics", "answer_latency_ms", "mean")
         ),
+        "answer_upstream_latency_ms": _metric_value(
+            group, ("extra_metrics", "answer_upstream_latency_ms", "mean")
+        ),
         "judge_latency_ms": _metric_value(
             group, ("extra_metrics", "judge_latency_ms", "mean")
         ),
+        "judge_upstream_latency_ms": _metric_value(
+            group, ("extra_metrics", "judge_upstream_latency_ms", "mean")
+        ),
         "total_query_latency_ms": _metric_value(
             group, ("latency_ms", "p50")
+        ),
+        "wall_latency_ms": (
+            _metric_value(group, ("wall_latency_ms", "p50"))
+            if _metric_value(group, ("wall_latency_ms", "p50")) is not None
+            else _metric_value(group, ("latency_ms", "p50"))
+        ),
+        "upstream_latency_ms": _metric_value(
+            group, ("upstream_latency_ms", "p50")
+        ),
+        "upstream_sample_count": (
+            _metric_value(group, ("upstream_sample_count",))
+            if _metric_value(group, ("upstream_sample_count",)) is not None
+            else _metric_value(group, ("upstream_latency_ms", "count"))
+        ),
+        "cache_hit_rate": (
+            _metric_value(group, ("cache_hit_rate",))
+            if _metric_value(group, ("cache_hit_rate",)) is not None
+            else _metric_value(group, ("cache", "hit_rate"))
         ),
         "query_prompt_tokens": _metric_value(
             group, ("usage", "prompt_tokens")
@@ -205,6 +232,19 @@ def _group_summary(
                     ),
                 }
             )
+            if result.get("cache_hit_rate") is None and isinstance(
+                total.get("cache"), Mapping
+            ):
+                cache_counts = total["cache"]
+                total_calls = sum(
+                    int(value)
+                    for value in cache_counts.values()
+                    if isinstance(value, int) and not isinstance(value, bool)
+                )
+                if total_calls > 0:
+                    result["cache_hit_rate"] = (
+                        int(cache_counts.get("hit", 0)) / total_calls
+                    )
     return result
 
 
@@ -244,6 +284,8 @@ def _empty_query_cost() -> dict[str, Any]:
         "upstream_total_tokens": 0,
         "upstream_requests": 0,
         "latency_ms_sum": 0.0,
+        "upstream_latency_ms_sum": 0.0,
+        "upstream_latency_count": 0,
         "cache": {"hit": 0, "miss": 0, "bypass": 0, "unknown": 0},
     }
 
@@ -261,6 +303,9 @@ def _add_query_cost(target: dict[str, Any], row: Mapping[str, Any]) -> None:
     elapsed = row.get("elapsed_ms")
     if isinstance(elapsed, (int, float)) and not isinstance(elapsed, bool):
         target["latency_ms_sum"] += float(elapsed)
+        if cache_status != "hit":
+            target["upstream_latency_ms_sum"] += float(elapsed)
+            target["upstream_latency_count"] += 1
     usage = row.get("usage")
     if not isinstance(usage, Mapping):
         target["missing_usage"] += 1
@@ -393,6 +438,68 @@ def _cost_summary(
     }
 
 
+def _latency_comparability(
+    before_hit_rate: float | None,
+    after_hit_rate: float | None,
+) -> dict[str, Any]:
+    warnings: list[str] = []
+    before = (
+        float(before_hit_rate)
+        if isinstance(before_hit_rate, (int, float))
+        and not isinstance(before_hit_rate, bool)
+        else None
+    )
+    after = (
+        float(after_hit_rate)
+        if isinstance(after_hit_rate, (int, float))
+        and not isinstance(after_hit_rate, bool)
+        else None
+    )
+    if (before is not None and before > 0.0) or (
+        after is not None and after > 0.0
+    ):
+        warnings.append("cache_hit_rate_nonzero")
+    delta = (
+        after - before
+        if before is not None and after is not None
+        else None
+    )
+    if delta is not None and abs(delta) > CACHE_HIT_RATE_DIFF_WARN_THRESHOLD:
+        warnings.append("cache_hit_rate_diff_exceeds_5pct")
+    comparable = len(warnings) == 0
+    return {
+        "comparable": comparable,
+        "status": "comparable" if comparable else "not_comparable_due_to_cache",
+        "warnings": warnings,
+        "hit_rate_before": before,
+        "hit_rate_after": after,
+        "hit_rate_delta": delta,
+    }
+
+
+def _arm_cache_hit_rate(arm: ArmReport) -> float | None:
+    hits = 0
+    total = 0
+    for group in arm.groups:
+        metrics = group.get("metrics")
+        if not isinstance(metrics, Mapping):
+            continue
+        cache = metrics.get("cache")
+        if not isinstance(cache, Mapping):
+            continue
+        counts = cache.get("counts")
+        if not isinstance(counts, Mapping):
+            continue
+        for key, value in counts.items():
+            if isinstance(value, int) and not isinstance(value, bool):
+                total += value
+                if key == "hit":
+                    hits += value
+    if total > 0:
+        return hits / total
+    return None
+
+
 def _delta(current: Mapping[str, Any], previous: Mapping[str, Any]) -> dict[str, Any]:
     names = (
         "event_recall",
@@ -405,19 +512,33 @@ def _delta(current: Mapping[str, Any], previous: Mapping[str, Any]) -> dict[str,
         "memory_retrieval_e2e_wall_ms",
         "storage_recall_wall_ms",
         "answer_latency_ms",
+        "answer_upstream_latency_ms",
         "judge_latency_ms",
+        "judge_upstream_latency_ms",
         "total_query_latency_ms",
+        "wall_latency_ms",
+        "upstream_latency_ms",
+        "cache_hit_rate",
         "query_prompt_tokens",
         "query_completion_tokens",
         "query_total_tokens",
         "query_upstream_requests",
     )
-    values: dict[str, float] = {}
+    values: dict[str, Any] = {}
     for name in names:
         before = previous.get(name)
         after = current.get(name)
-        if isinstance(before, (int, float)) and isinstance(after, (int, float)):
+        if (
+            isinstance(before, (int, float))
+            and not isinstance(before, bool)
+            and isinstance(after, (int, float))
+            and not isinstance(after, bool)
+        ):
             values[name] = float(after) - float(before)
+    values["latency_comparability"] = _latency_comparability(
+        previous.get("cache_hit_rate"),
+        current.get("cache_hit_rate"),
+    )
     return values
 
 
@@ -516,6 +637,15 @@ def build_canonical_comparison(
             }
         )
 
+    arm_hit_rates = {arm.name: _arm_cache_hit_rate(arm) for arm in arms}
+    overall_latency_comparability = {
+        f"{previous.name}->{current.name}": _latency_comparability(
+            arm_hit_rates[previous.name],
+            arm_hit_rates[current.name],
+        )
+        for previous, current in zip(arms, arms[1:])
+    }
+
     return {
         "schema_version": 1,
         "report_kind": "canonical_comparison",
@@ -532,6 +662,7 @@ def build_canonical_comparison(
                 "query_count": arm.payload.get("query_count"),
                 "query_cutoff_count": arm.payload.get("query_cutoff_count"),
                 "status_counts": dict(arm.payload.get("status_counts", {})),
+                "cache_hit_rate": arm_hit_rates[arm.name],
                 "cost": _cost_summary(
                     arm, audited_query_costs[arm.name]
                 ),
@@ -543,6 +674,7 @@ def build_canonical_comparison(
             "query_manifest_sha256": reference.get("query_manifest_sha256"),
             "frozen_manifest_sha256": reference.get("frozen_manifest_sha256"),
         },
+        "latency_comparability": overall_latency_comparability,
         "groups": group_rows,
     }
 
@@ -570,6 +702,28 @@ def render_markdown(payload: Mapping[str, Any]) -> str:
             f"`{arm.get('method_fingerprint')}` | {_fmt(arm.get('query_count'))} | "
             f"`{json.dumps(arm.get('status_counts', {}), sort_keys=True)}` |"
         )
+    overall_lat_cmp = payload.get("latency_comparability")
+    if isinstance(overall_lat_cmp, Mapping):
+        warn_lines = [
+            f"- `{pair}`: **{info.get('status')}** "
+            f"(before={_fmt(info.get('hit_rate_before'))}, "
+            f"after={_fmt(info.get('hit_rate_after'))}, "
+            f"warnings={','.join(info.get('warnings') or ())})"
+            for pair, info in overall_lat_cmp.items()
+            if isinstance(info, Mapping) and not info.get("comparable", True)
+        ]
+        if warn_lines:
+            lines.extend(
+                [
+                    "",
+                    "> **Latency comparability warning (`not_comparable_due_to_cache`)**: "
+                    "cache hits are present or differ across arms; do not interpret wall latency "
+                    "deltas as algorithm speedups without checking `upstream_latency_ms` or running "
+                    "with `cache_mode=bypass`.",
+                    "",
+                    *warn_lines,
+                ]
+            )
     lines.extend(
         [
             "",
@@ -644,14 +798,20 @@ def render_markdown(payload: Mapping[str, Any]) -> str:
             "## Effect by source and task family",
             "",
             "| source | family | raw family | N | arm | recall | precision | hit | primary | "
-            "context tokens | search ms | storage ms | query tokens |",
+            "context tokens | search ms | storage ms | wall ms | upstream ms (n) | cache hit | query tokens |",
             "| --- | --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | "
-            "---: | ---: | ---: |",
+            "---: | ---: | ---: | ---: | ---: | ---: |",
         ]
     )
     for group in payload["groups"]:
         for name in names:
             values = group["arms"][name]
+            upstream_txt = (
+                f"{_fmt(values.get('upstream_latency_ms'))} "
+                f"({_fmt(values.get('upstream_sample_count'))})"
+                if values.get("upstream_latency_ms") is not None
+                else f"— ({_fmt(values.get('upstream_sample_count'))})"
+            )
             lines.append(
                 f"| {group['source_id']} | {group['canonical_family']} | "
                 f"{group.get('raw_family', '')} | "
@@ -661,19 +821,28 @@ def render_markdown(payload: Mapping[str, Any]) -> str:
                 f"{_fmt(values['answer_context_tokens'])} | "
                 f"{_fmt(values['memory_retrieval_e2e_wall_ms'])} | "
                 f"{_fmt(values['storage_recall_wall_ms'])} | "
+                f"{_fmt(values.get('wall_latency_ms'))} | "
+                f"{upstream_txt} | "
+                f"{_fmt(values.get('cache_hit_rate'))} | "
                 f"{_fmt(values['query_total_tokens'])} |"
             )
     lines.extend(
         [
             "",
             "| source | family | raw family | N | delta | recall | precision | hit | primary | "
-            "context tokens | search ms | query tokens |",
+            "context tokens | search ms | wall ms | upstream ms | latency status | query tokens |",
             "| --- | --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | "
-            "---: |",
+            "---: | ---: | ---: | --- | ---: |",
         ]
     )
     for group in payload["groups"]:
         for delta_name, delta in group["deltas"].items():
+            lat_cmp = delta.get("latency_comparability")
+            lat_status = (
+                str(lat_cmp.get("status", "comparable"))
+                if isinstance(lat_cmp, Mapping)
+                else "comparable"
+            )
             lines.append(
                 f"| {group['source_id']} | {group['canonical_family']} | "
                 f"{group.get('raw_family', '')} | "
@@ -684,6 +853,9 @@ def render_markdown(payload: Mapping[str, Any]) -> str:
                 f"{_fmt(delta.get('primary_metric_value'))} | "
                 f"{_fmt(delta.get('answer_context_tokens'))} | "
                 f"{_fmt(delta.get('memory_retrieval_e2e_wall_ms'))} | "
+                f"{_fmt(delta.get('wall_latency_ms'))} | "
+                f"{_fmt(delta.get('upstream_latency_ms'))} | "
+                f"{lat_status} | "
                 f"{_fmt(delta.get('query_total_tokens'))} |"
             )
     lines.append("")

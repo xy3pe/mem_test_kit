@@ -50,9 +50,11 @@ Keep real keys secret. Report key counts and file paths, never key contents.
    - Compare the intended arm and baseline query IDs. Paired comparison requires identical query IDs, history IDs, and family mappings.
 
 5. **Verify stores, cache, and execution policy.**
-   - Decide whether this arm can reuse a previous memory store or response cache. If construction semantics changed, create a new store; if only answer/judge semantics changed, do not rebuild history.
+   - Classify the **evaluation intent**: `quality_replay` (accuracy/ablation/regression), `latency_benchmark` (wall/upstream latency measurement), or `variance_check` (stability/non-determinism measurement).
+   - **Fail-closed cache-intent rule**: When intent is `latency_benchmark` or `variance_check`, require `cache_mode == "bypass"` (both LLM and embedding caches bypassed); any non-bypass cache mode is a hard **BLOCKED** condition.
+   - For `quality_replay`, decide whether this arm can reuse a previous memory store or response cache. If construction semantics changed, create a new store; if only answer/judge semantics changed, do not rebuild history. Optionally record runtime-only per-stage cache bypass (`EVAL_LLM_CACHE_BYPASS_STAGES` / `MINI8_LLM_CACHE_BYPASS_STAGES`, e.g., `answer,judge`) when verifying live QA/Judge behavior while preserving construction cache.
    - Record Redis, Elasticsearch, and Milvus namespace identity and retention/deletion policy. A memory store is not reusable unless Redis plus all indexes are available and manifests match.
-   - Record cache mode, cache path, reader/writer policy, and expected hit/miss behavior for this arm.
+   - Record cache mode, per-stage bypass list (if any), cache path, reader/writer policy, and expected hit/miss behavior for this arm. Note that any non-zero `cache_hit_rate` marks latency diffs as `not_comparable_due_to_cache`.
    - Record workers, global LLM and embedding concurrency, per-key inflight/RPM/TPM, cooldown, lease, timeout, and retry budget. These are operational values and must be isolated from method identity.
    - Check Gateway and backend capacity before a full run. Use an isolated smoke when the feature chain has not already been proven.
 

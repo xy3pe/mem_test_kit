@@ -680,6 +680,33 @@ class DailyReportTests(unittest.TestCase):
                 loaded["report_content_sha256"], report["report_content_sha256"]
             )
 
+    def test_upstream_only_stage_latencies_exclude_cache_hits(self) -> None:
+        data = _sample_run_data(cutoffs=(50,), primary_cutoff=50)
+        report = build_daily_report(data, generated_at="2026-11-30T02:05:00+08:00")
+        s5 = report["5_question_duration_by_stage"]
+        upstream = s5["summary"]["upstream_only_by_stage_seconds"]
+        # In _sample_run_data: q1/q2/q3 answers are cold (1.2s, 1.1s, 2.0s);
+        # q1 judge is warm/hit (0.5s) while q2/q3 judges are cold (0.6s, 1.0s).
+        self.assertEqual(upstream["answer"]["wall_sample_count"], 3)
+        self.assertEqual(upstream["answer"]["upstream_sample_count"], 3)
+        self.assertEqual(upstream["answer"]["cache_hit_rate_percent"], 0.0)
+        self.assertEqual(upstream["judge"]["wall_sample_count"], 3)
+        self.assertEqual(upstream["judge"]["upstream_sample_count"], 2)
+        self.assertAlmostEqual(
+            upstream["judge"]["cache_hit_rate_percent"], 33.33, places=2
+        )
+        self.assertAlmostEqual(upstream["judge"]["mean"], 0.8, places=4)
+        self.assertAlmostEqual(
+            s5["summary"]["by_stage_seconds"]["judge"]["mean"], 0.7, places=4
+        )
+        self.assertEqual(upstream["query_total"]["wall_sample_count"], 3)
+        self.assertEqual(upstream["query_total"]["upstream_sample_count"], 2)
+        lp_up = s5["latency_profile"]["llm_upstream"]
+        self.assertEqual(lp_up["answer_cold_count"], 3)
+        self.assertEqual(lp_up["answer_warm_count"], 0)
+        self.assertEqual(lp_up["judge_cold_count"], 2)
+        self.assertEqual(lp_up["judge_warm_count"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()
