@@ -144,16 +144,19 @@ class LLMResponseCacheIntegrationTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.stop_runtime()
 
-    def post(self, payload, *, profile="exact-chat-v1"):
+    def post(self, payload, *, profile="exact-chat-v1", cache_action=None):
+        headers = {
+            "Authorization": "Bearer mem2-extract",
+            "X-Mem2-Correlation-Id": "cache-test",
+            "X-Mem2-Cache-Profile": profile,
+            "X-Mem2-Request-Timeout-Ms": "5000",
+        }
+        if cache_action is not None:
+            headers["X-Mem2-Cache-Action"] = cache_action
         return httpx.post(
             f"http://127.0.0.1:{self.server.server_port}/v1/chat/completions",
             json=payload,
-            headers={
-                "Authorization": "Bearer mem2-extract",
-                "X-Mem2-Correlation-Id": "cache-test",
-                "X-Mem2-Cache-Profile": profile,
-                "X-Mem2-Request-Timeout-Ms": "5000",
-            },
+            headers=headers,
             timeout=6,
         )
 
@@ -309,6 +312,95 @@ class LLMResponseCacheIntegrationTests(unittest.TestCase):
         self.assertEqual(self.runtime.health()["revision"], 1)
         self.assertEqual(self.runtime.snapshot()["policy"]["cache_mode"], "bypass")
         self.assertIsNone(self.runtime.response_cache)
+
+    def test_cache_action_refresh_replaces_dirty_row_and_readonly_downgrades(
+        self,
+    ) -> None:
+        self.start_runtime("read-write")
+        dirty_body = response_body(content="corrupt-not-json")
+        clean_body = response_body(content='[{"content":"healed"}]')
+        self.upstream.reply(200, raw_body=dirty_body)
+
+        # 1. Seed cache with dirty response.
+        first = self.post(request_payload())
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(first.headers["X-Mem2-Cache-Status"], "miss")
+        self.assertEqual(first.headers["X-Mem2-Cache-Action"], "default")
+        key_hex = first.headers["X-Mem2-Cache-Key-Sha256"]
+        self.assertEqual(len(key_hex), 64)
+        self.wait_cache_idle()
+
+        # 2. Normal lookup hits dirty row.
+        second = self.post(request_payload())
+        self.assertEqual(second.headers["X-Mem2-Cache-Status"], "hit")
+        self.assertEqual(second.content, dirty_body)
+        self.assertEqual(len(self.upstream.requests), 1)
+
+        # 3. Unknown action fails closed with 400.
+        bad = self.post(request_payload(), cache_action="nuke")
+        self.assertEqual(bad.status_code, 400)
+        self.assertIn("invalid_cache_action", bad.text)
+
+        # 4. Refresh skips lookup, hits upstream once, and replaces dirty row.
+        self.upstream.reply(200, raw_body=clean_body)
+        refreshed = self.post(request_payload(), cache_action="refresh")
+        self.assertEqual(refreshed.status_code, 200)
+        self.assertEqual(refreshed.headers["X-Mem2-Cache-Status"], "miss")
+        self.assertEqual(refreshed.headers["X-Mem2-Cache-Action"], "refresh")
+        self.assertEqual(refreshed.headers["X-Mem2-Cache-Key-Sha256"], key_hex)
+        self.assertEqual(refreshed.content, clean_body)
+        self.assertEqual(len(self.upstream.requests), 2)
+        cache_snap = self.wait_cache_idle()
+        self.assertEqual(cache_snap["refreshes"], 1)
+        self.assertEqual(cache_snap["write_replaced"], 1)
+        self.assertTrue(cache_snap["balanced"])
+
+        # 5. Subsequent normal lookup hits healed row and audits provenance.
+        fourth = self.post(request_payload())
+        self.assertEqual(fourth.headers["X-Mem2-Cache-Status"], "hit")
+        self.assertEqual(fourth.content, clean_body)
+        self.assertEqual(len(self.upstream.requests), 2)
+        audit_rows = [
+            json.loads(line)
+            for line in (self.root / "runtime/llm-audit.jsonl")
+            .read_text(encoding="utf-8")
+            .splitlines()
+        ]
+        hit_rows = [r for r in audit_rows if r.get("event") == "proxy_cache_hit"]
+        self.assertEqual(hit_rows[-1]["cached_upstream_id"], "primary")
+        self.assertEqual(hit_rows[-1]["cached_provider_model"], "GLM-test")
+        self.assertIsNotNone(hit_rows[-1]["cached_orig_upstream_elapsed_ms"])
+        self.assertEqual(hit_rows[-1]["cache_key_sha256"], key_hex)
+        refresh_rows = [
+            r
+            for r in audit_rows
+            if r.get("event") == "proxy_request"
+            and r.get("cache_action") == "refresh"
+        ]
+        self.assertEqual(len(refresh_rows), 1)
+
+        # 6. Explicit bypass action skips lookup and write.
+        bypass_body = response_body(content='[{"content":"bypassed"}]')
+        self.upstream.reply(200, raw_body=bypass_body)
+        bypassed = self.post(request_payload(), cache_action="bypass")
+        self.assertEqual(bypassed.headers["X-Mem2-Cache-Status"], "bypass")
+        self.assertEqual(bypassed.headers["X-Mem2-Cache-Action"], "bypass")
+        self.assertEqual(bypassed.content, bypass_body)
+        self.assertEqual(len(self.upstream.requests), 3)
+
+        # 7. In read-only mode, refresh downgrades to bypass and never overwrites SQLite.
+        self.stop_runtime()
+        self.start_runtime("read-only")
+        ro_fresh_body = response_body(content='[{"content":"ro-fresh"}]')
+        self.upstream.reply(200, raw_body=ro_fresh_body)
+        ro_resp = self.post(request_payload(), cache_action="refresh")
+        self.assertEqual(ro_resp.status_code, 200)
+        self.assertEqual(ro_resp.headers["X-Mem2-Cache-Status"], "bypass")
+        self.assertEqual(ro_resp.headers["X-Mem2-Cache-Action"], "refresh")
+        self.assertEqual(ro_resp.content, ro_fresh_body)
+        still_clean = self.post(request_payload())
+        self.assertEqual(still_clean.headers["X-Mem2-Cache-Status"], "hit")
+        self.assertEqual(still_clean.content, clean_body)
 
 
 if __name__ == "__main__":

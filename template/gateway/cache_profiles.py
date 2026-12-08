@@ -9,7 +9,7 @@ from typing import Any, Mapping
 
 
 CACHE_KEY_VERSION = 2
-CACHE_DB_SCHEMA_VERSION = 1
+CACHE_DB_SCHEMA_VERSION = 2
 
 
 class CacheProfileError(ValueError):

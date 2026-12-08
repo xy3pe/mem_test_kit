@@ -13,10 +13,12 @@ class CacheMetrics:
         self.hits = 0
         self.misses = 0
         self.bypasses = 0
+        self.refreshes = 0
         self.read_errors = 0
         self.write_eligible = 0
         self.write_inserted = 0
         self.write_existing = 0
+        self.write_replaced = 0
         self.write_dropped = 0
         self.write_errors = 0
         self.lookup_elapsed_ms = 0.0
@@ -24,6 +26,10 @@ class CacheMetrics:
     def bypass(self) -> None:
         with self._lock:
             self.bypasses += 1
+
+    def refresh(self) -> None:
+        with self._lock:
+            self.refreshes += 1
 
     def lookup(self, *, hit: bool, elapsed_ms: float) -> None:
         with self._lock:
@@ -48,6 +54,8 @@ class CacheMetrics:
                 self.write_inserted += 1
             elif kind == "existing":
                 self.write_existing += 1
+            elif kind == "replaced":
+                self.write_replaced += 1
             else:
                 raise ValueError(f"unknown cache write result: {kind}")
 
@@ -65,10 +73,12 @@ class CacheMetrics:
             self.hits = 0
             self.misses = 0
             self.bypasses = 0
+            self.refreshes = 0
             self.read_errors = 0
             self.write_eligible = 0
             self.write_inserted = 0
             self.write_existing = 0
+            self.write_replaced = 0
             self.write_dropped = 0
             self.write_errors = 0
             self.lookup_elapsed_ms = 0.0
@@ -80,7 +90,9 @@ class CacheMetrics:
         mode: str,
     ) -> dict[str, Any]:
         with self._lock:
-            accounted = self.write_inserted + self.write_existing
+            accounted = (
+                self.write_inserted + self.write_existing + self.write_replaced
+            )
             balanced = self.write_eligible == accounted
             complete = (
                 pending_writes == 0
@@ -99,10 +111,12 @@ class CacheMetrics:
                 "hits": self.hits,
                 "misses": self.misses,
                 "bypasses": self.bypasses,
+                "refreshes": self.refreshes,
                 "read_errors": self.read_errors,
                 "write_eligible": self.write_eligible,
                 "write_inserted": self.write_inserted,
                 "write_existing": self.write_existing,
+                "write_replaced": self.write_replaced,
                 "write_dropped": self.write_dropped,
                 "write_errors": self.write_errors,
                 "pending_writes": max(0, int(pending_writes)),

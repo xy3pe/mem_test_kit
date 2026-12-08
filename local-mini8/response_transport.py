@@ -509,8 +509,20 @@ def has_reasoning(data: Any) -> bool:
     return False
 
 
-def tagged(response: HttpResponse, status: str) -> HttpResponse:
-    headers = {**response.headers, "X-Mem2-Cache-Status": status}
+def tagged(
+    response: HttpResponse,
+    status: str,
+    *,
+    cache_action: str = "default",
+    cache_key_sha256: str = "",
+) -> HttpResponse:
+    headers = {
+        **response.headers,
+        "X-Mem2-Cache-Status": status,
+        "X-Mem2-Cache-Action": cache_action,
+    }
+    if cache_key_sha256:
+        headers["X-Mem2-Cache-Key-Sha256"] = cache_key_sha256
     if isinstance(response, HttpResponse):
         return HttpResponse(
             response.status_code,
@@ -716,8 +728,24 @@ class LocalTransport:
     ) -> HttpResponse:
         mode = self._effective_llm_cache_mode()
         profile = str(headers.get("X-Mem2-Cache-Profile") or "").strip()
+        cache_action = (
+            str(headers.get("X-Mem2-Cache-Action") or "default").strip().lower()
+            or "default"
+        )
+        if cache_action not in {"default", "bypass", "refresh"}:
+            row["bypass"] = 1
+            return tagged(
+                error_response(
+                    "invalid_cache_action",
+                    status_code=400,
+                    message=f"unknown X-Mem2-Cache-Action value {cache_action!r}",
+                ),
+                "bypass",
+                cache_action=cache_action,
+            )
+        row["cache_action"] = cache_action
         stage = LLMStage(headers["X-Mem2-Stage"])
-        if profile:
+        if profile and cache_action != "bypass":
             try:
                 cache_profile(profile)
             except CacheProfileError as exc:
@@ -729,19 +757,25 @@ class LocalTransport:
                         message=str(exc),
                     ),
                     "bypass",
+                    cache_action=cache_action,
                 )
         identity = None
-        if profile and mode != "bypass":
+        cache_key_sha256 = ""
+        raw_model_str = ""
+        if profile and cache_action != "bypass" and mode != "bypass":
             try:
                 raw_model = payload.get("model") if isinstance(payload, Mapping) else None
                 if not isinstance(raw_model, str) or not raw_model.strip():
                     raise CacheProfileError("cacheable request must contain a non-empty string model")
+                raw_model_str = raw_model.strip()
                 body = canonical_json_bytes(payload)
                 cache_ns = os.getenv("MINI8_CACHE_MODEL_ID", "").strip()
                 namespace = f"{cache_ns}|{raw_model}" if cache_ns else f"{url}|{raw_model}"
                 identity = prepare_cache_request(
                     profile, body, canonical_model_id=namespace
                 )
+                cache_key_sha256 = identity.cache_key.hex()
+                row["cache_key_sha256"] = cache_key_sha256
             except CacheProfileError as exc:
                 row["bypass"] = 1
                 return tagged(
@@ -751,43 +785,59 @@ class LocalTransport:
                         message=str(exc),
                     ),
                     "bypass",
+                    cache_action=cache_action,
                 )
-            row["lookups"] = 1
-            store = llm_store(read_only=(mode == "read-only"))
-            cached = store.lookup(
-                identity.cache_key,
-                expected_source_count=identity.source_count,
-                allow_self_heal=(mode == "read-write"),
-            )
-            if cached is not None:
-                hit = HttpResponse(200, {}, cached.body)
-                try:
-                    cached_doc = hit.json()
-                except ValueError:
-                    if mode == "read-write":
-                        store.evict_corrupt_row(identity.cache_key)
-                    cached = None
-                    cached_doc = None
-            if cached is not None and cached_doc is not None:
-                row["hits"] = 1
-                if not self._effective_allow_thinking() and has_reasoning(cached_doc):
-                    row["reasoning_violation"] = True
-                    return tagged(error_response("thinking_mode_active"), "hit")
-                cached_usage = (
-                    cached_doc.get("usage")
-                    if isinstance(cached_doc, Mapping)
-                    else None
-                ) or {}
-                if isinstance(cached_usage, dict) and cached_usage:
-                    row["cached_usage"] = cached_usage
-                row["prompt_length"] = (
-                    cached_usage.get("prompt_tokens")
-                    if isinstance(cached_usage, Mapping)
-                    else None
+            if cache_action == "default":
+                row["lookups"] = 1
+                store = llm_store(read_only=(mode == "read-only"))
+                cached = store.lookup(
+                    identity.cache_key,
+                    expected_source_count=identity.source_count,
+                    allow_self_heal=(mode == "read-write"),
                 )
-                # New business code must parse the previously recorded response itself.
-                return tagged(hit, "hit")
-            row["misses"] = 1
+                if cached is not None:
+                    hit = HttpResponse(200, {}, cached.body)
+                    try:
+                        cached_doc = hit.json()
+                    except ValueError:
+                        if mode == "read-write":
+                            store.evict_corrupt_row(identity.cache_key)
+                        cached = None
+                        cached_doc = None
+                if cached is not None and cached_doc is not None:
+                    row["hits"] = 1
+                    if not self._effective_allow_thinking() and has_reasoning(cached_doc):
+                        row["reasoning_violation"] = True
+                        return tagged(
+                            error_response("thinking_mode_active"),
+                            "hit",
+                            cache_action=cache_action,
+                            cache_key_sha256=cache_key_sha256,
+                        )
+                    cached_usage = (
+                        cached_doc.get("usage")
+                        if isinstance(cached_doc, Mapping)
+                        else None
+                    ) or {}
+                    if isinstance(cached_usage, dict) and cached_usage:
+                        row["cached_usage"] = cached_usage
+                    row["prompt_length"] = (
+                        cached_usage.get("prompt_tokens")
+                        if isinstance(cached_usage, Mapping)
+                        else None
+                    )
+                    # New business code must parse the previously recorded response itself.
+                    return tagged(
+                        hit,
+                        "hit",
+                        cache_action=cache_action,
+                        cache_key_sha256=cache_key_sha256,
+                    )
+                row["misses"] = 1
+            elif mode == "read-only":
+                row["bypass"] = 1
+            else:
+                row["misses"] = 1
         else:
             row["bypass"] = 1
         response = self.send(url, headers, payload, timeout, row)
@@ -795,7 +845,8 @@ class LocalTransport:
         row["prompt_length"] = (
             usage.get("prompt_tokens") if isinstance(usage, Mapping) else None
         )
-        status = "miss" if identity else "bypass"
+        can_write_refresh = not (cache_action == "refresh" and mode == "read-only")
+        status = "miss" if (identity and can_write_refresh) else "bypass"
         doc: Any = None
         if 200 <= response.status_code < 300:
             try:
@@ -806,7 +857,12 @@ class LocalTransport:
                 row["reasoning_violation"] = True
                 if identity and mode == "read-write":
                     row["cache_write_rejected"] = "thinking_mode_active"
-                return tagged(error_response("thinking_mode_active"), status)
+                return tagged(
+                    error_response("thinking_mode_active"),
+                    status,
+                    cache_action=cache_action,
+                    cache_key_sha256=cache_key_sha256,
+                )
         if identity and mode == "read-write":
             try:
                 validated = validate_cache_response(
@@ -824,11 +880,23 @@ class LocalTransport:
                 )
                 if issue:
                     row["cache_write_rejected"] = f"protocol_issue:{issue}"
-                elif not llm_store().put_sync(identity, validated):
+                elif not llm_store().put_sync(
+                    identity,
+                    validated,
+                    replace=(cache_action == "refresh"),
+                    upstream_id=url,
+                    provider_model=raw_model_str,
+                    orig_upstream_elapsed_ms=row.get("upstream_http_ms"),
+                ):
                     row["cache_write_rejected"] = "cache_write_dropped"
             except CacheResponseInvalid as exc:
                 row["cache_write_rejected"] = exc.reason
-        return tagged(response, status)
+        return tagged(
+            response,
+            status,
+            cache_action=cache_action,
+            cache_key_sha256=cache_key_sha256,
+        )
 
     def embedding(
         self,

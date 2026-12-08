@@ -387,6 +387,8 @@ def gateway_response_fields(response: HttpResponse) -> dict[str, Any]:
 
     return {
         "cache_status": response.header("X-Mem2-Cache-Status", "bypass"),
+        "gateway_cache_action": response.header("X-Mem2-Cache-Action", "default"),
+        "cache_key_sha256": response.header("X-Mem2-Cache-Key-Sha256"),
         "gateway_key_id": response.header("X-Mem2-Key-Id"),
         "gateway_key_state": response.header("X-Mem2-Key-State"),
         "gateway_scheduler_reason": response.header("X-Mem2-Scheduler-Reason"),

@@ -385,8 +385,26 @@ class LLMCallTests(unittest.TestCase):
         self.assertEqual(capture_row["business_attempt_id"], audit_row["business_attempt_id"])
 
     def test_protocol_failure_retries_only_when_enabled(self) -> None:
+        key_hex = "a" * 64
         transport = FakeTransport(
-            [success("not-json"), success('[{"content":"ok"}]')]
+            [
+                success(
+                    "not-json",
+                    headers={
+                        "X-Mem2-Cache-Status": "hit",
+                        "X-Mem2-Cache-Action": "default",
+                        "X-Mem2-Cache-Key-Sha256": key_hex,
+                    },
+                ),
+                success(
+                    '[{"content":"ok"}]',
+                    headers={
+                        "X-Mem2-Cache-Status": "miss",
+                        "X-Mem2-Cache-Action": "refresh",
+                        "X-Mem2-Cache-Key-Sha256": key_hex,
+                    },
+                ),
+            ]
         )
         result = self.call(transport, retry_protocol_issue=True).execute(
             request(), ModelCallContext(run_id="run")
@@ -398,8 +416,27 @@ class LLMCallTests(unittest.TestCase):
             "exact-chat-v1",
         )
         self.assertEqual(
-            transport.calls[1]["headers"]["X-Mem2-Cache-Profile"], ""
+            transport.calls[0]["headers"]["X-Mem2-Cache-Action"],
+            "default",
         )
+        self.assertEqual(
+            transport.calls[1]["headers"]["X-Mem2-Cache-Profile"],
+            "exact-chat-v1",
+        )
+        self.assertEqual(
+            transport.calls[1]["headers"]["X-Mem2-Cache-Action"],
+            "refresh",
+        )
+        rows = [
+            json.loads(line)
+            for line in (Path(self.temporary.name) / "audit.jsonl")
+            .read_text(encoding="utf-8")
+            .splitlines()
+        ]
+        model_rows = [r for r in rows if r.get("event") == "model_call_attempt"]
+        self.assertEqual(len(model_rows), 2)
+        self.assertEqual(model_rows[0]["cache_key_sha256"], key_hex)
+        self.assertEqual(model_rows[1]["gateway_cache_action"], "refresh")
 
     def test_protocol_failure_is_audited_without_resending(self) -> None:
         transport = FakeTransport([success("not json")])

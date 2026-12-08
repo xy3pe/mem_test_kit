@@ -104,6 +104,7 @@ class LLMCall:
         logical_request_id = context.correlation_id
         cache_profile = self._cache_profile or cache_profile_for_stage(self._stage)
         attempt_cache_profile = cache_profile
+        attempt_cache_action = "default"
         component_hashes = request_component_hashes(request)
         capture = (
             ModelIOCapture(self._capture_policy, self._audit_file)
@@ -128,6 +129,7 @@ class LLMCall:
                         "Content-Type": "application/json",
                         "X-Mem2-Correlation-Id": context.correlation_id,
                         "X-Mem2-Cache-Profile": attempt_cache_profile,
+                        "X-Mem2-Cache-Action": attempt_cache_action,
                         "X-Mem2-Stage": self._stage.value,
                         "X-Mem2-Request-Timeout-Ms": str(
                             max(1, math.ceil(timeout * 1000))
@@ -392,7 +394,12 @@ class LLMCall:
                 last_failure = failure
                 if attempts < self._policy.max_attempts:
                     self._sleep(self._policy.backoff(attempts, self._rng))
-                    attempt_cache_profile = ""
+                    if cache_profile:
+                        attempt_cache_profile = cache_profile
+                        attempt_cache_action = "refresh"
+                    else:
+                        attempt_cache_profile = ""
+                        attempt_cache_action = "default"
                     continue
                 raise failure
             self._audit_success(
@@ -512,6 +519,8 @@ class LLMCall:
             if response is not None
             else {
                 "cache_status": "bypass",
+                "gateway_cache_action": "default",
+                "cache_key_sha256": "",
                 "gateway_key_id": "",
                 "gateway_key_state": "",
                 "gateway_scheduler_reason": "",

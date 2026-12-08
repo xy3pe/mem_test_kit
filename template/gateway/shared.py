@@ -11,6 +11,8 @@ from typing import Any, Mapping
 
 CACHE_STATUS_HEADER = "X-Mem2-Cache-Status"
 CACHE_PROFILE_HEADER = "X-Mem2-Cache-Profile"
+CACHE_ACTION_HEADER = "X-Mem2-Cache-Action"
+CACHE_KEY_SHA256_HEADER = "X-Mem2-Cache-Key-Sha256"
 CORRELATION_ID_HEADER = "X-Mem2-Correlation-Id"
 STAGE_HEADER = "X-Mem2-Stage"
 REQUEST_TIMEOUT_HEADER = "X-Mem2-Request-Timeout-Ms"
@@ -19,6 +21,8 @@ KEY_STATE_HEADER = "X-Mem2-Key-State"
 ADMISSION_WAIT_HEADER = "X-Mem2-Admission-Wait-Ms"
 UPSTREAM_ELAPSED_HEADER = "X-Mem2-Upstream-Elapsed-Ms"
 SCHEDULER_REASON_HEADER = "X-Mem2-Scheduler-Reason"
+
+CACHE_ACTIONS = frozenset({"default", "bypass", "refresh"})
 
 QUOTA_MARKERS = ("budget_exceeded", "budget has been exceeded")
 HOP_BY_HOP_HEADERS = {
@@ -117,6 +121,22 @@ def request_stage(headers: Mapping[str, str]) -> str:
     if len(value) > 64 or any(ord(char) < 32 for char in value):
         return "invalid"
     return value
+
+
+def parse_cache_action(headers: Mapping[str, str]) -> str:
+    """Parse X-Mem2-Cache-Action (default | bypass | refresh), fail-closed on unknown values."""
+    raw = str(headers.get(CACHE_ACTION_HEADER, "")).strip().lower()
+    if not raw:
+        return "default"
+    if raw not in CACHE_ACTIONS:
+        allowed = ", ".join(sorted(CACHE_ACTIONS))
+        raise GatewayError(
+            400,
+            "invalid_request",
+            "invalid_cache_action",
+            f"unknown {CACHE_ACTION_HEADER} value {raw!r}; expected one of {allowed}",
+        )
+    return raw
 
 
 def filtered_response_headers(headers: Mapping[str, str]) -> dict[str, str]:
