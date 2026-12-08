@@ -266,6 +266,26 @@ class EvaluationJobStore:
         finally:
             connection.close()
 
+    def is_history_settled(self, run_id: str, history_id: str) -> bool:
+        """Return True once history_build succeeded and no jobs remain queued/running."""
+        connection = self._connect()
+        try:
+            row = connection.execute(
+                """
+                SELECT
+                  SUM(CASE WHEN kind='history_build' AND status='succeeded' THEN 1 ELSE 0 END) AS built,
+                  SUM(CASE WHEN status IN ('queued', 'running') THEN 1 ELSE 0 END) AS pending
+                FROM evaluation_jobs
+                WHERE run_id=? AND history_id=?
+                """,
+                (run_id, history_id),
+            ).fetchone()
+            if row is None:
+                return False
+            return int(row["built"] or 0) > 0 and int(row["pending"] or 0) == 0
+        finally:
+            connection.close()
+
     def claim(
         self,
         run_id: str,

@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
@@ -859,6 +861,82 @@ def smoke_selection(
     )
 
 
+logger = logging.getLogger(__name__)
+
+
+def _release_milvus_enabled() -> bool:
+    raw = os.getenv("CANONICAL_RELEASE_MILVUS_COLLECTIONS", "1").strip().lower()
+    return raw not in {"0", "false", "no", "off"}
+
+
+class _MilvusCollectionReleaser:
+    """Losslessly unload settled history Milvus collections from QueryNode RAM."""
+
+    def __init__(
+        self, client_factory: Callable[[str], Any] | None = None
+    ) -> None:
+        self._client_factory = client_factory
+        self._lock = threading.Lock()
+        self._clients: dict[str, Any] = {}
+
+    def _get_client(self, uri: str) -> Any:
+        client = self._clients.get(uri)
+        if client is not None:
+            return client
+        if self._client_factory is not None:
+            client = self._client_factory(uri)
+        else:
+            from pymilvus import MilvusClient
+
+            client = MilvusClient(uri=uri)
+        self._clients[uri] = client
+        return client
+
+    def release(self, uri: str, collections: Sequence[str]) -> list[str]:
+        if not uri.startswith(("http://", "https://")):
+            return []
+        unique = tuple(dict.fromkeys(c for c in collections if c))
+        if not unique:
+            return []
+        released: list[str] = []
+        with self._lock:
+            client = self._get_client(uri)
+            has_collection = getattr(client, "has_collection", None)
+            release_collection = getattr(client, "release_collection", None)
+            if not callable(release_collection):
+                return []
+            for name in unique:
+                try:
+                    if callable(has_collection) and not has_collection(
+                        collection_name=name
+                    ):
+                        continue
+                    release_collection(collection_name=name)
+                    released.append(name)
+                except Exception as exc:
+                    if "collection not found" in str(exc).lower():
+                        continue
+                    logger.warning(
+                        "Failed to release Milvus collection %s at %s: %s",
+                        name,
+                        uri,
+                        exc,
+                    )
+        return released
+
+    def close(self) -> None:
+        with self._lock:
+            clients = list(self._clients.values())
+            self._clients.clear()
+        for client in clients:
+            close = getattr(client, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:
+                    pass
+
+
 class CanonicalLauncher:
     def __init__(
         self,
@@ -877,6 +955,7 @@ class CanonicalLauncher:
         reuse_run_id: str | None = None,
         should_stop: Callable[[], bool] | None = None,
         worker_runtime=None,
+        milvus_client_factory: Callable[[str], Any] | None = None,
     ) -> None:
         if workers <= 0 or lease_seconds <= 0 or poll_seconds <= 0:
             raise ValueError("workers, lease, and poll interval must be positive")
@@ -907,6 +986,9 @@ class CanonicalLauncher:
         self.job_store = EvaluationJobStore(run_store)
         self.scheduler = HistoryQueryScheduler(identity.run_id, self.job_store)
         self.artifacts: CanonicalArtifacts | None = None
+        self._release_lock = threading.Lock()
+        self._released_histories: set[str] = set()
+        self._milvus_releaser = _MilvusCollectionReleaser(milvus_client_factory)
 
     def prepare(self) -> CanonicalPreparation:
         self.run_store.register_run(
@@ -938,8 +1020,12 @@ class CanonicalLauncher:
             lease_seconds=self.lease_seconds,
             poll_seconds=self.poll_seconds,
             should_stop=self.should_stop,
+            on_job_finished=self._maybe_release_settled_history,
         )
-        jobs = pool.run()
+        try:
+            jobs = pool.run()
+        finally:
+            self._milvus_releaser.close()
         snapshot = self.scheduler.status()
         readonly_references = tuple(
             item
@@ -1187,6 +1273,36 @@ class CanonicalLauncher:
             if status == "blocked":
                 return HistoryQueryWorkerOutcome("blocked")
         return HistoryQueryWorkerOutcome("failed")
+
+    def _maybe_release_settled_history(
+        self, job: EvaluationJob, _status: str
+    ) -> None:
+        if (
+            self.artifacts is None
+            or self.reuse_result_root
+            or not _release_milvus_enabled()
+        ):
+            return
+        if not self.scheduler.is_history_settled(job.history_id):
+            return
+        with self._release_lock:
+            if job.history_id in self._released_histories:
+                return
+            self._released_histories.add(job.history_id)
+        env = self._job_environment(
+            run_id=self.identity.run_id,
+            history_id=job.history_id,
+            sample_id=self.artifacts.history_sample_ids[job.history_id],
+            attempt=job.lease_epoch,
+        )
+        self._milvus_releaser.release(
+            env.get("MEM2_MILVUS_URI", ""),
+            (
+                env.get("MEM2_MILVUS_COLLECTION", ""),
+                env.get("MEM2_MILVUS_COLLECTION_L0", ""),
+                env.get("MEM2_MILVUS_COLLECTION_L1", ""),
+            ),
+        )
 
     @staticmethod
     def _job_environment(
