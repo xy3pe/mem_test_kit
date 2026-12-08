@@ -447,6 +447,142 @@ def method_fields(doc):
             and not p.endswith(("_base_url", "_api_key", "_ssl_verify", "_timeout", "log_level"))}
 
 
+_EVOLVER_STAGE_LLM_SLOTS = (
+    ("dedup_single_llm", "dedup"),
+    ("dedup_batch_llm", "dedup_batch"),
+    ("merge_llm", "merge"),
+)
+_LLM_EXTRACTOR_TARGETS = frozenset({"llm", "entity_schema", "agent_llm", "team_llm", "dynamic_llm"})
+
+
+def bind_evaluation_stage_llms(memory: dict) -> None:
+    """Ensure evaluation evolver and query_parser instances have explicit stage LLM bindings."""
+    llm_ns = memory.get("llm") if isinstance(memory.get("llm"), dict) else {}
+    evolvers = memory.get("evolver")
+    if isinstance(evolvers, dict):
+        for name, spec in list(evolvers.items()):
+            if isinstance(spec, str) and spec in ("orchestrating", "orchestrating_evaluation"):
+                spec = evolvers[name] = {"target": "orchestrating_evaluation", "params": {}}
+            if not isinstance(spec, dict):
+                continue
+            if spec.get("target") not in ("orchestrating", "orchestrating_evaluation"):
+                continue
+            spec["target"] = "orchestrating_evaluation"
+            params = spec.setdefault("params", {})
+            base_llm = params.get("llm")
+            for param_key, stage_name in _EVOLVER_STAGE_LLM_SLOTS:
+                if params.get(param_key) is not None:
+                    continue
+                if base_llm in (None, "", "default") and stage_name in llm_ns:
+                    params[param_key] = stage_name
+                elif base_llm:
+                    params[param_key] = deepcopy(base_llm)
+                elif "default" in llm_ns:
+                    params[param_key] = "default"
+    parsers = memory.get("query_parser")
+    if isinstance(parsers, dict) and "rewrite" in llm_ns:
+        for spec in parsers.values():
+            if not isinstance(spec, dict):
+                continue
+            params = spec.get("params")
+            if isinstance(params, dict) and params.get("llm") == "default":
+                params["llm"] = "rewrite"
+    for ns, stage_name in (
+        ("classifier", "classify"),
+        ("abstractor", "abstract"),
+        ("associator", "associate"),
+    ):
+        section = memory.get(ns)
+        if not isinstance(section, dict):
+            continue
+        for name, spec in list(section.items()):
+            if isinstance(spec, str) and spec == "llm":
+                spec = section[name] = {"target": "llm", "params": {}}
+            if not isinstance(spec, dict) or spec.get("target") != "llm":
+                continue
+            params = spec.setdefault("params", {})
+            cur_llm = params.get("llm")
+            if cur_llm in (None, "", "default") and stage_name in llm_ns:
+                params["llm"] = stage_name
+            elif cur_llm in (None, "") and "default" in llm_ns:
+                params["llm"] = "default"
+
+
+def validate_evaluation_memory_bindings(memory: dict) -> None:
+    """Fail closed when an evaluation memory config would silently fall back to EchoLLM."""
+    if not isinstance(memory, dict):
+        return
+    llm_ns = memory.get("llm") if isinstance(memory.get("llm"), dict) else {}
+
+    def _check_llm_ref(owner: str, field: str, ref: object, *, required: bool) -> None:
+        if ref is None or ref == "":
+            if required:
+                raise ValueError(
+                    f"评测配置校验失败：{owner}.params.{field} 未绑定 LLM 实例（禁止静默回退到 echo）"
+                )
+            return
+        if isinstance(ref, str):
+            if ref == "echo":
+                raise ValueError(
+                    f"评测配置校验失败：{owner}.params.{field} 绑定了占位实现 'echo'"
+                )
+            if ref not in llm_ns:
+                raise ValueError(
+                    f"评测配置校验失败：{owner}.params.{field} 引用了未装配的 LLM 实例 {ref!r}"
+                )
+            target_spec = llm_ns[ref]
+            target_name = target_spec if isinstance(target_spec, str) else (
+                target_spec.get("target") if isinstance(target_spec, dict) else None
+            )
+            if target_name == "echo":
+                raise ValueError(
+                    f"评测配置校验失败：{owner}.params.{field} 指向的 LLM 实例 {ref!r} 使用了占位实现 'echo'"
+                )
+        elif isinstance(ref, dict):
+            if not ref.get("target"):
+                raise ValueError(
+                    f"评测配置校验失败：{owner}.params.{field} 内联 LLM 缺少 target"
+                )
+            if ref.get("target") == "echo":
+                raise ValueError(
+                    f"评测配置校验失败：{owner}.params.{field} 内联 LLM 使用了占位实现 'echo'"
+                )
+
+    for name, spec in (memory.get("evolver") or {}).items():
+        if not isinstance(spec, dict):
+            continue
+        target = spec.get("target")
+        params = spec.get("params") if isinstance(spec.get("params"), dict) else {}
+        if target == "orchestrating_evaluation":
+            for param_key, _ in _EVOLVER_STAGE_LLM_SLOTS:
+                _check_llm_ref(f"evolver.{name}", param_key, params.get(param_key), required=True)
+        elif target in {"schema_orchestrating", "dynamic"}:
+            _check_llm_ref(f"evolver.{name}", "llm", params.get("llm"), required=True)
+
+    for name, spec in (memory.get("extractor") or {}).items():
+        if not isinstance(spec, dict):
+            continue
+        if spec.get("target") in _LLM_EXTRACTOR_TARGETS:
+            params = spec.get("params") if isinstance(spec.get("params"), dict) else {}
+            _check_llm_ref(f"extractor.{name}", "llm", params.get("llm"), required=True)
+
+    for ns in ("abstractor", "associator", "classifier"):
+        for name, spec in (memory.get(ns) or {}).items():
+            if not isinstance(spec, dict):
+                continue
+            if spec.get("target") == "llm":
+                params = spec.get("params") if isinstance(spec.get("params"), dict) else {}
+                _check_llm_ref(f"{ns}.{name}", "llm", params.get("llm"), required=True)
+
+    for name, spec in (memory.get("query_parser") or {}).items():
+        if not isinstance(spec, dict):
+            continue
+        params = spec.get("params") if isinstance(spec.get("params"), dict) else {}
+        rewrite_enabled = params.get("rewrite_enabled")
+        if rewrite_enabled is True or str(rewrite_enabled).strip().lower() == "true":
+            _check_llm_ref(f"query_parser.{name}", "llm", params.get("llm"), required=True)
+
+
 def assemble(base, doc, bindings, target, sut):
     """Bind the supplied public SDK document to the evaluation model transport and allocated stores."""
     llm = {key: getattr(target.llm, key) for key in ("model", "temperature", "max_tokens", "reasoning_effort", "thinking_enabled")}
@@ -509,4 +645,6 @@ def assemble_settings(base, doc, bindings, llm, embedding_model, system_params, 
     if doc.get("engine", {}).get("default", {}).get("params"):
         memory["engine"]["default"]["params"].update(doc["engine"]["default"]["params"])
     canvas_features.bind_native(memory, base, dict(flatten(doc)), sut)
+    bind_evaluation_stage_llms(memory)
+    validate_evaluation_memory_bindings(memory)
     return {"memory_api": memory, "entity_schema_sha256": hashlib.sha256(schema_bytes).hexdigest()}

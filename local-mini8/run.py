@@ -625,7 +625,8 @@ def _apply_target_env(target: TargetConfig) -> None:
 def _terminate_process_group(
     proc: subprocess.Popen[bytes] | subprocess.Popen[str],
     *,
-    grace_seconds: float = 10.0,
+    grace_seconds: float = 5.0,
+    kill_wait_seconds: float = 2.0,
 ) -> None:
     """Terminate a child started with start_new_session=True along with all descendants."""
     if proc.poll() is not None:
@@ -648,7 +649,7 @@ def _terminate_process_group(
     except PermissionError:
         proc.kill()
     try:
-        proc.wait(timeout=5.0)
+        proc.wait(timeout=max(0.5, kill_wait_seconds))
     except subprocess.TimeoutExpired:
         pass
 
@@ -658,6 +659,7 @@ def _run_launcher_with_timebox(
     cwd: Path,
     *,
     hard_deadline_epoch: float | None = None,
+    on_interrupt=None,
 ) -> tuple[int, bool]:
     """Run launcher in its own process group so interrupts and time-boxes leave zero orphans."""
     proc = subprocess.Popen(cmd, cwd=cwd, start_new_session=True)
@@ -667,7 +669,12 @@ def _run_launcher_with_timebox(
     def _on_sigterm(_signum: int, _frame: object) -> None:
         nonlocal interrupted
         interrupted = True
-        _terminate_process_group(proc)
+        if on_interrupt is not None:
+            try:
+                on_interrupt()
+            except Exception:
+                pass
+        _terminate_process_group(proc, grace_seconds=5.0, kill_wait_seconds=2.0)
         raise KeyboardInterrupt("Received SIGTERM")
 
     try:
@@ -813,8 +820,20 @@ def run_with_report(
 
             state["state"] = "running"
             record()
+
+            def _mark_interrupted() -> None:
+                state.update(
+                    state="interrupted",
+                    completion_reason="interrupted",
+                    note="评测进程已中断；保留本次运行产物。",
+                )
+                record()
+
             launcher_rc, time_boxed = _run_launcher_with_timebox(
-                cmd, out, hard_deadline_epoch=hard_deadline_epoch
+                cmd,
+                out,
+                hard_deadline_epoch=hard_deadline_epoch,
+                on_interrupt=_mark_interrupted,
             )
             report_path = out / "report.json"
             if time_boxed:
@@ -1075,6 +1094,7 @@ def main(argv=None) -> int:
     if selected_profile:
         resolved_memory_cfg["memory_api"] = native_profiles.bind_for_evaluation(
             document, resolved_memory_cfg["memory_api"], sut)
+    native_profiles.validate_evaluation_memory_bindings(resolved_memory_cfg["memory_api"])
     memory_config = out / "mini8-memory.json"
     write_immutable(memory_config, resolved_memory_cfg)
     from evaluation.control.canvas_features import split_launch_identity

@@ -922,6 +922,92 @@ def _resolve_target_started_at(
     return ""
 
 
+def _read_suite_index_entries(batch_dir: Path | None) -> dict[str, dict[str, Any]]:
+    """Map target output_dir / target_id -> report entry from `daily-suite-index.json`."""
+    if batch_dir is None:
+        return {}
+    index_path = batch_dir / "daily-suite-index.json"
+    sig = _stat_sig_safe(index_path)
+    if sig == (0, 0):
+        return {}
+    doc = _read_json_cached(str(index_path), sig[0], sig[1])
+    if not isinstance(doc, dict):
+        return {}
+    entries: dict[str, dict[str, Any]] = {}
+    for row in doc.get("reports") or ():
+        if not isinstance(row, dict):
+            continue
+        out_dir = str(row.get("output_dir") or "").strip()
+        tid = str(row.get("target_id") or "").strip()
+        if out_dir:
+            entries[out_dir] = row
+        if tid and tid not in entries:
+            entries[tid] = row
+    return entries
+
+
+def _resolve_target_finished_at(
+    target_dir: Path,
+    s1: Mapping[str, Any] | None,
+    status_doc: Mapping[str, Any] | None,
+    *,
+    is_running: bool,
+    started_at: str = "",
+    suite_index_entry: Mapping[str, Any] | None = None,
+    linked_ended: str = "",
+) -> str:
+    if is_running:
+        return ""
+    if isinstance(s1, Mapping) and s1.get("finished_at"):
+        return str(s1["finished_at"])
+    raw_state = str(status_doc.get("state") or "").strip().lower() if isinstance(status_doc, Mapping) else ""
+    status_updated = str(status_doc.get("updated_at") or "").strip() if isinstance(status_doc, Mapping) else ""
+    if raw_state not in {"", "running", "preflight"} and status_updated:
+        return status_updated
+
+    # Non-terminal run-status.json after process exit means run.py did not flush
+    # a final timestamp (e.g. SIGKILL/OOM). Prefer per-target index / runtime evidence
+    # over the stale preflight updated_at.
+    s_ep = _parse_iso_epoch(started_at) if started_at else None
+    if isinstance(suite_index_entry, Mapping):
+        idx_finished = str(suite_index_entry.get("finished_at") or "").strip()
+        if idx_finished:
+            return idx_finished
+        idx_elapsed = suite_index_entry.get("elapsed_seconds")
+        if (
+            s_ep is not None
+            and isinstance(idx_elapsed, (int, float))
+            and not isinstance(idx_elapsed, bool)
+            and idx_elapsed >= 0
+        ):
+            return datetime.fromtimestamp(s_ep + float(idx_elapsed), tz=SHANGHAI_TZ).isoformat(timespec="seconds")
+
+    mtimes: list[float] = []
+    for rel in (
+        "runtime/run_store.sqlite3",
+        "runtime/cache-events.jsonl",
+        "runtime/api_audit.jsonl",
+        "runtime/canonical-launcher.json",
+        "run.log",
+        "timing.json",
+    ):
+        try:
+            mtimes.append((target_dir / rel).stat().st_mtime)
+        except OSError:
+            pass
+    if mtimes:
+        latest_mtime = max(mtimes)
+        if s_ep is None or latest_mtime >= s_ep:
+            return datetime.fromtimestamp(latest_mtime, tz=SHANGHAI_TZ).isoformat(timespec="seconds")
+
+    if linked_ended and linked_ended != status_updated:
+        l_ep = _parse_iso_epoch(linked_ended)
+        if l_ep is not None and (s_ep is None or l_ep >= s_ep):
+            return linked_ended
+
+    return status_updated
+
+
 def _inspect_target_dir(target_dir: Path, *, suite_active: bool = False) -> dict[str, Any]:
     status_doc = _read_json_safe(target_dir / "run-status.json")
     status_doc = status_doc if isinstance(status_doc, dict) else {}
@@ -2608,6 +2694,7 @@ def _linked_console_tasks_map(task_root: Path | None) -> dict[tuple[str, str], d
             "sampling_preset": str(doc.get("daily_sampling_preset") or ""),
             "is_sweep": bool(doc.get("daily_is_sweep", False)),
             "planned": doc.get("planned"),
+            "ended": str(doc.get("ended") or ""),
         }
         if target_id:
             mapping[(batch_id, target_id)] = info
@@ -2664,6 +2751,7 @@ def _build_batch_target_entry(
     routine_by_key: Mapping[str, str] | None = None,
     profile_by_key: Mapping[str, str] | None = None,
     preinspected: Mapping[str, Any] | None = None,
+    suite_index_entry: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     run_name = target_dir.name
     report_path = target_dir / "daily_eval_report.json"
@@ -2791,6 +2879,17 @@ def _build_batch_target_entry(
         or ""
     )
 
+    started_at_val = _resolve_target_started_at(target_dir, s1, status_doc, is_running=is_running)
+    finished_at_val = _resolve_target_finished_at(
+        target_dir,
+        s1,
+        status_doc,
+        is_running=is_running,
+        started_at=started_at_val,
+        suite_index_entry=suite_index_entry,
+        linked_ended=str(linked.get("ended") or ""),
+    )
+
     return {
         "batch_id": batch_id,
         "run_name": run_name,
@@ -2812,8 +2911,8 @@ def _build_batch_target_entry(
         "cutoff": cutoff,
         "status": status,
         "is_running": is_running,
-        "started_at": _resolve_target_started_at(target_dir, s1, status_doc, is_running=is_running),
-        "finished_at": "" if is_running else str(s1.get("finished_at") or status_doc.get("updated_at") or ""),
+        "started_at": started_at_val,
+        "finished_at": finished_at_val,
         "note": str(status_doc.get("note") or ""),
         "score": score,
         "succeeded": succeeded,
@@ -2907,6 +3006,7 @@ def _batch_sort_and_aggregate(
         if is_active
         else {}
     )
+    suite_index_entries = _read_suite_index_entries(batch_dir)
     raw_entries: list[dict[str, Any]] = []
     if batch_dir is not None and batch_dir.is_dir():
         for sub in sorted(batch_dir.iterdir(), key=lambda p: p.name):
@@ -2930,6 +3030,7 @@ def _batch_sort_and_aggregate(
                     routine_by_key=routine_by_key,
                     profile_by_key=profile_by_key,
                     preinspected=preinspected_map.get(sub.name),
+                    suite_index_entry=suite_index_entries.get(sub.name),
                 )
             )
 

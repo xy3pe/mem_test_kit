@@ -231,6 +231,13 @@ def bind_for_evaluation(document, prepared, sut):
         ):
             globals_[key] = deepcopy(value)
     globals_.setdefault("add_infer", prepared["globals"].get("add_infer", False))
+    orig_llm_names = set((document.get("llm") or {}).keys())
+    orig_default_llm = (document.get("llm") or {}).get("default")
+    default_doc_llm_params = (
+        deepcopy(orig_default_llm["params"])
+        if isinstance(orig_default_llm, dict) and isinstance(orig_default_llm.get("params"), dict)
+        else {}
+    )
     for ns, adapter in (("llm", "evaluation_llm"), ("embedder", "evaluation_embedding")):
         instances = memory.setdefault(ns, {})
         for name, spec in prepared.get(ns, {}).items():
@@ -241,7 +248,8 @@ def bind_for_evaluation(document, prepared, sut):
             if spec.get("target") in ("openai", "${AML_LLM_PROVIDER:-openai}", adapter):
                 bound = prepared.get(ns, {}).get(name) or prepared[ns]["default"]
                 spec["target"] = adapter
-                spec["params"] = {**spec.get("params", {}), **bound.get("params", {})}
+                inherited = default_doc_llm_params if (ns == "llm" and name not in orig_llm_names) else {}
+                spec["params"] = {**inherited, **spec.get("params", {}), **bound.get("params", {})}
     # Every worker has its own physical index/collection names. Never use a
     # literal production index or collection from an imported file during an evaluation.
     for ns, (provider, address_key, address_env, name_key, name_env) in {
@@ -272,13 +280,16 @@ def bind_for_evaluation(document, prepared, sut):
                 if not schema.is_file():
                     raise ValueError(f"实体 Schema 文件不存在：{schema.name}")
                 params["schema_path"] = str(schema)
-    for spec in memory.get("evolver", {}).values():
-        if isinstance(spec, dict) and spec.get("target") == "orchestrating":
-            spec["target"] = "orchestrating_evaluation"
+    sdk.bind_evaluation_stage_llms(memory)
     rank = prepared.get("reranker", {}).get("default", {}).get("params", {})
     for params in [globals_, *(spec.get("params", {}) for spec in memory.get("reranker", {}).values()
                               if isinstance(spec, dict) and spec.get("target") == "api")]:
         for key in ("reranker_base_url", "reranker_api_key", "reranker_model"):
             if key in rank and key in params and "${" in str(params[key]):
                 params[key] = rank[key]
+    sdk.validate_evaluation_memory_bindings(memory)
     return memory
+
+
+bind_evaluation_stage_llms = sdk.bind_evaluation_stage_llms
+validate_evaluation_memory_bindings = sdk.validate_evaluation_memory_bindings
