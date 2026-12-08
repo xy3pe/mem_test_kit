@@ -1223,3 +1223,36 @@ class ConsoleTests(unittest.TestCase):
         ctxs = q_resp["items"][0]["retrieved_contexts"]
         self.assertTrue(ctxs[0]["exists_in_snapshot"])
         self.assertFalse(ctxs[1]["exists_in_snapshot"])
+
+    def test_console_http_server_backlog_and_concurrent_static_burst(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        self.assertGreaterEqual(console.ConsoleHTTPServer.request_queue_size, 128)
+        self.assertTrue(console.ConsoleHTTPServer.daemon_threads)
+        self.assertTrue(console.Handler.disable_nagle_algorithm)
+
+        bench = self.root / "burst-bench"
+        (bench / "cache").mkdir(parents=True)
+        with console.ConsoleHTTPServer(("127.0.0.1", 0), console.Handler) as server:
+            server.task_root = self.root
+            server.bench = bench
+            server.sut = self.root
+            server.revision = "deadbeef"
+            server.tags = []
+            server.credential = ""
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            self.addCleanup(server.shutdown)
+            host = f"127.0.0.1:{server.server_port}"
+            paths = list(console.STATIC.keys()) * 2
+
+            def fetch_one(p):
+                with closing(http.client.HTTPConnection(host, timeout=5)) as conn:
+                    conn.request("GET", p, headers={"Host": host, "Accept-Encoding": "gzip"})
+                    resp = conn.getresponse()
+                    resp.read()
+                    return resp.status
+
+            with ThreadPoolExecutor(max_workers=len(paths)) as pool:
+                statuses = list(pool.map(fetch_one, paths))
+            self.assertTrue(all(code == 200 for code in statuses), statuses)
