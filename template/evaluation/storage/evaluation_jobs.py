@@ -266,6 +266,36 @@ class EvaluationJobStore:
         finally:
             connection.close()
 
+    def mark_history_reused_succeeded(
+        self,
+        run_id: str,
+        history_id: str,
+        *,
+        now: datetime | str | None = None,
+    ) -> bool:
+        """Atomically mark a queued history_build job succeeded after read-only snapshot reuse."""
+        job_id = self.job_id(run_id, "history_build", history_id)
+        timestamp = _iso(_now_utc(now))
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            cursor = connection.execute(
+                """
+                UPDATE evaluation_jobs
+                SET status='succeeded', lease_owner='history-store-reuse',
+                    lease_token='', lease_expires_at='', updated_at=?
+                WHERE job_id=? AND run_id=? AND kind='history_build' AND status='queued'
+                """,
+                (timestamp, job_id, run_id),
+            )
+            connection.commit()
+            return cursor.rowcount > 0
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+
     def is_history_settled(self, run_id: str, history_id: str) -> bool:
         """Return True once history_build succeeded and no jobs remain queued/running."""
         connection = self._connect()

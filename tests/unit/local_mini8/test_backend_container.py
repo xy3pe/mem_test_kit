@@ -268,6 +268,74 @@ class BackendContainerTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 backend_container._resolve_milvus_timetick_ms(bad)  # type: ignore[arg-type]
 
+    def test_linux_direct_ip_omits_port_publish_and_falls_back_when_unreachable(self) -> None:
+        docker_cmds: list[list[str]] = []
+
+        def fake_run(cmd, **_kwargs):
+            docker_cmds.append(list(cmd))
+            if cmd[1] == "ps":
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            if cmd[1] == "run":
+                return subprocess.CompletedProcess(cmd, 0, "cid-dip\n", "")
+            if cmd[1] == "inspect":
+                if "IPAddress" in " ".join(cmd):
+                    return subprocess.CompletedProcess(cmd, 0, "172.17.0.4 \n", "")
+                return subprocess.CompletedProcess(cmd, 0, "running healthy\n", "")
+            if cmd[1] == "port":
+                port_map = {"6379/tcp": "127.0.0.1:41001", "9200/tcp": "127.0.0.1:41002", "19530/tcp": "127.0.0.1:41003"}
+                return subprocess.CompletedProcess(cmd, 0, port_map[cmd[3]] + "\n", "")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            seed_dir = Path(tmp) / ".reused-backend-data"
+            (seed_dir / "redis").mkdir(parents=True)
+            (seed_dir / "redis" / "dump.rdb").write_bytes(b"seed")
+            with (
+                mock.patch.object(subprocess, "run", side_effect=fake_run),
+                mock.patch.object(backend_container, "_should_use_direct_ip", return_value=True),
+                mock.patch.object(backend_container, "_tcp_reachable", return_value=True),
+            ):
+                with backend_container.ephemeral_backend(
+                    Path(tmp),
+                    target_id="dip_ok",
+                    keep_data=False,
+                    seed_data_dir=seed_dir,
+                    direct_ip="1",
+                ) as ep:
+                    self.assertEqual(ep.host, "172.17.0.4")
+                    self.assertEqual(ep.redis_port, 6379)
+                    self.assertEqual(ep.es_port, 9200)
+                    self.assertEqual(ep.milvus_port, 19530)
+                    env = ep.env_overrides()
+                    self.assertEqual(env["REDIS_HOST"], "172.17.0.4")
+                    self.assertEqual(env["ES_URL"], "http://172.17.0.4:9200")
+                    self.assertEqual(env["MILVUS_LOW"], "http://172.17.0.4:19530")
+            # seed_data_dir must be cleaned up on exit when keep_data=False.
+            self.assertFalse(seed_dir.exists())
+            run_cmd = next(c for c in docker_cmds if len(c) > 1 and c[1] == "run")
+            self.assertNotIn("-p", run_cmd)
+
+            # Fallback to loopback published ports when direct bridge IP is unreachable.
+            docker_cmds.clear()
+            with (
+                mock.patch.object(subprocess, "run", side_effect=fake_run),
+                mock.patch.object(backend_container, "_should_use_direct_ip", return_value=True),
+                mock.patch.object(backend_container, "_tcp_reachable", return_value=False),
+            ):
+                with backend_container.ephemeral_backend(
+                    Path(tmp),
+                    target_id="dip_fallback",
+                    keep_data=False,
+                    direct_ip="1",
+                ) as ep:
+                    self.assertEqual(ep.host, "127.0.0.1")
+                    self.assertEqual(ep.redis_port, 41001)
+                    self.assertEqual(ep.env_overrides()["REDIS_HOST"], "127.0.0.1")
+            runs = [c for c in docker_cmds if len(c) > 1 and c[1] == "run"]
+            self.assertEqual(len(runs), 2)
+            self.assertNotIn("-p", runs[0])
+            self.assertIn("-p", runs[1])
+
 
 if __name__ == "__main__":
     unittest.main()

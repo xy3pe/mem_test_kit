@@ -55,6 +55,11 @@ from .history_query_scheduler import (
     HistoryQueryWorkerResult,
 )
 from .memory_store_reuse import READONLY_REUSE_PURPOSE
+from .history_store_cache import (
+    HistoryStoreSnapshot,
+    load_snapshot_manifest,
+    materialize_reused_history_builds,
+)
 
 
 class CanonicalLauncherError(RuntimeError):
@@ -953,6 +958,7 @@ class CanonicalLauncher:
         poll_seconds: float = 1.0,
         reuse_result_root: str | Path | None = None,
         reuse_run_id: str | None = None,
+        reused_history_store_dir: str | Path | None = None,
         should_stop: Callable[[], bool] | None = None,
         worker_runtime=None,
         milvus_client_factory: Callable[[str], Any] | None = None,
@@ -981,6 +987,11 @@ class CanonicalLauncher:
         self.poll_seconds = poll_seconds
         self.reuse_result_root = reuse_root_value
         self.reuse_run_id = reuse_run_value
+        self._reused_snapshot: HistoryStoreSnapshot | None = (
+            load_snapshot_manifest(reused_history_store_dir)
+            if reused_history_store_dir
+            else None
+        )
         self.should_stop = should_stop
         self.worker_runtime = worker_runtime
         self.job_store = EvaluationJobStore(run_store)
@@ -1008,6 +1019,20 @@ class CanonicalLauncher:
         enqueued = 0
         for bundle in self.selections.values():
             enqueued += self.scheduler.enqueue_bundle(bundle)
+        if self._reused_snapshot is not None:
+            source_by_history = {
+                history.history_id: source_id
+                for source_id, bundle in self.selections.items()
+                for history in bundle.histories
+            }
+            materialize_reused_history_builds(
+                self._reused_snapshot,
+                run_id=self.identity.run_id,
+                experiment_root=self.experiment_root,
+                artifact_root=self.artifact_store.root,
+                job_store=self.job_store,
+                source_by_history=source_by_history,
+            )
         return CanonicalPreparation(artifacts=self.artifacts, enqueued=enqueued)
 
     def run(self) -> CanonicalRunResult:
@@ -1229,10 +1254,15 @@ class CanonicalLauncher:
                     os.environ["CANONICAL_EVALUATOR_CONFIG"],
                 ]
             )
+        namespace_run_id = (
+            self._reused_snapshot.source_run_id
+            if self._reused_snapshot is not None
+            else self.identity.run_id
+        )
         env = os.environ.copy()
         env.update(
             self._job_environment(
-                run_id=self.identity.run_id,
+                run_id=namespace_run_id,
                 history_id=job.history_id,
                 sample_id=self.artifacts.history_sample_ids[job.history_id],
                 attempt=job.lease_epoch,
@@ -1289,8 +1319,13 @@ class CanonicalLauncher:
             if job.history_id in self._released_histories:
                 return
             self._released_histories.add(job.history_id)
+        namespace_run_id = (
+            self._reused_snapshot.source_run_id
+            if self._reused_snapshot is not None
+            else self.identity.run_id
+        )
         env = self._job_environment(
-            run_id=self.identity.run_id,
+            run_id=namespace_run_id,
             history_id=job.history_id,
             sample_id=self.artifacts.history_sample_ids[job.history_id],
             attempt=job.lease_epoch,
@@ -1315,6 +1350,7 @@ class CanonicalLauncher:
         digest = hashlib.sha256(history_id.encode("utf-8")).hexdigest()
         run_digest = hashlib.sha256(run_id.encode("utf-8")).hexdigest()
         name = f"canon_{run_digest[:10]}_{digest[:10]}"
+        redis_host = os.getenv("REDIS_HOST", "").strip() or "127.0.0.1"
         redis_port = os.getenv("REDIS_PORT", "6379")
         es_hosts = os.getenv("ES_HOSTS", "").strip() or os.getenv("ES_URL", "").strip()
         milvus_uri = (
@@ -1323,7 +1359,7 @@ class CanonicalLauncher:
             else os.getenv("MILVUS_HIGH", "")
         )
         environment = {
-            "REDIS_URL": f"redis://127.0.0.1:{redis_port}/{int(digest[2:4], 16) % 16}",
+            "REDIS_URL": f"redis://{redis_host}:{redis_port}/{int(digest[2:4], 16) % 16}",
             "ES_HOSTS": es_hosts,
             "ES_URL": es_hosts,
             "ES_FULLTEXT_INDEX": f"{name}_l2",

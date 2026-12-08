@@ -1163,10 +1163,11 @@ def build_target_entry(
             doc = cfg["sdk_profile"]
             llm, embedding, bindings = sdk.bind(doc, cfg, os.environ)
             if backend is not None:
+                bhost = getattr(backend, "host", "127.0.0.1") or "127.0.0.1"
                 bindings["storage"] = {
-                    "REDIS_URL": f"redis://127.0.0.1:{backend.redis_port}",
-                    "ES_HOSTS": f"http://127.0.0.1:{backend.es_port}",
-                    "MEM2_MILVUS_URI": f"http://127.0.0.1:{backend.milvus_port}",
+                    "REDIS_URL": f"redis://{bhost}:{backend.redis_port}",
+                    "ES_HOSTS": f"http://{bhost}:{backend.es_port}",
+                    "MEM2_MILVUS_URI": f"http://{bhost}:{backend.milvus_port}",
                 }
             template_target.update(llm=llm, embedding=embedding)
             template_target["system_params"].pop("memory_overrides", None)
@@ -1343,16 +1344,76 @@ def execute(folder, kit, bench, sut):
     env.setdefault("EMBED_API_KEY", local_env_vals.get("EMBED_API_KEY") or "ollama")
     try:
         selected = cfg.get("environment", environments.default_environment(cfg.get("subject_id", "agent_memory"), bench))
+        reuse_lease = None
+        reused_seed_dir = None
+        snapshot_staging_dir = None
+        fp_info = None
+        reuse_policy = None
+        if use_ephemeral:
+            from . import history_store_cache as hsc
+
+            reuse_policy = hsc.resolve_history_store_policy(cache_scope=cache_scope)
+            if reuse_policy.allow_read or reuse_policy.allow_write:
+                probe_suite = write_suite(
+                    folder,
+                    kit,
+                    cfg,
+                    backend=None,
+                    model_profile=task.get("model_profile"),
+                    profile_metadata=task.get("profile_metadata"),
+                )
+                probe_env = dict(env)
+                if selected.get("backend_image"):
+                    probe_env["MINI8_BACKEND_IMAGE"] = str(selected["backend_image"])
+                probe_python = str(environments.python_path(bench, "daily"))
+                fp_info = hsc.probe_construction_fingerprint(
+                    [
+                        probe_python,
+                        "-B",
+                        str(kit / "local-mini8" / "run.py"),
+                        "fingerprint",
+                        str(run),
+                        "--suite-config",
+                        str(probe_suite),
+                        "--target",
+                        "console",
+                    ],
+                    cwd=kit,
+                    env=probe_env,
+                )
+                if fp_info and fp_info.get("eligible"):
+                    if reuse_policy.allow_read:
+                        reuse_lease = hsc.lookup_snapshot(
+                            cache_dir,
+                            str(fp_info["construction_fingerprint"]),
+                            sut_commit=str(fp_info.get("sut_commit") or ""),
+                            backend_image=str(fp_info.get("backend_image") or ""),
+                            expected_history_ids=fp_info.get("history_ids") or (),
+                        )
+                    if reuse_lease is not None:
+                        reused_seed_dir = hsc.copy_snapshot_backend_data(
+                            reuse_lease.snapshot,
+                            run / ".reused-backend-data",
+                        )
+                        env["MINI8_REUSED_HISTORY_STORE_DIR"] = str(
+                            reuse_lease.snapshot.snapshot_dir
+                        )
+                    elif reuse_policy.allow_write:
+                        snapshot_staging_dir = run / ".history-snapshot-staging"
         backend_ctx = (
             _load_ephemeral_backend(kit)(
                 run,
                 target_id=f"console-{task['id'][:8]}",
                 image=selected.get("backend_image") or None,
+                keep_data=snapshot_staging_dir is not None,
+                seed_data_dir=reused_seed_dir,
+                data_dir_override=snapshot_staging_dir,
             )
             if use_ephemeral
             else nullcontext(None)
         )
         ephemeral_entered = False
+        result = None
         try:
             with backend_ctx as ep:
                 ephemeral_entered = use_ephemeral
@@ -1398,6 +1459,39 @@ def execute(folder, kit, bench, sut):
                         if result.returncode:
                             break
         finally:
+            if reuse_lease is not None:
+                reuse_lease.close()
+            if reused_seed_dir is not None and reused_seed_dir.exists():
+                shutil.rmtree(reused_seed_dir, ignore_errors=True)
+            if (
+                snapshot_staging_dir is not None
+                and fp_info is not None
+                and reuse_policy is not None
+                and reuse_policy.allow_write
+                and not stopped_by_user
+            ):
+                try:
+                    from . import history_store_cache as hsc
+
+                    ident_path = run / "mini8-run.json"
+                    if ident_path.is_file():
+                        ident_doc = read_json(ident_path)
+                        hsc.publish_snapshot(
+                            cache_dir,
+                            construction_fingerprint=str(fp_info["construction_fingerprint"]),
+                            sut_commit=str(fp_info.get("sut_commit") or ""),
+                            backend_image=str(fp_info.get("backend_image") or ""),
+                            source_run_id=str(ident_doc.get("run_id") or ""),
+                            run_dir=run,
+                            backend_data_dir=snapshot_staging_dir,
+                            expected_history_ids=fp_info.get("history_ids") or (),
+                            policy=reuse_policy,
+                            move_backend_data=True,
+                        )
+                except (OSError, ValueError):
+                    pass
+            if snapshot_staging_dir is not None and snapshot_staging_dir.exists():
+                shutil.rmtree(snapshot_staging_dir, ignore_errors=True)
             if ephemeral_entered:
                 task["ephemeral_backend_destroyed"] = True
         report_path = run / "daily_eval_report.json"

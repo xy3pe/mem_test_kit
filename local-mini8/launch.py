@@ -57,6 +57,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--lease-seconds", type=float, default=43200)
     parser.add_argument("--poll-seconds", type=float, default=1.0)
     parser.add_argument("--deadline-epoch", type=float, default=None)
+    parser.add_argument("--reused-history-store", type=Path, default=None)
     parser.add_argument("--prepare-only", action="store_true")
     return parser.parse_args(argv)
 
@@ -126,6 +127,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not args.prepare_only and os.environ.get("MINI8_ACCESS_MODE") == "mcp":
         from evaluation.control.mcp_services import TaskMemoryServices
         services = TaskMemoryServices(root, Path(args.memory_config), args.workers, Path(__file__).with_name("daily_mcp_host.py"))
+    reused_store = args.reused_history_store
+    if reused_store is None:
+        raw_reused = os.getenv("MINI8_REUSED_HISTORY_STORE_DIR", "").strip()
+        if raw_reused:
+            reused_store = Path(raw_reused)
     launcher = CanonicalLauncher(
         identity=identity,
         run_store=RunStore(args.run_store),
@@ -141,6 +147,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         workers=args.workers,
         lease_seconds=args.lease_seconds,
         poll_seconds=args.poll_seconds,
+        reused_history_store_dir=reused_store,
         should_stop=should_stop,
         worker_runtime=services.worker if services else None,
     )
