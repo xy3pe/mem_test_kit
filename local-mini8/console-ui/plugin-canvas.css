@@ -154,3 +154,8 @@ button.flow-item { width: 100%; display: grid; grid-template-columns: minmax(0,1
 .flow-records label { display: grid; grid-template-columns: minmax(5em, 1fr) minmax(0, 1.7fr); align-items: center; gap: .4rem; margin-bottom: .3rem; }
 .flow-records input, .flow-records select { min-width: 0; max-width: 100%; }
 .flow-records button, .flow-records input[type="checkbox"] { justify-self: start; }
+
+.snapshot-detail .flow-field:has(:disabled),
+.snapshot-detail .memory-switch:has(:disabled) { opacity: 1; }
+.snapshot-detail .flow-field :disabled { color: inherit; -webkit-text-fill-color: currentColor; }
+.snapshot-detail .archive-summary { overflow: auto; max-height: 60vh; white-space: pre-wrap; overflow-wrap: anywhere; }

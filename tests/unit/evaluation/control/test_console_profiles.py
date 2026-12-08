@@ -95,23 +95,23 @@ class ConsoleProfilesUnitTests(unittest.TestCase):
     def test_portable_canvas_yaml_preserves_method_and_settings(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            plan = profiles.save_system_profile(root, {"name": "接入测试", "cutoff": 8, "cutoffs": [4, 8],
+            plan = profiles.save_system_profile(root, {"name": "接入测试", "preferred_model_profile_id": "default", "cutoff": 8, "cutoffs": [4, 8],
                 "method": {"base_preset": "baseline_top50", "engine": "agent", "access_mode": "mcp",
                            "overrides": {"associator.default.params.associator_deep_discovery": False}}}, kit=ROOT)
             text = profiles.system_profile_yaml(plan)
-            restored = profiles.parse_system_profile_yaml(text)
-            copy = profiles.save_system_profile(root, restored, kit=ROOT)
+            restored = profiles.parse_system_profile_yaml(text, access_mode="mcp")
+            copy = profiles.save_system_profile(root, {**restored, "name": "副本", "preferred_model_profile_id": "default", "cutoff": 8, "cutoffs": [4, 8]}, kit=ROOT)
             self.assertEqual(copy["config_fingerprint"], plan["config_fingerprint"])
             self.assertEqual(profiles.system_profile_yaml(copy), text)
             with self.assertRaisesRegex(ValueError, "重复"):
-                profiles.parse_system_profile_yaml(text + "\ncutoff: 32\n")
+                profiles.parse_system_profile_yaml(text + "\nglobals: {}\n")
             with self.assertRaisesRegex(ValueError, "cutof"):
                 profiles.parse_system_profile_yaml(text + "\ncutof: 32\n")
 
     def test_canvas_model_reference_and_aligned_yaml_roundtrip(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            old = profiles.save_system_profile(root, {"name": "基线", "method": {"base_preset": "baseline_top50"}}, kit=ROOT)
+            old = profiles.save_system_profile(root, {"name": "基线", "preferred_model_profile_id": "default", "method": {"base_preset": "baseline_top50"}}, kit=ROOT)
             profiles.save_model_profile(root, _sample_model_payload(id="alternate"), kit=ROOT)
             new = profiles.save_system_profile(root, {
                 "name": "修改", "preferred_model_profile_id": "alternate",
@@ -126,13 +126,13 @@ class ConsoleProfilesUnitTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "其他页面"):
                 profiles.save_system_profile(root, edit, profile_id=new["id"], kit=ROOT)
             rows = profiles.diff_system_profiles(root, old["id"], new["id"], kit=ROOT)["yaml_rows"]
-            self.assertTrue(any(row["kind"] == "insert" and row["left"] is None for row in rows))
+            self.assertTrue(any(row["kind"] != "equal" and "fusion_rrf_k" in str(row) for row in rows))
             for side, plan in (("left", old), ("right", new)):
                 lines = [row[side] for row in rows if row[side] is not None]
                 self.assertEqual([n for n, _ in lines], list(range(1, len(lines) + 1)))
                 doc = yaml.safe_load("\n".join(line for _, line in lines))
-                self.assertEqual(doc["method"], plan["method"])
-                self.assertEqual(doc["preferred_model_profile_id"], plan["preferred_model_profile_id"])
+                self.assertEqual(doc, plan["native_config"])
+                self.assertNotIn("preferred_model_profile_id", doc)
 
     def test_model_profile_rejects_plaintext_api_key(self):
         bad = _sample_model_payload()
@@ -199,6 +199,7 @@ class ConsoleProfilesUnitTests(unittest.TestCase):
                 {
                     "id": "baseline_a",
                     "name": "Baseline A",
+                    "preferred_model_profile_id": "default",
                     "description": "initial",
                     "subject_id": "agent_memory",
                     "cutoff": 50,
@@ -251,6 +252,7 @@ class ConsoleProfilesUnitTests(unittest.TestCase):
                 {
                     "id": "baseline_b",
                     "name": "Baseline B",
+                    "preferred_model_profile_id": "default",
                     "subject_id": "agent_memory",
                     "cutoff": 20,
                     "method": {
@@ -268,9 +270,9 @@ class ConsoleProfilesUnitTests(unittest.TestCase):
             self.assertFalse(diff_doc["same"])
             paths = {c["path"] for c in diff_doc["changes"]}
             self.assertIn("cutoff", paths)
-            self.assertIn("method.infer", paths)
-            self.assertIn("method.classifier", paths)
-            self.assertIn("method.rewrite", paths)
+            self.assertIn("native.globals.add_infer", paths)
+            self.assertIn("native.classifier.default.target", paths)
+            self.assertIn("native.fuser.default.target", paths)
 
     def test_model_profile_crud_and_server_side_credential_resolution(self):
         with tempfile.TemporaryDirectory() as tmp:

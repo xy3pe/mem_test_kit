@@ -90,9 +90,9 @@ class CanvasInventoryTests(unittest.TestCase):
                                 },
                             }, sut=sut, extra_specs=specs)
                             saved = console_profiles.get_system_profile(root, plan["id"])
-                            parsed = console_profiles.parse_system_profile_yaml(console_profiles.system_profile_yaml(saved))
-                            restored = console_profiles.validate_system_profile(parsed, extra_specs=specs)
-                            self.assertEqual(restored["config_fingerprint"], saved["config_fingerprint"])
+                            parsed = console_profiles.parse_system_profile_yaml(console_profiles.system_profile_yaml(saved), access_mode=mode)
+                            restored = {**saved, **parsed}
+                            self.assertEqual(console_profiles.native_method_fingerprint(restored), saved["config_fingerprint"])
                             native = console_profiles.check_profile_configuration(root, restored, sut=sut, extra_specs=specs)
                             memory = native["memory_api"]
                             if key.startswith("globals.policies."):

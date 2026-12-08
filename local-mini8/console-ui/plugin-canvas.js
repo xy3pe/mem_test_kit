@@ -338,6 +338,7 @@ const flowCodeNames = {
 
 function mountPluginCanvas(panel, catalog, engines, initial, initialEngine, sourceId, copy, extension = {}) {
   const esc = escapeHTML;
+  const readonly = Boolean(extension.readonly);
   const displayNames = {
     routing: {label: "空间归属路由"},
     experience: {label: "经验整理", detail: "配置经验整理、技能生成和发布。"},
@@ -357,7 +358,7 @@ function mountPluginCanvas(panel, catalog, engines, initial, initialEngine, sour
   const fields = new Map(catalog.nodes.flatMap(n => n.fields.map(f => [f.key, f])));
   let profile = structuredClone(initial), engine = initialEngine, selected = null, inspectDetached = false;
   let viewId = copy ? "new" : sourceId || "new", zoom = 0.9, positions = {}, builtins = false;
-  const unplaced = new Set(), staged = new Set();
+  const unplaced = new Set(), staged = new Set(extension.present || []);
   const width = flowCardWidth, height = flowCardHeight, pad = 36;
   let assembly, overview, visibleEdges, defaultMode = "overview";
   let drag = null, suppressClick = false, dragFrame = 0;
@@ -369,6 +370,7 @@ function mountPluginCanvas(panel, catalog, engines, initial, initialEngine, sour
   const clamp = (v, low, high) => Math.min(high, Math.max(low, v));
   const storageKey = id => "mem2.plugin-canvas.v1." + id;
   function saveView(id = viewId) {
+    if (readonly) return;
     viewId = id;
     try { localStorage.setItem(storageKey(id), JSON.stringify({positions, zoom, builtins, staged:[...staged]})); } catch {}
   }
@@ -406,9 +408,9 @@ function mountPluginCanvas(panel, catalog, engines, initial, initialEngine, sour
   const libraryLabel = extension.properties ? "组件库" : "插件库";
   const splitter = (side, label) => `<div class="flow-splitter" role="separator" tabindex="0" aria-orientation="vertical"
     data-sidebar="${side}" aria-label="调整${label}宽度" title="拖动或按左右方向键调整${label}宽度"></div>`;
-  panel.innerHTML = `<div class="flow-top"><div><h2>${extension.properties ? "方案流程画布" : "插件流程画布"}</h2><p>${extension.engineEditable === false ? "点击组件配置方案参数。" : "拖入插件组装流程，点击节点配置参数。"}</p></div>
-    <div class="flow-tools">${buttons("orphans", "移除游离单元")}${extension.engineEditable === false ? "" : buttons("empty", "空白拼装")}${extension.properties ? "" : buttons("globals", "全局设置")}${buttons("layout", "自动布局")}${buttons("wide", "展开画布")}
-      <div class="flow-missing" hidden><div role="status"><strong></strong><span></span></div>${buttons("complete", "补齐必需插件")}</div></div></div>
+  panel.innerHTML = `<div class="flow-top"><div><h2>${extension.properties ? "方案流程画布" : "插件流程画布"}</h2><p>${readonly ? "点击节点查看任务归档的配置参数。" : extension.engineEditable === false ? "点击组件配置方案参数。" : "拖入插件组装流程，点击节点配置参数。"}</p></div>
+    <div class="flow-tools">${readonly ? "" : buttons("orphans", "移除游离单元")}${readonly || extension.engineEditable === false ? "" : buttons("empty", "空白拼装")}${extension.properties ? "" : buttons("globals", "全局设置")}${buttons("layout", "自动布局")}${buttons("wide", "展开画布")}
+      <div class="flow-missing" hidden><div role="status"><strong></strong><span></span></div>${readonly ? "" : buttons("complete", "补齐必需插件")}</div></div></div>
     <div class="flow-shell"><aside id="${panel.id}-library" class="flow-library" aria-label="${libraryLabel}"><h3>${libraryLabel}</h3>
     <input type="search" aria-label="搜索组件或实现" placeholder="搜索组件或实现"><div class="flow-items"></div></aside>
     ${splitter("library", libraryLabel)}
@@ -464,14 +466,15 @@ function mountPluginCanvas(panel, catalog, engines, initial, initialEngine, sour
           if (![flowStageLabel(stage), stage, section, n.label, n.catalogLabel, n.id, code, value, label, isOptional ? "可选" : ""]
             .join(" ").toLowerCase().includes(query)) continue;
           const used = assembly.visible.has(n.id) && (!n.target || get(n.target) === value);
-          const status = settingsOnly ? "" : used ? "已装入" : "可装入";
-          const action = settingsOnly ? "data-related" : "data-unit";
+          const status = settingsOnly ? "" : used ? "已装入" : readonly ? "未装入" : "可装入";
+          const action = readonly || settingsOnly ? "data-related" : "data-unit";
+          const unavailable = readonly && (!assembly.visible.has(n.id) || (hasImplementations && !used));
           if (!sections.has(section)) sections.set(section, {code: hasImplementations ? code : "", items: []});
           const title = special ? `<strong>${esc(n.label)}</strong>` : `<code>${esc(label || code)}</code>`;
-          sections.get(section).items.push(`<button type="button" class="flow-item ${tone(n)}" ${action}="${esc(n.id)}" ${value ? `data-impl="${esc(value)}"` : ""}
+          sections.get(section).items.push(`<button type="button" class="flow-item ${tone(n)}" ${unavailable ? "disabled" : ""} ${action}="${esc(n.id)}" ${value ? `data-impl="${esc(value)}"` : ""}
             aria-label="${esc([n.label, label || code, isOptional && "可选", status].filter(Boolean).join(" "))}">
             <span class="flow-item-title"><i class="flow-dot" aria-hidden="true"></i>${title}${isOptional ? '<span class="flow-optional" title="按需配置，启用相关功能时需配齐其依赖">可选</span>' : ""}
-            ${status ? `<b title="${status}" aria-label="${status}">${used ? "✓" : "＋"}</b>` : ""}</span>
+            ${status ? `<b title="${status}" aria-label="${status}">${used ? "✓" : readonly ? "−" : "＋"}</b>` : ""}</span>
             ${special ? `<code>${esc(code)}</code>` : ""}</button>`);
         }
       }
@@ -518,10 +521,12 @@ function mountPluginCanvas(panel, catalog, engines, initial, initialEngine, sour
       '<span class="flow-swatch incoming">调用方</span> → <strong>'+esc(nodes.get(selected).label)+'</strong> → <span class="flow-swatch outgoing">依赖项</span>' :
       mode === "overview" ? "箭头指向依赖 · ＋表示已收起的引用" : "箭头指向依赖";
     const remove = q('[data-action="orphans"]');
-    remove.hidden = !assembly.orphans.length;
-    remove.textContent = "移除游离单元（" + assembly.orphans.length + "）";
-    remove.setAttribute("aria-label", remove.textContent);
-    remove.title = "移除画布上未接入记忆引擎的单元";
+    if (remove) {
+      remove.hidden = !assembly.orphans.length;
+      remove.textContent = "移除游离单元（" + assembly.orphans.length + "）";
+      remove.setAttribute("aria-label", remove.textContent);
+      remove.title = "移除画布上未接入记忆引擎的单元";
+    }
     missingNotice.hidden = !assembly.missing.length;
     missingNotice.querySelector("strong").textContent = "缺失必要组件（" + assembly.missing.length + "）";
     missingNotice.querySelector("span").textContent = assembly.missing.map(id => nodes.get(id).label).join("、");
@@ -618,8 +623,12 @@ function mountPluginCanvas(panel, catalog, engines, initial, initialEngine, sour
       return `<button type="button" data-related="${esc(other.id)}" title="${esc(e.label)}"><span class="flow-swatch ${outgoing ? "outgoing" : "incoming"}">${outgoing ? "依赖项" : "调用方"}</span>${esc(other.label)}${hidden}</button>`;
     }).join("");
     inspector.innerHTML = `<header><div><small>${esc(flowStageLabel(n.stage))}</small><h3>${esc(n.label)}</h3><code>${esc(codeName(n))}</code></div>${buttons("close", "×", "关闭节点配置")}</header>
-      <div class="flow-properties">${orphan ? buttons("dismiss", "移除此游离单元") : ""}${n.detail ? `<p>${esc(n.detail)}</p>` : ""}${n.builtin ? "<p>此依赖由 SDK 或评测装配提供。</p>" : ""}${relations ? `<details class="flow-relations" ${extension.properties ? "" : "open"}><summary>直接关联 · ${links.length}</summary>${relations}</details>` : ""}${sections}
-      ${!orphan && (n.target || n.gate || n.advanced) && active(n) ? buttons("remove", "从主流程移除") : ""}</div>`;
+      <div class="flow-properties">${!readonly && orphan ? buttons("dismiss", "移除此游离单元") : ""}${n.detail ? `<p>${esc(n.detail)}</p>` : ""}${n.builtin ? "<p>此依赖由 SDK 或评测装配提供。</p>" : ""}${relations ? `<details class="flow-relations" ${extension.properties ? "" : "open"}><summary>直接关联 · ${links.length}</summary>${relations}</details>` : ""}${sections}
+      ${!readonly && !orphan && (n.target || n.gate || n.advanced) && active(n) ? buttons("remove", "从主流程移除") : ""}</div>`;
+    if (readonly) {
+      for (const control of inspector.querySelectorAll("input, select, textarea, [data-add-row], [data-remove-row]"))
+        control.disabled = true;
+    }
   }
   function select(id, center = false, allowDetached = false) {
     inspectDetached = allowDetached;
@@ -702,11 +711,11 @@ function mountPluginCanvas(panel, catalog, engines, initial, initialEngine, sour
     if (!button) return;
     const {action, node, unit, impl, related} = button.dataset;
     if (node) { select(node); return; }
-    if (unit) { install(unit, impl); return; }
+    if (unit && !readonly) { install(unit, impl); return; }
     if (related) {
-      if (nodes.get(related).advanced) staged.add(related);
+      if (!readonly && nodes.get(related).advanced) staged.add(related);
       if (nodes.get(related).builtin) { builtins = builtinCheck.checked = true; saveView(); }
-      select(related, true); return;
+      select(related, true, readonly); return;
     }
     if (action === "overview" || action === "all") { defaultMode = action; select(null); }
     if (action === "globals") select(nodes.has("globals") ? "globals" : "engine");
@@ -832,15 +841,17 @@ function mountPluginCanvas(panel, catalog, engines, initial, initialEngine, sour
     if (!input.dataset.column || input.dataset.column === f.index) inspect();
   }
   inspector.addEventListener("click", ({target}) => {
-    if (target.matches("[data-add-row], [data-remove-row]")) editRecord(target);
+    if (!readonly && target.matches("[data-add-row], [data-remove-row]")) editRecord(target);
   });
   inspector.oninput = ({target}) => {
+    if (readonly) return;
     if (target.matches("input[data-field]:not([type=checkbox])")) {
       const note = edit(target);
       if (note) feedback(note);
     }
   };
   inspector.onchange = ({target}) => {
+    if (readonly) return;
     if (target.matches("[data-column]")) { editRecord(target); return; }
     if (target.matches("[data-engine]")) { engine = target.value; changed(); select("engine"); return; }
     if (!target.matches("select[data-field], input[type=checkbox][data-field]")) return;
@@ -875,7 +886,7 @@ function mountPluginCanvas(panel, catalog, engines, initial, initialEngine, sour
     }
     const node = e.target.closest("[data-node]");
     const step = {ArrowLeft: [-12,0], ArrowRight: [12,0], ArrowUp: [0,-12], ArrowDown: [0,12]}[e.key];
-    if (node && step && e.altKey) {
+    if (!readonly && node && step && e.altKey) {
       e.preventDefault(); const id = node.dataset.node, p = pos(id);
       positions[id] = {x: clamp(p.x + step[0], 0, 9000), y: clamp(p.y + step[1], 0, 9000)};
       draw(); saveView();
@@ -892,6 +903,7 @@ function mountPluginCanvas(panel, catalog, engines, initial, initialEngine, sour
   panel.addEventListener("pointerdown", e => {
     if (drag || e.button !== 0 || !e.isPrimary) return;
     const item = e.target.closest("[data-unit], [data-node]");
+    if (readonly && item) return;
     if (!item && !port.contains(e.target)) return;
     if (!item && e.target === port && (e.offsetX >= port.clientWidth || e.offsetY >= port.clientHeight)) return;
     const id = item?.dataset.node;

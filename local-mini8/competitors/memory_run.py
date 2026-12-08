@@ -188,6 +188,10 @@ def run_competitor_memory(
     out_dir = out_dir.resolve()
     frozen_dir = frozen_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
+    from evaluation.control.native_profiles import target_snapshot
+    ref, document = target_snapshot(target, out_dir, dict(target.system_params))
+    target = replace(target, system_params={**target.system_params, **document},
+                     profile_metadata={**target.profile_metadata, "config_snapshot": ref})
     os.umask(0o077)
     started_at = datetime.now(SHANGHAI_TZ).isoformat(timespec="seconds")
     started_mono = time.perf_counter()

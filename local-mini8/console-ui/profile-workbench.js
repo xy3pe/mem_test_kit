@@ -62,21 +62,17 @@ function summarizeMethod(prof) {
 }
 
 async function launchPage(gen, query, defaultsP) {
-  const [, spRes, mpRes] = await Promise.all([
+  const [, spRes] = await Promise.all([
     defaultsP || getDefaults(),
     api("/api/system-profiles"),
-    api("/api/model-profiles"),
   ]);
   if (gen !== generation) return;
   const sysProfiles = spRes.profiles || [];
-  const modProfiles = mpRes.profiles || [];
   const params = new URLSearchParams(query || "");
   const preselectedIds = new Set((params.get("profiles") || "").split(",").filter(Boolean));
   if (!preselectedIds.size && sysProfiles.length) {
     preselectedIds.add(sysProfiles[0].id);
   }
-  const selectedPlan = preselectedIds.size === 1 && sysProfiles.find(p => preselectedIds.has(p.id));
-  const defaultMp = modProfiles.find(m => m.id === selectedPlan?.preferred_model_profile_id) || modProfiles.find((m) => m.is_default) || modProfiles[0];
   const sampleCatalog = settings?.samples || {};
   const defaultWorkers = Number(settings?.default_workers) || 32;
   const presetSample = params.get("sample") || (sampleCatalog.extended ? "extended" : "mini");
@@ -86,10 +82,6 @@ async function launchPage(gen, query, defaultsP) {
 
   let subjFilter = "all";
 
-  const modelOptions = modProfiles
-    .map((m) => `<option value="${escapeHTML(m.id)}" ${defaultMp && m.id === defaultMp.id ? "selected" : ""}>${escapeHTML(m.name)} (${escapeHTML(m.roles?.construction_llm?.model || "")})</option>`)
-    .join("");
-
   const sampleOptions = Object.entries(sampleCatalog)
     .map(([key, info]) => `<option value="${escapeHTML(key)}" ${key === presetSample ? "selected" : ""}>${escapeHTML(info.label)}（${info.count} 题）</option>`)
     .join("");
@@ -97,8 +89,8 @@ async function launchPage(gen, query, defaultsP) {
   main.innerHTML =
     header(
       "发起评测",
-      "四维正交组合：选 1 个记忆方案启动单任务评测；选 2+ 个方案启动对比实验；单方案叠加 1D 参数扫描自动展开多变体对比。",
-      `<a class="btn" href="#/configs">管理方案与模型预设</a>`,
+      "选择一个记忆方案可启动单任务或参数扫描，选择多个可对比评测。模型由各方案的 LLM 组件指定。",
+      `<a class="btn" href="#/configs">管理记忆方案</a>`,
       "发起评测",
     ) +
     `<form id="launch-form">
@@ -176,18 +168,11 @@ async function launchPage(gen, query, defaultsP) {
 
           <section class="panel">
             <div class="rowhead">
-              <h2 class="wb-step-title"><span class="wb-step-num">4</span>模型预设与运行参数</h2>
+              <h2 class="wb-step-title"><span class="wb-step-num">4</span>运行参数</h2>
             </div>
-            <div class="form-row">
-              <label>模型预设（Model Profile）
-                <select id="launch-model-profile">${modelOptions}</select>
-              </label>
-              <label id="launch-name-wrap">任务名覆写（可选）
-                <input type="text" id="launch-name" placeholder="留空沿用所选记忆方案名" />
-              </label>
-            </div>
-            <div id="launch-model-summary" class="model-summary-box"></div>
-
+            <label id="launch-name-wrap">任务名称（可选）
+              <input type="text" id="launch-name" placeholder="留空沿用所选记忆方案名" />
+            </label>
             <details class="runtime-fold">
               <summary id="launch-runtime-summary">运行与存储参数（shared_ro 只读缓存 · ephemeral-docker）</summary>
               <div class="form-row">
@@ -251,8 +236,6 @@ async function launchPage(gen, query, defaultsP) {
   const barText = document.getElementById("launch-bar-text");
   const submitBtn = document.getElementById("launch-submit");
   const errEl = document.getElementById("launch-error");
-  const mpSelect = document.getElementById("launch-model-profile");
-  const mpSummary = document.getElementById("launch-model-summary");
   const presetWrap = document.getElementById("launch-preset-wrap");
   const targetedWrap = document.getElementById("launch-targeted-wrap");
   const presetSel = document.getElementById("launch-sample-preset");
@@ -284,19 +267,6 @@ async function launchPage(gen, query, defaultsP) {
     return selectedProfiles().map((p) => p.id);
   }
 
-  function syncPreferredModelForSingle() {
-    const picked = selectedProfiles();
-    if (picked.length !== 1) return;
-    const plan = picked[0];
-    const fallbackMp = modProfiles.find((m) => m.is_default) || modProfiles[0];
-    const prefId =
-      plan?.preferred_model_profile_id &&
-      modProfiles.some((m) => m.id === plan.preferred_model_profile_id)
-        ? plan.preferred_model_profile_id
-        : fallbackMp?.id;
-    if (prefId && mpSelect) mpSelect.value = prefId;
-  }
-
   function renderSelectedChips() {
     if (!selectedChipsHost) return;
     const picked = selectedProfiles();
@@ -319,9 +289,8 @@ async function launchPage(gen, query, defaultsP) {
     selectedChipsHost.querySelectorAll("button[data-unselect-profile]").forEach((btn) => {
       btn.onclick = () => {
         selectedIds.delete(btn.dataset.unselectProfile);
-        syncPreferredModelForSingle();
         renderProfileCards();
-        updateModelSummary();
+        updateSummaryBar();
       };
     });
   }
@@ -356,9 +325,8 @@ async function launchPage(gen, query, defaultsP) {
       el.onchange = () => {
         if (el.checked) selectedIds.add(el.value);
         else selectedIds.delete(el.value);
-        syncPreferredModelForSingle();
         renderSelectedChips();
-        updateModelSummary();
+        updateSummaryBar();
       };
     });
   }
@@ -382,7 +350,6 @@ async function launchPage(gen, query, defaultsP) {
       sutPanel.classList.toggle("launch-panel-muted", !showSut);
     }
 
-    const mp = modProfiles.find((m) => m.id === mpSelect.value);
     const sampleTxt = sampleMode === "targeted"
       ? `定向题单（${qidsInput.value.split(/[\s,]+/).filter(Boolean).length} 题）`
       : (sampleCatalog[presetSel.value]?.label || presetSel.value);
@@ -401,19 +368,7 @@ async function launchPage(gen, query, defaultsP) {
       submitBtn.textContent = "请至少选择 1 个方案";
     }
     submitBtn.disabled = ids.length === 0;
-    barText.textContent = `${sampleTxt} · 模型组：${mp?.name || "默认"}`;
-  }
-
-  function updateModelSummary() {
-    const mp = modProfiles.find((m) => m.id === mpSelect.value);
-    if (!mp) { mpSummary.textContent = ""; return; }
-    const r = mp.roles || {};
-    mpSummary.innerHTML =
-      `<div>写入/抽取：<code>${escapeHTML(r.construction_llm?.model || "")}</code> · 问答：<code>${escapeHTML(r.qa_llm?.model || "")}</code> · Judge：<code>${escapeHTML(r.judge_llm?.model || "")}</code></div>` +
-      `<div>Embedding：<code>${escapeHTML(r.embedding?.model || "")}</code> (${r.embedding?.dimensions || 1024}d)` +
-      (r.reranker?.enabled ? ` · 精排：<code>${escapeHTML(r.reranker.model)}</code>` : " · 精排：关闭") +
-      ` · 指纹 <code>SUT:${escapeHTML(shortFp(mp.sut_model_fingerprint))}</code> / <code>Judge:${escapeHTML(shortFp(mp.judge_model_fingerprint))}</code></div>`;
-    updateSummaryBar();
+    barText.textContent = sampleTxt;
   }
 
   document.getElementById("launch-subj-pills").addEventListener("click", (ev) => {
@@ -441,7 +396,6 @@ async function launchPage(gen, query, defaultsP) {
   });
   presetSel.onchange = updateSummaryBar;
   qidsInput.oninput = updateSummaryBar;
-  mpSelect.onchange = updateModelSummary;
 
   document.getElementById("launch-verify-ref").onclick = async () => {
     const st = document.getElementById("launch-ref-status");
@@ -501,7 +455,7 @@ async function launchPage(gen, query, defaultsP) {
   }
 
   renderProfileCards();
-  updateModelSummary();
+  updateSummaryBar();
 
   form.onsubmit = async (ev) => {
     ev.preventDefault();
@@ -536,7 +490,6 @@ async function launchPage(gen, query, defaultsP) {
     const isBatchMode = pids.length > 1 || Boolean(swPayload);
     const payload = {
       profile_ids: pids,
-      model_profile_id: mpSelect.value,
       sample: sampleSpec,
       sut_source: sutSrc,
       name: isBatchMode ? "" : document.getElementById("launch-name").value.trim(),
@@ -1016,7 +969,7 @@ async function profilesPage(gen, query, defaultsP, opts = {}) {
           <h2>历史单任务草稿（旧表单兼容）</h2>
           <a class="btn" href="#/config?from=configs">+ 打开传统单任务表单</a>
         </div>
-        <p class="help wb-help-top">推荐优先使用「记忆方案 + 模型预设」并在「发起评测」一屏组合运行；此处仅保留历史草稿与旧版单任务表单入口。</p>
+        <p class="help wb-help-top">在记忆方案的 LLM 组件中设置模型，然后从「发起评测」选择方案。这里可以查看历史草稿。</p>
         <div class="tablewrap"><table>
           <thead><tr><th>草稿名称</th><th class="col-fit">对象</th><th class="col-fit">模型</th><th class="col-fit">题量</th><th class="col-fit col-actions">操作</th></tr></thead>
           <tbody>${rows || '<tr><td colspan="5" class="wb-empty-cell">暂无历史草稿</td></tr>'}</tbody>

@@ -30,14 +30,6 @@ const sourceLabel = (t) => {
   if (t.trigger_source === "daily_manual") return "网页手动触发例行";
   return "手动创建任务";
 };
-const escapeHTML = (value) =>
-  String(value ?? "").replace(
-    /[&<>"']/g,
-    (ch) =>
-      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
-        ch
-      ],
-  );
 const time = (value) =>
   value
     ? new Date(value).toLocaleString("zh-CN", {
@@ -54,8 +46,6 @@ const metric = (title, val) =>
   `<div class="metric"><span>${title}</span><strong>${escapeHTML(val)}</strong></div>`;
 const btn = (url, txt, primary = false) =>
   `<a class="btn ${primary ? "primary" : ""}" href="${url}">${txt}</a>`;
-const opt = (val, txt, selected) =>
-  `<option value="${escapeHTML(val)}"${val === selected ? " selected" : ""}>${escapeHTML(txt)}</option>`;
 const empty = (title, extra = "") =>
   `<div class="empty"><strong>${escapeHTML(title)}</strong>${extra}</div>`;
 const duration = (t) => {

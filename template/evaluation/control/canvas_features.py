@@ -190,7 +190,8 @@ def validate_pipeline_references(memory, configured):
     from jiuwen_memory.config.defaults import default_config_dict
 
     defaults = default_config_dict()
-    engine = memory["engine"]["default"]["params"]
+    spec = memory.get("engine", {}).get("default", {})
+    engine = spec.get("params", {}) if isinstance(spec, dict) else {}
     pipeline_key = "engine.default.params.retrieval_pipelines"
     pipelines = engine.get("retrieval_pipelines", {"default": "default"})
     if pipeline_key in configured:

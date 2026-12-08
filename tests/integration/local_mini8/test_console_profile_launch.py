@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT / "local-mini8"))
 sys.path.insert(0, str(ROOT / "template"))
 
 import console
+import daily_runner
 import suite_config
 from evaluation.control import console_profiles as profiles
 from evaluation.control import daily_console
@@ -145,6 +146,78 @@ class ConsoleProfileHttpAndSuiteTests(unittest.TestCase):
         self.assertEqual(res["mode"], "suite")
         self.assertEqual(m_suite.call_count, 1)
 
+    def test_plan_save_requires_an_existing_llm_preset(self):
+        _, data = self._req("GET", "/api/system-profiles")
+        for subject in ("agent_memory", "resurface", "mnemotree"):
+            with self.subTest(subject=subject):
+                original = next(p for p in data["profiles"] if p["subject_id"] == subject)
+                plan = {**original, "id": f"new_{subject}", "daily_routine": False}
+                plan.pop("preferred_model_profile_id", None)
+                path = "/api/system-profiles"
+                code, error = self._req("POST", path, plan)
+                self.assertEqual(code, 400)
+                self.assertIn("LLM", error["error"])
+                code, saved = self._req("POST", path, {**plan, "preferred_model_profile_id": "default"})
+                self.assertEqual(code, 201, saved)
+                item = f"{path}/{saved['id']}"
+                for invalid, status in (("", 400), ("missing-preset", 404)):
+                    code, error = self._req("POST", item, {**saved, "preferred_model_profile_id": invalid})
+                    self.assertEqual(code, status)
+                    self.assertIn("LLM", error["error"])
+                    self.assertEqual(self._req("GET", item)[1]["updated"], saved["updated"])
+
+    def test_launch_uses_each_plans_model_and_sweep_inherits_it(self):
+        _, models = self._req("GET", "/api/model-profiles")
+        default = models["profiles"][0]
+        roles = dict(default["roles"])
+        roles["construction_llm"] = {**roles["construction_llm"], "model": "Plan-LLM", "api_key_env": "PLAN_LLM_KEY"}
+        roles["judge_llm"] = {**roles["judge_llm"], "model": "Plan-Judge", "api_key_env": "PLAN_JUDGE_KEY"}
+        code, bound = self._req("POST", "/api/model-profiles", {"id": "plan_model", "name": "Plan model", "roles": roles})
+        self.assertEqual(code, 201, bound)
+        _, plans = self._req("GET", "/api/system-profiles")
+        base = next(p for p in plans["profiles"] if p["subject_id"] == "agent_memory")
+        code, plan = self._req("POST", "/api/system-profiles", {
+            **base, "id": "bound_plan", "name": "Bound plan", "daily_routine": False,
+            "routine_target_id": "", "routine_config_group": "", "preferred_model_profile_id": bound["id"],
+        })
+        self.assertEqual(code, 201, plan)
+        with (
+            mock.patch.dict(os.environ, {"PLAN_JUDGE_KEY": "bound-judge", "PLAN_LLM_KEY": "bound-llm",
+                                         "CONSOLE_DEFAULT_API_KEY": "default-credential"}),
+            mock.patch.object(console.daily_trigger, "start_daily_run", return_value={"batch_id": "test"}) as start,
+        ):
+            for ids, options, expected in (
+                ([plan["id"], base["id"]], {}, [bound, default]),
+                ([plan["id"]], {"sweep": {"param_key": "cutoff", "values": [10, 20]}}, [bound, bound]),
+            ):
+                with self.subTest(ids=ids):
+                    code, result = self._req("POST", "/api/launch", {"profile_ids": ids, "sample": "mini", **options})
+                    self.assertEqual(code, 202, result)
+                    launch = start.call_args.kwargs
+                    suite_file = console.daily_trigger._materialize_routine_suite(
+                        self.reports / ("sweep" if options else "compare"), ROOT, launch["custom_targets"],
+                    )
+                    suite = suite_config.load_suite_config(suite_file)
+                    self.assertEqual([t.profile_metadata["model_profile_id"] for t in suite.targets], [m["id"] for m in expected])
+                    self.assertEqual([t.llm.model for t in suite.targets], [m["roles"]["construction_llm"]["model"] for m in expected])
+                    self.assertEqual([t.judge_llm.model for t in suite.targets], [m["roles"]["judge_llm"]["model"] for m in expected])
+                    self.assertNotIn("bound-judge", suite_file.read_text())
+                    if not options:
+                        seen = {}
+
+                        def capture_prepare(cmd, cwd, env):
+                            seen[cmd[cmd.index("--target") + 1]] = (
+                                env["API_KEY"], env["JUDGE_API_KEY"], env.get("MINI8_TARGET_MODEL_KEYS"),
+                            )
+                            return 1  # Stop before any evaluation or model access.
+
+                        with mock.patch.dict(os.environ, {**launch["extra_env"], "MINI8_BACKEND_MODE": "external"}):
+                            daily_runner.run_daily_suite(suite, run_date="2026-12-08", reports_root=self.reports, executor=capture_prepare)
+                        self.assertEqual(seen, {
+                            suite.targets[0].id: ("bound-llm", "bound-judge", None),
+                            suite.targets[1].id: ("default-credential", "default-credential", None),
+                        })
+
     def test_build_target_entry_and_suite_config_roundtrip_model_roles_and_metadata(self):
         sp = profiles.validate_system_profile({
             "id": "sp_demo",
@@ -215,6 +288,7 @@ class ConsoleProfileHttpAndSuiteTests(unittest.TestCase):
         # Creating a daily_routine=True SystemProfile immediately surfaces in /api/daily/trigger-defaults
         code, created = self._req("POST", "/api/system-profiles", {
             "id": "custom_layered_routine",
+            "preferred_model_profile_id": "default",
             "name": "Agent Memory · 分层例行",
             "subject_id": "agent_memory",
             "cutoff": 50,

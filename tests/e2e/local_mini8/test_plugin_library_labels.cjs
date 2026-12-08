@@ -3,6 +3,46 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const { chromium } = require("playwright");
 
+test("LLM preset is required in the canvas for every subject", async (t) => {
+  const browser = await chromium.launch({channel: "chrome"});
+  t.after(() => browser.close());
+  const origin = process.env.BENCH_CONSOLE_URL || "http://127.0.0.1:8744";
+  for (const [subject, required] of [["agent_memory", 5], ["resurface", 5], ["mnemotree", 2]]) {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(10000);
+    await page.goto(new URL("/#/profile-new?subject=" + subject, origin).href);
+    const errors = page.locator("#plan-errors");
+    const locate = errors.locator('[data-locate="llm.default"]');
+    await locate.click();
+    assert.equal(await errors.getByRole("button").count(), required);
+    const select = page.getByRole("combobox", {name: /模型预设（必选）/});
+    assert.equal(await select.inputValue(), "");
+    const preset = await select.locator("option").nth(1).getAttribute("value");
+    await select.selectOption(preset);
+    await locate.waitFor({state: "hidden"});
+    assert.ok((await page.locator(".plan-roles dd").count()) > 0);
+    await select.selectOption("");
+    await locate.waitFor();
+    if (subject === "mnemotree") {
+      await errors.locator('[data-locate="name"]').click();
+      await page.getByRole("textbox", {name: "方案名称"}).fill("必选模型验证");
+      await page.getByRole("button", {name: "完成", exact: true}).click();
+      const submitted = [];
+      await page.route("**/api/system-profiles", route => {
+        submitted.push(route.request().postDataJSON());
+        return route.fulfill({status: 400, json: {error: "测试拦截提交"}});
+      });
+      await page.locator("#save-profile").click();
+      assert.deepEqual(submitted, []);
+      await select.selectOption(preset);
+      await page.locator("#save-profile").click();
+      await errors.getByText("测试拦截提交").waitFor();
+      assert.equal(submitted[0].preferred_model_profile_id, preset);
+    }
+    await page.close();
+  }
+});
+
 test("an imported plan updates the canvas and exports its native configuration", async (t) => {
   const browser = await chromium.launch({ channel: "chrome" });
   t.after(() => browser.close());
@@ -14,26 +54,31 @@ test("an imported plan updates the canvas and exports its native configuration",
   await dialog.getByRole("searchbox").fill("include_archived");
   await dialog.getByRole("button", {name: "时序检索", exact: true}).click();
   assert.equal(await page.locator(".flow-inspector h3").innerText(), "时序检索");
-  const open = page.getByRole("button", {name: "方案 YAML", exact: true});
+  page.setDefaultTimeout(10000);
+  const open = page.getByRole("button", {name: "查看纯文本", exact: true});
   await open.click();
-  const box = dialog.getByRole("textbox", {name: "方案 YAML", exact: true});
-  const plan = [
-    "name: 分块测试", "cutoff: 8", "method:", "  base_preset: baseline_top50",
-    "  access_mode: mcp", "  engine: cloud", "  overrides:", "    chunker.default.target: recursive",
-  ].join("\n");
-  const apply = dialog.getByRole("button", {name: "校验并载入画布"});
-  await box.fill(plan + "\ncutoff: 10");
+  const box = dialog.getByRole("textbox", {name: "原生 YAML", exact: true});
+  const plan = "chunker:\n  default:\n    target: recursive";
+  const apply = dialog.getByRole("button", {name: "载入画布"});
+  await box.fill(plan + "\nchunker: {}");
   await apply.click();
   await dialog.getByRole("alert").filter({hasText: "重复"}).waitFor();
   await box.fill(plan);
   await apply.click();
   await dialog.waitFor({state: "hidden"});
-  assert.equal(await page.locator(".profile-title h1").innerText(), "分块测试");
+  const missingModel = page.locator('[data-locate="llm.default"]');
+  await missingModel.click();
+  const choose = page.locator('select[data-plan="model"]');
+  assert.equal(await choose.inputValue(), "");
+  const preset = await choose.locator("option").nth(1).getAttribute("value");
+  await choose.selectOption(preset);
   await open.click();
-  await dialog.getByText("查看原生配置 YAML", {exact: true}).click();
-  assert.match(await box.inputValue(), /access_mode: mcp/);
-  assert.match(await dialog.getByRole("textbox", {name: "原生配置 YAML"}).inputValue(),
-    /chunker:\n +default:\n +target: recursive/);
+  await page.waitForFunction(() => document.querySelector("dialog textarea")?.value.includes("recursive"));
+  assert.match(await box.inputValue(), /chunker:\n +default:\n +target: recursive/);
+  await apply.click();
+  await dialog.waitFor({state: "hidden"});
+  await page.locator('.flow-card[data-node="llm.default"]').click();
+  assert.equal(await choose.inputValue(), preset);
 });
 
 test("component names remain readable when the library is resized or stacked", async (t) => {

@@ -565,6 +565,7 @@ class MemoryInspectorIntegrationTests(unittest.TestCase):
             {
                 "id": "agent_memory__baseline_top50",
                 "name": "Baseline Top50",
+                "preferred_model_profile_id": "default",
                 "subject_id": "agent_memory",
                 "cutoff": 50,
                 "cutoffs": [10, 50],
