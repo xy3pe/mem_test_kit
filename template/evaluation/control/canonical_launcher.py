@@ -931,6 +931,38 @@ class _MilvusCollectionReleaser:
                     )
         return released
 
+    def ensure_loaded(self, uri: str, collections: Sequence[str]) -> list[str]:
+        if not uri.startswith(("http://", "https://")):
+            return []
+        unique = tuple(dict.fromkeys(c for c in collections if c))
+        if not unique:
+            return []
+        loaded: list[str] = []
+        with self._lock:
+            client = self._get_client(uri)
+            has_collection = getattr(client, "has_collection", None)
+            load_collection = getattr(client, "load_collection", None)
+            if not callable(load_collection):
+                return []
+            for name in unique:
+                try:
+                    if callable(has_collection) and not has_collection(
+                        collection_name=name
+                    ):
+                        continue
+                    load_collection(collection_name=name)
+                    loaded.append(name)
+                except Exception as exc:
+                    if "collection not found" in str(exc).lower():
+                        continue
+                    logger.warning(
+                        "Failed to load Milvus collection %s at %s: %s",
+                        name,
+                        uri,
+                        exc,
+                    )
+        return loaded
+
     def close(self) -> None:
         with self._lock:
             clients = list(self._clients.values())
@@ -1001,6 +1033,8 @@ class CanonicalLauncher:
         self.artifacts: CanonicalArtifacts | None = None
         self._release_lock = threading.Lock()
         self._released_histories: set[str] = set()
+        self._load_lock = threading.Lock()
+        self._loaded_reused_histories: set[str] = set()
         self._milvus_releaser = _MilvusCollectionReleaser(milvus_client_factory)
 
     def prepare(self) -> CanonicalPreparation:
@@ -1276,6 +1310,8 @@ class CanonicalLauncher:
             )
         )
         env["LME_CLIENT_API_AUDIT_PATH"] = str(output_dir / "api_audit.jsonl")
+        if self._reused_snapshot is not None and job.kind == "query_eval":
+            self._ensure_reused_history_loaded(job.history_id, env)
         storage_key = hashlib.sha256(env["ES_FULLTEXT_INDEX"].encode()).hexdigest()
         component_root = self.experiment_root / "runtime" / "component-stores" / storage_key
         component_root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -1311,13 +1347,28 @@ class CanonicalLauncher:
                 return HistoryQueryWorkerOutcome("blocked")
         return HistoryQueryWorkerOutcome("failed")
 
+    def _ensure_reused_history_loaded(
+        self, history_id: str, env: Mapping[str, str]
+    ) -> None:
+        with self._load_lock:
+            if history_id in self._loaded_reused_histories:
+                return
+            self._milvus_releaser.ensure_loaded(
+                env.get("MEM2_MILVUS_URI", ""),
+                (
+                    env.get("MEM2_MILVUS_COLLECTION", ""),
+                    env.get("MEM2_MILVUS_COLLECTION_L0", ""),
+                    env.get("MEM2_MILVUS_COLLECTION_L1", ""),
+                ),
+            )
+            self._loaded_reused_histories.add(history_id)
+
     def _maybe_release_settled_history(
         self, job: EvaluationJob, _status: str
     ) -> None:
         if (
             self.artifacts is None
             or self.reuse_result_root
-            or self._reused_snapshot is not None
             or not _release_milvus_enabled()
         ):
             return

@@ -1349,6 +1349,7 @@ def execute(folder, kit, bench, sut):
         snapshot_staging_dir = None
         fp_info = None
         reuse_policy = None
+        env.pop("MINI8_REUSED_HISTORY_STORE_DIR", None)
         if use_ephemeral:
             from . import history_store_cache as hsc
 
@@ -1400,8 +1401,6 @@ def execute(folder, kit, bench, sut):
                         )
                     elif reuse_policy.allow_write:
                         snapshot_staging_dir = run / ".history-snapshot-staging"
-                        # Keep Milvus collections loaded so the sealed snapshot is query-ready on reuse.
-                        env["CANONICAL_RELEASE_MILVUS_COLLECTIONS"] = "0"
         backend_ctx = (
             _load_ephemeral_backend(kit)(
                 run,

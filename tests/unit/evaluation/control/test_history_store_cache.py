@@ -346,6 +346,21 @@ class HistoryStoreCacheTests(unittest.TestCase):
                 method_fingerprint="m" * 64,
                 deployment_id="d" * 64,
             )
+            loaded_collections: list[str] = []
+
+            class _FakeMilvus:
+                @staticmethod
+                def has_collection(*, collection_name: str) -> bool:
+                    return True
+
+                @staticmethod
+                def load_collection(*, collection_name: str) -> None:
+                    loaded_collections.append(collection_name)
+
+                @staticmethod
+                def release_collection(*, collection_name: str) -> None:
+                    return None
+
             launcher = CanonicalLauncher(
                 identity=identity,
                 run_store=run_store,
@@ -357,6 +372,7 @@ class HistoryStoreCacheTests(unittest.TestCase):
                 workers=1,
                 lease_seconds=60.0,
                 reused_history_store_dir=snap_dir,
+                milvus_client_factory=lambda _uri: _FakeMilvus(),
             )
             launcher.prepare()
 
@@ -395,7 +411,16 @@ class HistoryStoreCacheTests(unittest.TestCase):
             self.assertIsNotNone(claimed)
             assert claimed is not None
             self.assertEqual(claimed.kind, "query_eval")
-            with mock.patch.dict(os.environ, {"REDIS_HOST": "172.17.0.9", "REDIS_PORT": "6379"}, clear=False):
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "REDIS_HOST": "172.17.0.9",
+                    "REDIS_PORT": "6379",
+                    "MILVUS_LOW": "http://172.17.0.9:19530",
+                    "MILVUS_HIGH": "http://172.17.0.9:19530",
+                },
+                clear=False,
+            ):
                 env = launcher._job_environment(
                     run_id=launcher._reused_snapshot.source_run_id,  # type: ignore[union-attr]
                     history_id="h1",
@@ -410,6 +435,11 @@ class HistoryStoreCacheTests(unittest.TestCase):
             raw_prefix = f"canon_{hashlib.sha256(b'daily-source-run-abc').hexdigest()[:10]}"
             self.assertTrue(env["ES_FULLTEXT_INDEX"].startswith(raw_prefix))
             self.assertTrue(env["MEM2_MILVUS_COLLECTION"].startswith(raw_prefix))
+            # On-demand Milvus loader loads source collections once per history and deduplicates repeats.
+            launcher._ensure_reused_history_loaded("h1", env)
+            launcher._ensure_reused_history_loaded("h1", env)
+            self.assertEqual(len(loaded_collections), 3)
+            self.assertTrue(all(name.startswith(raw_prefix) for name in loaded_collections))
             del expected_prefix
 
     def test_daily_diff_marks_write_not_comparable_when_history_reused(self) -> None:

@@ -483,18 +483,22 @@ def copy_snapshot_backend_data(snapshot: HistoryStoreSnapshot, dest_dir: Path) -
     if dest.exists():
         shutil.rmtree(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    # Try copy-on-write clone first (near-instant on XFS/Btrfs/APFS), fall back to standard copy.
+    # Try copy-on-write clone first (near-instant on XFS/Btrfs/APFS), preserving UID/permissions on Linux.
     if sys.platform == "linux":
-        proc = subprocess.run(
+        for cp_cmd in (
             ["cp", "-a", "--reflink=auto", str(src), str(dest)],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if proc.returncode == 0:
-            return dest
-        if dest.exists():
-            shutil.rmtree(dest, ignore_errors=True)
+            ["cp", "-a", str(src), str(dest)],
+        ):
+            proc = subprocess.run(
+                cp_cmd,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if proc.returncode == 0:
+                return dest
+            if dest.exists():
+                shutil.rmtree(dest, ignore_errors=True)
     elif sys.platform == "darwin":
         proc = subprocess.run(
             ["cp", "-cR", str(src), str(dest)],

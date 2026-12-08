@@ -1504,6 +1504,7 @@ def run_daily_suite(
                         in {"1", "true", "yes", "on"}
                     )
                     use_ephemeral = backend_mode == "ephemeral-docker"
+                    target_env.pop("MINI8_REUSED_HISTORY_STORE_DIR", None)
                     reuse_lease = None
                     reused_seed_dir: Path | None = None
                     snapshot_staging_dir: Path | None = None
@@ -1570,8 +1571,6 @@ def run_daily_suite(
                                         if effective_keep_data
                                         else (out_dir / ".history-snapshot-staging")
                                     )
-                                    # Keep Milvus collections loaded so the sealed snapshot is query-ready on reuse.
-                                    target_env["CANONICAL_RELEASE_MILVUS_COLLECTIONS"] = "0"
                     backend_ctx = (
                         ephemeral_backend(
                             out_dir,
