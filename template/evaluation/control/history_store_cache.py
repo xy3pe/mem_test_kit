@@ -581,7 +581,7 @@ def publish_snapshot(
     if not backend_data_dir.is_dir():
         return None
 
-    artifact_builds_dir = Path(run_dir) / "artifacts" / "canonical" / "history_builds"
+    artifact_builds_dir = Path(run_dir) / "artifacts" / "canonical" / "history-builds"
     if not artifact_builds_dir.is_dir():
         return None
     for hid in expected:
@@ -635,7 +635,7 @@ def publish_snapshot(
             fname = _history_build_filename(hid)
             shutil.copy2(artifact_builds_dir / fname, dest_builds / fname)
 
-        src_qindex = Path(run_dir) / "artifacts" / "canonical" / "query_index"
+        src_qindex = Path(run_dir) / "artifacts" / "canonical" / "history-query-indexes"
         if src_qindex.is_dir():
             dest_qindex = staging_dir / "query_index"
             dest_qindex.mkdir(parents=True, exist_ok=True)
@@ -707,9 +707,9 @@ def materialize_reused_history_builds(
     jobs = [j for j in job_store.list_jobs(run_id) if j.kind == "history_build"]
     if not jobs:
         return 0
-    builds_out = artifact_root / "canonical" / "history_builds"
+    builds_out = artifact_root / "canonical" / "history-builds"
     builds_out.mkdir(parents=True, exist_ok=True)
-    qindex_out = artifact_root / "canonical" / "query_index"
+    qindex_out = artifact_root / "canonical" / "history-query-indexes"
     reused_count = 0
     for job in jobs:
         hid = job.history_id

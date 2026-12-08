@@ -28,7 +28,12 @@ from evaluation.contracts.benchmark import (
     TaskFamily,
 )
 from evaluation.contracts.specs import canonical_sha256
-from evaluation.control.canonical_launcher import CanonicalLauncher, CanonicalRunIdentity
+from evaluation.control.canonical_launcher import (
+    CanonicalLauncher,
+    CanonicalRunIdentity,
+    history_build_path,
+    history_query_index_path,
+)
 from evaluation.control import history_store_cache as hsc
 from evaluation.storage.artifact_store import ArtifactStore
 from evaluation.storage.evaluation_jobs import EvaluationJobStore
@@ -201,11 +206,10 @@ class HistoryStoreCacheTests(unittest.TestCase):
                 bdata = rdir / "backend-data"
                 (bdata / "redis").mkdir(parents=True)
                 (bdata / "redis" / "dump.rdb").write_bytes(b"REDIS-RDB-" + name.encode())
-                builds = rdir / "artifacts" / "canonical" / "history_builds"
-                builds.mkdir(parents=True)
                 for hid in history_ids:
-                    fname = hsc._history_build_filename(hid)
-                    (builds / fname).write_text(
+                    bpath = rdir / "artifacts" / history_build_path(hid)
+                    bpath.parent.mkdir(parents=True, exist_ok=True)
+                    bpath.write_text(
                         json.dumps({"history_id": hid, "key_sessions": {"k1": ["s1"]}, "key2ids": {}}),
                         encoding="utf-8",
                     )
@@ -310,12 +314,15 @@ class HistoryStoreCacheTests(unittest.TestCase):
             src_run = root / "src"
             bdata = src_run / "backend-data"
             (bdata / "redis").mkdir(parents=True)
-            builds = src_run / "artifacts" / "canonical" / "history_builds"
-            builds.mkdir(parents=True)
-            (builds / hsc._history_build_filename("h1")).write_text(
+            bpath = src_run / "artifacts" / history_build_path("h1")
+            bpath.parent.mkdir(parents=True, exist_ok=True)
+            bpath.write_text(
                 json.dumps({"history_id": "h1", "key_sessions": {"k1": ["s1"]}, "key2ids": {}}),
                 encoding="utf-8",
             )
+            qipath = src_run / "artifacts" / history_query_index_path("h1")
+            qipath.parent.mkdir(parents=True, exist_ok=True)
+            qipath.write_text(json.dumps({"history_id": "h1", "units": 3}), encoding="utf-8")
             snap_dir = hsc.publish_snapshot(
                 cache_dir,
                 construction_fingerprint="fp-reuse",
@@ -362,9 +369,12 @@ class HistoryStoreCacheTests(unittest.TestCase):
             self.assertEqual(len(query_jobs), 1)
             self.assertEqual(query_jobs[0].status, "queued")
 
-            # Verify add_metrics.json marks status='reused' for daily_report.py compatibility.
+            # Verify add_metrics.json marks status='reused' for daily_report.py compatibility,
+            # and materialized artifacts match canonical_launcher.history_build_path / history_query_index_path.
             am_path = new_exp / "canonical-worker" / "history_build" / hist_jobs[0].job_id / "add_metrics.json"
             self.assertEqual(json.loads(am_path.read_text(encoding="utf-8"))["status"], "reused")
+            self.assertTrue((new_exp / "artifacts" / history_build_path("h1")).is_file())
+            self.assertTrue((new_exp / "artifacts" / history_query_index_path("h1")).is_file())
 
             # Claiming next job yields query_eval directly (history_build is skipped!),
             # and _job_environment uses source_run_id namespace + REDIS_HOST!
