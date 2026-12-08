@@ -15,8 +15,38 @@ from pathlib import Path
 from typing import Iterator, Sequence
 
 DEFAULT_BACKEND_IMAGE = "agent-memory-daily-backends:v2"
+DEFAULT_MILVUS_TIMETICK_MS = 50
 EPHEMERAL_ROLE_LABEL = "mem2.role=ephemeral-backend"
 _SAFE_SLUG_RE = re.compile(r"[^a-zA-Z0-9._-]+")
+_STRICT_UINT_RE = re.compile(r"^[0-9]+$")
+
+
+def _resolve_milvus_timetick_ms(raw: int | str | None) -> int | None:
+    """Validate optional Milvus proxy.timeTickInterval override (ms).
+
+    Returns ``None`` when explicitly disabled (``""``, ``"0"``, ``"default"``) so
+    Milvus falls back to its built-in 200ms default.
+    """
+    if raw is None:
+        text = os.getenv(
+            "MINI8_BACKEND_MILVUS_TIMETICK_MS", str(DEFAULT_MILVUS_TIMETICK_MS)
+        ).strip()
+    elif isinstance(raw, bool):
+        raise ValueError(f"Invalid milvus_timetick_ms: {raw!r}")
+    else:
+        text = str(raw).strip()
+    if not text or text.lower() == "default" or text == "0":
+        return None
+    if not _STRICT_UINT_RE.fullmatch(text):
+        raise ValueError(
+            f"MINI8_BACKEND_MILVUS_TIMETICK_MS must be an integer in [10, 5000] or 'default', got {raw!r}"
+        )
+    value = int(text)
+    if value < 10 or value > 5000:
+        raise ValueError(
+            f"MINI8_BACKEND_MILVUS_TIMETICK_MS must be in [10, 5000], got {value}"
+        )
+    return value
 
 
 class EphemeralBackendError(RuntimeError):
@@ -192,6 +222,7 @@ def ephemeral_backend(
     cpus: str | None = None,
     memory: str | None = None,
     es_java_opts: str | None = None,
+    milvus_timetick_ms: int | str | None = None,
     startup_timeout: float = 120.0,
     poll_interval: float = 2.0,
     docker_bin: str = "docker",
@@ -273,6 +304,9 @@ def ephemeral_backend(
     ).strip()
     if resolved_es_allow_mmap:
         docker_args.extend(["-e", f"ES_ALLOW_MMAP={resolved_es_allow_mmap}"])
+    resolved_timetick_ms = _resolve_milvus_timetick_ms(milvus_timetick_ms)
+    if resolved_timetick_ms is not None:
+        docker_args.extend(["-e", f"PROXY_TIMETICKINTERVAL={resolved_timetick_ms}"])
     docker_args.extend([
         "--mount",
         mount_spec,

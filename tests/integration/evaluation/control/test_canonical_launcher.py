@@ -1417,6 +1417,119 @@ class CanonicalLauncherTests(unittest.TestCase):
         ):
             self.assertEqual(CanonicalLauncher._comparison_cutoffs(), (100,))
 
+    def test_settled_history_releases_milvus_collections_once_and_skips_reuse(self):
+        from template.evaluation.control.canonical_launcher import _MilvusCollectionReleaser
+
+        class _FakeMilvusClient:
+            def __init__(self, uri: str) -> None:
+                self.uri = uri
+                self.existing: set[str] = set()
+                self.released: list[str] = []
+                self.closed = False
+
+            def has_collection(self, *, collection_name: str) -> bool:
+                return collection_name in self.existing
+
+            def release_collection(self, *, collection_name: str) -> None:
+                self.released.append(collection_name)
+
+            def close(self) -> None:
+                self.closed = True
+
+        clients: dict[str, _FakeMilvusClient] = {}
+
+        def factory(uri: str) -> _FakeMilvusClient:
+            c = _FakeMilvusClient(uri)
+            clients[uri] = c
+            return c
+
+        bundle = _selection("longmemeval")
+        history = bundle.histories[0]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            run_store = RunStore(root / "run_store.sqlite3")
+            artifact_store = ArtifactStore(root / "artifacts")
+            identity = CanonicalRunIdentity(
+                run_id="run-release-test",
+                attempt_id=1,
+                method_fingerprint="a" * 64,
+                deployment_id="b" * 64,
+            )
+            launcher = CanonicalLauncher(
+                identity=identity,
+                run_store=run_store,
+                artifact_store=artifact_store,
+                experiment_root=root / "exp",
+                selections={"longmemeval": bundle},
+                frozen_manifest_sha256="c" * 64,
+                job_worker_command=("true",),
+                workers=1,
+                lease_seconds=30.0,
+                poll_seconds=0.05,
+                milvus_client_factory=factory,
+            )
+            launcher.prepare()
+            with patch.dict(
+                os.environ,
+                {
+                    "MILVUS_LOW": "http://127.0.0.1:19530",
+                    "MILVUS_HIGH": "http://127.0.0.1:19530",
+                    "ES_HOSTS": "http://127.0.0.1:9200",
+                },
+                clear=False,
+            ):
+                env = launcher._job_environment(
+                    run_id=identity.run_id,
+                    history_id=history.history_id,
+                    sample_id=launcher.artifacts.history_sample_ids[history.history_id],
+                    attempt=1,
+                )
+                l2_col = env["MEM2_MILVUS_COLLECTION"]
+
+                # Not settled while history_build is queued/running or queries remain queued.
+                self.assertFalse(launcher.scheduler.is_history_settled(history.history_id))
+                hb = launcher.scheduler.claim("w1", lease_seconds=30.0)
+                assert hb is not None and hb.kind == "history_build"
+                launcher.scheduler.finish(hb, status="succeeded")
+                self.assertFalse(launcher.scheduler.is_history_settled(history.history_id))
+                launcher._maybe_release_settled_history(hb, "succeeded")
+                self.assertEqual(clients, {})
+
+                # Complete all query_eval jobs for this history.
+                last_q = None
+                while True:
+                    qj = launcher.scheduler.claim("w1", lease_seconds=30.0)
+                    if qj is None:
+                        break
+                    last_q = qj
+                    launcher.scheduler.finish(qj, status="succeeded")
+                assert last_q is not None
+                self.assertTrue(launcher.scheduler.is_history_settled(history.history_id))
+
+                # Pre-populate client with only l2 existing (l0/l1 absent).
+                def seeded_factory(uri: str) -> _FakeMilvusClient:
+                    c = factory(uri)
+                    c.existing.add(l2_col)
+                    return c
+
+                launcher._milvus_releaser = _MilvusCollectionReleaser(seeded_factory)
+                launcher._maybe_release_settled_history(last_q, "succeeded")
+                # Calling twice is idempotent (released once only).
+                launcher._maybe_release_settled_history(last_q, "succeeded")
+                self.assertEqual(clients["http://127.0.0.1:19530"].released, [l2_col])
+                launcher._milvus_releaser.close()
+                self.assertTrue(clients["http://127.0.0.1:19530"].closed)
+
+                # Readonly reuse must never release the source run's collections.
+                reuse_clients: list[str] = []
+                launcher.reuse_result_root = str(root / "source")
+                launcher._released_histories.clear()
+                launcher._milvus_releaser = _MilvusCollectionReleaser(
+                    lambda uri: reuse_clients.append(uri) or _FakeMilvusClient(uri)
+                )
+                launcher._maybe_release_settled_history(last_q, "succeeded")
+                self.assertEqual(reuse_clients, [])
+
 
 if __name__ == "__main__":
     unittest.main()

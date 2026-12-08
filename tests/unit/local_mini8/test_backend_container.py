@@ -221,6 +221,52 @@ class BackendContainerTests(unittest.TestCase):
         run_cmd = next(c for c in docker_cmds if len(c) > 1 and c[1] == "run")
         self.assertIn("REDIS_APPENDONLY=yes", run_cmd)
         self.assertIn("ES_ALLOW_MMAP=true", run_cmd)
+        self.assertIn("PROXY_TIMETICKINTERVAL=50", run_cmd)
+
+    def test_milvus_timetick_override_validation_and_disable(self) -> None:
+        docker_cmds: list[list[str]] = []
+
+        def fake_run(cmd, *, capture_output, text, check, timeout):
+            docker_cmds.append(list(cmd))
+            if cmd[1] == "ps":
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            if cmd[1] == "run":
+                return subprocess.CompletedProcess(cmd, 0, "cid-tt\n", "")
+            if cmd[1] == "inspect":
+                return subprocess.CompletedProcess(cmd, 0, "running healthy\n", "")
+            if cmd[1] == "port":
+                return subprocess.CompletedProcess(cmd, 0, "127.0.0.1:19998\n", "")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(subprocess, "run", side_effect=fake_run):
+                with mock.patch.dict(
+                    os.environ, {"MINI8_BACKEND_MILVUS_TIMETICK_MS": "25"}, clear=False
+                ):
+                    with backend_container.ephemeral_backend(
+                        Path(tmp), target_id="tt_env", keep_data=False
+                    ):
+                        pass
+                with backend_container.ephemeral_backend(
+                    Path(tmp),
+                    target_id="tt_default",
+                    keep_data=False,
+                    milvus_timetick_ms="default",
+                ):
+                    pass
+
+        runs = [c for c in docker_cmds if len(c) > 1 and c[1] == "run"]
+        self.assertEqual(len(runs), 2)
+        self.assertIn("PROXY_TIMETICKINTERVAL=25", runs[0])
+        self.assertFalse(any(a.startswith("PROXY_TIMETICKINTERVAL=") for a in runs[1]))
+
+        self.assertIsNone(backend_container._resolve_milvus_timetick_ms(""))
+        self.assertIsNone(backend_container._resolve_milvus_timetick_ms("0"))
+        self.assertIsNone(backend_container._resolve_milvus_timetick_ms("DEFAULT"))
+        self.assertEqual(backend_container._resolve_milvus_timetick_ms(30), 30)
+        for bad in (True, False, -1, 5, 5001, "9", "abc", "5\uff10"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                backend_container._resolve_milvus_timetick_ms(bad)  # type: ignore[arg-type]
 
 
 if __name__ == "__main__":

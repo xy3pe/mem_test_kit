@@ -81,6 +81,9 @@ class HistoryQueryScheduler:
     def jobs(self, status: str | None = None) -> tuple[EvaluationJob, ...]:
         return self.store.list_jobs(self.run_id, status)
 
+    def is_history_settled(self, history_id: str) -> bool:
+        return self.store.is_history_settled(self.run_id, history_id)
+
 
 class HistoryQueryWorkerPool:
     def __init__(
@@ -92,6 +95,7 @@ class HistoryQueryWorkerPool:
         lease_seconds: float,
         poll_seconds: float = 0.05,
         should_stop: Callable[[], bool] | None = None,
+        on_job_finished: Callable[[EvaluationJob, str], None] | None = None,
     ) -> None:
         if workers <= 0 or lease_seconds <= 0 or poll_seconds <= 0:
             raise ValueError("workers, lease, and poll interval must be positive")
@@ -101,6 +105,7 @@ class HistoryQueryWorkerPool:
         self.lease_seconds = lease_seconds
         self.poll_seconds = poll_seconds
         self.should_stop = should_stop
+        self.on_job_finished = on_job_finished
         self._stop = threading.Event()
         self._lock = threading.Lock()
         self._claimed = 0
@@ -157,6 +162,11 @@ class HistoryQueryWorkerPool:
                 if status not in {"succeeded", "failed", "blocked"}:
                     raise ValueError(f"invalid worker outcome: {status}")
                 self.scheduler.finish(job, status=status)
+                if self.on_job_finished is not None:
+                    try:
+                        self.on_job_finished(job, status)
+                    except Exception:
+                        pass
             except EvaluationJobError:
                 with self._lock:
                     self._errors += 1
@@ -167,6 +177,12 @@ class HistoryQueryWorkerPool:
                     self.scheduler.finish(job, status="failed")
                 except EvaluationJobError:
                     pass
+                else:
+                    if self.on_job_finished is not None:
+                        try:
+                            self.on_job_finished(job, "failed")
+                        except Exception:
+                            pass
             else:
                 self._record(status)
             finally:
