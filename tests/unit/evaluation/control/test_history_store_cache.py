@@ -369,12 +369,25 @@ class HistoryStoreCacheTests(unittest.TestCase):
             self.assertEqual(len(query_jobs), 1)
             self.assertEqual(query_jobs[0].status, "queued")
 
-            # Verify add_metrics.json marks status='reused' for daily_report.py compatibility,
-            # and materialized artifacts match canonical_launcher.history_build_path / history_query_index_path.
+            # Verify add_metrics.json marks status='reused' + inherited_source for daily_report.py & CanonicalLauncher,
+            # materialized artifacts match canonical_launcher.history_build_path / history_query_index_path,
+            # and runtime_scope.org binds to snapshot.source_run_id (not the new run_id!).
             am_path = new_exp / "canonical-worker" / "history_build" / hist_jobs[0].job_id / "add_metrics.json"
-            self.assertEqual(json.loads(am_path.read_text(encoding="utf-8"))["status"], "reused")
+            am_doc = json.loads(am_path.read_text(encoding="utf-8"))
+            self.assertEqual(am_doc["status"], "reused")
+            self.assertIn("inherited_source", am_doc)
             self.assertTrue((new_exp / "artifacts" / history_build_path("h1")).is_file())
             self.assertTrue((new_exp / "artifacts" / history_query_index_path("h1")).is_file())
+            self.assertEqual(
+                json.loads((new_exp / "artifacts" / history_build_path("h1")).read_text(encoding="utf-8"))["build_mode"],
+                "ephemeral_snapshot_reuse",
+            )
+            hist_art = json.loads(
+                (new_exp / "artifacts" / launcher.artifacts.history_paths["h1"]).read_text(encoding="utf-8")  # type: ignore[union-attr]
+            )
+            self.assertEqual(hist_art["runtime_scope"]["org"], "eval:daily-source-run-abc:org1")
+            reused_summary = launcher._collect_reuse_metrics()
+            self.assertEqual(reused_summary["reused_history_count"], 1)
 
             # Claiming next job yields query_eval directly (history_build is skipped!),
             # and _job_environment uses source_run_id namespace + REDIS_HOST!

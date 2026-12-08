@@ -484,7 +484,9 @@ def _write_selection_artifacts(
     identity: CanonicalRunIdentity,
     selections: Mapping[str, SelectedBenchmarkBundle],
     frozen_manifest_sha256: str,
+    storage_namespace_run_id: str | None = None,
 ) -> ArtifactRef:
+    scope_run_id = str(storage_namespace_run_id or identity.run_id)
     all_histories = sorted(
         (
             (source_id, history)
@@ -511,7 +513,7 @@ def _write_selection_artifacts(
                 "context_profile_id": history.context_profile_id,
                 "sample_id": sample_ids[history.history_id],
                 "runtime_scope": {
-                    "org": f"eval:{identity.run_id}:{history.scope_org}",
+                    "org": f"eval:{scope_run_id}:{history.scope_org}",
                     "user": history.scope_user,
                 },
                 "history": snapshot_value(history),
@@ -1014,6 +1016,11 @@ class CanonicalLauncher:
             identity=self.identity,
             selections=self.selections,
             frozen_manifest_sha256=self.frozen_manifest_sha256,
+            storage_namespace_run_id=(
+                self._reused_snapshot.source_run_id
+                if self._reused_snapshot is not None
+                else None
+            ),
         )
         self.artifacts = load_selection_index(self.artifact_store, ref)
         enqueued = 0
@@ -1310,6 +1317,7 @@ class CanonicalLauncher:
         if (
             self.artifacts is None
             or self.reuse_result_root
+            or self._reused_snapshot is not None
             or not _release_milvus_enabled()
         ):
             return

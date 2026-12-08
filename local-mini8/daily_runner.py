@@ -1570,6 +1570,8 @@ def run_daily_suite(
                                         if effective_keep_data
                                         else (out_dir / ".history-snapshot-staging")
                                     )
+                                    # Keep Milvus collections loaded so the sealed snapshot is query-ready on reuse.
+                                    target_env["CANONICAL_RELEASE_MILVUS_COLLECTIONS"] = "0"
                     backend_ctx = (
                         ephemeral_backend(
                             out_dir,

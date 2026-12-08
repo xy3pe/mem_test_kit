@@ -590,6 +590,7 @@ def publish_snapshot(
 
     # Verify RunStore confirms 100% of history_build jobs succeeded with zero failures.
     run_store_path = Path(run_dir) / "runtime" / "run_store.sqlite3"
+    job_id_by_history: dict[str, str] = {}
     if run_store_path.is_file():
         from ..storage.evaluation_jobs import EvaluationJobStore
         from ..storage.run_store import RunStore
@@ -601,6 +602,7 @@ def publish_snapshot(
             return None
         if not set(expected).issubset(succeeded_ids):
             return None
+        job_id_by_history = {j.history_id: j.job_id for j in hist_jobs}
 
     stores_root = history_stores_root(cache_dir)
     stores_root.mkdir(parents=True, exist_ok=True)
@@ -643,6 +645,18 @@ def publish_snapshot(
                 fname = _history_build_filename(hid)
                 if (src_qindex / fname).is_file():
                     shutil.copy2(src_qindex / fname, dest_qindex / fname)
+
+        src_worker_builds = Path(run_dir) / "canonical-worker" / "history_build"
+        if src_worker_builds.is_dir():
+            dest_metrics = staging_dir / "add_metrics"
+            dest_metrics.mkdir(parents=True, exist_ok=True)
+            for hid in expected:
+                jid = job_id_by_history.get(hid)
+                if not jid:
+                    continue
+                src_am = src_worker_builds / jid / "add_metrics.json"
+                if src_am.is_file():
+                    shutil.copy2(src_am, dest_metrics / _history_build_filename(hid))
 
         manifest = {
             "schema_version": SNAPSHOT_SCHEMA_VERSION,
@@ -728,7 +742,7 @@ def materialize_reused_history_builds(
             "sut_commit": snapshot.sut_commit,
             "reused_at": reused_at,
         }
-        build_doc["build_mode"] = "readonly_reuse"
+        build_doc["build_mode"] = "ephemeral_snapshot_reuse"
         build_doc["reuse"] = reuse_meta
         _atomic_write_json(builds_out / fname, build_doc)
 
@@ -736,6 +750,25 @@ def materialize_reused_history_builds(
         if src_qindex.is_file():
             qindex_out.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src_qindex, qindex_out / fname)
+
+        inherited_source: dict[str, Any] = {
+            "source_run_id": snapshot.source_run_id,
+            "wall_ms": 0.0,
+            "turns": [],
+        }
+        src_am = snapshot.snapshot_dir / "add_metrics" / fname
+        if src_am.is_file():
+            try:
+                src_am_doc = json.loads(src_am.read_text(encoding="utf-8"))
+                if isinstance(src_am_doc, dict):
+                    raw_wall = src_am_doc.get("wall_ms")
+                    inherited_source = {
+                        "source_run_id": snapshot.source_run_id,
+                        "wall_ms": float(raw_wall) if raw_wall is not None else 0.0,
+                        "turns": list(src_am_doc.get("turns") or []),
+                    }
+            except (OSError, TypeError, ValueError):
+                pass
 
         worker_dir = experiment_root / "canonical-worker" / "history_build" / job.job_id
         worker_dir.mkdir(parents=True, exist_ok=True)
@@ -748,6 +781,7 @@ def materialize_reused_history_builds(
                 "wall_ms": None,
                 "turns": [],
                 "usage": {},
+                "inherited_source": inherited_source,
                 "reuse": reuse_meta,
             },
         )

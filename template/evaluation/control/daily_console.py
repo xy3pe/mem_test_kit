@@ -1400,6 +1400,8 @@ def execute(folder, kit, bench, sut):
                         )
                     elif reuse_policy.allow_write:
                         snapshot_staging_dir = run / ".history-snapshot-staging"
+                        # Keep Milvus collections loaded so the sealed snapshot is query-ready on reuse.
+                        env["CANONICAL_RELEASE_MILVUS_COLLECTIONS"] = "0"
         backend_ctx = (
             _load_ephemeral_backend(kit)(
                 run,
