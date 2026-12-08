@@ -15,7 +15,7 @@ from ..contracts.specs import canonical_sha256
 
 
 KIT = Path(__file__).resolve().parents[3]
-_QID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,160}$")
+_QID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/#-]{0,160}$")
 _EVAL_SET_ID_RE = re.compile(r"^[a-f0-9]{16,32}$")
 MAX_TARGETED_QUERIES = 500
 PRESETS = {
@@ -129,15 +129,49 @@ def sampling_contract(kit, sample):
     return kit / PRESETS[sample][1], None
 
 
+def _targeted_question_index(kit: Path, bench: Path | None) -> dict | None:
+    for root in (bench, kit):
+        if root and (path := root / "datasets/daily-v1/daily-v1-query-details.jsonl").is_file():
+            break
+    else:
+        return None
+    questions = {}
+    with path.open(encoding="utf-8") as fh:
+        for line in fh:
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(row, dict):
+                continue
+            query = row.get("query", row)
+            if not isinstance(query, dict):
+                continue
+            qid = query.get("query_id")
+            if not qid or qid in questions:
+                continue
+            source = row.get("source_id") or str(row.get("query_key") or "").partition(":")[0]
+            questions[qid] = {
+                "query_id": qid, "source_id": source or "unknown", "history_id": query.get("history_id") or qid,
+                "question": query.get("question") or "", "canonical_family": query.get("canonical_family") or "",
+            }
+    return questions
+
+
+def targeted_question_catalog(kit: Path, *, bench: Path | None = None) -> dict:
+    index = _targeted_question_index(kit, bench)
+    fields = ("query_id", "source_id", "canonical_family", "question")
+    return {
+        "catalog_available": index is not None,
+        "questions": [{key: row[key] for key in fields} for row in (index or {}).values()],
+    }
+
+
 def preview_targeted_queries(kit: Path, query_ids: list[str], *, bench: Path | None = None) -> dict:
     """Resolve targeted query_ids against the daily-v1 catalog to report unique history count."""
     qids = validate_query_ids(query_ids)
-    candidates = []
-    if bench is not None:
-        candidates.append(Path(bench) / "datasets/daily-v1/daily-v1-query-details.jsonl")
-    candidates.append(Path(kit) / "datasets/daily-v1/daily-v1-query-details.jsonl")
-    details_path = next((p for p in candidates if p.is_file()), None)
-    if details_path is None:
+    index = _targeted_question_index(kit, bench)
+    if index is None:
         return {
             "catalog_available": False,
             "query_count": len(qids),
@@ -146,33 +180,15 @@ def preview_targeted_queries(kit: Path, query_ids: list[str], *, bench: Path | N
             "matched_ids": qids,
             "missing_ids": [],
         }
-    wanted = set(qids)
-    matched: dict[str, tuple[str, str]] = {}
-    with details_path.open("r", encoding="utf-8") as fh:
-        for line in fh:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                row = json.loads(line)
-            except ValueError:
-                continue
-            qid = str(row.get("query_id") or "")
-            if qid in wanted and qid not in matched:
-                src = str(row.get("source_id") or "unknown")
-                hid = str(row.get("history_id") or qid)
-                matched[qid] = (src, hid)
-                if len(matched) == len(wanted):
-                    break
+    matched_ids = [qid for qid in qids if qid in index]
+    missing_ids = [qid for qid in qids if qid not in index]
     by_dataset: dict[str, int] = {}
     histories: set[tuple[str, str]] = set()
-    for qid in qids:
-        if qid in matched:
-            src, hid = matched[qid]
-            by_dataset[src] = by_dataset.get(src, 0) + 1
-            histories.add((src, hid))
-    matched_ids = [qid for qid in qids if qid in matched]
-    missing_ids = [qid for qid in qids if qid not in matched]
+    for qid in matched_ids:
+        row = index[qid]
+        src = row["source_id"]
+        by_dataset[src] = by_dataset.get(src, 0) + 1
+        histories.add((src, row["history_id"]))
     return {
         "catalog_available": True,
         "query_count": len(matched_ids),

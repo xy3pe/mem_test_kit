@@ -30,5 +30,7 @@
 
 ## 最小测试矩阵
 
+- 发起页从 `GET /api/eval-sets/questions` 按需读取题目 ID、题干、来源和维度，使用与题单预估相同的 daily-v1 目录。浏览器验证搜索多选、混合分隔符文本、移除、去重及报告带入共用同一份提交列表。HTTP 测试覆盖含 `#` 的原始 ID 和共享 history 的预估。
+
 - 单元测试：定向题单 `validate_sample` / `sampling_contract` / `preview_targeted_queries`、`daily_diff.py` `config_diff` 与 Judge 变更告警、`daily_trend_html.py` 配置/模型/Judge 变更锚点、`preview_1d_sweep` 合法展开与非法值 fail-closed 拦截。
 - 集成测试：`/api/eval-sets` + `/api/eval-sets/preview` + `/api/launch/sweep-preview` + `/api/launch`（含 sweep 展开到套件），以及既有全套 `tests/unit/local_mini8` 与 `tests/integration/local_mini8` 零回归。

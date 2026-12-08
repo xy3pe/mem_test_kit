@@ -76,15 +76,11 @@ async function launchPage(gen, query, defaultsP) {
   const sampleCatalog = settings?.samples || {};
   const defaultWorkers = Number(settings?.default_workers) || 32;
   const presetSample = params.get("sample") || (sampleCatalog.extended ? "extended" : "mini");
-  const initialQueryIds = (params.get("query_ids") || "").split(",").map((s) => s.trim()).filter(Boolean);
+  const initialQueryIds = parseTargetedIds(params.get("query_ids") || "");
   const evalSetId = params.get("eval_set_id") || "";
   const isTargetedInit = Boolean(initialQueryIds.length || evalSetId);
 
   let subjFilter = "all";
-
-  const sampleOptions = Object.entries(sampleCatalog)
-    .map(([key, info]) => `<option value="${escapeHTML(key)}" ${key === presetSample ? "selected" : ""}>${escapeHTML(info.label)}（${info.count} 题）</option>`)
-    .join("");
 
   main.innerHTML =
     header(
@@ -112,23 +108,12 @@ async function launchPage(gen, query, defaultsP) {
 
           <section class="panel">
             <div class="rowhead">
-              <h2 class="wb-step-title"><span class="wb-step-num">2</span>评测题集（Eval Set）</h2>
-              <div class="kind-pills" id="launch-sample-pills" role="group" aria-label="题集模式">
-                <button type="button" data-sm="preset" aria-pressed="${!isTargetedInit}">标准预设题集</button>
-                <button type="button" data-sm="targeted" aria-pressed="${isTargetedInit}">定向题单（Query IDs）</button>
-              </div>
+              <h2 class="wb-step-title"><span class="wb-step-num">2</span>评测题集</h2>
+              <output id="launch-sample-count" aria-live="polite"></output>
             </div>
-            <div id="launch-preset-wrap" ${isTargetedInit ? "hidden" : ""}>
-              <div class="form-row">
-                <label>预设题集档位
-                  <select id="launch-sample-preset">${sampleOptions}</select>
-                </label>
-              </div>
-            </div>
+            <div id="launch-sample-editor"></div>
             <div id="launch-targeted-wrap" ${isTargetedInit ? "" : "hidden"}>
-              <label>题目 ID 列表（支持逗号、空格或换行分隔；自动隔离于官方趋势）
-                <textarea id="launch-query-ids" class="wb-textarea" rows="4" placeholder="粘贴题目 query_id，或从单次报告 / 配对 Diff 页一键带入">${escapeHTML(initialQueryIds.join("\n"))}</textarea>
-              </label>
+              <div id="launch-targeted-picker"></div>
               <div class="wb-action-bar">
                 <button type="button" id="launch-preview-targeted">预估题量与对话历史数</button>
                 <span id="launch-targeted-summary" class="wb-status-inline" role="status"></span>
@@ -236,10 +221,7 @@ async function launchPage(gen, query, defaultsP) {
   const barText = document.getElementById("launch-bar-text");
   const submitBtn = document.getElementById("launch-submit");
   const errEl = document.getElementById("launch-error");
-  const presetWrap = document.getElementById("launch-preset-wrap");
   const targetedWrap = document.getElementById("launch-targeted-wrap");
-  const presetSel = document.getElementById("launch-sample-preset");
-  const qidsInput = document.getElementById("launch-query-ids");
   const targetedSummary = document.getElementById("launch-targeted-summary");
   const runtimeSummary = document.getElementById("launch-runtime-summary");
   const cacheScopeSel = document.getElementById("launch-cache-scope");
@@ -255,9 +237,26 @@ async function launchPage(gen, query, defaultsP) {
   if (backendModeSel) backendModeSel.onchange = syncRuntimeSummary;
   syncRuntimeSummary();
 
-  let sampleMode = isTargetedInit ? "targeted" : "preset";
   const selectedIds = new Set(preselectedIds);
   let sweepCtl = null;
+  let submitting = false;
+  let selection;
+  let targetedRevision = 0;
+  const targetedPicker = mountTargetedPicker(document.getElementById("launch-targeted-picker"), settings, initialQueryIds, () => {
+    targetedRevision++;
+    targetedSummary.textContent = "";
+    updateSummaryBar();
+  });
+  const collectSample = mountSampleEditor(document.getElementById("launch-sample-editor"), settings, presetSample, {
+    output: document.getElementById("launch-sample-count"),
+    targetedPanel: targetedWrap,
+    startTargeted: isTargetedInit,
+    presetKeys: Object.keys(sampleCatalog).filter(key => key !== "full"),
+    onChange(state) {
+      selection = state;
+      updateSummaryBar();
+    },
+  });
 
   function selectedProfiles() {
     return sysProfiles.filter((p) => selectedIds.has(p.id));
@@ -350,9 +349,9 @@ async function launchPage(gen, query, defaultsP) {
       sutPanel.classList.toggle("launch-panel-muted", !showSut);
     }
 
-    const sampleTxt = sampleMode === "targeted"
-      ? `定向题单（${qidsInput.value.split(/[\s,]+/).filter(Boolean).length} 题）`
-      : (sampleCatalog[presetSel.value]?.label || presetSel.value);
+    const targeted = selection.view === "targeted";
+    const count = targeted ? targetedPicker.ids().length : selection.count;
+    const sampleName = targeted ? "定向题单" : sampleCatalog[selection.preset]?.label || "自选题集";
 
     if (sw && ids.length === 1) {
       modeBadge.textContent = `参数扫描（${sw.values.length} 变体）`;
@@ -367,8 +366,8 @@ async function launchPage(gen, query, defaultsP) {
       modeBadge.textContent = "未选方案";
       submitBtn.textContent = "请至少选择 1 个方案";
     }
-    submitBtn.disabled = ids.length === 0;
-    barText.textContent = sampleTxt;
+    submitBtn.disabled = submitting || ids.length === 0 || count === 0;
+    barText.textContent = count ? `${sampleName}（${count} 题）` : targeted ? "请选择题目或输入 ID" : "请至少选择一组评测样本";
   }
 
   document.getElementById("launch-subj-pills").addEventListener("click", (ev) => {
@@ -379,23 +378,11 @@ async function launchPage(gen, query, defaultsP) {
     renderProfileCards();
   });
 
-  document.getElementById("launch-sample-pills").addEventListener("click", (ev) => {
-    const btn = ev.target.closest("button[data-sm]");
-    if (!btn) return;
-    sampleMode = btn.dataset.sm;
-    document.querySelectorAll("#launch-sample-pills button").forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
-    presetWrap.hidden = sampleMode !== "preset";
-    targetedWrap.hidden = sampleMode !== "targeted";
-    updateSummaryBar();
-  });
-
   form.querySelectorAll('input[name="launch_sut_mode"]').forEach((el) => {
     el.onchange = () => {
       document.getElementById("launch-sut-custom").hidden = el.value !== "custom" || !el.checked;
     };
   });
-  presetSel.onchange = updateSummaryBar;
-  qidsInput.oninput = updateSummaryBar;
 
   document.getElementById("launch-verify-ref").onclick = async () => {
     const st = document.getElementById("launch-ref-status");
@@ -412,7 +399,8 @@ async function launchPage(gen, query, defaultsP) {
   };
 
   async function previewTargeted() {
-    const qids = qidsInput.value.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
+    const revision = targetedRevision;
+    const qids = targetedPicker.ids();
     if (!qids.length) {
       targetedSummary.textContent = "请输入至少一个 query_id。";
       return;
@@ -420,11 +408,15 @@ async function launchPage(gen, query, defaultsP) {
     targetedSummary.textContent = "正在解析题单...";
     try {
       const res = await api("/api/eval-sets/preview", { query_ids: qids });
-      if (gen !== generation || !targetedSummary.isConnected) return;
+      if (gen !== generation || revision !== targetedRevision || !targetedSummary.isConnected) return;
+      if (!res.catalog_available) {
+        targetedSummary.textContent = "题库不可用，暂时无法预估对话历史数。";
+        return;
+      }
       const missingTxt = res.missing_ids?.length ? `（未找到 ${res.missing_ids.length} 题）` : "";
       targetedSummary.textContent = `命中 ${res.query_count} 题 / 涉及 ${res.history_count} 段对话历史${missingTxt}`;
     } catch (e) {
-      if (gen === generation && targetedSummary.isConnected) {
+      if (gen === generation && revision === targetedRevision && targetedSummary.isConnected) {
         targetedSummary.textContent = `预估失败：${e.message}`;
       }
     }
@@ -434,9 +426,9 @@ async function launchPage(gen, query, defaultsP) {
   if (evalSetId) {
     try {
       const es = await api(`/api/eval-sets/${encodeURIComponent(evalSetId)}`);
-      if (gen !== generation || !qidsInput.isConnected) return;
-      if (Array.isArray(es.query_ids) && es.query_ids.length) {
-        qidsInput.value = es.query_ids.join("\n");
+      if (gen !== generation || !targetedWrap.isConnected) return;
+      if (!targetedRevision && Array.isArray(es.query_ids) && es.query_ids.length) {
+        targetedPicker.setIds(es.query_ids);
         previewTargeted();
       }
     } catch (_) {
@@ -459,20 +451,28 @@ async function launchPage(gen, query, defaultsP) {
 
   form.onsubmit = async (ev) => {
     ev.preventDefault();
+    if (submitting) return;
     errEl.textContent = "";
     const pids = selectedProfileIds();
     if (!pids.length) {
       errEl.textContent = "请至少勾选一个记忆方案。";
       return;
     }
-    let sampleSpec = presetSel.value;
-    if (sampleMode === "targeted") {
-      const qids = qidsInput.value.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
+    let sampleSpec;
+    if (selection.view === "targeted") {
+      const qids = targetedPicker.ids();
       if (!qids.length) {
         errEl.textContent = "定向题单至少需要 1 个 query_id。";
         return;
       }
       sampleSpec = { kind: "targeted", query_ids: qids };
+    } else {
+      try {
+        sampleSpec = collectSample();
+      } catch (error) {
+        errEl.textContent = error.message;
+        return;
+      }
     }
     const isCustomSut = form.querySelector('input[name="launch_sut_mode"]:checked')?.value === "custom";
     const sutSrc = isCustomSut
@@ -505,6 +505,7 @@ async function launchPage(gen, query, defaultsP) {
       },
     };
     if (swPayload) payload.sweep = swPayload;
+    submitting = true;
     submitBtn.disabled = true;
     try {
       const res = await api("/api/launch", payload);
@@ -520,7 +521,8 @@ async function launchPage(gen, query, defaultsP) {
     } catch (e) {
       errEl.textContent = e.message;
     } finally {
-      submitBtn.disabled = false;
+      submitting = false;
+      updateSummaryBar();
     }
   };
 }

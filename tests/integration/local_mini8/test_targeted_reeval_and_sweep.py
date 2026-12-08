@@ -35,8 +35,14 @@ class TargetedReevalAndSweepHttpTests(unittest.TestCase):
         self.reports.mkdir(parents=True)
         (self.bench / "datasets/daily-v1/daily-v1-query-details.jsonl").write_text(
             "\n".join([
-                json.dumps({"query_id": "q_alpha", "source_id": "longmemeval", "history_id": "h1"}),
-                json.dumps({"query_id": "q_beta", "source_id": "longmemeval", "history_id": "h1"}),
+                json.dumps({"query_key": "longmemeval:q_alpha", "query": {
+                    "query_id": "q_alpha", "history_id": "h1", "question": "Which city?",
+                    "canonical_family": "knowledge_update", "evaluation": {"reference_answers": ["private"]},
+                }}),
+                json.dumps({"query_key": "longmemeval:conv#q2", "query": {
+                    "query_id": "conv#q2", "history_id": "h1", "question": "Which day?",
+                    "canonical_family": "temporal_reasoning",
+                }}),
                 json.dumps({"query_id": "q_gamma", "source_id": "beam", "history_id": "h2"}),
             ]) + "\n",
             encoding="utf-8",
@@ -79,13 +85,21 @@ class TargetedReevalAndSweepHttpTests(unittest.TestCase):
     def test_eval_set_preview_crud_and_1d_sweep_launch(self):
         # 1. Targeted query_ids preview counts unique histories accurately
         code, prev = self._req("POST", "/api/eval-sets/preview", {
-            "query_ids": ["q_alpha", "q_beta", "q_gamma", "q_missing"],
+            "query_ids": ["q_alpha", "conv#q2", "q_gamma", "q_missing"],
         })
         self.assertEqual(code, 200)
         self.assertTrue(prev["catalog_available"])
         self.assertEqual(prev["query_count"], 3)
         self.assertEqual(prev["history_count"], 2)
         self.assertEqual(prev["missing_ids"], ["q_missing"])
+
+        code, catalog = self._req("GET", "/api/eval-sets/questions")
+        self.assertEqual(code, 200)
+        self.assertEqual([q["query_id"] for q in catalog["questions"]], ["q_alpha", "conv#q2", "q_gamma"])
+        self.assertEqual(catalog["questions"][0], {
+            "query_id": "q_alpha", "source_id": "longmemeval", "canonical_family": "knowledge_update",
+            "question": "Which city?",
+        })
 
         # 2. Save & fetch eval set
         code, created = self._req("POST", "/api/eval-sets", {

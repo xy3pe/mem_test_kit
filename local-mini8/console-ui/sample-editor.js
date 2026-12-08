@@ -16,36 +16,175 @@ function sampleLabel(sample, presets) {
   return "默认样本";
 }
 
-function mountSampleEditor(panel, settings, initial) {
+function parseTargetedIds(text) {
+  return [...new Set(text.split(/[\s,，;；、|]+/u).filter(Boolean))];
+}
+
+function mountTargetedPicker(panel, settings, initialIds, onChange) {
+  panel.innerHTML = `<div class="target-picker">
+    <button type="button" class="target-trigger" aria-expanded="false">选择题目 <span></span><i aria-hidden="true">▾</i></button>
+    <div class="target-menu" hidden>
+      <input type="search" aria-label="搜索题目" placeholder="搜索题干、ID、数据集或维度，也可粘贴 ID 列表" autocomplete="off">
+      <div class="target-results" role="group" aria-label="匹配题目"></div>
+      <button type="button" class="target-add-list" hidden></button>
+    </div>
+  </div>
+  <div class="target-picked" aria-label="已选题目"></div>
+  <details class="target-bulk"><summary>编辑 ID 列表</summary>
+    <label>题目 ID 列表<textarea class="wb-textarea" rows="3" spellcheck="false" placeholder="用换行、空格、逗号、分号或竖线分隔"></textarea></label>
+  </details>`;
+  const picker = panel.querySelector(".target-picker");
+  const trigger = picker.querySelector("button");
+  const menu = picker.querySelector(".target-menu");
+  const search = menu.querySelector("input");
+  const addList = menu.querySelector(".target-add-list");
+  const results = menu.querySelector(".target-results");
+  const picked = panel.querySelector(".target-picked");
+  const bulk = panel.querySelector("textarea");
+  let selected = new Set(initialIds);
+  let catalog;
+  let loading = false;
+  let catalogMessage = "";
+
+  function syncSelection(fromText = false) {
+    if (!fromText) bulk.value = [...selected].join("\n");
+    trigger.querySelector("span").textContent = `已选 ${selected.size} 题`;
+    picked.innerHTML = Array.from(selected, id => `<button type="button" data-remove="${escapeHTML(id)}"
+      aria-label="移除 ${escapeHTML(id)}">${escapeHTML(id)} <span aria-hidden="true">×</span></button>`).join("");
+    for (const item of results.querySelectorAll("input")) item.checked = selected.has(item.value);
+  }
+  function setIds(ids, fromText = false) {
+    selected = new Set(ids);
+    syncSelection(fromText);
+    onChange?.();
+  }
+  function renderResults() {
+    const terms = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const matches = (catalog || []).filter(q => terms.every(term => q.searchText.includes(term)));
+    const inputIds = parseTargetedIds(search.value);
+    addList.hidden = inputIds.length < 2 || !inputIds.every(id => /^[A-Za-z0-9][A-Za-z0-9._:/#-]*$/.test(id));
+    addList.textContent = `将输入的 ${inputIds.length} 个 ID 加入题单`;
+    results.innerHTML = matches.map(q => `<label class="target-option">
+      <input type="checkbox" value="${escapeHTML(q.query_id)}" ${selected.has(q.query_id) ? "checked" : ""}>
+      <span><strong>${escapeHTML(q.question || q.query_id)}</strong>
+        <small>${escapeHTML([q.query_id, q.source, q.family].filter(Boolean).join(" · "))}</small></span></label>`).join("");
+    if (!matches.length) results.textContent = loading ? "正在读取题库…" : catalogMessage || "没有匹配的题目";
+    results.scrollTop = 0;
+  }
+  async function openMenu() {
+    menu.hidden = false;
+    trigger.setAttribute("aria-expanded", "true");
+    search.focus();
+    if (catalog || loading) {
+      picker.scrollIntoView({block: "nearest"});
+      return;
+    }
+    loading = true;
+    renderResults();
+    try {
+      const data = await api("/api/eval-sets/questions");
+      if (data.catalog_available) {
+        catalog = data.questions.map(q => {
+          const source = settings.dataset_labels[q.source_id] || q.source_id;
+          const family = settings.family_labels[q.canonical_family] || q.canonical_family;
+          const searchText = [q.query_id, q.question, q.source_id, source, q.canonical_family, family].join(" ").toLowerCase();
+          return {...q, source, family, searchText};
+        });
+        catalogMessage = catalog.length ? "" : "题库为空，可在 ID 列表中输入题目";
+      } else {
+        catalogMessage = "题库不可用，可在 ID 列表中输入题目";
+      }
+    } catch {
+      catalogMessage = "读取题库失败，可重新展开重试或输入 ID";
+    } finally {
+      loading = false;
+      renderResults();
+      if (document.activeElement === search) picker.scrollIntoView({block: "nearest"});
+    }
+  }
+  function closeMenu() {
+    menu.hidden = true;
+    trigger.setAttribute("aria-expanded", "false");
+  }
+  trigger.onclick = () => menu.hidden ? openMenu() : closeMenu();
+  search.oninput = renderResults;
+  search.onpaste = event => {
+    const pasted = event.clipboardData?.getData("text/plain");
+    if (!pasted || !/[\r\n]/.test(pasted)) return;
+    event.preventDefault();
+    search.setRangeText(pasted.replace(/[\r\n]+/g, " "), search.selectionStart, search.selectionEnd, "end");
+    renderResults();
+  };
+  addList.onclick = () => {
+    setIds([...selected, ...parseTargetedIds(search.value)]);
+    search.focus();
+    search.value = "";
+    renderResults();
+  };
+  picker.onkeydown = event => {
+    if (event.isComposing) return;
+    if (event.key === "Escape" && !menu.hidden) {
+      event.preventDefault();
+      closeMenu();
+      trigger.focus();
+    } else if (event.target === search && (event.key === "ArrowDown" || event.key === "Enter")) {
+      event.preventDefault();
+      const next = results.querySelector("input") || menu.querySelector(".target-add-list:not([hidden])");
+      next?.focus();
+    } else if (event.key === "Enter" && event.target.matches('input[type="checkbox"]')) {
+      event.preventDefault();
+      event.target.click();
+    }
+  };
+  picker.onfocusout = event => {
+    if (!picker.contains(event.relatedTarget)) closeMenu();
+  };
+  document.addEventListener("pointerdown", event => {
+    if (!menu.hidden && !picker.contains(event.target)) closeMenu();
+  }, {signal: routeAbort.signal});
+  results.onchange = event => {
+    const id = event.target.value;
+    if (event.target.checked) selected.add(id);
+    else selected.delete(id);
+    syncSelection();
+    onChange?.();
+  };
+  picked.onclick = event => {
+    const chip = event.target.closest("[data-remove]");
+    if (chip) {
+      selected.delete(chip.dataset.remove);
+      syncSelection();
+      onChange?.();
+      trigger.focus();
+    }
+  };
+  bulk.oninput = () => setIds(parseTargetedIds(bulk.value), true);
+  bulk.onblur = () => { bulk.value = [...selected].join("\n"); };
+  syncSelection();
+  return {ids: () => [...selected], setIds};
+}
+
+function mountSampleEditor(panel, settings, initial, {
+  output, targetedPanel, startTargeted = false, presetKeys = ["mini", "extended"], onChange,
+} = {}) {
   const presets = settings.samples,
     capacity = presets.full.quotas;
   if (initial && typeof initial === "object" && initial.kind === "targeted") {
-    let qids = Array.isArray(initial.query_ids) ? [...initial.query_ids] : [];
-    const label = String(initial.label || "");
-    panel.innerHTML = `<div class="rowhead"><h2>评测样本配置（定向复测题单）</h2><output aria-live="polite">${qids.length} 题</output></div>
-      <p class="help">每行或逗号分隔填写一个 <code>query_id</code>；如需改为常规样本配额，请前往「发起评测」。</p>
-      <textarea class="wb-textarea" id="sample-targeted-qids" rows="6" spellcheck="false"></textarea>`;
-    const ta = panel.querySelector("#sample-targeted-qids");
-    const out = panel.querySelector("output");
-    ta.value = qids.join("\n");
-    ta.addEventListener("input", () => {
-      qids = ta.value.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
-      out.textContent = `${qids.length} 题`;
-    });
+    panel.innerHTML = '<div class="rowhead"><h2>评测样本配置（定向复测题单）</h2></div><div class="sample-targeted"></div>';
+    const picker = mountTargetedPicker(panel.querySelector(".sample-targeted"), settings, initial.query_ids || [],
+      () => panel.dispatchEvent(new Event("change", {bubbles: true})));
     return () => {
-      const parsed = ta.value.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
-      if (!parsed.length) throw new Error("定向题单至少需要 1 个 query_id");
-      const res = { kind: "targeted", query_ids: parsed };
-      if (label) res.label = label;
-      return res;
+      const ids = picker.ids();
+      if (!ids.length) throw new Error("定向题单至少需要 1 个 query_id");
+      return {...initial, query_ids: ids};
     };
   }
   const usingPreset = typeof initial === "string";
-  const fallbackKey = usingPreset && presets[initial] ? initial : "mini";
+  const fallbackKey = usingPreset && Object.hasOwn(presets, initial) ? initial : "mini";
   let quotas = structuredClone(
     usingPreset || !initial?.quotas ? presets[fallbackKey].quotas : initial.quotas,
   );
-  let view = usingPreset || !initial?.view ? "dataset" : initial.view;
+  let view = startTargeted ? "targeted" : initial?.view || "dataset";
   const cells = Object.entries(capacity).flatMap(([dataset, row]) =>
     Object.entries(row).map(([dimension, count]) => ({
       dataset,
@@ -65,23 +204,31 @@ function mountSampleEditor(panel, settings, initial) {
     );
   }
 
-  panel.innerHTML = `<div class="rowhead"><h2>评测样本配置</h2><output aria-live="polite"></output></div>
+  const presetLabels = {one: "中文单题", mini: "冒烟", daily: "标准日评", extended: "扩展日评"};
+  panel.innerHTML = `${output ? "" : '<div class="rowhead"><h2>评测样本配置</h2><output aria-live="polite"></output></div>'}
     <div class="sample-toolbar">
       <div class="sample-views" role="group" aria-label="样本选择方式">
         <button type="button" data-view="dataset">按数据集</button>
         <button type="button" data-view="dimension">按测试维度</button>
+        ${targetedPanel ? '<button type="button" data-view="targeted">定向题单</button>' : ""}
       </div>
       <div class="sample-actions"><span></span>
-        ${presets.mini ? '<button type="button" data-preset="mini" title="4 数据集 × 2 题最小冒烟集">8 题冒烟</button>' : ""}
-        ${presets.extended ? '<button type="button" data-preset="extended" title="422 题日评标准同题池">422 题日评池</button>' : ""}
+        ${presetKeys.filter(key => presets[key]).map(key => `<button type="button" data-preset="${escapeHTML(key)}"
+          title="${escapeHTML(presets[key].label)}">${escapeHTML(presetLabels[key] || presets[key].label)} · ${presets[key].count} 题</button>`).join("")}
         <button type="button" data-all="true">全选</button><button type="button" data-all="false">清空</button></div>
     </div>
     <div class="sample-list"></div>`;
   const list = panel.querySelector(".sample-list");
+  const actions = panel.querySelector(".sample-actions");
+  const counter = output || panel.querySelector("output");
   const groups = new Map();
   const labels = () =>
     view === "dataset" ? settings.dataset_labels : settings.family_labels;
   function buildList() {
+    if (view === "targeted") {
+      sync();
+      return;
+    }
     groups.clear();
     for (const cell of cells) {
       const key = cell[view];
@@ -116,8 +263,13 @@ function mountSampleEditor(panel, settings, initial) {
       input.setAttribute("aria-description", `已选 ${n} 题，共 ${total} 题`);
     }
     const total = cells.reduce((sum, cell) => sum + selected(cell), 0);
-    panel.querySelector("output").textContent =
-      `已选 ${total} / ${presets.full.count} 题`;
+    const targeted = view === "targeted";
+    list.hidden = actions.hidden = counter.hidden = targeted;
+    if (targetedPanel) targetedPanel.hidden = !targeted;
+    counter.textContent = `已选 ${total} / ${presets.full.count} 题`;
+    const preset = matchedPreset();
+    for (const button of actions.querySelectorAll("[data-preset]"))
+      button.setAttribute("aria-pressed", String(button.dataset.preset === preset));
     panel
       .querySelectorAll("[data-view]")
       .forEach((b) =>
@@ -126,6 +278,7 @@ function mountSampleEditor(panel, settings, initial) {
     panel.querySelector('[data-all="false"]').disabled = total === 0;
     panel.querySelector('[data-all="true"]').disabled =
       total === presets.full.count;
+    onChange?.({view, count: total, preset});
   }
   list.onchange = (ev) => {
     const input = ev.target;

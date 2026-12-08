@@ -808,6 +808,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.respond(200, saved)
                 if not post and not delete and action is None:
                     return self.respond(200, profiles.get_system_profile(root, sp_id, kit=KIT))
+            if not post and not delete and path == "/api/eval-sets/questions":
+                return self.respond(200, sampling.targeted_question_catalog(KIT, bench=self.server.bench))
             if post and path == "/api/eval-sets/preview":
                 qids = body.get("query_ids")
                 return self.respond(200, sampling.preview_targeted_queries(KIT, qids, bench=self.server.bench))
