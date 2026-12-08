@@ -75,11 +75,12 @@ class SampleExecutor:
         env = os.environ.copy()
         name = self._backend_names(job)
         digest = int(hashlib.sha256(name.encode()).hexdigest(), 16)
+        redis_host = env.get("REDIS_HOST", "").strip() or "127.0.0.1"
         redis_port = env.get("REDIS_PORT", "6379")
         es_hosts = env.get("ES_HOSTS", "").strip() or env.get("ES_URL", "").strip()
         env.update(
             {
-                "REDIS_URL": f"redis://127.0.0.1:{redis_port}/{digest % 32}",
+                "REDIS_URL": f"redis://{redis_host}:{redis_port}/{digest % 32}",
                 "ES_HOSTS": es_hosts,
                 "ES_URL": es_hosts,
                 "ES_FULLTEXT_INDEX": f"{name}_l2",

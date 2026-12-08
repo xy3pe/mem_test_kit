@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -59,19 +60,62 @@ class EphemeralBackendEndpoints:
     redis_port: int
     es_port: int
     milvus_port: int
+    host: str = "127.0.0.1"
     data_dir: Path | None = None
     volume_name: str | None = None
 
     def env_overrides(self) -> dict[str, str]:
         return {
+            "REDIS_HOST": self.host,
             "REDIS_PORT": str(self.redis_port),
-            "ES_URL": f"http://127.0.0.1:{self.es_port}",
-            "ES_HOSTS": f"http://127.0.0.1:{self.es_port}",
-            "MILVUS_LOW": f"http://127.0.0.1:{self.milvus_port}",
-            "MILVUS_HIGH": f"http://127.0.0.1:{self.milvus_port}",
+            "ES_URL": f"http://{self.host}:{self.es_port}",
+            "ES_HOSTS": f"http://{self.host}:{self.es_port}",
+            "MILVUS_LOW": f"http://{self.host}:{self.milvus_port}",
+            "MILVUS_HIGH": f"http://{self.host}:{self.milvus_port}",
             "MINI8_BACKEND_MODE": "external",
             "MINI8_EPHEMERAL_BACKEND": "1",
         }
+
+
+def _direct_ip_mode(raw: str | None = None) -> str:
+    text = (
+        raw
+        if raw is not None
+        else os.getenv("MINI8_BACKEND_DIRECT_IP", "auto")
+    ).strip().lower()
+    if text in {"", "auto"}:
+        return "auto"
+    if text in {"1", "true", "yes", "on"}:
+        return "on"
+    if text in {"0", "false", "no", "off"}:
+        return "off"
+    raise ValueError(
+        f"Invalid MINI8_BACKEND_DIRECT_IP={raw!r}; expected auto, 1, or 0"
+    )
+
+
+def _should_use_direct_ip(mode: str) -> bool:
+    if mode == "off":
+        return False
+    if mode == "on":
+        return sys.platform == "linux"
+    return sys.platform == "linux" and Path("/sys/class/net/docker0").is_dir()
+
+
+def _parse_container_ip(raw_output: str) -> str:
+    for token in raw_output.replace(",", " ").split():
+        cand = token.strip()
+        if cand and re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}", cand):
+            return cand
+    return ""
+
+
+def _tcp_reachable(host: str, port: int, timeout: float = 2.0) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
 
 
 def _run_docker(
@@ -219,6 +263,9 @@ def ephemeral_backend(
     target_id: str,
     image: str | None = None,
     keep_data: bool = False,
+    seed_data_dir: Path | None = None,
+    data_dir_override: Path | None = None,
+    direct_ip: str | None = None,
     cpus: str | None = None,
     memory: str | None = None,
     es_java_opts: str | None = None,
@@ -238,6 +285,8 @@ def ephemeral_backend(
         or os.getenv("MINI8_BACKEND_ES_JAVA_OPTS")
         or "-Xms1g -Xmx1g -XX:ActiveProcessorCount=4"
     ).strip()
+    resolved_direct_mode = _direct_ip_mode(direct_ip)
+    use_direct_ip = _should_use_direct_ip(resolved_direct_mode)
 
     cleanup_orphan_containers(docker_bin=docker_bin)
 
@@ -247,7 +296,17 @@ def ephemeral_backend(
     container_name = f"mem2-run-{slug}-{suffix}"
     data_dir: Path | None = None
     volume_name: str | None = None
-    if keep_data:
+    if seed_data_dir is not None:
+        data_dir = Path(seed_data_dir).resolve()
+        for sub in ("redis", "elasticsearch", "milvus"):
+            (data_dir / sub).mkdir(parents=True, exist_ok=True)
+        mount_spec = f"type=bind,source={data_dir},target=/bench-data"
+    elif data_dir_override is not None:
+        data_dir = Path(data_dir_override).resolve()
+        for sub in ("redis", "elasticsearch", "milvus"):
+            (data_dir / sub).mkdir(parents=True, exist_ok=True)
+        mount_spec = f"type=bind,source={data_dir},target=/bench-data"
+    elif keep_data:
         data_dir = run_root / "backend-data"
         for sub in ("redis", "elasticsearch", "milvus"):
             (data_dir / sub).mkdir(parents=True, exist_ok=True)
@@ -256,79 +315,79 @@ def ephemeral_backend(
         volume_name = f"mem2-vol-{slug}-{suffix}"
         mount_spec = f"type=volume,source={volume_name},target=/bench-data"
 
-    docker_args = [
-        "run",
-        "-d",
-        "--name",
-        container_name,
-        "--stop-timeout",
-        "60",
-        "--shm-size",
-        "512m",
-        "--ulimit",
-        "nofile=65536:65536",
-        "--cpus",
-        resolved_cpus,
-        "--memory",
-        resolved_mem,
-        "--log-opt",
-        "max-size=50m",
-        "--log-opt",
-        "max-file=2",
-        "--label",
-        EPHEMERAL_ROLE_LABEL,
-        "--label",
-        f"mem2.owner_pid={os.getpid()}",
-        "--label",
-        f"mem2.run_dir={run_root}",
-        "--label",
-        f"mem2.data_dir={data_dir or ''}",
-        "--label",
-        f"mem2.volume_name={volume_name or ''}",
-        "--label",
-        f"mem2.keep_data={'true' if keep_data else 'false'}",
-        "-e",
-        f"ES_JAVA_OPTS={resolved_es_opts}",
-    ]
-    resolved_redis_appendonly = (
-        os.getenv("MINI8_BACKEND_REDIS_APPENDONLY")
-        or os.getenv("REDIS_APPENDONLY")
-        or ""
-    ).strip()
-    if resolved_redis_appendonly:
-        docker_args.extend(["-e", f"REDIS_APPENDONLY={resolved_redis_appendonly}"])
-    resolved_es_allow_mmap = (
-        os.getenv("MINI8_BACKEND_ES_ALLOW_MMAP")
-        or os.getenv("ES_ALLOW_MMAP")
-        or ""
-    ).strip()
-    if resolved_es_allow_mmap:
-        docker_args.extend(["-e", f"ES_ALLOW_MMAP={resolved_es_allow_mmap}"])
-    resolved_timetick_ms = _resolve_milvus_timetick_ms(milvus_timetick_ms)
-    if resolved_timetick_ms is not None:
-        docker_args.extend(["-e", f"PROXY_TIMETICKINTERVAL={resolved_timetick_ms}"])
-    docker_args.extend([
-        "--mount",
-        mount_spec,
-        "-p",
-        "127.0.0.1:0:6379",
-        "-p",
-        "127.0.0.1:0:9200",
-        "-p",
-        "127.0.0.1:0:19530",
-        resolved_image,
-    ])
+    def _build_docker_args(name: str, *, publish_ports: bool) -> list[str]:
+        args = [
+            "run",
+            "-d",
+            "--name",
+            name,
+            "--stop-timeout",
+            "60",
+            "--shm-size",
+            "512m",
+            "--ulimit",
+            "nofile=65536:65536",
+            "--cpus",
+            resolved_cpus,
+            "--memory",
+            resolved_mem,
+            "--log-opt",
+            "max-size=50m",
+            "--log-opt",
+            "max-file=2",
+            "--label",
+            EPHEMERAL_ROLE_LABEL,
+            "--label",
+            f"mem2.owner_pid={os.getpid()}",
+            "--label",
+            f"mem2.run_dir={run_root}",
+            "--label",
+            f"mem2.data_dir={data_dir or ''}",
+            "--label",
+            f"mem2.volume_name={volume_name or ''}",
+            "--label",
+            f"mem2.keep_data={'true' if keep_data else 'false'}",
+            "-e",
+            f"ES_JAVA_OPTS={resolved_es_opts}",
+        ]
+        resolved_redis_appendonly = (
+            os.getenv("MINI8_BACKEND_REDIS_APPENDONLY")
+            or os.getenv("REDIS_APPENDONLY")
+            or ""
+        ).strip()
+        if resolved_redis_appendonly:
+            args.extend(["-e", f"REDIS_APPENDONLY={resolved_redis_appendonly}"])
+        resolved_es_allow_mmap = (
+            os.getenv("MINI8_BACKEND_ES_ALLOW_MMAP")
+            or os.getenv("ES_ALLOW_MMAP")
+            or ""
+        ).strip()
+        if resolved_es_allow_mmap:
+            args.extend(["-e", f"ES_ALLOW_MMAP={resolved_es_allow_mmap}"])
+        resolved_timetick_ms = _resolve_milvus_timetick_ms(milvus_timetick_ms)
+        if resolved_timetick_ms is not None:
+            args.extend(["-e", f"PROXY_TIMETICKINTERVAL={resolved_timetick_ms}"])
+        args.extend(["--mount", mount_spec])
+        if publish_ports:
+            args.extend([
+                "-p",
+                "127.0.0.1:0:6379",
+                "-p",
+                "127.0.0.1:0:9200",
+                "-p",
+                "127.0.0.1:0:19530",
+            ])
+        args.append(resolved_image)
+        return args
 
-    started = False
-    try:
+    def _start_and_wait(name: str, *, publish_ports: bool) -> None:
+        docker_args = _build_docker_args(name, publish_ports=publish_ports)
         res = _run_docker(docker_bin, docker_args, check=False, timeout=60.0)
         if res.returncode != 0:
             raise EphemeralBackendError(
-                f"Failed to start ephemeral backend container {container_name}: "
+                f"Failed to start ephemeral backend container {name}: "
                 f"{(res.stderr or res.stdout).strip()}"
             )
-        started = True
-
         deadline = time.monotonic() + max(5.0, float(startup_timeout))
         last_state = "unknown"
         while True:
@@ -338,45 +397,75 @@ def ephemeral_backend(
                     "inspect",
                     "-f",
                     "{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}",
-                    container_name,
+                    name,
                 ],
                 check=False,
                 timeout=15.0,
             )
             last_state = insp.stdout.strip() if insp.returncode == 0 else "inspect_error"
             if last_state == "running healthy":
-                break
+                return
             if any(
                 bad in last_state
                 for bad in ("exited", "dead", "running unhealthy")
             ) or time.monotonic() >= deadline:
                 logs = _run_docker(
-                    docker_bin, ["logs", "--tail", "40", container_name], check=False
+                    docker_bin, ["logs", "--tail", "40", name], check=False
                 )
                 detail = (logs.stdout + "\n" + logs.stderr).strip()
                 raise EphemeralBackendError(
-                    f"Ephemeral backend {container_name} failed to become healthy "
+                    f"Ephemeral backend {name} failed to become healthy "
                     f"(state={last_state!r}):\n{detail}"
                 )
             time.sleep(max(0.1, poll_interval))
 
-        redis_port = _parse_docker_port(
-            _run_docker(docker_bin, ["port", container_name, "6379/tcp"]).stdout,
-            "6379/tcp",
-        )
-        es_port = _parse_docker_port(
-            _run_docker(docker_bin, ["port", container_name, "9200/tcp"]).stdout,
-            "9200/tcp",
-        )
-        milvus_port = _parse_docker_port(
-            _run_docker(docker_bin, ["port", container_name, "19530/tcp"]).stdout,
-            "19530/tcp",
-        )
+    started = False
+    try:
+        host = "127.0.0.1"
+        if use_direct_ip:
+            _start_and_wait(container_name, publish_ports=False)
+            started = True
+            ip_insp = _run_docker(
+                docker_bin,
+                [
+                    "inspect",
+                    "-f",
+                    "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}",
+                    container_name,
+                ],
+                check=False,
+                timeout=15.0,
+            )
+            bridge_ip = _parse_container_ip(ip_insp.stdout if ip_insp.returncode == 0 else "")
+            if bridge_ip and _tcp_reachable(bridge_ip, 6379, timeout=2.0):
+                host = bridge_ip
+                redis_port, es_port, milvus_port = 6379, 9200, 19530
+            else:
+                # Direct bridge IP unreachable (e.g. rootless Docker); fall back cleanly to loopback ports.
+                _run_docker(docker_bin, ["rm", "-fv", container_name], check=False, timeout=45.0)
+                started = False
+                use_direct_ip = False
+        if not use_direct_ip:
+            _start_and_wait(container_name, publish_ports=True)
+            started = True
+            redis_port = _parse_docker_port(
+                _run_docker(docker_bin, ["port", container_name, "6379/tcp"]).stdout,
+                "6379/tcp",
+            )
+            es_port = _parse_docker_port(
+                _run_docker(docker_bin, ["port", container_name, "9200/tcp"]).stdout,
+                "9200/tcp",
+            )
+            milvus_port = _parse_docker_port(
+                _run_docker(docker_bin, ["port", container_name, "19530/tcp"]).stdout,
+                "19530/tcp",
+            )
         yield EphemeralBackendEndpoints(
             container_name=container_name,
             redis_port=redis_port,
             es_port=es_port,
             milvus_port=milvus_port,
+            host=host,
             data_dir=data_dir,
             volume_name=volume_name,
         )

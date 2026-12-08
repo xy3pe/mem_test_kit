@@ -152,6 +152,16 @@ targets:
         with self.assertRaises(SuiteConfigError):
             suite.select_targets(target_ids=("does_not_exist",))
 
+    def test_workers_auto_resolves_by_cpu_count(self) -> None:
+        from unittest import mock
+
+        with mock.patch("os.cpu_count", return_value=8):
+            suite8 = load_suite_config(MINI8_DIR / "daily_suite.yml", env={"MINI8_WORKERS": "auto"})
+            self.assertEqual(suite8.targets[0].workers, 16)
+        with mock.patch("os.cpu_count", return_value=32):
+            suite32 = load_suite_config(MINI8_DIR / "daily_suite.yml", env={"MINI8_WORKERS": "auto"})
+            self.assertEqual(suite32.targets[0].workers, 32)
+
 
 if __name__ == "__main__":
     unittest.main()

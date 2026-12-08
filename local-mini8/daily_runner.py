@@ -1503,11 +1503,76 @@ def run_daily_suite(
                         in {"1", "true", "yes", "on"}
                     )
                     use_ephemeral = backend_mode == "ephemeral-docker"
+                    reuse_lease = None
+                    reused_seed_dir: Path | None = None
+                    snapshot_staging_dir: Path | None = None
+                    fp_info: dict[str, Any] | None = None
+                    reuse_policy = None
+                    cache_dir_for_reuse = Path(
+                        target_env.get("MINI8_CACHE_DIR")
+                        or (HERE / "cache")
+                    )
+                    if use_ephemeral and executor is _default_subprocess_exec:
+                        from evaluation.control.history_store_cache import (
+                            copy_snapshot_backend_data,
+                            lookup_snapshot,
+                            probe_construction_fingerprint,
+                            publish_snapshot,
+                            resolve_history_store_policy,
+                        )
+
+                        reuse_policy = resolve_history_store_policy(
+                            llm_cache_mode=target.cache.llm_cache_mode,
+                        )
+                        if reuse_policy.allow_read or reuse_policy.allow_write:
+                            fp_cmd = [
+                                py,
+                                "-B",
+                                str(HERE / "run.py"),
+                                "fingerprint",
+                                str(out_dir),
+                                "--suite-config",
+                                str(suite.config_path),
+                                "--target",
+                                target.id,
+                                "--run-date",
+                                logical_run_date,
+                            ]
+                            fp_info = probe_construction_fingerprint(
+                                fp_cmd, cwd=HERE, env=target_env
+                            )
+                            if fp_info and fp_info.get("eligible"):
+                                if reuse_policy.allow_read:
+                                    reuse_lease = lookup_snapshot(
+                                        cache_dir_for_reuse,
+                                        str(fp_info["construction_fingerprint"]),
+                                        sut_commit=str(fp_info.get("sut_commit") or ""),
+                                        backend_image=str(fp_info.get("backend_image") or ""),
+                                        expected_history_ids=fp_info.get("history_ids") or (),
+                                    )
+                                if reuse_lease is not None:
+                                    reused_seed_dir = copy_snapshot_backend_data(
+                                        reuse_lease.snapshot,
+                                        out_dir / ".reused-backend-data",
+                                    )
+                                    target_env["MINI8_REUSED_HISTORY_STORE_DIR"] = str(
+                                        reuse_lease.snapshot.snapshot_dir
+                                    )
+                                elif reuse_policy.allow_write:
+                                    snapshot_staging_dir = (
+                                        (out_dir / "backend-data")
+                                        if effective_keep_data
+                                        else (out_dir / ".history-snapshot-staging")
+                                    )
                     backend_ctx = (
                         ephemeral_backend(
                             out_dir,
                             target_id=target.id,
-                            keep_data=effective_keep_data,
+                            keep_data=bool(
+                                effective_keep_data or snapshot_staging_dir is not None
+                            ),
+                            seed_data_dir=reused_seed_dir,
+                            data_dir_override=snapshot_staging_dir,
                         )
                         if use_ephemeral
                         else nullcontext(None)
@@ -1569,6 +1634,48 @@ def run_daily_suite(
                                     )
                                 rc = executor(run_cmd, HERE, target_env)
                     finally:
+                        if reuse_lease is not None:
+                            reuse_lease.close()
+                        if reused_seed_dir is not None and reused_seed_dir.exists():
+                            shutil.rmtree(reused_seed_dir, ignore_errors=True)
+                        if (
+                            snapshot_staging_dir is not None
+                            and fp_info is not None
+                            and reuse_policy is not None
+                            and reuse_policy.allow_write
+                            and not interrupted_by_signal
+                        ):
+                            try:
+                                ident_path = out_dir / "mini8-run.json"
+                                if ident_path.is_file():
+                                    ident_doc = json.loads(
+                                        ident_path.read_text(encoding="utf-8")
+                                    )
+                                    publish_snapshot(
+                                        cache_dir_for_reuse,
+                                        construction_fingerprint=str(
+                                            fp_info["construction_fingerprint"]
+                                        ),
+                                        sut_commit=str(fp_info.get("sut_commit") or ""),
+                                        backend_image=str(
+                                            fp_info.get("backend_image") or ""
+                                        ),
+                                        source_run_id=str(ident_doc.get("run_id") or ""),
+                                        run_dir=out_dir,
+                                        backend_data_dir=snapshot_staging_dir,
+                                        expected_history_ids=fp_info.get("history_ids")
+                                        or (),
+                                        policy=reuse_policy,
+                                        move_backend_data=not effective_keep_data,
+                                    )
+                            except (OSError, ValueError):
+                                pass
+                        if (
+                            snapshot_staging_dir is not None
+                            and not effective_keep_data
+                            and snapshot_staging_dir.exists()
+                        ):
+                            shutil.rmtree(snapshot_staging_dir, ignore_errors=True)
                         if backend_entered and not effective_keep_data:
                             spec_path = out_dir / "run-spec.json"
                             if spec_path.is_file():

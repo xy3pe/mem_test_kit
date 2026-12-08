@@ -81,6 +81,13 @@ def _require_positive_float(value: Any, field_name: str) -> float:
     return float(value)
 
 
+def _resolve_workers(value: Any, field_name: str) -> int:
+    if isinstance(value, str) and value.strip().lower() == "auto":
+        cpus = os.cpu_count() or 8
+        return min(32, max(8, cpus * 2))
+    return _require_positive_int(value, field_name)
+
+
 def _require_slug(value: Any, field_name: str) -> str:
     text = _require_non_empty_str(value, field_name)
     if not _SLUG_PATTERN.match(text):
@@ -493,7 +500,7 @@ def load_suite_config(
                 ),
                 cutoffs=cutoffs,
                 primary_cutoff=primary_cutoff,
-                workers=_require_positive_int(
+                workers=_resolve_workers(
                     merged.get("workers", 5), f"{target_id}.workers"
                 ),
                 llm=llm,

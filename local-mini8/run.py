@@ -286,7 +286,8 @@ def ensure_storage_ready() -> None:
         ) from exc
 
 
-def _storage_defaults() -> tuple[int, list[str], tuple[str, ...]]:
+def _storage_defaults() -> tuple[str, int, list[str], tuple[str, ...]]:
+    redis_host = os.getenv("REDIS_HOST", "").strip() or "127.0.0.1"
     redis_port_raw = os.getenv("REDIS_PORT", "").strip() or "16483"
     es_raw = (
         os.getenv("ES_HOSTS", "").strip()
@@ -300,6 +301,7 @@ def _storage_defaults() -> tuple[int, list[str], tuple[str, ...]]:
     milvus_high = os.getenv("MILVUS_HIGH", "").strip() or milvus_low
 
     for key, value in (
+        ("REDIS_HOST", redis_host),
         ("REDIS_PORT", redis_port_raw),
         ("ES_URL", es_hosts[0]),
         ("ES_HOSTS", ",".join(es_hosts)),
@@ -309,6 +311,7 @@ def _storage_defaults() -> tuple[int, list[str], tuple[str, ...]]:
         if not os.environ.get(key, "").strip():
             os.environ[key] = value
     return (
+        redis_host,
         int(redis_port_raw),
         es_hosts,
         tuple(dict.fromkeys((milvus_low, milvus_high))),
@@ -320,8 +323,8 @@ def check_storage() -> None:
     from pymilvus import MilvusClient
     from redis import Redis
 
-    redis_port, es_hosts, milvus_uris = _storage_defaults()
-    redis_url = os.getenv("MINI8_SDK_REDIS") or f"redis://127.0.0.1:{redis_port}"
+    redis_host, redis_port, es_hosts, milvus_uris = _storage_defaults()
+    redis_url = os.getenv("MINI8_SDK_REDIS") or f"redis://{redis_host}:{redis_port}"
     with Redis.from_url(redis_url, socket_timeout=5) as redis:
         redis.ping()
     with Elasticsearch(es_hosts, request_timeout=5) as es:
@@ -927,7 +930,7 @@ def _resolve_target(args: argparse.Namespace) -> TargetConfig:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("prepare", "run"))
+    parser.add_argument("mode", choices=("prepare", "run", "fingerprint"))
     parser.add_argument("out", type=Path)
     parser.add_argument("--suite-config", type=Path, default=DEFAULT_SUITE)
     parser.add_argument("--target", default=None, help="Target id in daily_suite.yml")
@@ -1012,7 +1015,7 @@ def main(argv=None) -> int:
     out.mkdir(parents=True, exist_ok=True)
     manifest_path = out / "mini8-selection-manifest.json"
     identity_path = out / "mini8-run.json"
-    if args.mode == "prepare" or not manifest_path.exists():
+    if args.mode in ("prepare", "fingerprint") or not manifest_path.exists():
         freeze_selection(
             paths,
             manifest_path,
@@ -1068,7 +1071,8 @@ def main(argv=None) -> int:
         if os.getenv("MINI8_EPHEMERAL_BACKEND") == "1":
             ephem_storage = dict(bindings.get("storage") or {})
             if os.getenv("REDIS_PORT"):
-                ephem_storage["REDIS_URL"] = f"redis://127.0.0.1:{os.environ['REDIS_PORT']}"
+                redis_host = os.getenv("REDIS_HOST", "").strip() or "127.0.0.1"
+                ephem_storage["REDIS_URL"] = f"redis://{redis_host}:{os.environ['REDIS_PORT']}"
             if os.getenv("ES_HOSTS") or os.getenv("ES_URL"):
                 ephem_storage["ES_HOSTS"] = os.getenv("ES_HOSTS") or os.environ["ES_URL"]
             if os.getenv("MILVUS_LOW"):
@@ -1095,6 +1099,92 @@ def main(argv=None) -> int:
         resolved_memory_cfg["memory_api"] = native_profiles.bind_for_evaluation(
             document, resolved_memory_cfg["memory_api"], sut)
     native_profiles.validate_evaluation_memory_bindings(resolved_memory_cfg["memory_api"])
+    if args.mode == "fingerprint":
+        from backend_container import DEFAULT_BACKEND_IMAGE
+        from evaluation.control.history_store_cache import (
+            compute_construction_fingerprint,
+            is_construction_eligible_for_snapshot,
+        )
+
+        eligible, reason = is_construction_eligible_for_snapshot(
+            resolved_memory_cfg["memory_api"],
+            access_mode=access_mode,
+        )
+        backend_image = (
+            os.getenv("MINI8_BACKEND_IMAGE", "").strip() or DEFAULT_BACKEND_IMAGE
+        )
+        history_ids = sorted(
+            {
+                str(hid)
+                for src in (manifest.get("sources") or {}).values()
+                for hid in (src.get("history_ids") or ())
+                if str(hid)
+            }
+        )
+        if not history_ids:
+            # Fall back to canonical selection materialization when manifest omits explicit history_ids.
+            from evaluation.control.canonical_launcher import (
+                build_daily_source_registry,
+                materialize_daily_selection,
+            )
+
+            reg = build_daily_source_registry(
+                paths,
+                manifest["raw_inputs"],
+                longmemeval_granularity=manifest["longmemeval_granularity"],
+            )
+            sels = materialize_daily_selection(
+                sampling_config=yaml.safe_load(
+                    target.sampling_config.read_text(encoding="utf-8")
+                ),
+                source_registry=reg,
+                frozen_manifest=manifest,
+            )
+            history_ids = sorted(
+                {h.history_id for b in sels.values() for h in b.histories}
+            )
+        construction_fp = compute_construction_fingerprint(
+            memory_api=resolved_memory_cfg["memory_api"],
+            sut_commit=sut_rev,
+            selection_manifest_sha256=sha(manifest_path),
+            backend_image=backend_image,
+            construction_llm={
+                "model": target.llm.model,
+                "max_tokens": target.llm.max_tokens,
+                "thinking_enabled": target.llm.thinking_enabled,
+                "reasoning_effort": target.llm.reasoning_effort,
+                "temperature": target.llm.temperature,
+            },
+            embedding={
+                "model": target.embedding.model,
+                "dimensions": target.embedding.dimensions,
+            },
+            infer_enabled=os.getenv("MINI8_INFER_ENABLED", "true").lower() == "true",
+            classifier=os.getenv("MINI8_CLASSIFIER", "llm"),
+            access_mode=access_mode,
+            sdk_uncapped=os.getenv("MINI8_SDK_UNCAPPED", "false").lower() == "true",
+            schema_sha256=str(method_params.get("schema_sha256") or ""),
+            code_hashes={
+                "message_visibility": sha(template / "evaluation/sut/message_visibility.py"),
+                "evolver_adapter": sha(template / "evaluation/model_access/evolver_adapter.py"),
+                "worker": sha(HERE / "deepseek_worker.py"),
+            },
+        )
+        print(
+            json.dumps(
+                {
+                    "construction_fingerprint": construction_fp,
+                    "eligible": eligible,
+                    "ineligible_reason": reason,
+                    "sut_commit": sut_rev,
+                    "backend_image": backend_image,
+                    "history_ids": history_ids,
+                    "llm_cache_mode": target.cache.llm_cache_mode,
+                },
+                ensure_ascii=False,
+            )
+        )
+        return 0
     memory_config = out / "mini8-memory.json"
     write_immutable(memory_config, resolved_memory_cfg)
     from evaluation.control.canvas_features import split_launch_identity
@@ -1143,6 +1233,7 @@ def main(argv=None) -> int:
                 "API_BASE",
                 "JUDGE_BASE_URL",
                 "EMBED_BASE_URL",
+                "REDIS_HOST",
                 "REDIS_PORT",
                 "ES_HOSTS",
                 "MILVUS_LOW",
@@ -1254,6 +1345,13 @@ def main(argv=None) -> int:
             cmd.extend([flag, str(value)])
     if args.deadline_epoch is not None:
         cmd.extend(["--deadline-epoch", str(args.deadline_epoch)])
+    reused_store_dir = os.getenv("MINI8_REUSED_HISTORY_STORE_DIR", "").strip()
+    if reused_store_dir:
+        cmd.extend(["--reused-history-store", reused_store_dir])
+        run_spec_base["history_store_reuse"] = {
+            "enabled": True,
+            "snapshot_dir": reused_store_dir,
+        }
     if args.mode == "prepare":
         commit_run_spec(out / "run-spec.json", run_spec_base)
         cmd.append("--prepare-only")

@@ -957,6 +957,9 @@ def diff_runs(
         w_gate_base_p95 = base_w_ack.get("p95")
         w_gate_head_p95 = head_w_ack.get("p95")
         w_gate_n = min(int(base_w_ack.get("count") or 0), int(head_w_ack.get("count") or 0))
+    base_w_reused = int(base_lp_w.get("reused_histories_count") or 0)
+    head_w_reused = int(head_lp_w.get("reused_histories_count") or 0)
+    write_not_comparable_due_to_history_reuse = (base_w_reused > 0 or head_w_reused > 0)
     write_gate_eval = evaluate_latency_gate(
         rule_name="max_add_turn_p95_increase_pct",
         label=w_gate_label,
@@ -965,7 +968,7 @@ def diff_runs(
         sample_count=w_gate_n,
         max_increase_pct=max_add_turn_p95_increase_pct,
     )
-    if write_gate_eval.get("triggered"):
+    if write_gate_eval.get("triggered") and not write_not_comparable_due_to_history_reuse:
         triggered_rules.append(
             {
                 "rule": "max_add_turn_p95_increase_pct",
@@ -1019,6 +1022,14 @@ def diff_runs(
         "write": {
             "base_mode": base_w_mode,
             "head_mode": head_w_mode,
+            "base_reused_histories": base_w_reused,
+            "head_reused_histories": head_w_reused,
+            "comparability_status": (
+                "not_comparable_due_to_history_reuse"
+                if write_not_comparable_due_to_history_reuse
+                else "comparable"
+            ),
+            "not_comparable_due_to_history_reuse": write_not_comparable_due_to_history_reuse,
             "gate_basis": w_gate_basis,
             "base_ack_p50_ms": base_w_ack.get("p50"),
             "head_ack_p50_ms": head_w_ack.get("p50"),

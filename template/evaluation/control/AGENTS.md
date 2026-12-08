@@ -68,6 +68,7 @@
 - `memory_store_lifecycle.py`：memory store allocation/seal/inventory record/delete audit。
 - `console_explorer.py`：只读解析工作台任务的分配清单、记忆快照与执行日志，绑定单个任务范围或显式配置的回环 MCP Explorer。
 - `memory_store_reuse.py`：terminal run 的逐样本 source resolver、read-only reuse provenance 和 live backends gate。
+- `history_store_cache.py`：ephemeral-docker 的纯构建指纹（`construction_fingerprint`）、不可变 3-in-1 存储快照归档、活跃 consumer 锁、磁盘 LRU 淘汰与只读 history 复用物化（Phase 73）。
 - `audit_observability.py`：run health 的 append-only audit 只读聚合和窗口统计。
 - `cache_doctor.py`：SQLite 响应缓存的只读样本溯源、完整性/协议扫描与受控离线清理。
 - `canonical_comparison.py`：多个 canonical report 的兼容性校验、配对汇总和 Markdown 渲染。
