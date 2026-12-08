@@ -69,18 +69,19 @@ class SutSourceValidationTests(unittest.TestCase):
             sut_source.normalize_sut_source(
                 {"repo_url": "", "ref": "https://gitcode.com/openJiuwen/agent-memory/pull/559"}
             ),
-            {"repo_url": "https://gitcode.com/openJiuwen/agent-memory.git", "ref": "MR#559"},
+            {"repo_url": "https://gitcode.com/openJiuwen/agent-memory.git", "ref": "PR#559"},
         )
         # Browser /merge_requests/<id>
         self.assertEqual(
             sut_source.normalize_sut_source(
                 {"repo_url": "", "ref": "https://gitcode.com/alice/agent-memory/merge_requests/42"}
             ),
-            {"repo_url": "https://gitcode.com/alice/agent-memory.git", "ref": "MR#42"},
+            {"repo_url": "https://gitcode.com/alice/agent-memory.git", "ref": "PR#42"},
         )
-        # Shorthand MR / PR inputs
-        self.assertEqual(sut_source.normalize_ref("!559"), ("MR#559", "refs/merge-requests/559/head"))
-        self.assertEqual(sut_source.normalize_ref("mr#559"), ("MR#559", "refs/merge-requests/559/head"))
+        # Shorthand MR / PR inputs normalize display_ref to PR#<id> while preserving host fetch_ref
+        self.assertEqual(sut_source.normalize_ref("!559"), ("PR#559", "refs/merge-requests/559/head"))
+        self.assertEqual(sut_source.normalize_ref("mr#559"), ("PR#559", "refs/merge-requests/559/head"))
+        self.assertEqual(sut_source.normalize_ref("PR#559", host="gitcode.com"), ("PR#559", "refs/merge-requests/559/head"))
         self.assertEqual(
             sut_source.normalize_ref("PR#12", host="github.com"),
             ("PR#12", "refs/pull/12/head"),
@@ -93,7 +94,7 @@ class SutSourceValidationTests(unittest.TestCase):
             sut_source.is_official_default_source("https://gitcode.com/alice/agent-memory.git", "mem2.0")
         )
         self.assertFalse(
-            sut_source.is_official_default_source(sut_source.OFFICIAL_SUT_REPO, "MR#559")
+            sut_source.is_official_default_source(sut_source.OFFICIAL_SUT_REPO, "PR#559")
         )
 
     def test_rejects_unsafe_urls_and_refs(self):
@@ -202,7 +203,7 @@ class SutSourceIsolationTests(unittest.TestCase):
             self.assertFalse(res_branch["deps_changed"])
             self.assertFalse(res_branch["is_official_main"])
 
-            # 3) Materialize MR#559 (detects pyproject dependency drift!).
+            # 3) Materialize PR#559 via legacy !559 shorthand (detects pyproject dependency drift!).
             res_mr = sut_source.resolve_sut_source(
                 bench,
                 str(fork_bare),
@@ -212,7 +213,7 @@ class SutSourceIsolationTests(unittest.TestCase):
                 base_sut=shared_sut,
             )
             self.assertEqual(res_mr["commit"], mr_sha)
-            self.assertEqual(res_mr["ref"], "MR#559")
+            self.assertEqual(res_mr["ref"], "PR#559")
             self.assertEqual(res_mr["sut_mr"], "559")
             self.assertTrue(res_mr["deps_changed"])
             self.assertIn("pyproject.toml", res_mr["deps_warning"])

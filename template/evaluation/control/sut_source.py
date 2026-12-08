@@ -92,8 +92,7 @@ def _parse_https_url_components(text: str) -> tuple[str, str, str]:
         owner, repo, num = mr_match.group(1), mr_match.group(2).removesuffix(".git"), mr_match.group(3)
         if not repo or owner in {".", ".."} or repo in {".", ".."}:
             raise ValueError("仓库 URL 路径无效")
-        prefix = "PR#" if host == "github.com" else "MR#"
-        return f"https://{host}/{owner}/{repo}.git", f"{prefix}{num}", host
+        return f"https://{host}/{owner}/{repo}.git", f"PR#{num}", host
 
     tree_match = _REPO_TREE_RE.fullmatch(path)
     if tree_match:
@@ -112,7 +111,7 @@ def _parse_https_url_components(text: str) -> tuple[str, str, str]:
         return f"https://{host}/{owner}/{repo}.git", "", host
 
     raise ValueError(
-        "仓库 URL 应为 https://gitcode.com/<owner>/<repo>.git（也支持直接粘贴 /tree/<分支> 或 /pull/<MR号> 链接）"
+        "仓库 URL 应为 https://gitcode.com/<owner>/<repo>.git（也支持直接粘贴 /tree/<分支> 或 /pull/<PR号> 链接）"
     )
 
 
@@ -144,34 +143,34 @@ def normalize_repo_url(raw: Any, *, allow_local: bool = False) -> str:
 
 
 def normalize_ref(raw: Any, *, host: str = "") -> tuple[str, str]:
-    """Validate a branch/tag/commit/MR reference and return `(display_ref, fetch_ref)`."""
+    """Validate a branch/tag/commit/PR reference and return `(display_ref, fetch_ref)`."""
     if raw is None:
         return "", ""
     if not isinstance(raw, str):
-        raise ValueError("分支 / Commit / MR 必须是字符串")
+        raise ValueError("分支 / Commit / PR 必须是字符串")
     text = raw.strip()
     if not text:
         return "", ""
     if len(text) > 200 or any(ord(ch) < 32 for ch in text):
-        raise ValueError("分支 / Commit / MR 长度超限或包含控制字符")
+        raise ValueError("分支 / Commit / PR 长度超限或包含控制字符")
     if text.startswith("-"):
-        raise ValueError("分支 / Commit / MR 不能以连字符开头")
+        raise ValueError("分支 / Commit / PR 不能以连字符开头")
 
     mr_match = _MR_SHORT_RE.fullmatch(text)
     if mr_match:
         num = mr_match.group(1)
         if host == "github.com":
             return f"PR#{num}", f"refs/pull/{num}/head"
-        return f"MR#{num}", f"refs/merge-requests/{num}/head"
+        return f"PR#{num}", f"refs/merge-requests/{num}/head"
     mr_full = _MR_FULL_RE.fullmatch(text)
     if mr_full:
         num = mr_full.group(1)
-        return f"MR#{num}", text
+        return f"PR#{num}", text
     pr_match = _PR_SHORT_RE.fullmatch(text)
     if pr_match:
         num = pr_match.group(1)
         if host == "gitcode.com":
-            return f"MR#{num}", f"refs/merge-requests/{num}/head"
+            return f"PR#{num}", f"refs/merge-requests/{num}/head"
         return f"PR#{num}", f"refs/pull/{num}/head"
     pr_full = _PR_FULL_RE.fullmatch(text)
     if pr_full:
@@ -179,13 +178,13 @@ def normalize_ref(raw: Any, *, host: str = "") -> tuple[str, str]:
         return f"PR#{num}", text
 
     if any(ch.isspace() for ch in text):
-        raise ValueError("分支 / Commit / MR 不能包含空格")
+        raise ValueError("分支 / Commit / PR 不能包含空格")
     if any(tok in text for tok in _FORBIDDEN_REF_TOKENS):
-        raise ValueError(f"分支 / Commit / MR 包含非法片段：{text!r}")
+        raise ValueError(f"分支 / Commit / PR 包含非法片段：{text!r}")
     if text.endswith("/") or text.endswith(".") or not _SAFE_REF_RE.fullmatch(text):
-        raise ValueError(f"分支 / Commit / MR 格式无效：{text!r}")
+        raise ValueError(f"分支 / Commit / PR 格式无效：{text!r}")
     if text.startswith("refs/") and not text.startswith(("refs/heads/", "refs/tags/")):
-        raise ValueError("仅支持普通分支名、标签名、Commit SHA 或 MR/PR 编号")
+        raise ValueError("仅支持普通分支名、标签名、Commit SHA 或 PR 编号")
     return text, text
 
 
@@ -213,7 +212,7 @@ def normalize_sut_source(payload: Any, *, allow_local: bool = False) -> dict[str
     if raw_repo is not None and not isinstance(raw_repo, str):
         raise ValueError("代码仓库 URL 必须是字符串")
     if raw_ref is not None and not isinstance(raw_ref, str):
-        raise ValueError("分支 / Commit / MR 必须是字符串")
+        raise ValueError("分支 / Commit / PR 必须是字符串")
 
     repo_text = (raw_repo or "").strip()
     ref_text = (raw_ref or "").strip()
@@ -226,7 +225,7 @@ def normalize_sut_source(payload: Any, *, allow_local: bool = False) -> dict[str
         if repo_text:
             canon_repo = normalize_repo_url(repo_text, allow_local=allow_local)
             if canon_repo.lower() != parsed_repo.lower():
-                raise ValueError("分支/MR 链接中的仓库地址与「代码仓库 URL」不一致，请保持一致或留空仓库 URL")
+                raise ValueError("分支/PR 链接中的仓库地址与「代码仓库 URL」不一致，请保持一致或留空仓库 URL")
         repo_text = parsed_repo
         ref_text = parsed_ref
     elif repo_text.startswith(("https://", "http://")):
@@ -426,9 +425,13 @@ def _ls_remote_commit(
     for cand in candidates:
         if cand in parsed:
             return parsed[cand]
+    alt = None
     if fetch_ref.startswith("refs/merge-requests/"):
-        # Some hosts expose PRs as refs/pull/<n>/head instead of refs/merge-requests/<n>/head.
         alt = fetch_ref.replace("refs/merge-requests/", "refs/pull/")
+    elif fetch_ref.startswith("refs/pull/"):
+        alt = fetch_ref.replace("refs/pull/", "refs/merge-requests/")
+    if alt:
+        # Hosts expose PRs as either refs/merge-requests/<n>/head (GitCode/GitLab) or refs/pull/<n>/head (GitHub).
         proc2 = _run_git(
             ["ls-remote", "--", repo_url, alt],
             repo_url=repo_url,
@@ -501,8 +504,12 @@ def _fetch_commit_into_mirror(
         allow_file_protocol=allow_file_protocol,
         timeout=timeout,
     )
-    if proc.returncode != 0 and fetch_ref.startswith("refs/merge-requests/"):
-        alt = fetch_ref.replace("refs/merge-requests/", "refs/pull/")
+    if proc.returncode != 0 and fetch_ref.startswith(("refs/merge-requests/", "refs/pull/")):
+        alt = (
+            fetch_ref.replace("refs/merge-requests/", "refs/pull/")
+            if fetch_ref.startswith("refs/merge-requests/")
+            else fetch_ref.replace("refs/pull/", "refs/merge-requests/")
+        )
         proc = _run_git(
             ["--git-dir", git_dir, "fetch", "--no-tags", "--", repo_url, alt],
             repo_url=repo_url,
@@ -518,7 +525,7 @@ def _fetch_commit_into_mirror(
         )
     if proc.returncode != 0:
         detail = (proc.stderr or proc.stdout or "").strip().splitlines()
-        msg = detail[-1] if detail else "找不到该分支/MR 或仓库不可访问"
+        msg = detail[-1] if detail else "找不到该分支/PR 或仓库不可访问"
         raise ValueError(f"无法拉取 {repo_url} @ {fetch_ref}：{msg}")
     rev = _run_git(
         ["--git-dir", git_dir, "rev-parse", "--verify", "FETCH_HEAD^{commit}"],

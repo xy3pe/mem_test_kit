@@ -132,19 +132,19 @@ async function launchPage(gen, query, defaultsP) {
             <div id="launch-sut-body">
               <div class="sut-mode-row">
                 <label class="radio-inline"><input type="radio" name="launch_sut_mode" value="official" checked /> <span>官方 mem2.0（<code>${escapeHTML((settings?.revision || "").slice(0, 12) || "默认")}</code>）</span></label>
-                <label class="radio-inline"><input type="radio" name="launch_sut_mode" value="custom" /> <span>Fork 分支 / MR 链接</span></label>
+                <label class="radio-inline"><input type="radio" name="launch_sut_mode" value="custom" /> <span>Fork 分支 / PR 链接</span></label>
               </div>
               <div id="launch-sut-custom" hidden>
                 <div class="form-row">
                   <label>仓库地址（可选，留空用官方仓）
                     <input type="text" id="launch-sut-repo" placeholder="https://gitcode.com/openJiuwen/agent-memory.git" />
                   </label>
-                  <label>分支 / MR 号或链接
-                    <input type="text" id="launch-sut-ref" placeholder="如 feat/xxx 或 !559" />
+                  <label>分支 / PR 号或链接
+                    <input type="text" id="launch-sut-ref" placeholder="如 feat/xxx、PR#559 或直接粘贴 PR 链接" />
                   </label>
                 </div>
                 <div class="wb-action-bar">
-                  <button type="button" id="launch-verify-ref">校验分支 / MR</button>
+                  <button type="button" id="launch-verify-ref">校验分支 / PR</button>
                   <span id="launch-ref-status" class="wb-status-inline" role="status"></span>
                 </div>
               </div>

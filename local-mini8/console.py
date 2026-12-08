@@ -12,6 +12,7 @@ import os
 import re
 import subprocess
 import sys
+from threading import Thread
 import yaml
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -109,9 +110,8 @@ def _parse_daily_report_entry(
     size: int,
 ) -> dict | None:
     del mtime_ns, size
-    try:
-        doc = json.loads(Path(jpath_str).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    doc = daily_trigger.read_daily_report_summary(Path(jpath_str))
+    if not doc:
         return None
     s1 = doc.get("1_test_subject") if isinstance(doc.get("1_test_subject"), dict) else {}
     s2 = doc.get("2_config_group") if isinstance(doc.get("2_config_group"), dict) else {}
@@ -281,16 +281,15 @@ def _resolve_diff_cutoff(base_dir: Path, head_dir: Path, raw_cutoff: str | None)
     return common[0] if common else None
 
 
-@lru_cache(maxsize=512)
+@lru_cache(maxsize=2048)
 def _read_task_report_match_key(
     jpath_str: str,
     mtime_ns: int,
     size: int,
 ) -> tuple[str, str, int | None] | None:
     del mtime_ns, size
-    try:
-        doc = json.loads(Path(jpath_str).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    doc = daily_trigger.read_daily_report_summary(Path(jpath_str))
+    if not doc:
         return None
     s1 = doc.get("1_test_subject") if isinstance(doc.get("1_test_subject"), dict) else {}
     s2 = doc.get("2_config_group") if isinstance(doc.get("2_config_group"), dict) else {}
@@ -305,7 +304,7 @@ def _match_daily_baseline(folder: Path, task: dict, daily_catalog: dict) -> dict
     """Find the latest official main daily report matching this completed task's selection & cutoff."""
     if not task.get("has_report"):
         return None
-    jpath = folder / "run" / "daily_eval_report.json"
+    jpath = (folder / "run" / "daily_eval_report.json").resolve()
     try:
         st = jpath.stat()
     except OSError:
@@ -1533,6 +1532,23 @@ class Handler(BaseHTTPRequestHandler):
         self.dispatch(delete=True)
 
 
+def _warmup_console_caches(server) -> None:
+    """Pre-warm heavy read-only report summary & defaults caches right after startup."""
+    try:
+        tasks.defaults(server.bench, cache=tasks.cache_defaults(server.task_root))
+        tasks.sdk.catalog()
+        daily_root = _daily_reports_root(server)
+        daily_trigger.list_daily_runs(
+            daily_root,
+            server.bench,
+            KIT,
+            task_root=server.task_root,
+        )
+        _daily_reports_catalog(daily_root, task_root=server.task_root)
+    except Exception:
+        pass
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", nargs="?", choices=["serve", "worker"], default="serve")
@@ -1586,6 +1602,12 @@ def main():
             allow_local=http.allow_local_sut,
         )
         scheduler.start()
+        Thread(
+            target=_warmup_console_caches,
+            args=(http,),
+            name="mem2-console-warmup",
+            daemon=True,
+        ).start()
         print(f"http://127.0.0.1:{http.server_port}/   Agent Memory {revision}", flush=True)
         try:
             http.serve_forever()
