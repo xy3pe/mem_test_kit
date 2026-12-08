@@ -1200,12 +1200,40 @@ async function listPage(gen, query, defaultsP, opts = {}) {
   }
 }
 
-async function suiteDetailPage(batchId, gen, defaultsP) {
-  const [, b] = await Promise.all([
-    defaultsP || getDefaults(),
-    api(`/api/daily/runs/${encodeURIComponent(batchId)}`),
-  ]);
+async function suiteDetailPage(batchId, gen, defaultsP, opts = {}) {
+  const cacheKey = `suite:${batchId}`;
+  let b = opts.prefetched || null;
+  let usedCacheSig = null;
+  if (!b && !opts.fresh && settings) {
+    const cached = readViewCache(cacheKey);
+    if (cached) {
+      b = cached.value;
+      usedCacheSig = cached.sig;
+    }
+  }
+  if (!b) {
+    const [, fetched] = await Promise.all([
+      defaultsP || getDefaults(),
+      api(`/api/daily/runs/${encodeURIComponent(batchId)}`),
+    ]);
+    if (gen !== generation) return;
+    b = fetched;
+    writeViewCache(cacheKey, b);
+  }
   if (gen !== generation) return;
+  if (usedCacheSig !== null) {
+    api(`/api/daily/runs/${encodeURIComponent(batchId)}`)
+      .then((fresh) => {
+        if (gen !== generation) return;
+        const nextEntry = writeViewCache(cacheKey, fresh);
+        if (nextEntry.sig === usedCacheSig) return;
+        const y = window.scrollY;
+        suiteDetailPage(batchId, gen, defaultsP, { prefetched: fresh, fresh: true }).then(() => {
+          if (gen === generation) window.scrollTo(0, y);
+        });
+      })
+      .catch(() => {});
+  }
   const src = b.sut_source || {};
   const info = batchKindInfo(b);
   const isRoutine = info.isRoutine;
@@ -1388,7 +1416,7 @@ async function suiteDetailPage(batchId, gen, defaultsP) {
           pinnedBottom,
         });
       }
-      route({ preserveScroll: window.scrollY });
+      route({ preserveScroll: window.scrollY, fresh: true, silent: true });
     }, 4000);
   }
 }
@@ -2681,6 +2709,8 @@ async function dailyPage(gen, query, opts = {}) {
   renderBatches();
 }
 
+let renderedRouteKey = "";
+
 async function route(opts = {}) {
   clearScheduledPoll();
   clearInterval(clockTimer);
@@ -2700,6 +2730,7 @@ async function route(opts = {}) {
   const [path, rawQuery = ""] = location.hash.replace(/^#\/?/, "").split("?");
   const query = rawQuery.split("#")[0];
   const [page = "tasks", id] = path.split("/");
+  const routeKey = `${page}/${id || ""}`;
   main.classList.toggle("is-inspector-page", page === "storage");
   document.body.classList.toggle("is-inspector-page", page === "storage");
   if (page === "reports") history.replaceState(null, "", "#/tasks");
@@ -2714,12 +2745,17 @@ async function route(opts = {}) {
   });
   const titleMap = { tasks: "任务管理", config: "配置管理", environments: "环境管理", storage: "记忆检视", daily: "日评趋势" };
   document.title = `${page === "launch" ? "发起评测" : titleMap[active]} · Agent Memory`;
+  const hasWarmCache =
+    (page === "tasks" && settings && readViewCache("tasks")) ||
+    (page === "daily" && readViewCache("daily-reports")) ||
+    (page === "suite" && id && settings && readViewCache(`suite:${decodeURIComponent(id)}`));
   if (!opts.silent) {
     main.setAttribute("aria-busy", "true");
-    if (!main.children.length) {
+    if (!main.children.length || (routeKey !== renderedRouteKey && !hasWarmCache)) {
       main.innerHTML = `<div class="empty"><p class="muted">正在加载${escapeHTML(titleMap[active] || "页面")}…</p></div>`;
     }
   }
+  renderedRouteKey = routeKey;
   try {
     const defaultsP = getDefaults();
     if (["profile-new", "profile-edit", "profile-copy"].includes(page)) {
@@ -2729,16 +2765,17 @@ async function route(opts = {}) {
     } else if ((page === "configs" || page === "profiles") && typeof profilesPage === "function") {
       await profilesPage(gen, query, defaultsP, opts);
     } else if (page === "suite" && id) {
-      await suiteDetailPage(decodeURIComponent(id), gen, defaultsP);
+      await suiteDetailPage(decodeURIComponent(id), gen, defaultsP, opts);
     } else if (page === "task" && id) {
       await detail(id, gen, defaultsP);
+    } else if (page === "daily") {
+      await dailyPage(gen, query, opts);
     } else if (!["profile-diff", "daily", "storage", "environments", "config", "copy"].includes(page)) {
       await listPage(gen, query, defaultsP, opts);
     } else {
       await defaultsP;
       if (gen !== generation) return;
       if (page === "profile-diff") await profileDiffPage(gen, new URLSearchParams(query));
-      else if (page === "daily") await dailyPage(gen, query, opts);
       else if (page === "storage") await storagePage(gen, query);
       else if (page === "environments") await environmentPage(gen);
       else if (page === "config" || page === "copy") {

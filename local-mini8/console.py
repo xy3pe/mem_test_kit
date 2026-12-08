@@ -12,7 +12,7 @@ import os
 import re
 import subprocess
 import sys
-from threading import Thread
+from threading import Lock, Thread
 import yaml
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -386,6 +386,46 @@ STATIC = {"/": ("index.html", "text/html"), "/console.css": ("console.css", "tex
 STATIC.update({"/explorer": ("explorer/index.html", "text/html"),
                "/explorer/app.js": ("explorer/app.js", "text/javascript"),
                "/explorer/style.css": ("explorer/style.css", "text/css")})
+_ASSET_VERSION_RE = re.compile(rb'((?:href|src)=")(/[^"?]+\.(?:css|js))(")')
+_TREND_REBUILD_LOCK = Lock()
+_TREND_REBUILDING: set[str] = set()
+
+
+def _render_versioned_html(raw: bytes) -> bytes:
+    """Append mtime/size query versions to local JS/CSS URLs so browsers can cache them immutably."""
+
+    def _replace(match: re.Match[bytes]) -> bytes:
+        prefix, asset_url, suffix = match.group(1), match.group(2), match.group(3)
+        entry = STATIC.get(asset_url.decode("ascii", errors="ignore"))
+        if not entry:
+            return match.group(0)
+        try:
+            st = (ASSETS / entry[0]).stat()
+            ver = f"{st.st_mtime_ns:x}-{st.st_size:x}".encode("ascii")
+        except OSError:
+            return match.group(0)
+        return prefix + asset_url + b"?v=" + ver + suffix
+
+    return _ASSET_VERSION_RE.sub(_replace, raw)
+
+
+def _schedule_daily_trend_rebuild(d_root: Path) -> None:
+    key = str(d_root.resolve())
+    with _TREND_REBUILD_LOCK:
+        if key in _TREND_REBUILDING:
+            return
+        _TREND_REBUILDING.add(key)
+
+    def _worker() -> None:
+        try:
+            write_daily_trend(d_root)
+        except Exception:
+            pass
+        finally:
+            with _TREND_REBUILD_LOCK:
+                _TREND_REBUILDING.discard(key)
+
+    Thread(target=_worker, daemon=True, name="daily-trend-rebuild").start()
 
 
 def _inject_console_report_meta(
@@ -601,10 +641,30 @@ class Handler(BaseHTTPRequestHandler):
             if not post and not delete and path in STATIC:
                 name, mime = STATIC[path]
                 asset_path = ASSETS / name
+                if mime == "text/html":
+                    raw_html = _render_versioned_html(asset_path.read_bytes())
+                    etag = _bytes_etag(raw_html)
+                    if _etag_matches(self.headers.get("If-None-Match"), etag):
+                        return self._send_not_modified(etag, explorer_page=path == "/explorer")
+                    return self.respond(200, raw_html, mime, explorer_page=path == "/explorer", etag=etag)
                 etag = _file_etag(asset_path.stat())
+                cache_ctrl = (
+                    "private, max-age=86400, immutable"
+                    if "v=" in (url.query or "")
+                    else "private, no-cache"
+                )
                 if _etag_matches(self.headers.get("If-None-Match"), etag):
-                    return self._send_not_modified(etag, explorer_page=path == "/explorer")
-                return self.respond(200, asset_path.read_bytes(), mime, explorer_page=path == "/explorer", etag=etag)
+                    return self._send_not_modified(
+                        etag, explorer_page=False, cache_control=cache_ctrl
+                    )
+                return self.respond(
+                    200,
+                    asset_path.read_bytes(),
+                    mime,
+                    explorer_page=False,
+                    etag=etag,
+                    cache_control=cache_ctrl,
+                )
             root = self.server.task_root
             if post and path == "/api/memory-profile/convert":
                 return self.respond(200, tasks.sdk.convert(body))
@@ -1269,7 +1329,6 @@ class Handler(BaseHTTPRequestHandler):
                         for day_dir in d_root.iterdir():
                             if not day_dir.is_dir() or not DATE_DIR_RE.fullmatch(day_dir.name):
                                 continue
-                            src_mtimes.append(day_dir.stat().st_mtime)
                             for sub in day_dir.iterdir():
                                 if not sub.is_dir() or not RUN_NAME_RE.fullmatch(sub.name):
                                     continue
@@ -1279,9 +1338,11 @@ class Handler(BaseHTTPRequestHandler):
                         stale = bool(src_mtimes) and t_mtime < max(src_mtimes)
                     except OSError:
                         stale = True
-                if not stale and target.is_file():
+                if target.is_file():
+                    if stale:
+                        _schedule_daily_trend_rebuild(d_root)
                     etag = _file_etag(target.stat(), "trend")
-                    if _etag_matches(self.headers.get("If-None-Match"), etag):
+                    if not stale and _etag_matches(self.headers.get("If-None-Match"), etag):
                         return self._send_not_modified(
                             etag,
                             report=True,
@@ -1296,7 +1357,7 @@ class Handler(BaseHTTPRequestHandler):
                         DAILY_REPORT_EXT_MIME[ext],
                         report=True,
                         etag=etag,
-                        cache_control="private, max-age=15, must-revalidate",
+                        cache_control="private, max-age=5, must-revalidate" if stale else "private, max-age=15, must-revalidate",
                     )
                 if _daily_reports_catalog(d_root)["days"]:
                     written = False

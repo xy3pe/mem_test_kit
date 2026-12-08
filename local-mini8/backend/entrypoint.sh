@@ -60,6 +60,9 @@ env -u LD_LIBRARY_PATH ES_JAVA_OPTS="$es_java_opts" \
   -Ediscovery.type=single-node -Expack.security.enabled=false -Expack.ml.enabled=false \
   -Enode.store.allow_mmap="$es_allow_mmap" -Ehttp.host=0.0.0.0 -Etransport.host=127.0.0.1 \
   -Ecluster.max_shards_per_node="$es_max_shards" \
+  -Ecluster.routing.allocation.disk.watermark.low="${ES_DISK_WATERMARK_LOW:-4gb}" \
+  -Ecluster.routing.allocation.disk.watermark.high="${ES_DISK_WATERMARK_HIGH:-2gb}" \
+  -Ecluster.routing.allocation.disk.watermark.flood_stage="${ES_DISK_WATERMARK_FLOOD:-1gb}" \
   -Epath.data=/bench-data/elasticsearch -Epath.logs=/tmp/bench-es-logs &
 pids+=("$!")
 env LD_PRELOAD="$milvus_preload" /milvus/bin/milvus run standalone &

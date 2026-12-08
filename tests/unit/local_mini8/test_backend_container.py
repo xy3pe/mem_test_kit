@@ -336,6 +336,34 @@ class BackendContainerTests(unittest.TestCase):
             self.assertNotIn("-p", runs[0])
             self.assertIn("-p", runs[1])
 
+    def test_es_disk_watermarks_configured_with_byte_thresholds(self) -> None:
+        captured: list[tuple[str, str, dict]] = []
+
+        class _FakeResp:
+            status = 200
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return None
+
+        def fake_urlopen(req, timeout=5.0):
+            import json
+            captured.append((req.get_method(), req.full_url, json.loads(req.data.decode("utf-8"))))
+            return _FakeResp()
+
+        with mock.patch.object(backend_container.urllib.request, "urlopen", side_effect=fake_urlopen):
+            ok = backend_container._configure_es_disk_watermarks("172.17.0.2", 9200)
+        self.assertTrue(ok)
+        self.assertEqual(len(captured), 1)
+        method, url, body = captured[0]
+        self.assertEqual(method, "PUT")
+        self.assertEqual(url, "http://172.17.0.2:9200/_cluster/settings")
+        self.assertEqual(body["transient"]["cluster.routing.allocation.disk.watermark.low"], "4gb")
+        self.assertEqual(body["transient"]["cluster.routing.allocation.disk.watermark.high"], "2gb")
+        self.assertEqual(body["transient"]["cluster.routing.allocation.disk.watermark.flood_stage"], "1gb")
+        entrypoint = (Path(__file__).resolve().parents[3] / "local-mini8" / "backend" / "entrypoint.sh").read_text(encoding="utf-8")
+        self.assertIn("cluster.routing.allocation.disk.watermark.high", entrypoint)
+
 
 if __name__ == "__main__":
     unittest.main()
