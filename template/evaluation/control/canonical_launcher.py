@@ -23,7 +23,7 @@ from ..benchmark.source import (
     DatasetSource,
     SourceRegistry,
     SourceSelectionRequest,
-    parse_sampling_config,
+    materialize_sampling_config,
 )
 from ..benchmark.task_family import DEFAULT_TASK_FAMILY_MAP
 from ..contracts.benchmark import (
@@ -710,13 +710,11 @@ def materialize_daily_selection(
     source_registry: SourceRegistry,
     frozen_manifest: Mapping[str, Any],
 ) -> dict[str, SelectedBenchmarkBundle]:
-    requests = parse_sampling_config(
-        sampling_config, selection_key=frozen_manifest.get("selection_key")
+    selections = materialize_sampling_config(
+        sampling_config,
+        source_registry,
+        selection_key=frozen_manifest.get("selection_key"),
     )
-    selections = {
-        source_id: source_registry.create(source_id).materialize(request)
-        for source_id, request in sorted(requests.items())
-    }
     validate_frozen_selection(selections, frozen_manifest)
     return selections
 

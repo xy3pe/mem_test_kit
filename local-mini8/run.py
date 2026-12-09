@@ -146,7 +146,11 @@ def freeze_selection(
     sampling_path: Path = DEFAULT_SAMPLING,
     granularity: str = "turn",
 ) -> dict:
-    from evaluation.benchmark.source import parse_sampling_config
+    from evaluation.benchmark.source import (
+        extract_targeted_query_ids,
+        materialize_sampling_config,
+        parse_sampling_config,
+    )
     from evaluation.contracts.specs import canonical_sha256
     from evaluation.control.canonical_launcher import (
         build_daily_source_registry,
@@ -190,30 +194,8 @@ def freeze_selection(
     registry = build_daily_source_registry(
         paths, raw, longmemeval_granularity=granularity
     )
-    selections = {
-        src: registry.create(src).materialize(req)
-        for src, req in parse_sampling_config(cfg).items()
-    }
-    targeted_qids = cfg.get("sampling", {}).get("targeted_query_ids")
-    if isinstance(targeted_qids, list) and targeted_qids:
-        from dataclasses import replace
-
-        wanted = {str(q).strip() for q in targeted_qids if str(q).strip()}
-        filtered_selections = {}
-        for src, bundle in selections.items():
-            kept_queries = tuple(q for q in bundle.queries if q.query_id in wanted)
-            if not kept_queries:
-                continue
-            needed_hids = {q.history_id for q in kept_queries}
-            kept_histories = tuple(h for h in bundle.histories if h.history_id in needed_hids)
-            filtered_selections[src] = replace(
-                bundle,
-                histories=kept_histories,
-                queries=kept_queries,
-            )
-        if not filtered_selections:
-            raise SystemExit("Targeted query_ids matched zero queries in canonical pool.")
-        selections = filtered_selections
+    selections = materialize_sampling_config(cfg, registry)
+    targeted_qids = extract_targeted_query_ids(cfg)
     if not selections:
         raise SystemExit("Sampling config selected zero sources.")
     if "beam" in selections:
@@ -243,10 +225,10 @@ def freeze_selection(
         "raw_inputs": raw,
         "sources": sources,
     }
-    if cfg.get("sampling", {}).get("selection_kind") == "targeted":
+    if cfg.get("sampling", {}).get("selection_kind") == "targeted" or targeted_qids:
         manifest["selection_kind"] = "targeted"
         manifest["is_smoke"] = True
-        manifest["targeted_query_ids"] = list(targeted_qids or [])
+        manifest["targeted_query_ids"] = list(targeted_qids)
     write_immutable(manifest_path, manifest)
     return manifest
 

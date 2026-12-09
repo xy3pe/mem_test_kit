@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -10,9 +11,10 @@ from ..contracts.benchmark import (
     BenchmarkBundle,
     ContextProfile,
     SelectedBenchmarkBundle,
+    SelectionDiagnostics,
     TaskFamily,
 )
-from ..contracts.specs import ContractError
+from ..contracts.specs import ContractError, canonical_sha256
 from .selection import SAMPLING_ALGORITHM_VERSION, select_query_first
 
 
@@ -80,6 +82,38 @@ class DatasetSource(Protocol):
         ...
 
 
+def _normalize_targeted_query_ids(raw: Any) -> tuple[str, ...]:
+    if not isinstance(raw, (list, tuple)) or not raw:
+        raise SourceRegistryError(
+            "sampling targeted_query_ids must be a non-empty list of query ids"
+        )
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, str) or not item.strip():
+            raise SourceRegistryError(
+                "sampling targeted_query_ids must contain non-empty strings"
+            )
+        qid = item.strip()
+        if qid not in seen:
+            seen.add(qid)
+            cleaned.append(qid)
+    return tuple(cleaned)
+
+
+def extract_targeted_query_ids(config: Mapping[str, Any]) -> tuple[str, ...]:
+    """Return normalized targeted_query_ids from a sampling config, or empty tuple."""
+    if not isinstance(config, Mapping):
+        raise SourceRegistryError("sampling config must be a mapping")
+    body = config["sampling"] if "sampling" in config else config
+    if not isinstance(body, Mapping):
+        raise SourceRegistryError("sampling config must be a mapping")
+    raw = body.get("targeted_query_ids")
+    if raw is None:
+        return ()
+    return _normalize_targeted_query_ids(raw)
+
+
 def select_source_bundle(
     bundle: BenchmarkBundle,
     request: SourceSelectionRequest,
@@ -108,6 +142,69 @@ def select_source_bundle(
         baseline = select_query_first(histories, queries, pool["family_query_quotas"],
                                       selection_key=pool["selection_key"], **common)
         histories, queries = baseline.histories, baseline.queries
+    if "targeted_query_ids" in request.options:
+        targeted_qids = _normalize_targeted_query_ids(
+            request.options["targeted_query_ids"]
+        )
+        wanted = set(targeted_qids)
+        kept_queries = tuple(query for query in queries if query.query_id in wanted)
+        needed_hids = {query.history_id for query in kept_queries}
+        kept_histories = tuple(
+            history for history in histories if history.history_id in needed_hids
+        )
+        actual_counts = dict(
+            sorted(Counter(query.canonical_family.value for query in kept_queries).items())
+        )
+        eligible_counts = dict(
+            sorted(Counter(query.canonical_family.value for query in queries).items())
+        )
+        candidate_histories_by_family: dict[str, set[str]] = {}
+        for query in queries:
+            candidate_histories_by_family.setdefault(
+                query.canonical_family.value, set()
+            ).add(query.history_id)
+        selected_histories_by_family: dict[str, set[str]] = {}
+        for query in kept_queries:
+            selected_histories_by_family.setdefault(
+                query.canonical_family.value, set()
+            ).add(query.history_id)
+        families_per_history: Counter[str] = Counter()
+        for history_id, _family in {
+            (query.history_id, query.canonical_family.value) for query in kept_queries
+        }:
+            families_per_history[history_id] += 1
+        diagnostics = SelectionDiagnostics(
+            requested_query_count_by_family=dict(actual_counts),
+            eligible_query_count_by_family=eligible_counts,
+            actual_query_count_by_family=actual_counts,
+            candidate_history_count_by_family={
+                family: len(ids)
+                for family, ids in sorted(candidate_histories_by_family.items())
+            },
+            selected_history_count_by_family={
+                family: len(ids)
+                for family, ids in sorted(selected_histories_by_family.items())
+            },
+            selected_history_count=len(kept_histories),
+            history_reuse_count=sum(
+                1 for count in families_per_history.values() if count > 1
+            ),
+            sampling_algorithm_version=sampling_algorithm_version,
+            mapping_version=bundle.mapping_version,
+            context_profile_id=bundle.context_profile.profile_id,
+            random_tie_break_digest=canonical_sha256(
+                {
+                    "selection_key": request.selection_key,
+                    "targeted_query_ids": list(targeted_qids),
+                }
+            ),
+        )
+        return SelectedBenchmarkBundle(
+            **common,
+            histories=kept_histories,
+            queries=kept_queries,
+            diagnostics=diagnostics,
+        )
     return select_query_first(histories, queries, request.family_query_quotas,
                               selection_key=request.selection_key, **common)
 
@@ -125,10 +222,34 @@ def parse_sampling_config(
         config = config["sampling"]
         if not isinstance(config, Mapping):
             raise SourceRegistryError("sampling config must be a mapping")
-    unknown_fields = set(config) - {"selection_key", "sources"}
+    unknown_fields = set(config) - {
+        "selection_key",
+        "sources",
+        "selection_kind",
+        "is_smoke",
+        "targeted_query_ids",
+    }
     if unknown_fields:
         raise SourceRegistryError(
             f"unknown sampling fields: {sorted(unknown_fields)}"
+        )
+    selection_kind = config.get("selection_kind")
+    if selection_kind is not None and (
+        not isinstance(selection_kind, str) or not selection_kind.strip()
+    ):
+        raise SourceRegistryError("sampling selection_kind must be a non-empty string")
+    is_smoke = config.get("is_smoke")
+    if is_smoke is not None and not isinstance(is_smoke, bool):
+        raise SourceRegistryError("sampling is_smoke must be a boolean")
+    raw_targeted = config.get("targeted_query_ids")
+    targeted_qids = (
+        _normalize_targeted_query_ids(raw_targeted)
+        if raw_targeted is not None
+        else ()
+    )
+    if selection_kind == "targeted" and not targeted_qids:
+        raise SourceRegistryError(
+            "targeted sampling requires a non-empty targeted_query_ids list"
         )
     configured_selection_key = config.get("selection_key")
     if configured_selection_key is not None and (
@@ -168,13 +289,48 @@ def parse_sampling_config(
         options = raw.get("options", {})
         if not isinstance(options, Mapping):
             raise SourceRegistryError(f"sampling options for {source_id} must be a mapping")
+        request_options = dict(options)
+        if targeted_qids:
+            request_options["targeted_query_ids"] = targeted_qids
         requests[source_id] = SourceSelectionRequest(
             context_profile_id=context_profile_id,
             family_query_quotas=dict(quotas),
             selection_key=f"{effective_selection_key}:{source_id}",
-            options=dict(options),
+            options=request_options,
         )
     return requests
+
+
+def materialize_sampling_config(
+    config: Mapping[str, Any],
+    source_registry: SourceRegistry,
+    *,
+    selection_key: str | None = None,
+) -> dict[str, SelectedBenchmarkBundle]:
+    """Parse, materialize, and validate targeted selections for a sampling config."""
+    requests = parse_sampling_config(config, selection_key=selection_key)
+    selections = {
+        source_id: source_registry.create(source_id).materialize(request)
+        for source_id, request in sorted(requests.items())
+    }
+    targeted_qids = extract_targeted_query_ids(config)
+    if targeted_qids:
+        selections = {
+            source_id: bundle
+            for source_id, bundle in selections.items()
+            if bundle.queries
+        }
+        matched_qids = {
+            query.query_id
+            for bundle in selections.values()
+            for query in bundle.queries
+        }
+        missing = [qid for qid in targeted_qids if qid not in matched_qids]
+        if missing:
+            raise SourceRegistryError(
+                f"targeted query_ids not found in sources: {', '.join(missing)}"
+            )
+    return selections
 
 
 class SourceRegistry:
@@ -218,6 +374,8 @@ __all__ = [
     "SourceRegistry",
     "SourceRegistryError",
     "SourceSelectionRequest",
+    "extract_targeted_query_ids",
+    "materialize_sampling_config",
     "parse_sampling_config",
     "select_source_bundle",
 ]
