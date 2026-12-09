@@ -16,6 +16,43 @@ from suite_config import load_suite_config
 
 
 class NativeProfileSnapshots(unittest.TestCase):
+    def test_switch_store_implementation_replaces_only_its_parameters(self):
+        before = native_profiles.canvas_method({"globals": {"chunk_size": 1024}})
+        doc = native_profiles.from_method(before)
+        vector = doc["vector_store"]["default"]["params"]
+        vector.update(collection="custom_collection", load_timeout=12, dim=1536)
+        sibling = deepcopy(doc["vector_store"]["schema_entities"])
+        after = deepcopy(before)
+        after["overrides"].update({"vector_store.default.target": "pgvector", "kv_store.default.target": "sqlite"})
+        changed = native_profiles.with_canvas_changes(doc, before, after)
+        params = changed["vector_store"]["default"]["params"]
+        self.assertFalse({"collection", "uri", "load_timeout", "consistency_level"} & params.keys())
+        self.assertEqual(params["dsn"], "${MINI8_POSTGRES_DSN}")
+        self.assertEqual(params["dim"], 1536)
+        self.assertEqual(changed["vector_store"]["schema_entities"], sibling)
+        self.assertIn("db_path", changed["kv_store"]["default"]["params"])
+        self.assertNotIn("url", changed["kv_store"]["default"]["params"])
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plan = profiles.save_system_profile(root, {"id": "pg", "name": "Postgres", "subject_id": "agent_memory",
+                "method": after, "source_method": before, "native_config": doc, "preferred_model_profile_id": "default"},
+                kit=ROOT)
+            reopened = profiles.get_system_profile(root, plan["id"], kit=ROOT)
+            self.assertEqual(reopened["native_config"], changed)
+            prepared = deepcopy(changed)
+            prepared["globals"]["embedder_dim"] = 768
+            floating = deepcopy(changed)
+            floating["vector_store"]["default"]["params"]["dim"] = "${AML_EMBED_DIM:-1024}"
+            runtime = native_profiles.bind_for_evaluation(floating, prepared, root)
+            self.assertEqual(runtime["vector_store"]["default"]["params"], {**params, "dim": 768})
+        params["hnsw_m"] = 32
+        restored = native_profiles.with_canvas_changes(changed, after, before)
+        restored_params = restored["vector_store"]["default"]["params"]
+        self.assertIn("collection", restored_params)
+        self.assertFalse({"dsn", "table", "hnsw_m", "create_extension"} & restored_params.keys())
+        self.assertEqual(restored_params["dim"], 1536)
+        self.assertNotIn("db_path", restored["kv_store"]["default"]["params"])
+
     def test_competitor_profiles_and_tasks_keep_their_own_native_parameters(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

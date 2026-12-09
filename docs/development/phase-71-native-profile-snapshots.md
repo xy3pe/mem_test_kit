@@ -18,6 +18,8 @@ Agent Memory 方法的内容文件是 SDK 顶层命名空间 YAML。方案目录
 
 ## 改动和验证
 
+切换向量或键值存储实现时，用新实现的原生实例刷新检查器、纯文本和保存基线。保留适用的公共参数及其他命名实例，清除原实现专属参数。回归覆盖双向切换、纯文本重载和 SDK 运行绑定。
+
 控制层涉及 `console_profiles.py`、`daily_console.py`、`daily_trigger.py`；工作台涉及 `console.py`、`profile-editor.js` 和插件画布。报告由 `daily_report.py`、`report_config.py` 展示。最小回归涵盖原生文本往返、旧方案迁移、引用与内容一致、单任务与批次冻结、快照校验、只读报告和竞品。使用项目锁定的 uv 环境，临时目录隔离所有数据。
 
 ## 验证记录

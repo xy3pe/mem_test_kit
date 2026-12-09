@@ -174,7 +174,7 @@ def with_canvas_changes(doc, before, after, sut=None):
         return deepcopy(doc)
     old = from_method(before, sut)
     new = from_method(after, sut)
-    def patch(current, left, right):
+    def patch(current, left, right, path=()):
         if left == right:
             return current
         if left is None and isinstance(right, dict) and isinstance(current, dict):
@@ -185,7 +185,10 @@ def with_canvas_changes(doc, before, after, sut=None):
             current.pop(key, None)
         for key, value in right.items():
             if key not in left or value != left[key]:
-                current[key] = patch(current.get(key), left.get(key), value)
+                current[key] = patch(current.get(key), left.get(key), value, (*path, key))
+        if len(path) == 2 and path[0] in sdk.canvas_features.STORE_PARAM_TARGETS and left.get("target") != right.get("target"):
+            current["params"] = {**deepcopy(right.get("params", {})), **current.get("params", {})}
+            sdk.canvas_features.prune_storage_params(path[0], current)
         return current
     return patch(deepcopy(doc), old, new)
 
@@ -261,12 +264,12 @@ def bind_for_evaluation(document, prepared, sut):
         for name, spec in list(memory.get(ns, {}).items()):
             if isinstance(spec, str):
                 spec = memory[ns][name] = {"target": spec}
+            if ns == "vector_store" and spec.get("params", {}).get("dim") == "${AML_EMBED_DIM:-1024}":
+                spec["params"]["dim"] = prepared["globals"]["embedder_dim"]
             if spec.get("target") != provider:
                 continue
             params = spec.setdefault("params", {})
             params[address_key] = "${" + address_env + "}"
-            if ns == "vector_store" and params.get("dim") == "${AML_EMBED_DIM:-1024}":
-                params["dim"] = prepared["globals"]["embedder_dim"]
             if name_key:
                 mapping = sdk.NAMES.get(f"{ns}.{name}.params.{name_key}")
                 slot = {"layers_l0": "_L0", "layers_l1": "_L1"}.get(name)

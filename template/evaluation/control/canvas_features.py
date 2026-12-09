@@ -246,6 +246,40 @@ _POLICIES = {
     "expired_active_target": "lifecycle.expired_active.target", "superseded_target": "lifecycle.superseded.target",
 }
 _STAGES = {"time_span_merger": "TimeSpanMerger", "scene_segmenter": "SceneSegmenter", "event_builder": "EventBuilder"}
+
+# Parameters read by the selectable storage factories. Other namespaces may use the same names.
+_SQL_VECTOR = ("pgvector", "opengauss")
+STORE_PARAM_TARGETS = {
+    "vector_store": {
+        **dict.fromkeys(("uri", "host", "port", "token", "collection", "consistency_level",
+                         "scope_field_max_length", "id_max_length", "load_timeout"), ("milvus",)),
+        **dict.fromkeys(("dsn", "table", "schema", "index_type", "hnsw_m", "hnsw_ef_construction",
+                         "ef_search", "max_scan_tuples", "pool_min_size", "pool_max_size", "connect_timeout",
+                         "application_name", "auto_create_schema", "create_metadata_index"), _SQL_VECTOR),
+        "create_extension": ("pgvector",), "pool_timeout": ("opengauss",),
+    },
+    "kv_store": {
+        **dict.fromkeys(("url", "host", "port", "db", "password", "space_query_index", "space_query_batch_size"), ("redis",)),
+        **dict.fromkeys(("db_path", "fixed_path"), ("sqlite",)),
+        **dict.fromkeys(("dsn", "table", "schema", "pool_min_size", "pool_max_size", "connect_timeout",
+                         "application_name", "auto_create_schema"), ("postgres",)),
+        **dict.fromkeys(("resolver", "placement_store", "table_template", "passthrough", "relocate_on_update"), ("shard_routed",)),
+        **dict.fromkeys(("ssl_ca_cert", "ssl_verify"), ("postgres", "redis")),
+    },
+}
+
+
+def prune_storage_params(namespace, instance):
+    targets = STORE_PARAM_TARGETS[namespace]
+    target = instance.get("target")
+    if not any(target in options for options in targets.values()):
+        return
+    params = instance.get("params", {})
+    for key in params.keys() & targets.keys():
+        if target not in targets[key]:
+            del params[key]
+
+
 for path, field in PARAMETERS.items():
     if path.startswith("associator.default.params."):
         field["targets"] = ["llm"]
@@ -384,6 +418,10 @@ def bind_native(memory, base, configured, sut=None):
     paths = set(configured) & PARAMETERS.keys()
     kv = memory.get("kv_store", {}).get("default", {})
     vectors = memory.get("vector_store", {})
+    for namespace in STORE_PARAM_TARGETS:
+        for instance in memory.get(namespace, {}).values():
+            if isinstance(instance, dict):
+                prune_storage_params(namespace, instance)
     sql_vectors = {name: obj for name, obj in vectors.items()
                    if isinstance(obj, dict) and obj.get("target") in ("pgvector", "opengauss")}
     if not paths and not sql_vectors and kv.get("target") not in ("sqlite", "postgres", "shard_routed") and memory.get("reranker", {}).get("default", {}).get("target") != "llm":

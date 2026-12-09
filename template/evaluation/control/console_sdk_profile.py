@@ -169,9 +169,10 @@ def spec(path, default):
                 help_text = "引用本次启动时提供的服务凭据。"
             else:
                 help_text = "设置" + label + "服务的" + suffix[key[len(role):]] + "。"
+    targets = canvas_features.STORE_PARAM_TARGETS.get(group, {}).get(key)
     return dict(key=path, label=bounds.get("label", name), type="enum" if choices else kind,
                 choices={v: v or "无凭据" for v in choices} if choices else None,
-                default=default, min=low, max=high, help=help_text or path)
+                default=default, min=low, max=high, help=help_text or path, **({"targets": targets} if targets else {}))
 
 
 SPECS = {p: spec(p, v) for p, v in BASE.items()}
@@ -284,6 +285,7 @@ def catalog(*, method=False):
         for ident in ("chunker.default", "associator.default"):
             nodes[ident]["target"] = ident + ".target"
     return {"example": EXAMPLE, "nodes": list(nodes.values()), "edges": edges,
+            "store_param_targets": canvas_features.STORE_PARAM_TARGETS,
             "yaml": yaml.safe_dump(EXAMPLE, allow_unicode=True, sort_keys=False)}
 
 

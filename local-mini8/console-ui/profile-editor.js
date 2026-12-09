@@ -40,7 +40,7 @@ const packOwners = {
   write_infer: "evolver.default",
   hybrid_recall: "constructor.default",
   query_rewrite: "query_parser.default",
-  schema_temporal: "extractor.default",
+  schema_temporal: "evolver.default",
   entity_recall: "constructor.default",
   layered_index: "constructor.default",
   api_rerank: "retriever.default",
@@ -110,7 +110,7 @@ function mountProfileDetail({main, subject, subjectInfo, record, models, cat, in
   const agent = subject === "agent_memory";
   const isEdit = page === "profile-edit";
   let canonical = initial?.canonical;
-  const sourceMethod = record?.source_method || structuredClone(canonical);
+  let sourceMethod = record?.source_method || structuredClone(canonical);
   const method = record?.method;
   const modelsById = new Map(models.profiles.map((m) => [m.id, m]));
   const plan = {
@@ -223,13 +223,11 @@ function mountProfileDetail({main, subject, subjectInfo, record, models, cat, in
       baseNode("llm.default", "LLM", "preferred_model_profile_id"),
     );
   const node = (id) => graph.nodes.find((n) => n.id === id);
-  const nativeGraph = nativeDoc ? nativeCanvasGraph(nativeDoc) : {nodes:[], edges:[]};
+  const sdkAssembly = agent && !snapshot?.partial;
+  let nativeGraph = nativeDoc ? nativeCanvasGraph(nativeDoc, {}, sdkAssembly) : {nodes:[], edges:[]};
   const additional = nativeGraph.nodes.filter(n => !node(n.id));
+  const nativeOnly = new Set(additional.map(n => n.id));
   graph.nodes.push(...additional);
-  for (const edge of nativeGraph.edges) {
-    if (!graph.edges.some(e => e.source === edge.source && e.dest === edge.dest))
-      graph.edges.push(edge);
-  }
   const edge = (source, dest, label) => graph.edges.push({ source, dest, label, when: {} });
   edge("engine", "globals", "全局设置");
   edge("globals", "llm.default", "模型预设");
@@ -238,29 +236,63 @@ function mountProfileDetail({main, subject, subjectInfo, record, models, cat, in
     edge("engine", "retriever.default", "检索深度");
   } else {
     Object.assign(node("globals"), { fixed: true, stage: "基础组件" });
+    for (const [id, gate] of Object.entries({privacy: "globals.privacy_enabled",
+      hierarchy: "globals.policies.hierarchy_enabled", experience: "globals.evaluation_experience_workflow",
+      video: "globals.evaluation_video_workflow"})) {
+      if (node(id)) node(id).gate = gate;
+    }
   }
   const specs = cat.sut_schema?.parameters || {};
   const optionPacks = cat.feature_packs || [];
-  const packKeys = new Set(
-    (agent ? requiredPacks : []).map((key) => Object.keys(optionPacks.find((p) => p.id === key).patch)[0]),
-  );
+  const packs = agent ? optionPacks.filter(p => !snapshot?.partial || Object.keys(p.patch).some(k => snapshot.known.includes(k))) : [];
+  for (const p of packs) {
+    const id = "pack:" + p.id, parent = packOwners[p.id];
+    graph.nodes.push({...baseNode(id, p.label, p.id), feature: p.id, stage: node(parent).stage, detail: p.description});
+    edge(parent, id, p.label);
+    for (const dep of p.requires) if (packs.some(other => other.id === dep)) edge(id, "pack:" + dep, "需要该功能");
+    for (const path of Object.keys(p.patch).filter(k => k.endsWith(".target"))) {
+      const impl = path.slice(0, -7);
+      if (impl !== parent && node(impl)) edge(id, impl, p.patch[path]);
+    }
+  }
+  const catalogEdges = graph.edges;
+  let boundNative = new Set();
+  function assembleEdges() {
+    graph.edges = nativeCanvasEdges(catalogEdges, nativeGraph.edges);
+    if (sdkAssembly) {
+      addSdkAssembly(graph, nativeGraph);
+      boundNative = new Set(graph.edges.filter(e => e.source === "domain" || e.source.startsWith("recaller.")).map(e => {
+        const name = e.reference?.split(".").reduce((v,k) => v?.[k], nativeDoc);
+        return typeof name === "string" && name ? sdkCanvasId(e.namespace + "." + name) : e.dest;
+      }));
+    }
+  }
+  assembleEdges();
+  const catalogOwners = new Map(graph.nodes.flatMap(n => n.fields.map(f => [f.key, n.id])));
+  const packKeys = new Set(packs.filter(p => Object.keys(p.patch).length === 1 || requiredPacks.includes(p.id))
+    .map(p => Object.keys(p.patch)[0]));
   const missingNative = new Set();
   if (!record && !agent)
     for (const [key, field] of Object.entries(subjectInfo.fields))
       if (field.length === 1) missingNative.add(key);
   const owner = (key) => {
+    const prefix = key.split(".").slice(0, 2).join(".");
+    if (node(prefix)?.sdkUnit && key.startsWith(prefix + ".")) return prefix;
     if (specs[key]?.owner && node(specs[key].owner)) return specs[key].owner;
     if (key.startsWith("globals.dedup_")) return "dedup.default";
     if (key === "globals.importance_category_prompt_enabled") return "extractor.default";
-    if (key === "classifier.default.target") return "evolver.default";
-    const prefix = key.split(".").slice(0, 2).join(".");
+    if (catalogOwners.has(key)) return catalogOwners.get(key);
+    if (/^globals\.(?:llm|construction_llm|query_rewrite_llm|qa_llm|judge_llm)_/.test(key)) return "llm.default";
+    if (/^globals\.(?:embedder|embedding)_/.test(key)) return "embedder.default";
+    if (key.startsWith("globals.reranker_")) return "reranker.default";
+    if (key === "classifier.default.target" && !node("classifier.default")) return "evolver.default";
     return node(prefix) && !node(prefix).builtin ? prefix : "globals";
   };
   // The method catalog excludes model credentials and transport. Model selection uses its own persisted profile.
   if (agent) {
     const existingKeys = new Set();
     for (const n of graph.nodes) {
-      n.fields = n.fields.filter((f) => specs[f.key] && !packKeys.has(f.key));
+      n.fields = n.fields.filter(f => specs[f.key] && !packKeys.has(f.key) && owner(f.key) === n.id);
       for (const f of n.fields) existingKeys.add(f.key);
     }
     const resolvedFields = flattenProfile(initial.resolved, "", {}, specs);
@@ -277,10 +309,14 @@ function mountProfileDetail({main, subject, subjectInfo, record, models, cat, in
         Object.assign(field, { label: "记忆分类器", choices: { llm: "LLM 分类", keyword: "关键词分类" } });
       node(owner(key)).fields.push(field);
     }
+    for (const n of graph.nodes) {
+      const impl = n.fields.find(f => f.key === n.id + ".target" && f.choices);
+      if (impl) n.target = impl.key;
+    }
   }
   const names = (id) => node(id)?.label || id;
-  const field = (label, control) =>
-    `<label class="flow-field"><strong>${escapeHTML(label)}</strong>${control}</label>`;
+  const field = (label, control, toggle = false) =>
+    `<label class="flow-field${toggle ? " toggle" : ""}"><strong>${escapeHTML(label)}</strong>${control}</label>`;
   const select = (key, choices, value, required = false) =>
     `<select data-plan="${key}"${required ? " required" : ""}>${choices.map(([v, l]) => opt(v, l, value)).join("")}</select>`;
   const yesNo = [
@@ -298,9 +334,17 @@ function mountProfileDetail({main, subject, subjectInfo, record, models, cat, in
   const nativeFields = new Map();
   const invalidNative = new Map();
   const controls = new Map(graph.nodes.flatMap(n => n.fields.map(f => [f.key, f])));
+  const storeParams = graph.store_param_targets || {};
+  const storageTarget = key => key.endsWith(".target") && Object.hasOwn(storeParams, key.split(".")[0]);
+  const compiledSwitches = new Set(["globals.write_document", "globals.privacy_enabled",
+    "globals.evaluation_experience_workflow", "globals.evaluation_video_workflow", "globals.policies.hierarchy_enabled"]);
+  const pendingChanges = new Map();
   function addNativeFields(value, parts, id) {
     const path = parts.join(".");
     const control = controls.get(path);
+    const [ns, name, section, param] = parts;
+    const targets = section === "params" && storeParams[ns]?.[param];
+    if (targets && !targets.includes(nativeDoc[ns]?.[name]?.target)) return;
     const registered = control?.choices && Object.hasOwn(control.choices, value);
     if (path === "engine.default.target" || packKeys.has(path) || control &&
         (typeof value !== "string" || value === effective[path] || registered && path !== "llm.default.target" ||
@@ -308,14 +352,40 @@ function mountProfileDetail({main, subject, subjectInfo, record, models, cat, in
     if (value && typeof value === "object" && !Array.isArray(value)) {
       for (const [key, child] of Object.entries(value)) addNativeFields(child, [...parts, key], id);
     } else {
-      if (!nativeFields.has(id)) nativeFields.set(id, []);
-      nativeFields.get(id).push({parts, value});
+      const fieldOwner = id === "globals" || controls.has(path) || catalogOwners.has(path) || specs[path]?.owner ? owner(path) : id;
+      if (!nativeFields.has(fieldOwner)) nativeFields.set(fieldOwner, []);
+      nativeFields.get(fieldOwner).push({parts, value});
     }
   }
-  for (const n of nativeGraph.nodes) {
-    const parts = n.id === "globals" || n.id === "prompts" ? [n.id] :
-      n.id === "engine" ? ["engine", "default"] : n.path;
-    if (parts) addNativeFields(n.value, parts, n.id);
+  function indexNativeFields(documentGraph) {
+    nativeFields.clear();
+    for (const n of documentGraph.nodes) {
+      const parts = n.id === "globals" || n.id === "prompts" ? [n.id] :
+        n.id === "engine" ? ["engine", "default"] : n.path;
+      const value = parts?.reduce((v, k) => v?.[k], nativeDoc);
+      if (value !== undefined) addNativeFields(value, parts, n.id);
+    }
+  }
+  indexNativeFields(nativeGraph);
+  const cloudFields = new Set(["message_type_key", "default_message_type", "default_pipeline_name"]
+    .map(key => "engine.default.params." + key));
+  const mcpField = key => key.startsWith("globals.evaluation_mcp_");
+  const inContext = key => (!snapshot?.partial || snapshot.known.includes(key)) &&
+    (!cloudFields.has(key) || (canvas?.currentEngine() || canonical?.engine) === "cloud") &&
+    (!mcpField(key) || plan.access_mode === "mcp");
+  function discardFields(fields, profile) {
+    if (!fields.length) return;
+    for (const f of fields) {
+      delete canonical.overrides[f.key];
+      delete effective[f.key];
+      if (profile) setProfileField(profile, f.key, structuredClone(f.default));
+      const parts = f.key.split(".");
+      const leaf = parts.pop();
+      const parent = parts.reduce((v,k) => v?.[k], nativeDoc);
+      if (parent && typeof parent === "object") delete parent[leaf];
+      invalidNative.delete(f.key);
+    }
+    indexNativeFields(nativeGraph);
   }
   function projection(res) {
     const doc = structuredClone(res.sdk_profile);
@@ -326,17 +396,20 @@ function mountProfileDetail({main, subject, subjectInfo, record, models, cat, in
     for (const [key, value] of Object.entries(effective)) setProfileField(doc, key, value);
     return doc;
   }
-  function properties(id) {
+  function properties(id, applicable) {
     let html = "";
-    const extra = nativeFields.get(id) || [];
-    if (extra.length) html += "<details open><summary>原生配置</summary>" + extra.map((f, i) => {
+    const extra = (nativeFields.get(id) || []).map((f, i) => ({f, i})).filter(({f}) => {
+      const key = f.parts.join(".");
+      return key !== node(id)?.target && applicable(controls.get(key) || {key});
+    });
+    if (extra.length) html += "<details open><summary>原生配置</summary>" + extra.map(({f, i}) => {
       const complex = Array.isArray(f.value) || f.value === null;
       const attr = `data-native-node="${escapeHTML(id)}" data-native-index="${i}"`;
-      const input = typeof f.value === "boolean" ? `<input type="checkbox" ${attr} ${f.value ? "checked" : ""}>` :
-        `<input ${attr} type="${typeof f.value === "number" ? "number" : "text"}" step="any" value="${escapeHTML(complex ? JSON.stringify(f.value) : f.value)}">`;
+      if (typeof f.value === "boolean") return field(f.parts.at(-1), flowSwitch(attr, f.value), true);
+      const input = `<input ${attr} type="${typeof f.value === "number" ? "number" : "text"}" step="any" value="${escapeHTML(complex ? JSON.stringify(f.value) : f.value)}">`;
       return field(f.parts.at(-1), input);
     }).join("") + "</details>";
-    const explicit = (node(id)?.fields || []).filter(f => Object.hasOwn(canonical?.overrides || {}, f.key));
+    const explicit = (node(id)?.fields || []).filter(f => f.key !== node(id).target && applicable(f) && Object.hasOwn(canonical?.overrides || {}, f.key));
     if (!snapshot && explicit.length)
       html += '<details><summary>恢复继承（' + explicit.length + '）</summary>' + explicit.map(f =>
         `<button type="button" data-inherit="${escapeHTML(f.key)}">${escapeHTML(f.label)}</button>`).join("") + '</details>';
@@ -389,22 +462,14 @@ function mountProfileDetail({main, subject, subjectInfo, record, models, cat, in
         select("model", [["", snapshot ? "未归档" : "请选择模型预设"], ...models.profiles.map((m) =>
           [m.id, m.name + (m.is_default && !snapshot ? "（默认）" : "")])], model?.id || "", !snapshot),
       );
-      if (model) html += '<dl class="plan-roles">' +
-        [
-          ["construction_llm", "写入 LLM"],
-          ["qa_llm", "问答 LLM"],
-          ["judge_llm", "判分 LLM"],
-          ["embedding", "Embedding"],
-          ["reranker", "精排"],
-        ]
-          .map(
-            ([key, label]) => `<dt>${label}</dt><dd>${escapeHTML(model?.roles[key]?.model || (snapshot ? "未归档" : "关闭"))}</dd>`,
-          )
-          .join("") +
-        '</dl>';
       if (!snapshot) html += '<a href="#/configs?tab=models" target="_blank" rel="noopener">管理模型预设 ↗</a>';
-      if (agent) html += '<p class="flow-note">评测在启动时冻结模型配置。当前使用的 evaluation_llm 适配器不支持 Agent Memory 托管模型热更新。</p>';
     }
+    const roles = {"llm.default": [["construction_llm", "写入 LLM"], ["qa_llm", "问答 LLM"], ["judge_llm", "判分 LLM"]],
+      "embedder.default": [["embedding", "Embedding"]], "reranker.default": [["reranker", "精排"]]}[id];
+    const model = modelsById.get(plan.model);
+    if (model && roles && (id !== "reranker.default" || effective["reranker.default.target"] === "api"))
+      html += '<dl class="plan-roles">' + roles.map(([key, label]) =>
+        `<dt>${label}</dt><dd>${escapeHTML(model.roles[key]?.model || (snapshot ? "未归档" : "关闭"))}</dd>`).join("") + '</dl>';
     if (id === "native")
       for (const [key, [label, min, max]] of Object.entries(subjectInfo.fields)) {
         if (snapshot && !Object.hasOwn(native, key)) continue;
@@ -415,18 +480,6 @@ function mountProfileDetail({main, subject, subjectInfo, record, models, cat, in
             : `<input type="number" data-plan="native-${key}" min="${min}" max="${max}" value="${escapeHTML(native[key])}">`,
         );
       }
-    for (const p of optionPacks.filter((p) => agent && packOwners[p.id] === id)) {
-      if (snapshot?.partial && !Object.keys(p.patch).some(k => snapshot.known.includes(k))) continue;
-      const required = requiredPacks.includes(p.id);
-      html += field(
-        p.label + (required ? "（必选）" : ""),
-        select(
-          "pack-" + p.id,
-          required ? yesNo : yesNo.slice(1),
-          required && !decided.has(p.id) ? "" : shown(p.id) ? "on" : "off",
-        ),
-      );
-    }
     return html;
   }
   function putError(id, text) {
@@ -450,7 +503,7 @@ function mountProfileDetail({main, subject, subjectInfo, record, models, cat, in
       for (const key of requiredPacks) {
         if (!decided.has(key))
           putError(
-            packOwners[key],
+            "pack:" + key,
             names(packOwners[key]) + " · 请选择" + optionPacks.find((p) => p.id === key).label + "是否开启",
           );
       }
@@ -466,13 +519,46 @@ function mountProfileDetail({main, subject, subjectInfo, record, models, cat, in
   const opts = {
     readonly: Boolean(snapshot),
     engineEditable: agent,
-    present: additional.map(n => n.id),
+    present: additional.filter(n => !n.sdkUnit).map(n => n.id),
+    assemblyValue: sdkAssembly ? (key, get) => sdkCanvasValue(key, path => {
+      const raw = path.split(".").reduce((v,k) => v?.[k], nativeDoc);
+      if (path === "constructor.default.target") {
+        const instance = nativeDoc.constructor?.default;
+        return canonical.overrides[path] ?? (typeof instance === "string" ? instance : raw) ?? get(path);
+      }
+      return get(path) ?? raw;
+    }) : undefined,
+    resolveId: sdkAssembly ? sdkCanvasId : undefined,
+    autoPlaced: id => nativeOnly.has(id) && boundNative.has(id),
+    assemblySource(id) {
+      if (sdkAssembly && node(id)?.sdkUnit)
+        return nativeGraph.nodes.some(n => n.id === id) ? "原生 YAML 已声明" : "继承 SDK 默认装配";
+    },
+    onMissing(ids) {
+      if (save) save.disabled = busy || ids.length > 0;
+    },
+    dependencyName(key) {
+      if (Object.hasOwn(canonical?.overrides || {}, key) && canonical.overrides[key] !== sourceMethod?.overrides?.[key])
+        return canonical.overrides[key];
+      return key.split(".").reduce((v,k) => v?.[k], nativeDoc);
+    },
+    featureEnabled: shown,
+    libraryFeatures(query) {
+      return packs.filter(p => [p.label, p.id, "特色功能"].join(" ").toLowerCase().includes(query)).map(p => {
+        const required = requiredPacks.includes(p.id);
+        const value = required && !decided.has(p.id) ? "" : shown(p.id) ? "on" : "off";
+        return `<label class="flow-feature"><span><strong>${escapeHTML(p.label)}${required && !snapshot ? "（必选）" : ""}</strong>
+        <code>${escapeHTML(p.id)}</code></span><select data-plan="pack-${p.id}" ${snapshot ? "disabled" : ""}>
+          ${(required ? yesNo : yesNo.slice(1)).map(([v,l]) => opt(v,l,value)).join("")}</select></label>`;
+      }).join("");
+    },
     configured: (key) => Object.hasOwn(canonical?.overrides || {}, key),
-    visibleField: (key) => (!snapshot?.partial || snapshot.known.includes(key)) && ![...nativeFields.values()].some(fields => fields.some(f => f.parts.join(".") === key)) &&
-      (Object.hasOwn(canonical?.overrides || {}, key) ||
-      ((!key.startsWith("globals.evaluation_mcp_") || plan.access_mode === "mcp") &&
-       (!["message_type_key","default_message_type","default_pipeline_name"].some(k => key === "engine.default.params." + k) ||
-        (canvas?.currentEngine() || canonical?.engine) === "cloud"))),
+    inContext,
+    visibleField: key => ![...nativeFields.values()].some(fields => fields.some(f => f.parts.join(".") === key)),
+    onEngine(engine, profile) {
+      canonical.engine = engine;
+      if (engine !== "cloud") discardFields(node("engine").fields.filter(f => cloudFields.has(f.key)), profile);
+    },
     managedField(key) {
       if (!agent || Object.hasOwn(canonical.overrides, key)) return;
       const model = modelsById.get(plan.model);
@@ -492,18 +578,41 @@ function mountProfileDetail({main, subject, subjectInfo, record, models, cat, in
     },
     properties,
     summary(id) {
+      if (id.startsWith("pack:")) {
+        const key = id.slice(5);
+        return requiredPacks.includes(key) && !decided.has(key) ? "已启用 · 待确认" : "特色功能";
+      }
       if (snapshot?.partial && agent && id !== "globals") {
         const path = id === "engine" ? "engine.default.target" : id + ".target";
         if (!snapshot.known.includes(path)) return "实现未归档";
       }
       if (id === "llm.default") return modelsById.get(plan.model)?.name || (snapshot ? "未归档" : "请选择模型预设");
+      if (sdkAssembly && id === "constructor.default" && effective["globals.write_document"]) return "document";
+      if (sdkAssembly && id === "normalizer.default" && effective["globals.evaluation_video_workflow"]) return "routing";
+      if (sdkAssembly && id === "scheduler.default" && effective["globals.evaluation_experience_workflow"]) return "async_timer";
       const spec = nativeGraph.nodes.find(n => n.id === id)?.value;
-      if (spec && id !== "engine" && additional.some(n => n.id === id))
+      if (spec && id !== "engine" && !node(id)?.target)
         return typeof spec === "string" ? spec : spec.target;
+      if (node(id)?.sdkUnit && !node(id).target) return node(id).sdkDefault;
       if (id === "native") return subjectInfo.label;
     },
-    onField(key, value) {
+    onField(key, value, profile) {
       if (!agent || !(Object.hasOwn(specs, key) || Object.hasOwn(effective, key))) return;
+      if (storageTarget(key) || compiledSwitches.has(key)) {
+        if (value !== effective[key] || pendingChanges.has(key)) {
+          if (!pendingChanges.size) queueMicrotask(() => {
+            const changes = new Map(pendingChanges);
+            pendingChanges.clear();
+            changeCompiledFields(changes);
+          });
+          pendingChanges.set(key, value);
+        }
+        return;
+      }
+      if (key.endsWith(".target") && value !== effective[key]) {
+        const component = node(key.slice(0, -".target".length));
+        if (component) discardFields(component.fields.filter(f => f.targets && !f.targets.includes(value)), profile);
+      }
       if (typeof value === "string" && value.startsWith("${")) {
         delete canonical.overrides[key];
         delete effective[key];
@@ -598,6 +707,12 @@ function mountProfileDetail({main, subject, subjectInfo, record, models, cat, in
   };
   if (snapshot) return;
   host.addEventListener("profilechange", flag);
+  host.addEventListener("change", ({target}) => {
+    const key = target.hasAttribute("data-native-index")
+      ? nativeFields.get(target.dataset.nativeNode)?.[Number(target.dataset.nativeIndex)]?.parts.join(".")
+      : target.dataset.field;
+    if (graph.edges.some(e => e.reference === key) || target.hasAttribute("data-native-index")) canvas.refreshEdges();
+  });
   host.addEventListener("input", ({target}) => {
     if (!target.hasAttribute("data-native-index")) return;
     const f = nativeFields.get(target.dataset.nativeNode)[Number(target.dataset.nativeIndex)];
@@ -621,6 +736,10 @@ function mountProfileDetail({main, subject, subjectInfo, record, models, cat, in
   host.addEventListener("click", async (event) => {
     const key = event.target.closest("[data-inherit]")?.dataset.inherit;
     if (!key || busy) return;
+    if (storageTarget(key)) {
+      await changeCompiledFields(new Map([[key, null]]));
+      return;
+    }
     const next = structuredClone(canonical);
     delete next.overrides[key];
     lock(true);
@@ -628,6 +747,11 @@ function mountProfileDetail({main, subject, subjectInfo, record, models, cat, in
       const result = await api("/api/canonical-profile/resolve", next);
       canonical = result.canonical;
       effective = flattenProfile(result.resolved, "", {}, specs);
+      const component = key.endsWith(".target") && node(key.slice(0, -".target".length));
+      if (component) {
+        const target = effective[key] ?? key.split(".").reduce((v,k) => v?.[k], result.sdk_profile);
+        discardFields(component.fields.filter(f => f.targets && !f.targets.includes(target)));
+      }
       canvas.project(projection(result));
       flag();
     } catch (error) {
@@ -664,6 +788,7 @@ function mountProfileDetail({main, subject, subjectInfo, record, models, cat, in
   });
   function locate(id) {
     if (id === "name") startNaming();
+    else if (id.startsWith("pack:")) canvas.locateFeature(id.slice(5));
     else canvas.select(id, true, true);
   }
   alert.onclick = (e) => {
@@ -675,7 +800,63 @@ function mountProfileDetail({main, subject, subjectInfo, record, models, cat, in
     host.inert = value;
     nameForm.inert = value;
     editName.disabled = value;
-    save.disabled = value;
+    save.disabled = value || canvas.hasMissing();
+  }
+  // Some switches install whole named workflows. Project their actual compiled YAML
+  // through the same graph builder used when opening the saved file.
+  async function resolveCanvas(candidate) {
+    const [res, text] = await Promise.all([
+      api("/api/canonical-profile/resolve", candidate),
+      api("/api/system-profiles/text", {profile: {subject_id:subject, method:candidate,
+        native_config:nativeDoc, source_method:sourceMethod}}),
+    ]);
+    if (!current()) return;
+    canonical = res.canonical;
+    effective = flattenProfile(res.resolved, "", {}, specs);
+    nativeDoc = text.profile.native_config;
+    sourceMethod = structuredClone(canonical);
+    nativeGraph = nativeCanvasGraph(nativeDoc, {}, sdkAssembly);
+    const declared = new Set(nativeGraph.nodes.map(n => n.id));
+    const removed = [...nativeOnly].filter(id => !declared.has(id) && !node(id)?.sdkUnit);
+    for (const id of removed) nativeOnly.delete(id);
+    graph.nodes = graph.nodes.filter(n => !removed.includes(n.id));
+    const added = nativeGraph.nodes.filter(n => !node(n.id));
+    for (const n of added) nativeOnly.add(n.id);
+    graph.nodes.push(...added);
+    assembleEdges();
+    indexNativeFields(nativeGraph);
+    canvas.updateNativeUnits(added, removed);
+    canvas.project(projection(res), canonical.engine);
+    return res;
+  }
+  async function changeCompiledFields(changes) {
+    const candidate = structuredClone(canonical);
+    candidate.engine = canvas.currentEngine();
+    for (const [key, value] of changes) {
+      if (value === null) delete candidate.overrides[key];
+      else candidate.overrides[key] = value;
+      if (storageTarget(key)) {
+        const [ns, name] = key.split(".");
+        const target = value ?? graph.example[ns][name].target;
+        for (const f of node(owner(key)).fields) {
+          if (f.targets && !f.targets.includes(target)) delete candidate.overrides[f.key];
+        }
+      }
+    }
+    lock(true);
+    try {
+      if (!await resolveCanvas(candidate)) return;
+      for (const [path, id] of invalidNative) {
+        if (!nativeFields.get(id)?.some(f => f.parts.join(".") === path)) invalidNative.delete(path);
+      }
+      flag();
+    } catch (error) {
+      if (current()) {
+        canvas.project(projection(initial), candidate.engine);
+        putError(owner(changes.keys().next().value), error.message);
+        showErrors();
+      }
+    } finally { lock(false); }
   }
   async function applyChoice(key, value) {
     const candidate = structuredClone(canonical);
@@ -701,12 +882,9 @@ function mountProfileDetail({main, subject, subjectInfo, record, models, cat, in
     candidate.feature_packs = [...packs];
     lock(true);
     try {
-      const res = await api("/api/canonical-profile/resolve", candidate);
-      if (!current()) return;
-      canonical = res.canonical;
-      effective = flattenProfile(res.resolved, "", {}, specs);
+      if (!await resolveCanvas(candidate)) return;
       if (requiredPacks.includes(key)) decided.add(key);
-      canvas.project(projection(res), canonical.engine);
+      if (value === "on") canvas.select("pack:" + key, true);
       flag();
     } finally {
       lock(false);
@@ -735,6 +913,7 @@ function mountProfileDetail({main, subject, subjectInfo, record, models, cat, in
         const pack = key.slice(5);
         if (!el.value) {
           decided.delete(pack);
+          canvas.refresh();
           flag();
           return;
         }
@@ -751,9 +930,14 @@ function mountProfileDetail({main, subject, subjectInfo, record, models, cat, in
       } else plan[key] = key === "daily_routine" ? el.value === "on" : el.value;
       flag();
       if (key === "model") canvas.select("llm.default");
-      if (key === "access_mode") canvas.select("engine");
+      if (key === "access_mode") {
+        canonical.access_mode = plan.access_mode;
+        if (plan.access_mode !== "mcp") discardFields(node("engine").fields.filter(f => mcpField(f.key)));
+        canvas.project(projection(initial));
+      }
     } catch (error) {
-      putError(packOwners[key.slice(5)] || "globals", error.message);
+      if (key.startsWith("pack-")) canvas.refresh();
+      putError(key.startsWith("pack-") ? "pack:" + key.slice(5) : "globals", error.message);
       showErrors();
     }
   });
@@ -840,8 +1024,8 @@ function showFeatureInventory(host, catalog, graph, locate, loadSource = true) {
     }
   }
   for (const [code, field] of Object.entries(catalog.sut_schema.parameters)) {
-    const owner = ownerFor(code)?.id || field.owner ||
-      packOwners[catalog.feature_packs.find(p => Object.hasOwn(p.patch, code))?.id];
+    const pack = catalog.feature_packs.find(p => Object.hasOwn(p.patch, code));
+    const owner = ownerFor(code)?.id || (pack && nodes.has("pack:" + pack.id) ? "pack:" + pack.id : field.owner);
     rows.push({type: "参数", name: field.label || code, code, status: "方案参数", owner});
   }
   host.innerHTML = '<div class="inventory-filters"><input type="search" aria-label="查找源码功能" placeholder="搜索功能或英文名"><select aria-label="查看类别"></select><small></small></div><div class="inventory-rows"></div>';

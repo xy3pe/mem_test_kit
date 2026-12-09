@@ -10,6 +10,17 @@ const canvas = vm.createContext({});
 vm.runInContext(fs.readFileSync(path.resolve(__dirname, "../../../local-mini8/console-ui/plugin-canvas.js"), "utf8"), canvas);
 const edge = (source, dest) => ({source, dest});
 
+test("a native named dependency replaces the catalogue default and retains its activation condition", () => {
+  vm.runInContext(fs.readFileSync(path.resolve(__dirname, "../../../local-mini8/console-ui/native-canvas.js"), "utf8"), canvas);
+  const doc = {retriever: {default: {params: {reranker: "research"}}}, reranker: {default: {}, research: {}}};
+  const catalog = [{source: "retriever.default", dest: "reranker.default", label: "精排器实例", when: {"globals.rerank_enabled": true}}];
+  const edges = canvas.nativeCanvasEdges(catalog, canvas.nativeCanvasGraph(doc).edges);
+  assert.equal(edges.length, 1);
+  assert.equal(edges[0].dest, "reranker.research");
+  assert.equal(edges[0].when["globals.rerank_enabled"], true);
+  assert.equal(edges[0].reference, "retriever.default.params.reranker");
+});
+
 test("sidebars keep separate preferences, clamp to the current viewport and leave space for the graph", () => {
   const width = (side, space, preferred) => canvas.canvasSidebarSize(side, space, preferred).width;
   assert.equal(width("library", 1600), 160);
