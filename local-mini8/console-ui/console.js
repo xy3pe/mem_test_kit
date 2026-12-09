@@ -70,9 +70,43 @@ let settings,
 const viewCache = new Map();
 const SESSION_CACHE_PREFIX = "mem2.vc.v1:";
 const SESSION_DEFAULTS_KEY = "mem2.defaults.v1";
-const SESSION_PERSIST_KEYS = new Set(["tasks", "daily-reports"]);
+const SESSION_PERSIST_KEYS = new Set(["tasks", "daily-reports", "profiles"]);
 function _shouldPersistCacheKey(key) {
-  return SESSION_PERSIST_KEYS.has(key) || key.startsWith("suite:");
+  return (
+    SESSION_PERSIST_KEYS.has(key) ||
+    key.startsWith("suite:") ||
+    key.startsWith("task:")
+  );
+}
+function _shortRepoLabel(url) {
+  const raw = String(url || "").trim();
+  if (!raw) return "";
+  return raw
+    .replace(/^https?:\/\/[^/]+\//, "")
+    .replace(/^git@[^:]+:/, "")
+    .replace(/\.git$/, "")
+    .replace(/^\/+|\/+$/g, "") || raw;
+}
+function formatSutSourceSummary(src) {
+  if (!src || typeof src !== "object") return "";
+  const repo = src.repo_label || _shortRepoLabel(src.repo_url || src.repository || "");
+  const ref = String(src.ref || "").trim();
+  const commit = String(src.short_commit || "").trim();
+  if (repo && ref) return `${repo} @ ${ref}`;
+  if (ref) return ref;
+  if (repo) return commit ? `${repo} · ${commit}` : repo;
+  return commit;
+}
+function _peekTaskCache(id) {
+  const direct = readViewCache(`task:${id}`);
+  if (direct && direct.value) return { task: direct.value, sig: direct.sig };
+  const listEntry = readViewCache("tasks");
+  const rows = listEntry?.value?.tasks;
+  if (Array.isArray(rows)) {
+    const found = rows.find((item) => item && item.id === id);
+    if (found) return { task: found, sig: "" };
+  }
+  return null;
 }
 function _hydrateDefaultsFromSession() {
   try {
@@ -1049,6 +1083,8 @@ async function listPage(gen, query, defaultsP, opts = {}) {
     } else if (t.config.sut_source?.ref) {
       metaParts.push(t.config.sut_source.ref);
     }
+    if (t.cache_stats?.llm) metaParts.push(`LLM缓存 ${t.cache_stats.llm.hit_rate_percent}%`);
+    if (t.cache_stats?.embedding) metaParts.push(`Emb ${t.cache_stats.embedding.hit_rate_percent}%`);
     if (t.created_by) metaParts.push(`创建人 ${t.created_by}`);
     const idChip = `#${String(t.id || "").slice(0, 8)}`;
     const liveStartAttr =
@@ -2284,13 +2320,59 @@ async function configPage(id, copy, gen, requestedSubject, requestedRoutine = fa
     return form;
   }
 }
-async function detail(id, gen, defaultsP) {
-  const [, t, dailyActive] = await Promise.all([
-    defaultsP || getDefaults(),
-    api(`/api/tasks/${id}`),
-    api("/api/daily/runs/active").catch(() => null),
-  ]);
+async function detail(id, gen, defaultsP, opts = {}) {
+  const cacheKey = `task:${id}`;
+  let t = opts.prefetched || null;
+  let dailyActive = opts.prefetchedDailyActive ?? null;
+  let usedCacheSig = null;
+  if (!t && !opts.fresh && settings) {
+    const peek = _peekTaskCache(id);
+    if (peek) {
+      t = peek.task;
+      usedCacheSig = peek.sig;
+      const listEntry = readViewCache("tasks");
+      if (dailyActive == null && listEntry?.value?.dailyActive) {
+        dailyActive = listEntry.value.dailyActive;
+      }
+    }
+  }
+  const fetchFresh = async (needDailyActive) => {
+    const reqs = [defaultsP || getDefaults(), api(`/api/tasks/${id}`)];
+    if (needDailyActive) reqs.push(api("/api/daily/runs/active").catch(() => null));
+    const [, freshTask, freshActive = null] = await Promise.all(reqs);
+    return { task: freshTask, dailyActive: freshActive };
+  };
+  if (!t) {
+    const fresh = await fetchFresh(false);
+    if (gen !== generation) return;
+    t = fresh.task;
+    writeViewCache(cacheKey, t);
+    if (t.status === "running" || t.daily_batch_id) {
+      dailyActive = await api("/api/daily/runs/active").catch(() => null);
+      if (gen !== generation) return;
+    }
+  }
   if (gen !== generation) return;
+  if (usedCacheSig !== null) {
+    const wantActive = t.status === "running" || Boolean(t.daily_batch_id);
+    fetchFresh(wantActive)
+      .then((fresh) => {
+        if (gen !== generation) return;
+        const nextEntry = writeViewCache(cacheKey, fresh.task);
+        if (nextEntry.sig === usedCacheSig && (!wantActive || dailyActive)) return;
+        const y = window.scrollY;
+        clearScheduledPoll();
+        clearInterval(clockTimer);
+        detail(id, gen, defaultsP, {
+          prefetched: fresh.task,
+          prefetchedDailyActive: fresh.dailyActive,
+          fresh: true,
+        }).then(() => {
+          if (gen === generation) window.scrollTo(0, y);
+        });
+      })
+      .catch(() => {});
+  }
   const cfg = t.config;
   const agent = subjectOf(cfg) === "agent_memory";
   const revision = agent
@@ -2299,6 +2381,31 @@ async function detail(id, gen, defaultsP) {
       (t.status === "draft" && settings.subjects[cfg.subject_id].revision);
   const env = cfg.environment;
   const resolvedSrc = t.sut_source_resolved || (cfg.sut_source && (cfg.sut_source.repo_url || cfg.sut_source.ref) ? cfg.sut_source : null);
+  const sutSubText = agent ? formatSutSourceSummary(resolvedSrc) : "";
+  const detailSubParts = [
+    sutSubText,
+    sampleLabel(cfg.sample, settings.samples),
+    `${t.planned} 题`,
+    cfg.model,
+  ].filter(Boolean);
+  const cacheStats = t.cache_stats || null;
+  const cacheHitParts = [];
+  if (cacheStats?.llm) {
+    const llmHit = cacheStats.llm;
+    const lowLlm =
+      Boolean(cfg.cache?.llm) &&
+      llmHit.total >= 5 &&
+      Number(llmHit.hit_rate_percent) < 50;
+    cacheHitParts.push(
+      `<span class="cache-pill${lowLlm ? " low" : ""}">LLM 命中 ${escapeHTML(String(llmHit.hit_rate_percent))}%（${escapeHTML(String(llmHit.hits))}/${escapeHTML(String(llmHit.total))}）</span>`,
+    );
+  }
+  if (cacheStats?.embedding) {
+    const embHit = cacheStats.embedding;
+    cacheHitParts.push(
+      `<span class="cache-pill">Embedding 命中 ${escapeHTML(String(embHit.hit_rate_percent))}%（${escapeHTML(String(embHit.hits))}/${escapeHTML(String(embHit.total))}）</span>`,
+    );
+  }
   const dailyDiffBtn = t.matched_daily_baseline?.diff_url
     ? `<a class="btn primary" href="${escapeHTML(t.matched_daily_baseline.diff_url)}" target="_blank" rel="noopener noreferrer" title="对比最新正式日评 ${escapeHTML(t.matched_daily_baseline.date)} ${escapeHTML(t.matched_daily_baseline.config_group)}">对比最新日评 Diff ↗</a>`
     : "";
@@ -2331,10 +2438,11 @@ async function detail(id, gen, defaultsP) {
       ? `<div class="metric"><span>执行耗时</span><strong data-live-since="${Date.parse(t.started)}">${escapeHTML(duration(t))}</strong></div>`
       : metric("执行耗时", duration(t));
   const canDeleteTask = !t.daily_batch_id && t.status !== "running" && t.status !== "queued";
+  const shortRev = revision && revision.length > 16 ? revision.slice(0, 12) : revision;
   main.innerHTML =
     header(
       cfg.name,
-      `${sampleLabel(cfg.sample, settings.samples)} · ${t.planned} 题 · ${cfg.model}`,
+      detailSubParts.join(" · "),
       btn(
         t.status === "draft" ? `#/config/${id}` : `#/copy/${id}`,
         t.status === "draft" ? "编辑并启动" : "复制配置",
@@ -2346,12 +2454,13 @@ async function detail(id, gen, defaultsP) {
     `<section class="panel"><div class="rowhead"><h2>本次执行</h2>${badge(t)}</div><dl class="meta">
        <dt>任务 ID</dt><dd><code>${id}</code></dd><dt>触发来源</dt><dd>${escapeHTML(sourceLabel(t))}${t.daily_batch_id ? ` · <a href="#/suite/${encodeURIComponent(t.daily_batch_id)}"><code>${escapeHTML(t.daily_batch_id)}</code></a>` : ""}</dd>${t.created_by ? `<dt>创建人</dt><dd>${escapeHTML(t.created_by)}</dd>` : ""}<dt>开始 / 结束</dt><dd>${time(t.started)} / ${time(t.ended)}</dd><dt>完成题数</dt><dd>${t.completed ?? "—"} / ${t.planned}</dd>
        ${env ? `<dt>配置环境</dt><dd>${escapeHTML(env.machine)} · ${escapeHTML(settings.environments.python_envs[env.python_env]?.name ?? env.python_env)} · ${escapeHTML(env.backend_image)}</dd>` : ""}
-       ${agent && resolvedSrc ? `<dt>代码来源</dt><dd><code>${escapeHTML(resolvedSrc.repo_label || resolvedSrc.repo_url || "官方仓")}</code>${resolvedSrc.ref ? ` @ <code>${escapeHTML(resolvedSrc.ref)}</code>` : ""}${resolvedSrc.short_commit ? ` · <code>${escapeHTML(resolvedSrc.short_commit)}</code>` : ""}${resolvedSrc.deps_warning ? `<br><small class="formerror">${escapeHTML(resolvedSrc.deps_warning)}</small>` : ""}</dd>` : ""}
+       ${agent && resolvedSrc ? `<dt>代码来源</dt><dd><code>${escapeHTML(resolvedSrc.repo_label || _shortRepoLabel(resolvedSrc.repo_url) || "官方仓")}</code>${resolvedSrc.ref ? ` @ <code>${escapeHTML(resolvedSrc.ref)}</code>` : ""}${resolvedSrc.short_commit ? ` · <code>${escapeHTML(resolvedSrc.short_commit)}</code>` : ""}${resolvedSrc.deps_warning ? `<br><small class="formerror">${escapeHTML(resolvedSrc.deps_warning)}</small>` : ""}</dd>` : ""}
        ${agent ? `<dt>记忆引擎</dt><dd>${escapeHTML(settings.memory_engines[cfg.engine].label)}</dd>` : ""}
        ${t.profile_metadata || t.config_fingerprint ? `<dt>方案指纹</dt><dd>${t.system_profile_id ? `<a target="_blank" rel="noopener" href="#/profile-edit/${encodeURIComponent(t.system_profile_id)}"><code>${escapeHTML(t.system_profile_id)}</code> ↗</a>${t.system_profile_revision ? ` v${escapeHTML(String(t.system_profile_revision))}` : ""} · ` : ""}<code>${escapeHTML(String(t.config_fingerprint || t.profile_metadata?.config_fingerprint || "").slice(0, 12) || "—")}</code>${t.judge_model_fingerprint || t.profile_metadata?.judge_model_fingerprint ? ` · Judge FP <code>${escapeHTML(String(t.judge_model_fingerprint || t.profile_metadata?.judge_model_fingerprint || "").slice(0, 10))}</code>` : ""}</dd>` : ""}
        <dt>缓存策略</dt><dd>${Object.entries(cacheLabels)
          .map(([key, label]) => label + (cfg.cache[key] ? "开启" : "关闭"))
          .join(" · ")} · ${escapeHTML(cacheScopeLabels[cfg.cache_scope || "isolated"] || cfg.cache_scope)}</dd>
+       ${cacheHitParts.length ? `<dt>缓存命中率</dt><dd class="cache-hit-line">${cacheHitParts.join(" ")}${t.status === "running" ? ' <span class="muted">（实时）</span>' : ""}</dd>` : ""}
        ${agent ? `<dt>存储后端</dt><dd>${escapeHTML(backendModeLabels[cfg.backend_mode || "external"] || cfg.backend_mode)}${
          (cfg.backend_mode || "external") === "external"
            ? ` · 127.0.0.1（Redis ${cfg.redis_port} / ES ${cfg.es_port} / Milvus ${cfg.milvus_port}）`
@@ -2361,7 +2470,7 @@ async function detail(id, gen, defaultsP) {
        }</dd>` : ""}
        ${t.has_report ? `<dt>报告文件</dt><dd><a href="/reports/${id}/daily_eval_report.html" target="_blank" rel="noopener">HTML 报告 ↗</a> · <a href="/reports/${id}/daily_eval_report.json" target="_blank" rel="noopener">JSON</a> · <a href="/reports/${id}/daily_eval_report.md" target="_blank" rel="noopener">Markdown</a></dd>` : ""}
        ${t.launch_environment ? `<dt>实际启动节点</dt><dd>${escapeHTML(t.launch_environment.launch_node)} · Python ${escapeHTML(t.launch_environment.python_version || "版本未记录")}</dd>` : ""}
-       <dt>测试对象</dt><dd>${escapeHTML(subjectLabel(cfg))}${revision ? ` · <code>${escapeHTML(revision)}</code>` : ""}</dd>
+       <dt>测试对象</dt><dd>${escapeHTML(subjectLabel(cfg))}${shortRev ? ` · <code title="${escapeHTML(revision)}">${escapeHTML(shortRev)}</code>` : ""}</dd>
        ${agent ? `<dt>接入方式</dt><dd>${cfg.access_mode === "mcp" ? "MCP 独立服务 · Streamable HTTP" : "SDK 进程内调用"}</dd>` : ""}
        ${(t.mcp_services || []).map(s => `<dt>MCP 服务地址</dt><dd><code>${escapeHTML(s.endpoint)}</code>
          <small>执行机连接文件（含本次任务凭据）</small> <code>${escapeHTML(s.connection_file)}</code></dd>`).join("")}
@@ -2818,8 +2927,10 @@ async function route(opts = {}) {
   document.title = `${page === "launch" ? "发起评测" : titleMap[active]} · Agent Memory`;
   const hasWarmCache =
     (page === "tasks" && settings && readViewCache("tasks")) ||
+    ((page === "configs" || page === "profiles") && settings && readViewCache("profiles")) ||
     (page === "daily" && readViewCache("daily-reports")) ||
-    (page === "suite" && id && settings && readViewCache(`suite:${decodeURIComponent(id)}`));
+    (page === "suite" && id && settings && readViewCache(`suite:${decodeURIComponent(id)}`)) ||
+    (page === "task" && id && settings && Boolean(_peekTaskCache(id)));
   if (!opts.silent) {
     main.setAttribute("aria-busy", "true");
     if (!main.children.length || (routeKey !== renderedRouteKey && !hasWarmCache)) {
@@ -2838,7 +2949,7 @@ async function route(opts = {}) {
     } else if (page === "suite" && id) {
       await suiteDetailPage(decodeURIComponent(id), gen, defaultsP, opts);
     } else if (page === "task" && id) {
-      await detail(id, gen, defaultsP);
+      await detail(id, gen, defaultsP, opts);
     } else if (page === "daily") {
       await dailyPage(gen, query, opts);
     } else if (!["profile-diff", "daily", "storage", "environments", "config", "copy"].includes(page)) {

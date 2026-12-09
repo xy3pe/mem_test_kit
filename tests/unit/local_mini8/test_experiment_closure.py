@@ -236,6 +236,109 @@ class ExperimentClosureUnitTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "禁止扫描"):
             profiles.preview_1d_sweep(sp, "workers", [2, 4])
 
+    def test_report_code_source_label_and_task_cache_stats_extraction(self):
+        import daily_report
+        from evaluation.control import daily_console
+
+        badge, meta = daily_report._format_code_source_label(
+            {
+                "repository": "https://gitcode.com/openJiuwen/agent-memory.git",
+                "ref": "PR#572",
+                "commit": "67f560751d8bc99e7fe6fcff1b77193c7f2a0b0f",
+            }
+        )
+        self.assertEqual(badge, "openJiuwen/agent-memory @ PR#572")
+        self.assertEqual(meta, "openJiuwen/agent-memory @ PR#572 (67f56075)")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / ("a" * 32)
+            run = folder / "run"
+            run.mkdir(parents=True)
+            (folder / "task.json").write_text(
+                json.dumps(
+                    {
+                        "id": "a" * 32,
+                        "status": "succeeded",
+                        "planned": 1,
+                        "completed": 1,
+                        "has_report": True,
+                        "config": {
+                            "subject_id": "agent_memory",
+                            "name": "Test",
+                            "sample": "one",
+                            "cutoff": 50,
+                            "model": "DeepSeek",
+                            "cache": {"llm": True, "embedding": True},
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (run / "daily_eval_report.json").write_text(
+                json.dumps(
+                    {
+                        "1_test_subject": {
+                            "subject_id": "agent_memory",
+                            "subject_name": "Agent Memory",
+                            "commit": "67f560751d8b",
+                        },
+                        "2_config_group": {"config_group": "baseline_top50"},
+                        "3_question_results_and_accuracy": {
+                            "overall_accuracy": {
+                                "planned_questions": 1,
+                                "succeeded_questions": 1,
+                                "overall_mean_score_percent": 100.0,
+                            }
+                        },
+                        "6_cache_hit_rate_stats": {
+                            "llm_cache": {
+                                "lookups": 704,
+                                "hits": 48,
+                                "hit_rate_percent": 6.82,
+                            },
+                            "embedding_cache": {
+                                "item_lookups": 1897,
+                                "item_hits": 1078,
+                                "item_hit_rate_percent": 56.83,
+                            },
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            inspected = daily_console.inspect_task(folder)
+            self.assertEqual(
+                inspected["cache_stats"]["llm"],
+                {"hits": 48, "total": 704, "hit_rate_percent": 6.82},
+            )
+            self.assertEqual(
+                inspected["cache_stats"]["embedding"],
+                {"hits": 1078, "total": 1897, "hit_rate_percent": 56.83},
+            )
+
+            # Live cache-events fallback for running tasks without final report
+            live_run = Path(tmp) / "live_run"
+            ev_dir = live_run / "canonical-worker" / "history_build" / "h1"
+            ev_dir.mkdir(parents=True)
+            (ev_dir / "cache-events.jsonl").write_text(
+                "\n".join(
+                    [
+                        json.dumps({"stage": "extract", "cache_status": "hit", "lookups": 1, "hits": 1, "misses": 0}),
+                        json.dumps({"stage": "extract", "cache_status": "miss", "lookups": 1, "hits": 0, "misses": 1}),
+                        json.dumps({"stage": "embedding", "cache_status": "hit", "lookups": 4, "hits": 3, "misses": 1}),
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            live_stats = daily_console._extract_task_cache_stats(live_run, is_running=True)
+            self.assertEqual(live_stats["llm"]["hits"], 1)
+            self.assertEqual(live_stats["llm"]["total"], 2)
+            self.assertEqual(live_stats["llm"]["hit_rate_percent"], 50.0)
+            self.assertEqual(live_stats["embedding"]["hits"], 3)
+            self.assertEqual(live_stats["embedding"]["total"], 4)
+            self.assertEqual(live_stats["embedding"]["hit_rate_percent"], 75.0)
+
 
 if __name__ == "__main__":
     unittest.main()
