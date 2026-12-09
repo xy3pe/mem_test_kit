@@ -100,6 +100,18 @@ def sampling_contract(kit, sample):
     if isinstance(sample, dict) and sample.get("kind") == "targeted":
         qids = sample["query_ids"]
         full = yaml.safe_load((kit / PRESETS["full"][1]).read_text(encoding="utf-8"))["sampling"]
+        index = _targeted_question_index(kit, None)
+        if index is not None and all(
+            qid in index and index[qid]["source_id"] in full["sources"] for qid in qids
+        ):
+            needed_sources = {index[qid]["source_id"] for qid in qids}
+            sources = {
+                src: entry
+                for src, entry in full["sources"].items()
+                if src in needed_sources
+            }
+        else:
+            sources = full["sources"]
         digest = canonical_sha256({"targeted_query_ids": qids})
         return None, {
             "sampling": {
@@ -107,7 +119,7 @@ def sampling_contract(kit, sample):
                 "selection_kind": "targeted",
                 "is_smoke": True,
                 "targeted_query_ids": qids,
-                "sources": full["sources"],
+                "sources": sources,
             }
         }
     if isinstance(sample, dict):

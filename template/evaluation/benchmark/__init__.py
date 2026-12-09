@@ -22,6 +22,8 @@ from .source import (
     SourceRegistry,
     SourceRegistryError,
     SourceSelectionRequest,
+    extract_targeted_query_ids,
+    materialize_sampling_config,
     parse_sampling_config,
 )
 from .task_family import (
@@ -45,6 +47,8 @@ __all__ = [
     "LongMemEvalSource",
     "MappingRule",
     "PersonaMemSource",
+    "extract_targeted_query_ids",
+    "materialize_sampling_config",
     "parse_sampling_config",
     "SOURCE_REGISTRY",
     "SelectionCapacityError",

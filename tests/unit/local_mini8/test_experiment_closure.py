@@ -100,6 +100,28 @@ class ExperimentClosureUnitTests(unittest.TestCase):
         self.assertTrue(doc["sampling"]["is_smoke"])
         self.assertEqual(doc["sampling"]["targeted_query_ids"], ["q_1", "q_2"])
 
+        from evaluation.benchmark.source import parse_sampling_config
+
+        parsed = parse_sampling_config(doc)
+        self.assertTrue(parsed)
+        self.assertEqual(
+            next(iter(parsed.values())).options["targeted_query_ids"],
+            ("q_1", "q_2"),
+        )
+
+        # Catalog-known query narrows sources to the exact dataset containing it.
+        known_path, known_doc = sampling.sampling_contract(
+            ROOT, {"kind": "targeted", "query_ids": ["persona:66:query:6"]}
+        )
+        self.assertIsNone(known_path)
+        self.assertEqual(list(known_doc["sampling"]["sources"]), ["personamem"])
+        known_parsed = parse_sampling_config(known_doc)
+        self.assertEqual(list(known_parsed), ["personamem"])
+        self.assertEqual(
+            known_parsed["personamem"].options["targeted_query_ids"],
+            ("persona:66:query:6",),
+        )
+
         with self.assertRaisesRegex(ValueError, "至少需要"):
             sampling.validate_sample({"kind": "targeted", "query_ids": []})
         with self.assertRaisesRegex(ValueError, "无效的题目 ID"):

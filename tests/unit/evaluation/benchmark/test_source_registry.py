@@ -181,6 +181,65 @@ class SourceRegistryTests(unittest.TestCase):
             "aml-competition-v1:beam",
         )
 
+    def test_targeted_sampling_config_parses_and_validates(self):
+        cfg = {
+            "sampling": {
+                "selection_key": "targeted-1234567890abcdef",
+                "selection_kind": "targeted",
+                "is_smoke": True,
+                "targeted_query_ids": ["persona:66:query:6", "persona:66:query:6"],
+                "sources": {
+                    "personamem": {
+                        "context_profile_id": "32k",
+                        "family_query_quotas": {"sensitive_protection": 2},
+                        "options": {"profile_policy": "official_system_profile"},
+                    }
+                },
+            }
+        }
+        requests = parse_sampling_config(cfg)
+        self.assertEqual(
+            requests["personamem"].options["targeted_query_ids"],
+            ("persona:66:query:6",),
+        )
+        self.assertEqual(
+            requests["personamem"].options["profile_policy"],
+            "official_system_profile",
+        )
+
+        with self.assertRaises(SourceRegistryError):
+            parse_sampling_config(
+                {
+                    "sampling": {
+                        "selection_key": "targeted-bad",
+                        "selection_kind": "targeted",
+                        "is_smoke": True,
+                        "sources": cfg["sampling"]["sources"],
+                    }
+                }
+            )
+        with self.assertRaises(SourceRegistryError):
+            parse_sampling_config(
+                {
+                    "sampling": {
+                        "selection_key": "targeted-bad",
+                        "is_smoke": "yes",
+                        "targeted_query_ids": ["q1"],
+                        "sources": cfg["sampling"]["sources"],
+                    }
+                }
+            )
+        with self.assertRaises(SourceRegistryError):
+            parse_sampling_config(
+                {
+                    "sampling": {
+                        "selection_key": "targeted-bad",
+                        "unknown_extra": 1,
+                        "sources": cfg["sampling"]["sources"],
+                    }
+                }
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

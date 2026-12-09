@@ -5,7 +5,19 @@ from template.evaluation.benchmark.selection import (
     SelectionCapacityError,
     select_query_first,
 )
-from template.evaluation.benchmark.source import SourceSelectionRequest, select_source_bundle
+from template.evaluation.benchmark.source import (
+    Capability,
+    SourceRegistry,
+    SourceRegistryError,
+    SourceSelectionRequest,
+    materialize_sampling_config,
+    select_source_bundle,
+)
+from template.evaluation.control.canonical_launcher import (
+    materialize_daily_selection,
+    query_manifest_sha256,
+    selection_digest,
+)
 from template.evaluation.contracts.benchmark import (
     BenchmarkBundle,
     ContextProfile,
@@ -133,6 +145,100 @@ class QueryFirstSelectionTests(unittest.TestCase):
                 context_profile=PROFILE,
                 selection_key="campaign-1",
             )
+
+    def test_targeted_selection_materializes_and_validates_frozen_manifest(self):
+        raw_primary = BenchmarkBundle(
+            "fixture", "v1", "map-v1", PROFILE, self.histories, self.queries
+        )
+        raw_other = BenchmarkBundle(
+            "other",
+            "v1",
+            "map-v1",
+            PROFILE,
+            (history("h_other"),),
+            (query("other_q1", "h_other", TaskFamily.SINGLE_FACT_RECALL),),
+        )
+
+        class _BundleSource:
+            def __init__(self, bundle):
+                self._bundle = bundle
+                self.source_id = bundle.source_id
+                self.source_version = bundle.source_version
+
+            def capabilities(self):
+                return Capability(
+                    self.source_id,
+                    frozenset({TaskFamily.SINGLE_FACT_RECALL, TaskFamily.TEMPORAL_REASONING}),
+                    frozenset({"text"}),
+                    frozenset({"open_qa.v1"}),
+                    {"full": PROFILE},
+                )
+
+            def default_task_bindings(self):
+                return {TaskFamily.SINGLE_FACT_RECALL: "open_qa.v1"}
+
+            def materialize(self, request):
+                return select_source_bundle(self._bundle, request)
+
+        registry = SourceRegistry()
+        registry.register("fixture", lambda: _BundleSource(raw_primary))
+        registry.register("other", lambda: _BundleSource(raw_other))
+
+        # a1 is NOT chosen by query-first selection (which picks h2: a3, t2, t3),
+        # yet targeted selection must locate a1 directly from the raw bundle and drop 'other'.
+        cfg = {
+            "sampling": {
+                "selection_key": "targeted-deadbeef12345678",
+                "selection_kind": "targeted",
+                "is_smoke": True,
+                "targeted_query_ids": ["a1"],
+                "sources": {
+                    "fixture": {
+                        "context_profile_id": "full",
+                        "family_query_quotas": {"single_fact_recall": 1, "temporal_reasoning": 2},
+                    },
+                    "other": {
+                        "context_profile_id": "full",
+                        "family_query_quotas": {"single_fact_recall": 1},
+                    },
+                },
+            }
+        }
+        frozen_selections = materialize_sampling_config(cfg, registry)
+        self.assertEqual(list(frozen_selections), ["fixture"])
+        self.assertEqual([q.query_id for q in frozen_selections["fixture"].queries], ["a1"])
+        self.assertEqual([h.history_id for h in frozen_selections["fixture"].histories], ["h1"])
+
+        manifest = {
+            "selection_key": cfg["sampling"]["selection_key"],
+            "selection_digest": selection_digest(frozen_selections),
+            "query_manifest_sha256": query_manifest_sha256(frozen_selections),
+            "sources": {
+                src: {
+                    "bundle_sha256": canonical_sha256(bundle),
+                    "history_count": len(bundle.histories),
+                    "query_count": len(bundle.queries),
+                    "query_ids": [q.query_id for q in bundle.queries],
+                }
+                for src, bundle in sorted(frozen_selections.items())
+            },
+        }
+        reloaded = materialize_daily_selection(
+            sampling_config=cfg,
+            source_registry=registry,
+            frozen_manifest=manifest,
+        )
+        self.assertEqual(list(reloaded), ["fixture"])
+        self.assertEqual([q.query_id for q in reloaded["fixture"].queries], ["a1"])
+
+        missing_cfg = {
+            "sampling": {
+                **cfg["sampling"],
+                "targeted_query_ids": ["a1", "does_not_exist"],
+            }
+        }
+        with self.assertRaisesRegex(SourceRegistryError, "does_not_exist"):
+            materialize_sampling_config(missing_cfg, registry)
 
 
 if __name__ == "__main__":
