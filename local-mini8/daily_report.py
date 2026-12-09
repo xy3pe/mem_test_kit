@@ -3291,6 +3291,38 @@ def _render_question_detail_body_html(
     )
 
 
+def _short_repo_label(repo_url: str) -> str:
+    raw = str(repo_url or "").strip()
+    if not raw:
+        return ""
+    cleaned = re.sub(r"^https?://[^/]+/", "", raw)
+    cleaned = re.sub(r"^git@[^:]+:", "", cleaned)
+    cleaned = re.sub(r"\.git$", "", cleaned).strip("/")
+    return cleaned or raw
+
+
+def _format_code_source_label(s1: Mapping[str, Any]) -> tuple[str, str]:
+    """Return (short_badge_text, full_meta_text) for repo + branch/PR + short commit."""
+    repo_url = str(s1.get("sut_repo") or s1.get("repository") or "").strip()
+    repo_label = _short_repo_label(repo_url)
+    ref = str(s1.get("ref") or s1.get("sut_branch") or "").strip()
+    if not ref and s1.get("sut_mr"):
+        ref = f"PR#{s1['sut_mr']}"
+    commit = str(s1.get("commit") or "").strip()
+    short_commit = commit[:8] if commit else ""
+    badge = ""
+    if repo_label and ref:
+        badge = f"{repo_label} @ {ref}"
+    elif ref:
+        badge = ref
+    elif repo_label:
+        badge = repo_label
+    meta = badge
+    if short_commit:
+        meta = f"{meta} ({short_commit})" if meta else short_commit
+    return badge, meta
+
+
 def render_daily_report_html(report: Mapping[str, Any]) -> str:
     """Render the self-contained 6-section HTML daily evaluation report."""
     s1 = report["1_test_subject"]
@@ -3308,13 +3340,23 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
     llm_cfg = s2.get("llm") or {}
     emb_cfg = s2.get("embedding") or {}
     cache_cfg = s2.get("cache_policy") or {}
+    code_source_badge, code_source_meta = _format_code_source_label(s1)
 
+    subject_sub_base = (
+        ("MCP 独立服务" if s1.get("access_mode") == "mcp" else "SDK 进程内调用")
+        if s1["subject_type"] == "agent_memory"
+        else "竞品"
+    )
+    subject_sub = (
+        f"{subject_sub_base} · {s1['ref']}"
+        if s1.get("ref")
+        else subject_sub_base
+    )
     cards = [
         (
             "测试对象",
             s1["subject_name"],
-            ("MCP 独立服务" if s1.get("access_mode") == "mcp" else "SDK 进程内调用")
-            if s1["subject_type"] == "agent_memory" else "竞品",
+            subject_sub,
         ),
         ("配置组", _ConfigGroupLink(_config_name(s2)), f"主评 Top {s2['primary_cutoff']}"),
         (
@@ -4288,6 +4330,8 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
     top_badges: list[tuple[str, str]] = [
         (f"Top {s3['primary_cutoff']}", "info"),
     ]
+    if code_source_badge:
+        top_badges.append((code_source_badge, "neutral"))
     if s1.get("commit"):
         top_badges.append((str(s1["commit"])[:8], "neutral"))
     if s1.get("completion_reason") == "time_boxed":
@@ -4298,6 +4342,17 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
     topbar_html = render_topbar_html(
         breadcrumbs=[*parents, (f"{s1['subject_name']} ({s2['config_group']})", None)],
         badges=top_badges,
+    )
+    meta_parts = []
+    if code_source_meta:
+        meta_parts.append(f"代码来源：{code_source_meta}")
+    meta_parts.extend(
+        [
+            f"样本集：{sel['selection_key'] or '—'}",
+            f"共 {sel['dataset_count']} 个数据集 / {sel['question_count']} 题",
+            f"整轮耗时 {_fmt_num(s1['total_wall_seconds'], digits=2)} 秒",
+            f"生成时间 {report['generated_at']}",
+        ]
     )
 
     return f"""<!doctype html>
@@ -4317,7 +4372,7 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
 <header class="page-head">
   <div class="eyebrow">每日评测报告 · {escape(s1["run_date"])}</div>
   <h1>{escape(s1["subject_name"])}（{escape(s2["config_group"])}）</h1>
-  <p class="meta">样本集：{escape(sel["selection_key"] or "—")} · 共 {sel["dataset_count"]} 个数据集 / {sel["question_count"]} 题 · 整轮耗时 {_fmt_num(s1["total_wall_seconds"], digits=2)} 秒 · 生成时间 {escape(report["generated_at"])}</p>
+  <p class="meta">{escape(" · ".join(meta_parts))}</p>
   <nav>
     <a href="#s1">1. 测试对象</a>
     <a href="#s2">2. 配置组</a>

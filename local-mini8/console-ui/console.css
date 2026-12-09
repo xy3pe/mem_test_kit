@@ -259,7 +259,9 @@ main {
   flex: 1 1 320px;
 }
 .head .actions {
-  flex-shrink: 0;
+  flex: 0 1 auto;
+  max-width: 100%;
+  justify-content: flex-end;
 }
 .head h1, .config-head h1 {
   font-size: clamp(1.35rem, 1.55vw, 1.65rem);
@@ -860,10 +862,34 @@ label small,
 }
 .meta dt {
   color: var(--muted);
+  white-space: nowrap;
+  min-width: 84px;
 }
 .meta dd {
   margin: 0;
   overflow-wrap: anywhere;
+}
+.cache-hit-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.cache-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 560;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  color: var(--ink-2);
+}
+.cache-pill.low {
+  background: var(--soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
 }
 .task-entry { display: flex; align-items: flex-start; gap: 8px; }
 .task-entry > div { min-width: 0; }
@@ -936,6 +962,14 @@ label small,
   color: white;
   border-radius: 7px;
   z-index: 60;
+}
+@media (max-width: 1080px) {
+  .metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .head .actions {
+    justify-content: flex-start;
+  }
 }
 @media (max-width: 900px) {
   main {

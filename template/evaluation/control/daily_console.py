@@ -616,6 +616,27 @@ def _is_file_locked_ro(path: Path) -> bool:
         return False
 
 
+def _extract_task_cache_stats(run: Path, *, report: dict | None = None, is_running: bool = False) -> dict:
+    """Return compact LLM/Embedding cache hit summary for a task run directory."""
+    from . import daily_trigger
+
+    if isinstance(report, dict):
+        summary = daily_trigger._cache_summary_from_report_section(report.get("6_cache_hit_rate_stats"))
+        if summary:
+            return summary
+    if not is_running:
+        report_path = run / "daily_eval_report.json"
+        if report_path.is_file():
+            rep_doc = daily_trigger.read_daily_report_summary(report_path)
+            if isinstance(rep_doc, dict):
+                summary = daily_trigger._cache_summary_from_report_section(
+                    rep_doc.get("6_cache_hit_rate_stats")
+                )
+                if summary:
+                    return summary
+    return daily_trigger._read_cache_summary(run)
+
+
 def _reconcile_daily_report(task: dict, run: Path) -> bool:
     report_path = run / "daily_eval_report.json"
     if not report_path.is_file():
@@ -631,6 +652,7 @@ def _reconcile_daily_report(task: dict, run: Path) -> bool:
         started_at = s1.get("started_at") or task.get("started")
         run_status = read_json(run / "run-status.json") if (run / "run-status.json").is_file() else {}
         complete = has_report and completed == task.get("planned")
+        cache_stats = _extract_task_cache_stats(run, report=report, is_running=False)
         task.update(
             status="succeeded" if complete else "interrupted",
             started=started_at,
@@ -640,6 +662,8 @@ def _reconcile_daily_report(task: dict, run: Path) -> bool:
             has_report=has_report,
             detail="" if complete else str(run_status.get("note") or "评测已结束并生成部分报告。"),
         )
+        if cache_stats:
+            task["cache_stats"] = cache_stats
         return True
     except (OSError, ValueError, KeyError, TypeError):
         return False
@@ -825,6 +849,9 @@ def inspect_task(folder, *, reports_root=None):
             completed = _live_completed_count(run)
             if completed is not None:
                 task["completed"] = completed
+            live_cache = _extract_task_cache_stats(run, is_running=True)
+            if live_cache:
+                task["cache_stats"] = live_cache
             return task
         with lock:
             task = read_task(folder)
@@ -833,6 +860,12 @@ def inspect_task(folder, *, reports_root=None):
                 if not _reconcile_daily_report(task, run):
                     task.update(status="interrupted", ended=now(), detail="执行进程已退出，可以复制配置后重新运行。")
                 write_json(folder / "task.json", task)
+    if task.get("has_report") and not task.get("cache_stats"):
+        run = (folder / "run").resolve(strict=False)
+        if run.is_dir():
+            cached = _extract_task_cache_stats(run, is_running=False)
+            if cached:
+                task["cache_stats"] = cached
     return task
 
 
