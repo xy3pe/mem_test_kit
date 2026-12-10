@@ -1,6 +1,6 @@
 # Phase 74 每日评测飞书报告通知
 
-状态：ready
+状态：implemented
 
 ## 边界
 
@@ -16,3 +16,9 @@
 ## 验收与回滚
 
 在目标机检查报告可访问、服务开机启用和控制台保存的 Webhook 策略；通过非消息事件验证连通性，正式投递由下一次定时批次完成触发。使用固定 commit 发布，无上游 SUT 改动，无数据迁移。还原告警策略并停用转发服务即可回滚。未决事项为零。
+
+## 实施结果
+
+通过控制台现有策略启用了回环接收端。用已归档的定时批次作端到端验证，飞书成功回执后接收端返回 HTTP 204。服务开机自启，原定时计划沿用。
+
+`uv_test python -m pytest -q tests/integration/local_mini8/test_feishu_report_webhook.py tests/integration/local_mini8/test_ops_prune_and_webhook.py` 通过 4 项。全量 `uv_test python -m unittest discover -s tests -v` 执行 912 项，5 项失败、5 项错误、18 项跳过；对照修改前的 909 项，失败和错误用例完全相同。
