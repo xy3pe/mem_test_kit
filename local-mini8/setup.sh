@@ -46,7 +46,7 @@ case "${1:-}" in
       mkdir -p "$MINI8_WORK/competitors" "$MINI8_WORK/console-ui"
       for file in daily.sh schedule_daily.sh local.env.example sampling.yml daily_suite.yml \
                   suite_config.py failure_diagnosis.py latency_stats.py report_theme.py report_config.py daily_report.py daily_summary.py daily_diff.py daily_trend_html.py daily_prune.py daily_update.py backend_container.py daily_runner.py run.py launch.py backend-up.sh \
-                  deepseek_worker.py response_transport.py daily_query.py daily_metrics.py finish_campaign.py; do
+                  deepseek_worker.py response_transport.py daily_query.py daily_metrics.py; do
         cp -p "$example_dir/$file" "$MINI8_WORK/$file"
       done
       for file in index.html console.css console-format.js plugin-canvas.js plugin-canvas.css native-canvas.js profile-editor.js; do

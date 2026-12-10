@@ -48,7 +48,8 @@ class SchedulerFinalizeTests(unittest.TestCase):
         scheduler.drain()
 
     @staticmethod
-    def _summary(_exp, _dataset, _samples, _run_id):
+    def _summary(_exp, _dataset, _samples, _run_id, *, tasks=()):
+        _ = tasks
         payload = {
             "valid": 1,
             "failed": [],

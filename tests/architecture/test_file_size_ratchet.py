@@ -32,7 +32,7 @@ def limit_for_path(rel_path: str) -> int | None:
         return JS_LIMIT
     if suffix == ".css":
         return CSS_LIMIT
-    if suffix == ".sh" or rel_path == "mem2-lme":
+    if suffix == ".sh":
         return SH_LIMIT
     return None
 

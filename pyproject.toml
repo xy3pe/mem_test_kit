@@ -104,7 +104,6 @@ ignore = ["UP042"]
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "PLR0913"]
 "template/evaluation/smoke_test/**" = ["S101", "PLR0913"]
-"local-mini8/test_*.py" = ["S101", "PLR0913"]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 12
@@ -128,6 +127,5 @@ exclude = [
     "^cache/",
     "^datasets/",
     "^local-mini8/reports/",
-    "^template/runtime_tools/",
     "^template/evaluation/core/",
 ]

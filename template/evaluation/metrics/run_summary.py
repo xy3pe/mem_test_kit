@@ -5,10 +5,9 @@ from __future__ import annotations
 import json
 import statistics
 from collections import defaultdict
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, Mapping
-
-from ..storage.run_store import RunStore
+from typing import Any
 
 
 def distribution(values: list[float]) -> dict[str, float | int | None]:
@@ -46,7 +45,10 @@ def summarize_run(
     data_path: str | Path,
     sample_ids: tuple[int, ...],
     run_id: str,
+    *,
+    tasks: Sequence[Any],
 ) -> dict[str, Any]:
+    _ = run_id
     exp = Path(experiment_root)
     dataset = json.loads(Path(data_path).read_text(encoding="utf-8"))
     target_samples = set(sample_ids)
@@ -66,9 +68,8 @@ def summarize_run(
         cutoff: [] for cutoff in reported_cutoffs
     }
 
-    store = RunStore(exp / "runtime" / "run_store.sqlite3")
     tasks_by_sample: dict[int, list[Any]] = defaultdict(list)
-    for task in store.list_tasks(run_id):
+    for task in tasks:
         if task.kind == "longmemeval.sample":
             tasks_by_sample[task.sample_id].append(task)
 

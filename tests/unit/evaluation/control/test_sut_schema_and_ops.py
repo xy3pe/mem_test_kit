@@ -100,6 +100,30 @@ class SutSchemaAndOpsUnitTests(unittest.TestCase):
             self.assertEqual(env_map["DAILY_NOTIFY_WEBHOOK_URL"], "https://hooks.example.com/mem2")
             self.assertEqual(env_map["DAILY_GATE_MAX_SCORE_DROP_PCT"], "2.5")
 
+    def test_run_maintenance_prune_uses_injected_callback(self):
+        captured: dict[str, object] = {}
+
+        def fake_prune(root, *, keep_days, apply, skip_backend):
+            captured.update(
+                root=root, keep_days=keep_days, apply=apply, skip_backend=skip_backend
+            )
+            return {"deleted": 0}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            res = console_ops.run_maintenance_prune(
+                Path(tmp),
+                prune_fn=fake_prune,
+                keep_days=14,
+                apply=True,
+                skip_backend=True,
+            )
+            self.assertEqual(res, {"deleted": 0})
+            self.assertEqual(captured["keep_days"], 14)
+            self.assertIs(captured["apply"], True)
+            self.assertIs(captured["skip_backend"], True)
+            with self.assertRaises(ValueError):
+                console_ops.run_maintenance_prune(Path(tmp), prune_fn=fake_prune, keep_days=0)
+
 
 if __name__ == "__main__":
     unittest.main()

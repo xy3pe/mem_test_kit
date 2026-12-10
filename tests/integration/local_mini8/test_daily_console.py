@@ -729,9 +729,9 @@ class ConsoleTests(unittest.TestCase):
                 (out / "daily_eval_report.html").write_text("<p>OK</p>", encoding="utf-8")
             return subprocess.CompletedProcess(cmd, 0)
 
-        with (
-            patch.object(tasks, "_load_ephemeral_backend", return_value=fake_ephemeral),
-            patch.object(tasks.subprocess, "run", side_effect=fake_run),
+        from evaluation.control import console_ops
+        with console_ops.use_backend_factory(fake_ephemeral), patch.object(
+            tasks.subprocess, "run", side_effect=fake_run
         ):
             rc = tasks.execute(folder, ROOT, bench, self.root)
 

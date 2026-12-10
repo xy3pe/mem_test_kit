@@ -571,6 +571,7 @@ class FormalSampleChainTests(unittest.TestCase):
             dataset_path,
             (0,),
             RUN_ID,
+            tasks=self.store.list_tasks(RUN_ID),
         )
         self.assertEqual(
             summary["valid"],

@@ -14,15 +14,7 @@
   "local-mini8/report_config.py": 1,
   "local-mini8/run.py": 1,
   "mem2-run-health/scripts/check_mem2_run.py": 1,
-  "template/bootstrap_bootstrap/cli/__main__.py": 1,
-  "template/bootstrap_bootstrap/cli/client.py": 1,
-  "template/bootstrap_bootstrap/core/handler.py": 1,
-  "template/bootstrap_bootstrap/core/server.py": 1,
-  "template/bootstrap_bootstrap/http_server/__main__.py": 1,
-  "template/bootstrap_bootstrap/mcp_server/__main__.py": 1,
   "template/evaluation/conftest.py": 1,
-  "template/evaluation/control/console_ops.py": 1,
-  "template/evaluation/control/daily_console.py": 1,
   "template/evaluation/scripts/canonical_job_worker.py": 1,
   "template/evaluation/scripts/canonical_retry.py": 1,
   "template/evaluation/scripts/compare_canonical_runs.py": 1,
@@ -51,7 +43,6 @@
   "tests/integration/local_mini8/test_storage_explorer.py": 1,
   "tests/integration/local_mini8/test_targeted_reeval_and_sweep.py": 2,
   "tests/integration/local_mini8/test_timebox_graceful_report.py": 1,
-  "tests/test_mem2_run_health.py": 2,
   "tests/unit/competition_memory/test_query_chunk_parser.py": 2,
   "tests/unit/competition_memory/test_query_chunker.py": 1,
   "tests/unit/competition_memory/test_query_rewrite_overlay.py": 1,
@@ -75,5 +66,6 @@
   "tests/unit/local_mini8/test_latency_observability.py": 1,
   "tests/unit/local_mini8/test_master_native_report.py": 1,
   "tests/unit/local_mini8/test_response_transport_cache_perf.py": 1,
-  "tests/unit/local_mini8/test_suite_config.py": 1
+  "tests/unit/local_mini8/test_suite_config.py": 1,
+  "tests/unit/skills/test_mem2_run_health.py": 2
 }
