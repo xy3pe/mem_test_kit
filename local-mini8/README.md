@@ -155,7 +155,7 @@ bash local-mini8/daily.sh prune --keep-days 7
 bash local-mini8/daily.sh prune --keep-days 7 --apply
 ```
 
-飞书日报使用控制台「环境 → 回归门禁与 Webhook 告警」里的开关。日评机部署[转发服务](../infra/mem2-feishu-report.service)后，在 Webhook URL 填 `http://127.0.0.1:18746/daily-report` 并保存。服务从 `/etc/mem2-feishu-report/notify.env` 读取报告根目录 `REPORTS_ROOT` 和群成员可访问的控制台基址 `CONSOLE_BASE_URL`，从权限为 `0600` 的 `/etc/mem2-feishu-report/webhook` 读取机器人地址。机器人可使用关键词“Mem2 评测日报”或出口 IP 白名单。每次控制台定时批次生成汇总后，群消息显示评测状态及该批次的 HTML 链接；回执和失败原因见 `journalctl -u mem2-feishu-report`。
+飞书日报使用控制台「环境 → 回归门禁与 Webhook 告警」里的开关。日评机部署[转发服务](../infra/mem2-feishu-report.service)后，在 Webhook URL 填 `http://127.0.0.1:18746/daily-report` 并保存。服务从 `/etc/mem2-feishu-report/notify.env` 读取报告根目录 `REPORTS_ROOT` 和群成员可访问的控制台基址 `CONSOLE_BASE_URL`，从权限为 `0600` 的 `/etc/mem2-feishu-report/webhook` 读取机器人地址。机器人可使用关键词“agent memory评测日报”或出口 IP 白名单。每次控制台定时批次生成汇总后，群消息显示 Agent Memory 提交号、任务状态、基线总正确率和该批次的 HTML 链接；回执和失败原因见 `journalctl -u mem2-feishu-report`。
 
 6. 配置每日定时运行（支持本机 macOS `launchd` 与 Linux `cron`）：
 

@@ -48,6 +48,19 @@ class FeishuReportWebhookTests(unittest.TestCase):
             conn.close()
 
     def test_forwards_archived_scheduled_report(self):
+        commit = "1234567890abcdef" * 2 + "12345678"
+        detail = self.directory / "baseline" / "daily_eval_report.json"
+        detail.parent.mkdir()
+        detail.write_text(json.dumps({"1_test_subject": {"subject_id": "agent_memory", "commit": commit,
+                                                         "kit_commit": "deadbeef"}}))
+        overview = [
+            {"subject_id": "agent_memory", "is_baseline": False, "overall_mean_score_percent": 99},
+            {"subject_id": "agent_memory", "is_baseline": True, "overall_mean_score_percent": 58.68,
+             "binary_accuracy_percent": 80, "commit": commit[:12], "report_json": "baseline/daily_eval_report.json"},
+        ]
+        (self.directory / "daily-summary.json").write_text(json.dumps({
+            "selection_groups": [{"1_overview": overview}],
+        }))
         self.send.return_value = io.BytesIO(b'{"code":0}')
         self.assertEqual(self.post(self.event), 204)
         self.send.assert_called_once()
@@ -55,9 +68,19 @@ class FeishuReportWebhookTests(unittest.TestCase):
         self.assertEqual(request.full_url, "https://open.feishu.cn/open-apis/bot/v2/hook/test")
         payload = json.loads(request.data)
         self.assertEqual(payload["msg_type"], "text")
-        self.assertIn("评测状态：失败", payload["content"]["text"])
-        self.assertIn(f"https://console.example/eval/daily-reports/{self.batch}/daily-summary.html",
-                      payload["content"]["text"])
+        self.assertEqual(payload["content"]["text"], (
+            f"agent memory评测日报 · 2026-12-10\ncommitid：{commit}\n任务状态：失败\n正确率：58.68%\n"
+            f"报告链接：https://console.example/eval/daily-reports/{self.batch}/daily-summary.html"
+        ))
+
+    def test_multiple_and_unavailable_baselines(self):
+        self.assertEqual(feishu.baseline_fields(self.directory), ("暂无", "暂无"))
+        row = {"subject_id": "agent_memory", "is_baseline": True, "commit": "123456abcdef"}
+        groups = [{"selection_key": "A", "1_overview": [row | {"overall_mean_score_percent": 0}]},
+                  {"selection_key": "B", "1_overview": [row]}]
+        (self.directory / "daily-summary.json").write_text(json.dumps({"selection_groups": groups}))
+        self.assertEqual(feishu.baseline_fields(self.directory),
+                         ("A 123456abcdef / B 123456abcdef", "A 0.00% / B 暂无"))
 
     def test_only_scheduled_completion_after_summary_exists(self):
         self.assertEqual(self.post({"event": "daily_update_degraded"}), 204)

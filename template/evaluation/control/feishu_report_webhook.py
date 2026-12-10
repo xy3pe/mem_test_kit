@@ -15,6 +15,35 @@ class FeishuRejected(Exception):
     pass
 
 
+def baseline_fields(directory: Path) -> tuple[str, str]:
+    """Read the same baseline rows as the HTML overview and expand their SUT revisions."""
+    summary = directory / "daily-summary.json"
+    if not summary.is_file():
+        return "暂无", "暂无"
+    groups = json.loads(summary.read_text(encoding="utf-8")).get("selection_groups", [])
+    commits, scores = [], []
+    for group in groups:
+        row = next((r for r in group["1_overview"]
+                    if r["is_baseline"] and r["subject_id"] == "agent_memory"), None)
+        if row is None:
+            continue
+        commit = row.get("commit")
+        detail_path = row.get("report_json")
+        if detail_path:
+            detail = (directory / detail_path).resolve()
+            if detail.is_relative_to(directory.resolve()) and detail.name == "daily_eval_report.json" and detail.is_file():
+                subject = json.loads(detail.read_text(encoding="utf-8"))["1_test_subject"]
+                if subject.get("subject_id") == "agent_memory" and subject.get("commit"):
+                    commit = subject["commit"]
+        sha = commit if isinstance(commit, str) and re.fullmatch(r"[0-9a-fA-F]{7,64}", commit) else "暂无"
+        percent = row.get("overall_mean_score_percent")
+        score = f"{percent:.2f}%" if type(percent) in (int, float) and 0 <= percent <= 100 else "暂无"
+        prefix = f"{group['selection_key']} " if len(groups) > 1 else ""
+        commits.append(prefix + sha)
+        scores.append(prefix + score)
+    return " / ".join(commits) or "暂无", " / ".join(scores) or "暂无"
+
+
 class ReportWebhook:
     def __init__(self, reports: Path, console: str, webhook: str):
         base = urlsplit(console)
@@ -46,7 +75,9 @@ class ReportWebhook:
         if status is None:
             raise ValueError("Unknown suite status")
         link = f"{self.console}/daily-reports/{batch}/daily-summary.html"
-        message = f"Mem2 评测日报 · {batch[:10]}\n评测状态：{status}\n查看当日汇总：{link}"
+        commit, accuracy = baseline_fields(directory)
+        message = (f"agent memory评测日报 · {batch[:10]}\ncommitid：{commit}\n任务状态：{status}\n"
+                   f"正确率：{accuracy}\n报告链接：{link}")
         body = json.dumps({"msg_type": "text", "content": {"text": message}}, ensure_ascii=False)
         request = Request(self.webhook, data=body.encode(), headers={"Content-Type": "application/json"})
         try:
