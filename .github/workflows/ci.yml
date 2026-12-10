@@ -1,0 +1,89 @@
+name: CI Quality Gates
+
+on:
+  pull_request:
+    branches: [master, main]
+  push:
+    branches: [master, main]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  static-and-architecture:
+    name: Static checks, architecture gates & offline unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Shell syntax & shellcheck
+        run: |
+          set -euo pipefail
+          while IFS= read -r -d '' sh_file; do
+            bash -n "$sh_file"
+          done < <(find . -maxdepth 4 -type f -name '*.sh' -not -path './.git/*' -print0)
+          for extra_sh in ./mem2-lme ./.githooks/pre-commit; do
+            [[ -f "$extra_sh" ]] && bash -n "$extra_sh"
+          done
+          if command -v shellcheck >/dev/null 2>&1; then
+            shellcheck scripts/check.sh .githooks/pre-commit
+          fi
+
+      - name: Frontend & test JS/CJS syntax + Node unit tests
+        run: |
+          set -euo pipefail
+          for js_root in local-mini8/console-ui mem_eval_workbench/frontend tests; do
+            if [[ -d "$js_root" ]]; then
+              while IFS= read -r -d '' js_file; do
+                node --check "$js_file"
+              done < <(find "$js_root" -type f \( -name '*.js' -o -name '*.cjs' -o -name '*.mjs' \) -print0)
+            fi
+          done
+          if [[ -d tests/unit/local_mini8 ]]; then
+            while IFS= read -r -d '' js_test; do
+              node --test "$js_test"
+            done < <(find tests/unit/local_mini8 -type f -name 'test_*.js' -print0)
+          fi
+
+      - name: Ruff lint & format check on PR diff (full on added files, diff-lines on modified files)
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          git fetch origin "${{ github.base_ref }}" --depth=1
+          uv run --no-project --python 3.11 --with 'ruff>=0.9' \
+            python scripts/ruff_diff.py --base "origin/${{ github.base_ref }}" --check-format-added
+
+      - name: Architecture guard tests
+        run: |
+          set -euo pipefail
+          uv run --no-project --python 3.11 \
+            python -m unittest discover -s tests/architecture -v
+
+      - name: Offline unit tests (contracts & gateway)
+        run: |
+          set -euo pipefail
+          uv run --no-project --python 3.11 \
+            --with 'pyyaml==6.0.3' \
+            --with 'httpx==0.28.1' \
+            --with 'pytest>=8,<9' \
+            --with 'tiktoken==0.12.0' \
+            python -m pytest \
+              tests/unit/evaluation/contracts \
+              tests/unit/gateway \
+              --ignore=tests/unit/gateway/test_locomo_simulation.py \
+              -q

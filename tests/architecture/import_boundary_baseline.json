@@ -1,0 +1,17 @@
+[
+  [
+    "template/evaluation/control/console_ops.py",
+    "daily_prune",
+    "core-no-workbench-import"
+  ],
+  [
+    "template/evaluation/control/daily_console.py",
+    "backend_container",
+    "core-no-workbench-import"
+  ],
+  [
+    "template/evaluation/metrics/run_summary.py",
+    "evaluation.storage.run_store",
+    "bench-metrics-isolation"
+  ]
+]

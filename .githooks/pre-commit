@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Opt-in pre-commit hook (enable with: git config core.hooksPath .githooks)
+set -euo pipefail
+
+STAGED_SH="$(git diff --cached --name-only --diff-filter=ACMR -- '*.sh' 'mem2-lme' '.githooks/pre-commit' || true)"
+if [[ -n "$STAGED_SH" ]]; then
+  while IFS= read -r f; do
+    [[ -f "$f" ]] && bash -n "$f"
+  done <<< "$STAGED_SH"
+fi
+
+STAGED_JS="$(git diff --cached --name-only --diff-filter=ACMR -- '*.js' '*.cjs' '*.mjs' || true)"
+if [[ -n "$STAGED_JS" ]] && command -v node >/dev/null 2>&1; then
+  while IFS= read -r f; do
+    [[ -f "$f" ]] && node --check "$f"
+  done <<< "$STAGED_JS"
+fi
+
+STAGED_PY="$(git diff --cached --name-only --diff-filter=ACMR -- '*.py' || true)"
+if [[ -n "$STAGED_PY" ]] && command -v ruff >/dev/null 2>&1; then
+  python3 scripts/ruff_diff.py --staged
+fi
+
+STAGED_GUARD="$(git diff --cached --name-only --diff-filter=ACMR -- '*.py' '*.js' '*.css' '*.sh' 'AGENTS.md' 'pyproject.toml' || true)"
+if [[ -d tests/architecture ]] && [[ -n "$STAGED_GUARD" ]]; then
+  if command -v uv >/dev/null 2>&1; then
+    uv run --offline --no-project --python 3.11 \
+      python -m unittest discover -s tests/architecture -v
+  fi
+fi
+
+# Interactive doc-sync check aligned with agent-memory (skipped in non-TTY / CI)
+if [[ ! -t 0 ]]; then
+  exit 0
+fi
+
+STAGED_CODE="$(git diff --cached --name-only --diff-filter=ACMR | grep -E '^(template/|local-mini8/|mem_eval|mem_eval_gateway|mem_eval_workbench).*\.(py|ya?ml|js|css)$' || true)"
+STAGED_DOCS="$(git diff --cached --name-only --diff-filter=ACMR | grep -E '(^docs/|AGENTS\.md$)' || true)"
+
+if [[ -n "$STAGED_CODE" ]] && [[ -z "$STAGED_DOCS" ]]; then
+  echo "[docs-hook] Warning: source files changed without AGENTS.md or docs/ updates." >&2
+  printf "Continue commit without doc updates? [y/N]: " >&2
+  read -r answer < /dev/tty || answer="n"
+  if [[ "$answer" != "y" && "$answer" != "Y" ]]; then
+    exit 1
+  fi
+fi
+
+if [[ -n "$STAGED_DOCS" ]]; then
+  TODAY="$(date +%Y-%m-%d 2>/dev/null || date -u +%Y-%m-%d)"
+  while IFS= read -r spec; do
+    [[ -z "$spec" ]] && continue
+    if ! git diff --cached "$spec" | grep -q '^\+.*最近一次修订日期'; then
+      echo "[docs-hook] Spec modified without updating '最近一次修订日期' ($TODAY): $spec" >&2
+      printf "Continue anyway? [y/N]: " >&2
+      read -r answer < /dev/tty || answer="n"
+      if [[ "$answer" != "y" && "$answer" != "Y" ]]; then
+        exit 1
+      fi
+    fi
+  done <<< "$(printf '%s\n' "$STAGED_DOCS" | grep '^docs/specs/S.*\.md$' || true)"
+fi
