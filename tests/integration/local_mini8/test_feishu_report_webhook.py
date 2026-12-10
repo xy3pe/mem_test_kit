@@ -67,11 +67,17 @@ class FeishuReportWebhookTests(unittest.TestCase):
         request = self.send.call_args.args[0]
         self.assertEqual(request.full_url, "https://open.feishu.cn/open-apis/bot/v2/hook/test")
         payload = json.loads(request.data)
-        self.assertEqual(payload["msg_type"], "text")
-        self.assertEqual(payload["content"]["text"], (
-            f"agent memory评测日报 · 2026-12-10\ncommitid：{commit}\n任务状态：失败\n正确率：58.68%\n"
-            f"报告链接：https://console.example/eval/daily-reports/{self.batch}/daily-summary.html"
-        ))
+        self.assertEqual(payload["msg_type"], "post")
+        link = f"https://console.example/eval/daily-reports/{self.batch}/daily-summary.html"
+        self.assertEqual(payload["content"]["post"]["zh_cn"], {
+            "title": "agent memory评测日报 · 2026-12-10",
+            "content": [
+                [{"tag": "text", "text": f"commitid：{commit}"}],
+                [{"tag": "text", "text": "任务状态：失败"}],
+                [{"tag": "text", "text": "正确率：58.68%"}],
+                [{"tag": "text", "text": "报告链接："}, {"tag": "a", "text": link, "href": link}],
+            ],
+        })
 
     def test_multiple_and_unavailable_baselines(self):
         self.assertEqual(feishu.baseline_fields(self.directory), ("暂无", "暂无"))

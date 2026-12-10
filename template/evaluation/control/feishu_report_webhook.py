@@ -76,9 +76,16 @@ class ReportWebhook:
             raise ValueError("Unknown suite status")
         link = f"{self.console}/daily-reports/{batch}/daily-summary.html"
         commit, accuracy = baseline_fields(directory)
-        message = (f"agent memory评测日报 · {batch[:10]}\ncommitid：{commit}\n任务状态：{status}\n"
-                   f"正确率：{accuracy}\n报告链接：{link}")
-        body = json.dumps({"msg_type": "text", "content": {"text": message}}, ensure_ascii=False)
+        post = {
+            "title": f"agent memory评测日报 · {batch[:10]}",
+            "content": [
+                [{"tag": "text", "text": f"commitid：{commit}"}],
+                [{"tag": "text", "text": f"任务状态：{status}"}],
+                [{"tag": "text", "text": f"正确率：{accuracy}"}],
+                [{"tag": "text", "text": "报告链接："}, {"tag": "a", "text": link, "href": link}],
+            ],
+        }
+        body = json.dumps({"msg_type": "post", "content": {"post": {"zh_cn": post}}}, ensure_ascii=False)
         request = Request(self.webhook, data=body.encode(), headers={"Content-Type": "application/json"})
         try:
             with urlopen(request, timeout=6) as response:
