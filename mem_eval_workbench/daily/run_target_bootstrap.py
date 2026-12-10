@@ -273,7 +273,7 @@ def ensure_storage_ready() -> None:
     if mode == "external":
         check_storage()
         return
-    backend_up_script = REPO_ROOT / "local-mini8" / "backend-up.sh"
+    backend_up_script = REPO_ROOT / "deploy" / "backend" / "backend-up.sh"
     if mode == "colima":
         subprocess.run(["bash", str(backend_up_script)], check=True)
         check_storage()

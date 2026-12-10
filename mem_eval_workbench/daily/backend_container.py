@@ -287,7 +287,7 @@ def check_ephemeral_docker_ready(
         return (
             False,
             f"backend image {resolved_image!r} not found "
-            f"(build with: docker build -t {resolved_image} local-mini8/backend)",
+            f"(build with: docker build -t {resolved_image} deploy/backend)",
         )
     return True, f"docker ready, image={resolved_image}"
 

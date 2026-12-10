@@ -118,14 +118,10 @@ def _validate_with_jiuwen_sdk(doc: dict[str, Any]) -> None:
 @lru_cache(maxsize=2)
 def _evaluation_defaults(kit_root: Path | None = None) -> dict[str, Any]:
     root = kit_root or default_kit_root()
-    for rel in (
-        "configs/suites/longmemeval_0804.yml",
-        "template/evaluation/configs/longmemeval_0804.yml",
-    ):
-        cand = root / rel
-        if cand.is_file():
-            loaded = yaml.safe_load(cand.read_bytes()) or {}
-            return loaded.get("memory_api", {})
+    cand = root / "configs" / "suites" / "longmemeval_0804.yml"
+    if cand.is_file():
+        loaded = yaml.safe_load(cand.read_bytes()) or {}
+        return loaded.get("memory_api", {})
     return {}
 
 

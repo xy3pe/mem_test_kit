@@ -1,7 +1,6 @@
 """Pure dependency-free dataset seed, query, outcome, and metric contracts.
 
-Replaces the legacy ``template/evaluation/core/types.py`` without importing any
-SUT library (such as ``jiuwen_memory``).
+Decoupled from external SUT libraries (such as ``jiuwen_memory``).
 """
 
 from __future__ import annotations

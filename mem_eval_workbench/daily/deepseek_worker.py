@@ -269,6 +269,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI entrypoint for canonical history_build and query_eval worker jobs."""
+    args = _parse_args(argv)
     from mem_eval.model_access import embedding_adapter, llm_adapter
     from mem_eval.model_access.sut_integration import install_evaluation_targets
 
@@ -278,7 +279,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     llm_adapter.LLMCall = DailyLLMCall
     embedding_adapter.HttpxTransport = LocalTransport
 
-    args = _parse_args(argv)
     if os.getenv("MINI8_ACCESS_MODE") == "mcp":
         from mem_eval.sut.mcp_client import McpAdapter
 

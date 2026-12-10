@@ -62,7 +62,7 @@ def post_alerts_policy(request: Request, body: AlertPolicyRequest) -> dict[str, 
 
 
 @router.get("/api/cache-defaults")
-@router.get("/api/cache/defaults")
+@router.get("/api/cache/defaults", include_in_schema=False)
 def get_cache_defaults(request: Request) -> dict[str, bool]:
     """Read default LLM & embedding cache switches for new tasks."""
     wb = get_workbench(request)
@@ -70,7 +70,7 @@ def get_cache_defaults(request: Request) -> dict[str, bool]:
 
 
 @router.post("/api/cache-defaults")
-@router.post("/api/cache/defaults")
+@router.post("/api/cache/defaults", include_in_schema=False)
 def post_cache_defaults(request: Request, body: CacheDefaultsUpdateRequest) -> dict[str, bool]:
     """Update default LLM & embedding cache switches."""
     wb = get_workbench(request)
@@ -79,7 +79,7 @@ def post_cache_defaults(request: Request, body: CacheDefaultsUpdateRequest) -> d
 
 
 @router.get("/api/cache-usage")
-@router.get("/api/ops/cache-usage")
+@router.get("/api/ops/cache-usage", include_in_schema=False)
 def get_cache_usage(request: Request) -> dict[str, Any]:
     """Measure shared and isolated task SQLite cache disk usage."""
     wb = get_workbench(request)

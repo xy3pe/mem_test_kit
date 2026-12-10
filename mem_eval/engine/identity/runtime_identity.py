@@ -28,8 +28,6 @@ from mem_eval.common.contracts.specs import (
 from mem_eval.engine.identity.fingerprints import (
     DEPLOYMENT_CONTRACT_PATH,
     IDENTITY_SCHEMA_VERSION,
-    LEGACY_DEPLOYMENT_CONTRACT_PATH,
-    LEGACY_METHOD_SOURCES_PATH,
     METHOD_SOURCES_PATH,
     IdentityError,
     float_with_default,
@@ -228,10 +226,8 @@ def build_identity_from_request(request: IdentityBuildRequest) -> dict[str, Any]
     """Build and immediately verify a complete run identity payload."""
     kit_root = Path(request.kit_root)
     deployment_root = Path(request.deployment_root)
-    contract_rel = resolve_relative_path(
-        kit_root, DEPLOYMENT_CONTRACT_PATH, LEGACY_DEPLOYMENT_CONTRACT_PATH
-    )
-    sources_rel = resolve_relative_path(kit_root, METHOD_SOURCES_PATH, LEGACY_METHOD_SOURCES_PATH)
+    contract_rel = resolve_relative_path(kit_root, DEPLOYMENT_CONTRACT_PATH)
+    sources_rel = resolve_relative_path(kit_root, METHOD_SOURCES_PATH)
     method_config_rel = resolve_method_config_rel(deployment_root)
 
     method = build_method_manifest(

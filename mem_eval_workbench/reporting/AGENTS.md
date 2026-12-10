@@ -17,7 +17,7 @@
 
 ## 工程不变量
 
-- 仅依赖 `mem_eval.common.*`、`mem_eval.metrics.*`、`mem_eval.storage.profile_yaml` 与本包内部模块，禁止反向导入 `local-mini8/` 或任何 `sys.path` 注入。
+- 仅依赖 `mem_eval.common.*`、`mem_eval.metrics.*`、`mem_eval.storage.profile_yaml` 与本包内部模块，禁止任何 `sys.path` 注入。
 - 所有写盘统一经 `mem_eval.common.atomic_io.atomic_write_text(..., mode=0o644)` 原子落盘且禁用 `NaN`/`Infinity`（`allow_nan=False`）。
 - 所有外部输入、题干、模型作答、配置值与内嵌 JSON 均须经过 HTML 转义或 `safe_json_for_script`（防止 `</script>` 与 XSS 注入）。
 - 规模红线：每个生产 `.py <= 550` 行，每个 `.css <= 380` 行，每个 `.js <= 420` 行。

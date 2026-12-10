@@ -14,12 +14,12 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
-from zoneinfo import ZoneInfo
 
 import yaml
 
 from mem_eval.common.atomic_io import atomic_write_json, file_lock
 from mem_eval.common.repo_url import short_repo_label
+from mem_eval.common.timefmt import SHANGHAI_TZ
 from mem_eval_workbench.server.config import DEFAULT_SUT_REF, DEFAULT_SUT_REPO
 from mem_eval_workbench.server.errors import ConflictError
 from mem_eval_workbench.server.services import (
@@ -31,7 +31,6 @@ from mem_eval_workbench.server.services import (
 from mem_eval_workbench.server.services import system_profiles as sp_svc
 from mem_eval_workbench.server.services.profile_store import locate_daily_suite_path
 
-SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 RECENT_SOURCES_FILE = ".daily-recent-sources.json"
 
 

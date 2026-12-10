@@ -285,10 +285,6 @@ def resolve_env_placeholder(
 def locate_daily_suite_path(kit: Path | None = None) -> Path:
     """Return the canonical daily suite YAML path."""
     root = Path(kit) if kit is not None else default_kit_root()
-    for rel in ("configs/suites/daily_suite.yml", "local-mini8/daily_suite.yml"):
-        cand = root / rel
-        if cand.is_file():
-            return cand
     return root / "configs" / "suites" / "daily_suite.yml"
 
 

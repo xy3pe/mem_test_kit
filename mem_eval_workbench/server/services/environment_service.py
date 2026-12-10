@@ -171,15 +171,8 @@ def _docker_image_ready(image_ref: str) -> bool | None:
 
 
 def _find_backend_dockerfile(kit_root: Path) -> Path | None:
-    candidates = (
-        kit_root / "deploy" / "backend" / "Dockerfile",
-        kit_root / "infra" / "backend" / "Dockerfile",
-        kit_root / "local-mini8" / "backend" / "Dockerfile",
-    )
-    for path in candidates:
-        if path.is_file():
-            return path
-    return None
+    cand = kit_root / "deploy" / "backend" / "Dockerfile"
+    return cand if cand.is_file() else None
 
 
 @lru_cache(maxsize=4)

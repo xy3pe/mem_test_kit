@@ -11,9 +11,9 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from threading import Event, Thread
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from mem_eval.common.atomic_io import atomic_write_json, file_lock
+from mem_eval.common.timefmt import SHANGHAI_TZ
 from mem_eval_workbench.server.config import DEFAULT_SUT_REF, DEFAULT_SUT_REPO
 
 logger = logging.getLogger(__name__)
@@ -21,7 +21,6 @@ logger = logging.getLogger(__name__)
 SCHEDULE_FILENAME = ".daily-schedule.json"
 SCHEDULE_LOCK = ".daily-schedule.lock"
 TIME_HHMM_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
-SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 
 SAMPLING_PRESETS: tuple[dict[str, str], ...] = (
     {"id": "daily_422", "label": "422 题正式日评"},

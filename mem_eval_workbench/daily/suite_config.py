@@ -358,8 +358,8 @@ def _resolve_sampling_path(
     if kit_root:
         kit = Path(kit_root)
         candidates.append((kit / "configs" / "sampling" / sampling_path).resolve())
-        candidates.append((kit / "local-mini8" / sampling_path).resolve())
-    candidates.append((REPO_ROOT / "local-mini8" / sampling_path).resolve())
+        candidates.append((kit / "configs" / "sampling" / sampling_path.name).resolve())
+    candidates.append((REPO_ROOT / "configs" / "suites" / sampling_path).resolve())
     for candidate in candidates:
         if candidate.is_file():
             return candidate

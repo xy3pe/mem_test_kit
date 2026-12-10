@@ -19,31 +19,20 @@ from mem_eval.common.hashing import sha256_file
 IDENTITY_SCHEMA_VERSION = 1
 
 DEPLOYMENT_CONTRACT_PATH = "configs/deployment_contract.json"
-LEGACY_DEPLOYMENT_CONTRACT_PATH = "template/evaluation/configs/deployment_contract.json"
-
 METHOD_SOURCES_PATH = "configs/suites/method_sources.txt"
-LEGACY_METHOD_SOURCES_PATH = "template/evaluation/configs/method_sources.txt"
-
 DEPLOYMENT_METHOD_SOURCES_PATH = "configs/suites/method_sources.txt"
-LEGACY_DEPLOYMENT_METHOD_SOURCES_PATH = "evaluation/configs/method_sources.txt"
-
 METHOD_CONFIG_PATH = "configs/suites/longmemeval_0804.yml"
-LEGACY_METHOD_CONFIG_PATH = "evaluation/configs/longmemeval_0804.yml"
 
 DISTRIBUTION_ROOTS: tuple[str, ...] = (
     "mem_eval",
     "mem_eval_gateway",
+    "mem_eval_workbench",
     "configs",
-    "evaluation",
-    "gateway",
-    "runtime_tools_nightly_lme500",
-    "bootstrap/bootstrap",
 )
 
 MUTABLE_OVERLAY_FILES: set[str] = {
-    "evaluation/benchmark/data",
     "mem_eval/benchmark/data",
-    "runtime_tools_nightly_lme500/run.env",
+    "configs/local.env",
 }
 
 KEY_POOL_HMAC_LABEL = b"mem2-lme-runtime-policy-v1"
@@ -101,20 +90,12 @@ def resolve_relative_path(
 
 def resolve_method_sources_rel(deployment_root: str | Path) -> str:
     """Resolve the method-sources allowlist relative path under ``deployment_root``."""
-    return resolve_relative_path(
-        deployment_root,
-        DEPLOYMENT_METHOD_SOURCES_PATH,
-        LEGACY_DEPLOYMENT_METHOD_SOURCES_PATH,
-    )
+    return resolve_relative_path(deployment_root, DEPLOYMENT_METHOD_SOURCES_PATH)
 
 
 def resolve_method_config_rel(deployment_root: str | Path) -> str:
     """Resolve the method config YAML relative path under ``deployment_root``."""
-    return resolve_relative_path(
-        deployment_root,
-        METHOD_CONFIG_PATH,
-        LEGACY_METHOD_CONFIG_PATH,
-    )
+    return resolve_relative_path(deployment_root, METHOD_CONFIG_PATH)
 
 
 def read_method_sources(path: str | Path) -> tuple[str, ...]:
@@ -350,10 +331,6 @@ __all__ = [
     "DISTRIBUTION_ROOTS",
     "IDENTITY_SCHEMA_VERSION",
     "KEY_POOL_HMAC_LABEL",
-    "LEGACY_DEPLOYMENT_CONTRACT_PATH",
-    "LEGACY_DEPLOYMENT_METHOD_SOURCES_PATH",
-    "LEGACY_METHOD_CONFIG_PATH",
-    "LEGACY_METHOD_SOURCES_PATH",
     "METHOD_CONFIG_PATH",
     "METHOD_SOURCES_PATH",
     "MUTABLE_OVERLAY_FILES",

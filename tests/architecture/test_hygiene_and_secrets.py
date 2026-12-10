@@ -71,6 +71,32 @@ def scan_hardcoded_secrets(root: Path = REPO_ROOT) -> list[str]:
     return findings
 
 
+_PROD_IP_RX = re.compile(r"\b(?:113\.46\.219\.251|113\.47\.11\.30)\b")
+_PROD_IP_SCAN_PREFIXES = (
+    "mem_eval/",
+    "mem_eval_gateway/",
+    "mem_eval_workbench/",
+    "configs/",
+    "deploy/",
+    "scripts/",
+)
+
+
+def scan_hardcoded_prod_ips(root: Path = REPO_ROOT) -> list[str]:
+    """Reject hardcoded routine/production host IPs in code, configs, and deploy assets."""
+    findings: list[str] = []
+    for rel_path, abs_path in iter_repo_files(root):
+        if not rel_path.startswith(_PROD_IP_SCAN_PREFIXES):
+            continue
+        if abs_path.suffix not in _SECRET_SCAN_SUFFIXES:
+            continue
+        lines = abs_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        for line_no, line in enumerate(lines, start=1):
+            if _PROD_IP_RX.search(line):
+                findings.append(f"HARDCODED PROD IP: {rel_path}:{line_no}")
+    return findings
+
+
 class HygieneAndSecretsTest(unittest.TestCase):
     """Static hygiene, zero sys.path bypasses, secret scanning, and syntax checks."""
 
@@ -99,6 +125,51 @@ class HygieneAndSecretsTest(unittest.TestCase):
         findings = scan_hardcoded_secrets(REPO_ROOT)
         if findings:
             self.fail("\n".join(findings))
+
+    def test_no_hardcoded_prod_ips_in_code_or_configs(self) -> None:
+        findings = scan_hardcoded_prod_ips(REPO_ROOT)
+        if findings:
+            self.fail("\n".join(findings))
+
+    def test_method_sources_manifest_paths_exist(self) -> None:
+        manifest = REPO_ROOT / "configs" / "suites" / "method_sources.txt"
+        self.assertTrue(manifest.is_file())
+        missing: list[str] = []
+        for raw_line in manifest.read_text(encoding="utf-8").splitlines():
+            entry = raw_line.split("#", 1)[0].strip()
+            if not entry or entry.startswith("jiuwen_memory/"):
+                continue
+            if not (REPO_ROOT / entry).is_file():
+                missing.append(entry)
+        self.assertEqual(missing, [], f"Missing method_sources.txt paths: {missing}")
+
+    def test_fastapi_openapi_has_no_duplicate_operation_ids(self) -> None:
+        import tempfile
+        import warnings
+
+        from mem_eval_workbench.server.app import create_app
+        from mem_eval_workbench.server.config import WorkbenchConfig
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            base = Path(tmpdir)
+            app = create_app(
+                WorkbenchConfig(
+                    bench=base / "bench",
+                    sut=base / "sut",
+                    root=base / "tasks",
+                    daily_reports=base / "reports",
+                )
+            )
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                schema = app.openapi()
+            dup_warnings = [
+                str(item.message)
+                for item in caught
+                if "Duplicate Operation ID" in str(item.message)
+            ]
+            self.assertEqual(dup_warnings, [])
+            self.assertGreater(len(schema.get("paths", {})), 50)
 
     def test_pyproject_toml_is_valid(self) -> None:
         pyproject_path = REPO_ROOT / "pyproject.toml"

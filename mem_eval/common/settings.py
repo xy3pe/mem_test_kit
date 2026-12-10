@@ -168,7 +168,7 @@ def load_app_settings(
         sources[key] = src
         return val
 
-    api_base = _validate_url_setting(get("API_BASE", "https://113.46.219.251/v1"), "API_BASE")
+    api_base = _validate_url_setting(get("API_BASE", "https://llm.example.invalid/v1"), "API_BASE")
     judge_base = _validate_url_setting(get("JUDGE_BASE_URL", api_base), "JUDGE_BASE_URL")
     embed_base = _validate_url_setting(
         get("EMBED_BASE_URL", "http://127.0.0.1:11434/v1"), "EMBED_BASE_URL"
