@@ -27,6 +27,7 @@ class FeishuReportWebhookTests(unittest.TestCase):
         self.suite.write_text('{"trigger_source": "daily_schedule"}')
         (self.directory / "daily-summary.html").touch()
         server = ThreadingHTTPServer(("127.0.0.1", 0), feishu.ReportHandler)
+        self.server = server
         server.webhook = feishu.ReportWebhook(reports, "https://console.example/eval/",
                                               "https://open.feishu.cn/open-apis/bot/v2/hook/test")
         self.addCleanup(server.server_close)
@@ -87,6 +88,21 @@ class FeishuReportWebhookTests(unittest.TestCase):
         (self.directory / "daily-summary.json").write_text(json.dumps({"selection_groups": groups}))
         self.assertEqual(feishu.baseline_fields(self.directory),
                          ("A 123456abcdef / B 123456abcdef", "A 0.00% / B 暂无"))
+
+    def test_each_distinct_bot_gets_same_report_even_on_partial_failure(self):
+        first = "https://open.feishu.cn/open-apis/bot/v2/hook/first"
+        second = "https://open.feishu.cn/open-apis/bot/v2/hook/second"
+        self.server.webhook = feishu.ReportWebhook(self.directory.parent, "https://console.example",
+                                                   f"{first}\n{second}\n\n{first}\n")
+        for rejected, expected in ((None, 204), (first, 502)):
+            with self.subTest(rejected=rejected):
+                self.send.reset_mock()
+                self.send.side_effect = lambda request, timeout: io.BytesIO(
+                    b'{"code":19024}' if request.full_url == rejected else b'{"code":0}')
+                self.assertEqual(self.post(self.event), expected)
+                calls = [call.args[0] for call in self.send.call_args_list]
+                self.assertCountEqual([req.full_url for req in calls], [first, second])
+                self.assertEqual(calls[0].data, calls[1].data)
 
     def test_only_scheduled_completion_after_summary_exists(self):
         self.assertEqual(self.post({"event": "daily_update_degraded"}), 204)

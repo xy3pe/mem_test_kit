@@ -4,6 +4,8 @@ import json
 import logging
 import os
 import re
+from concurrent.futures import ThreadPoolExecutor
+from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import URLError
@@ -50,11 +52,13 @@ class ReportWebhook:
         if (base.scheme not in {"https", "http"} or not base.hostname
                 or base.username is not None or base.query or base.fragment):
             raise ValueError("Invalid console base URL")
-        if not re.fullmatch(r"https://open\.feishu\.cn/open-apis/bot/v2/hook/[A-Za-z0-9-]+", webhook):
+        urls = tuple(dict.fromkeys(line.strip() for line in webhook.splitlines() if line.strip()))
+        if not urls or not all(re.fullmatch(r"https://open\.feishu\.cn/open-apis/bot/v2/hook/[A-Za-z0-9-]+", url)
+                               for url in urls):
             raise ValueError("Invalid Feishu bot URL")
         self.reports = reports
         self.console = console.rstrip("/")
-        self.webhook = webhook
+        self.webhooks = urls
 
     def deliver(self, event: dict) -> None:
         if event.get("event") != "daily_evaluation_completed":
@@ -86,16 +90,30 @@ class ReportWebhook:
             ],
         }
         body = json.dumps({"msg_type": "post", "content": {"post": {"zh_cn": post}}}, ensure_ascii=False)
-        request = Request(self.webhook, data=body.encode(), headers={"Content-Type": "application/json"})
+        failures = []
+        with ThreadPoolExecutor() as pool:
+            requests = [pool.submit(self._send, url, body.encode()) for url in self.webhooks]
+            for recipient, future in enumerate(requests, start=1):
+                try:
+                    future.result()
+                except FeishuRejected as exc:
+                    failures.append(f"recipient {recipient}: {exc}")
+                else:
+                    logging.info("Delivered daily report %s to recipient %d", batch, recipient)
+        if failures:
+            raise FeishuRejected(", ".join(failures))
+
+    @staticmethod
+    def _send(url: str, body: bytes) -> None:
+        request = Request(url, data=body, headers={"Content-Type": "application/json"})
         try:
             with urlopen(request, timeout=6) as response:
                 receipt = json.load(response)
-        except (OSError, URLError, ValueError) as exc:
+        except (OSError, URLError, ValueError, HTTPException) as exc:
             raise FeishuRejected(type(exc).__name__) from None
         code = receipt.get("code") if isinstance(receipt, dict) else None
         if type(code) is not int or code != 0:
             raise FeishuRejected(f"code={code}" if type(code) is int else "Invalid receipt")
-        logging.info("Delivered daily report %s", batch)
 
 
 class ReportHandler(BaseHTTPRequestHandler):
