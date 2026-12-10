@@ -57,6 +57,7 @@
 - `canonical_method_profile.py` 定义 Agent Memory 单一开放式纯方法真源（`base_preset + feature_packs + sparse overrides`），支持 8 个能力包联动/互斥、完整 YAML 与相对基线 Diff 双向同步、画布投影及 `run.py` 统一编译。
 - `sut_schema.py` 以零代码执行方式只读解析被测仓静态 `config_schema.json`（过滤部署与密钥字段），缺失或损坏时回退内置 Schema。
 - `console_ops.py` 封装 `daily_prune` 磁盘清理（默认 dry-run）与回归门禁 Webhook 策略持久化及环境变量透传。
+- `feishu_report_webhook.py` 接收现有完成事件，核对批次归档并将定时日报链接发送至飞书群。
 - 控制台选择的引擎属于任务方法配置。装配时校验工厂名、绑定同一套评测组件，存储后端由任务环境另行提供。
 - `console_sampling.py` 从日评 YAML 读取样本目录，校验所选来源和维度的配额，并构造独立的子集抽样契约。
 - `console_environment.py` 读取控制台部署目录、解释器元信息和竞品 checkout，校验任务的执行机、Python 环境与后端组合。
