@@ -294,6 +294,15 @@ def check_ephemeral_docker_ready(
     return True, f"docker ready, image={resolved_image}"
 
 
+def _prepare_bind_mount_dir(data_dir: Path) -> None:
+    """Create /bench-data subdirectories and keep the mount root traversable by uid 1000."""
+    for sub in ("redis", "elasticsearch", "milvus"):
+        (data_dir / sub).mkdir(parents=True, exist_ok=True)
+    # Console processes run under umask 0077; Elasticsearch runs as uid 1000 inside
+    # the container and needs execute access on the /bench-data bind-mount root.
+    os.chmod(data_dir, 0o755)
+
+
 @contextmanager
 def ephemeral_backend(
     run_dir: Path,
@@ -336,18 +345,15 @@ def ephemeral_backend(
     volume_name: str | None = None
     if seed_data_dir is not None:
         data_dir = Path(seed_data_dir).resolve()
-        for sub in ("redis", "elasticsearch", "milvus"):
-            (data_dir / sub).mkdir(parents=True, exist_ok=True)
+        _prepare_bind_mount_dir(data_dir)
         mount_spec = f"type=bind,source={data_dir},target=/bench-data"
     elif data_dir_override is not None:
         data_dir = Path(data_dir_override).resolve()
-        for sub in ("redis", "elasticsearch", "milvus"):
-            (data_dir / sub).mkdir(parents=True, exist_ok=True)
+        _prepare_bind_mount_dir(data_dir)
         mount_spec = f"type=bind,source={data_dir},target=/bench-data"
     elif keep_data:
         data_dir = run_root / "backend-data"
-        for sub in ("redis", "elasticsearch", "milvus"):
-            (data_dir / sub).mkdir(parents=True, exist_ok=True)
+        _prepare_bind_mount_dir(data_dir)
         mount_spec = f"type=bind,source={data_dir},target=/bench-data"
     else:
         volume_name = f"mem2-vol-{slug}-{suffix}"
