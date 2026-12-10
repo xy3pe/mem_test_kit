@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
 import fcntl
 import json
 import math
 import os
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
-import sys
 from tempfile import NamedTemporaryFile
-from typing import Any, Iterator, Mapping
+from typing import Any
 from urllib.parse import urlsplit
 
 ALERT_POLICY_FILE = "alert-policy.json"
@@ -121,26 +122,22 @@ def alert_env_overrides(root: Path | None) -> dict[str, str]:
 
 
 def run_maintenance_prune(
-    kit: Path,
     reports_root: Path,
     *,
+    prune_fn: Callable[..., dict[str, Any]],
     keep_days: int = 7,
     apply: bool = False,
     skip_backend: bool = False,
 ) -> dict[str, Any]:
     """Dry-run or apply daily_prune.prune_reports_root safely from the console."""
-    if type(keep_days) is not int or not (1 <= keep_days <= 365):
+    if isinstance(keep_days, bool) or not isinstance(keep_days, int) or not 1 <= keep_days <= 365:
         raise ValueError("keep_days 必须是 1 至 365 的整数")
-    if type(apply) is not bool or type(skip_backend) is not bool:
+    if not isinstance(apply, bool) or not isinstance(skip_backend, bool):
         raise ValueError("apply 与 skip_backend 必须是布尔值")
-    local_dir = str(Path(kit).resolve() / "local-mini8")
-    if local_dir not in sys.path:
-        sys.path.insert(0, local_dir)
-    import daily_prune
     from . import daily_console as tasks_mod
 
     try:
-        return daily_prune.prune_reports_root(
+        return prune_fn(
             Path(reports_root).resolve(),
             keep_days=keep_days,
             apply=apply,
@@ -149,3 +146,23 @@ def run_maintenance_prune(
     except SystemExit as exc:
         msg = str(exc).strip() or "当前已有例行评测或磁盘清理正在执行，请稍后再试"
         raise tasks_mod.Conflict(msg) from exc
+
+
+_BACKEND_FACTORY: ContextVar[Callable[..., Any] | None] = ContextVar(
+    "_BACKEND_FACTORY", default=None
+)
+
+
+def get_backend_factory() -> Callable[..., Any] | None:
+    """Return the scoped ephemeral backend factory injected by the workbench."""
+    return _BACKEND_FACTORY.get()
+
+
+@contextmanager
+def use_backend_factory(factory: Callable[..., Any]) -> Iterator[None]:
+    """Scoped context manager injecting the ephemeral backend factory from workbench."""
+    token = _BACKEND_FACTORY.set(factory)
+    try:
+        yield
+    finally:
+        _BACKEND_FACTORY.reset(token)

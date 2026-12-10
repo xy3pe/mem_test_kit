@@ -5,8 +5,6 @@ import unittest
 from template.evaluation.control.finalize import reason_for
 
 
-
-
 class AttemptHealthTests(unittest.TestCase):
     def test_memory_content_with_failed_is_healthy(self) -> None:
         line = (

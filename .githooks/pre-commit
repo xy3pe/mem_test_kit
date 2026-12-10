@@ -2,7 +2,7 @@
 # Opt-in pre-commit hook (enable with: git config core.hooksPath .githooks)
 set -euo pipefail
 
-STAGED_SH="$(git diff --cached --name-only --diff-filter=ACMR -- '*.sh' 'mem2-lme' '.githooks/pre-commit' || true)"
+STAGED_SH="$(git diff --cached --name-only --diff-filter=ACMR -- '*.sh' '.githooks/pre-commit' || true)"
 if [[ -n "$STAGED_SH" ]]; then
   while IFS= read -r f; do
     [[ -f "$f" ]] && bash -n "$f"

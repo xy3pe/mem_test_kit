@@ -21,3 +21,4 @@ template/evaluation/benchmark/data/*.json
 .codex-staging-locomo-latest/
 docs/ali-api-key.txt
 local-mini8/local.env
+local-mini8/reports/

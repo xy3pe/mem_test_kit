@@ -29,7 +29,7 @@ mem2-eval-launch-gate/            项目本地启动前评测规格与门禁 ski
 mem2-run-health/                  项目本地只读运行健康检查 skill
 ```
 
-过渡期禁区：`template/evaluation/core/`、`template/runtime_tools/` 与根目录 `mem2-lme` + `*.sh` 属于第一代待退役套件（只减不增）；所有新能力按整改方案归属目标模块，禁止继续堆入巨型文件。
+过渡期禁区：`template/evaluation/core/` 属于待合并的过渡层（只减不增）；第一代夜跑套件（根 `mem2-lme` + `*.sh`、`template/runtime_tools/`、`template/bootstrap_bootstrap/`）已在 Phase 75 退役；所有新能力按整改方案归属目标模块，禁止继续堆入巨型文件。
 
 ## 架构不变量
 

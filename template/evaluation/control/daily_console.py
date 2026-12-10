@@ -1315,15 +1315,6 @@ def sut_tags(sut, revision):
     ).splitlines()
 
 
-def _load_ephemeral_backend(kit):
-    local_dir = str(kit / "local-mini8")
-    if local_dir not in sys.path:
-        sys.path.insert(0, local_dir)
-    from backend_container import ephemeral_backend
-
-    return ephemeral_backend
-
-
 def execute(folder, kit, bench, sut):
     from contextlib import nullcontext
 
@@ -1434,8 +1425,13 @@ def execute(folder, kit, bench, sut):
                         )
                     elif reuse_policy.allow_write:
                         snapshot_staging_dir = run / ".history-snapshot-staging"
+        from . import console_ops
+
+        factory = console_ops.get_backend_factory()
+        if use_ephemeral and factory is None:
+            raise RuntimeError("ephemeral-docker requires backend_factory injected by workbench")
         backend_ctx = (
-            _load_ephemeral_backend(kit)(
+            factory(
                 run,
                 target_id=f"console-{task['id'][:8]}",
                 image=selected.get("backend_image") or None,

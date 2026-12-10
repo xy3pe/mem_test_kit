@@ -1,13 +1,13 @@
 """Regression tests for persisted cross-version replies and mixed embedding batches."""
 import json
 import os
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
-from evaluation.model_access.common_call import HttpResponse
 import response_transport as cache
+from evaluation.model_access.common_call import HttpResponse
 
 
 class FakeUpstream:
@@ -26,8 +26,11 @@ class FakeUpstream:
             message = {"content": self.content}
             if self.reasoning:
                 message["reasoning_content"] = "unexpected"
-            doc = {"id": "full-response", "choices": [{"message": message, "finish_reason": "stop"}],
-                   "usage": {"prompt_tokens": 12, "completion_tokens": 2, "total_tokens": 14}}
+            doc = {
+                "id": "full-response",
+                "choices": [{"message": message, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 12, "completion_tokens": 2, "total_tokens": 14},
+            }
         return HttpResponse(200, {}, json.dumps(doc).encode())
 
 
@@ -53,13 +56,27 @@ class CacheIntegrationTest(unittest.TestCase):
             store.close()
 
     def chat(self, limit=65536):
-        return self.transport.post_json("http://example.invalid/v1/chat/completions", headers={
-            "X-Mem2-Stage": "answer", "X-Mem2-Cache-Profile": "exact-chat-v1"}, payload={
-            "model": cache.MODEL, "messages": [{"role": "user", "content": "hi"}], "max_tokens": limit}, timeout=1)
+        return self.transport.post_json(
+            "http://example.invalid/v1/chat/completions",
+            headers={
+                "X-Mem2-Stage": "answer",
+                "X-Mem2-Cache-Profile": "exact-chat-v1",
+            },
+            payload={
+                "model": cache.MODEL,
+                "messages": [{"role": "user", "content": "hi"}],
+                "max_tokens": limit,
+            },
+            timeout=1,
+        )
 
     def embed(self, texts):
-        return self.transport.post_json("http://unit.invalid/v1/embeddings", headers={"X-Mem2-Stage":"embedding"},
-                                        payload={"model": "test", "input": texts}, timeout=1)
+        return self.transport.post_json(
+            "http://unit.invalid/v1/embeddings",
+            headers={"X-Mem2-Stage": "embedding"},
+            payload={"model": "test", "input": texts},
+            timeout=1,
+        )
 
     def test_restarts_preserve_full_response_and_changed_request_misses(self):
         first = self.chat()

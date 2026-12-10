@@ -861,7 +861,7 @@ def finalize_experiment(
             store, run_id, expected, snapshot=snapshot
         )
         summary = summarize_run(
-            exp, dataset_path, expected_sample_ids, run_id
+            exp, dataset_path, expected_sample_ids, run_id, tasks=store.list_tasks(run_id)
         )
         _strict_summary(summary, len(expected))
         verification = verify_completed_run(

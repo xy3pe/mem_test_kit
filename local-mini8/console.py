@@ -761,15 +761,13 @@ class Handler(BaseHTTPRequestHandler):
                     pass
                 return self.respond(200, resolved)
             if post and path == "/api/maintenance/prune":
-                keep_days = body.get("keep_days", 7)
-                apply_flag = body.get("apply", False)
-                skip_backend = body.get("skip_backend", False)
+                from daily_prune import prune_reports_root
                 res = console_ops.run_maintenance_prune(
-                    KIT,
                     _daily_reports_root(self.server),
-                    keep_days=keep_days,
-                    apply=apply_flag,
-                    skip_backend=skip_backend,
+                    prune_fn=prune_reports_root,
+                    keep_days=body.get("keep_days", 7),
+                    apply=body.get("apply", False),
+                    skip_backend=body.get("skip_backend", False),
                 )
                 return self.respond(200, res)
             if path == "/api/alerts/policy":
@@ -1665,7 +1663,9 @@ def main():
     bench = args.bench.resolve()
     sut = args.sut.resolve()
     if args.action == "worker":
-        return tasks.execute(args.task_dir.resolve(), KIT, bench, sut)
+        from backend_container import ephemeral_backend
+        with console_ops.use_backend_factory(ephemeral_backend):
+            return tasks.execute(args.task_dir.resolve(), KIT, bench, sut)
     os.umask(0o077)
     root = args.root.resolve()
     root.mkdir(mode=0o700, exist_ok=True, parents=True)

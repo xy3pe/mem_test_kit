@@ -1,12 +1,12 @@
 import ast
 import hashlib
-from pathlib import Path
 import unittest
+from pathlib import Path
 
 
 class LatestPackageLayoutTests(unittest.TestCase):
     def test_e2e_runner_imports_public_jiuwen_memory_config(self) -> None:
-        root = Path(__file__).resolve().parents[1]
+        root = Path(__file__).resolve().parents[3]
         source = (root / "template/evaluation/scripts/run_e2e_eval.py").read_text(
             encoding="utf-8"
         )
@@ -14,7 +14,7 @@ class LatestPackageLayoutTests(unittest.TestCase):
         self.assertNotIn('import_module("config.config")', source)
 
     def test_sut_adapter_uses_current_security_api(self) -> None:
-        root = Path(__file__).resolve().parents[1]
+        root = Path(__file__).resolve().parents[3]
         source = (root / "template/evaluation/sut/harness.py").read_text(
             encoding="utf-8"
         )
@@ -27,7 +27,7 @@ class LatestPackageLayoutTests(unittest.TestCase):
         self.assertNotIn("memory_api_impl import build_kernel", source)
 
     def test_construction_llm_attempt_keys_match_current_sut(self) -> None:
-        root = Path(__file__).resolve().parents[1]
+        root = Path(__file__).resolve().parents[3]
         config = (
             root / "template/evaluation/configs/longmemeval_0804.yml"
         ).read_text(encoding="utf-8")
@@ -36,7 +36,7 @@ class LatestPackageLayoutTests(unittest.TestCase):
             self.assertIn(f"{component}_max_attempts: 1", config)
 
     def test_gitcode91p8_answer_prompt_keeps_rrf_formatter_order(self) -> None:
-        root = Path(__file__).resolve().parents[1]
+        root = Path(__file__).resolve().parents[3]
         source = (
             root / "template/evaluation/metrics/mem0_longmemeval_prompt.py"
         ).read_text(encoding="utf-8")
@@ -60,33 +60,19 @@ class LatestPackageLayoutTests(unittest.TestCase):
         self.assertNotIn("sort_search_results_newest_first(search_results)", formatter)
 
     def test_completed_results_publish_only_after_final_gate(self) -> None:
-        root = Path(__file__).resolve().parents[1]
-        finalize = (root / "template/runtime_tools/finalize.sh").read_text(
-            encoding="utf-8"
-        )
+        root = Path(__file__).resolve().parents[3]
         control = (root / "template/evaluation/control/finalize.py").read_text(
             encoding="utf-8"
         )
-        self.assertIn("scheduler finalize", finalize)
-        self.assertIn("evaluation.scripts.evalctl", finalize)
         self.assertIn('(exp / "EXPERIMENT_COMPLETE").touch()', control)
-        self.assertIn('str(publish_script), str(exp)', control)
+        self.assertIn("str(publish_script), str(exp)", control)
         self.assertLess(
             control.index('(exp / "EXPERIMENT_COMPLETE").touch()'),
-            control.index('str(publish_script), str(exp)'),
+            control.index("str(publish_script), str(exp)"),
         )
 
-    def test_archive_contains_exact_memory_unit_exports(self) -> None:
-        root = Path(__file__).resolve().parents[1]
-        source = (
-            root / "template/runtime_tools/package_completed_run.py"
-        ).read_text(encoding="utf-8")
-        self.assertIn('"pre_dedup_candidates.jsonl.gz"', source)
-        self.assertIn('"persisted_memory_units.jsonl.gz"', source)
-        self.assertIn('"retrieval_audit.jsonl.gz"', source)
-
     def test_method_source_allowlist_tracks_current_evaluation_modules(self) -> None:
-        root = Path(__file__).resolve().parents[1]
+        root = Path(__file__).resolve().parents[3]
         sources = (
             root / "template/evaluation/configs/method_sources.txt"
         ).read_text(encoding="utf-8").splitlines()
@@ -94,18 +80,6 @@ class LatestPackageLayoutTests(unittest.TestCase):
         for relative in sources:
             if relative.startswith("evaluation/"):
                 self.assertTrue((root / "template" / relative).is_file(), relative)
-
-    def test_redis_aof_is_durable_outside_run_runtime(self) -> None:
-        root = Path(__file__).resolve().parents[1]
-        launch = (root / "template/runtime_tools/launch.sh").read_text(
-            encoding="utf-8"
-        )
-        config = (root / "config.env.example").read_text(encoding="utf-8")
-        self.assertIn('REDIS_DATA_DIR=$CACHE_ROOT/memory-store/redis-aof', config)
-        self.assertIn('--dir "$REDIS_DATA_DIR"', launch)
-        self.assertIn('--appendonly "$REDIS_APPENDONLY"', launch)
-        self.assertIn("--appendfsync everysec", launch)
-        self.assertNotIn('$EXP/runtime/redis-data', launch)
 
 
 if __name__ == "__main__":

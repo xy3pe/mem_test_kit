@@ -73,7 +73,7 @@ def scan_hardcoded_secrets(root: Path = REPO_ROOT) -> list[str]:
     """Scan repository text files for leaked API keys or private keys."""
     findings: list[str] = []
     for rel_path, abs_path in iter_repo_files(root):
-        if abs_path.suffix not in _SECRET_SCAN_SUFFIXES and abs_path.name != "mem2-lme":
+        if abs_path.suffix not in _SECRET_SCAN_SUFFIXES:
             continue
         if rel_path == "tests/architecture/test_hygiene_and_secrets.py":
             continue
@@ -129,7 +129,7 @@ class HygieneAndSecretsTest(unittest.TestCase):
             self.skipTest("bash not available in PATH")
         errors: list[str] = []
         for rel_path, abs_path in iter_repo_files(REPO_ROOT):
-            if abs_path.suffix == ".sh" or rel_path in {"mem2-lme", ".githooks/pre-commit"}:
+            if abs_path.suffix == ".sh" or rel_path == ".githooks/pre-commit":
                 proc = subprocess.run(
                     ["bash", "-n", str(abs_path)],
                     capture_output=True,

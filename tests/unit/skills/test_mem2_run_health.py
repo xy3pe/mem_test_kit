@@ -5,16 +5,15 @@ import importlib.util
 import io
 import json
 import re
-import statistics
 import shlex
+import statistics
 import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 
-
 SCRIPT_PATH = (
-    Path(__file__).resolve().parents[1]
+    Path(__file__).resolve().parents[3]
     / "mem2-run-health"
     / "scripts"
     / "check_mem2_run.py"

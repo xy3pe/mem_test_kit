@@ -31,11 +31,9 @@ done < <(find . -maxdepth 4 -type f -name '*.sh' \
   -not -path './work/*' \
   -not -path './cache/*' \
   -print0)
-for extra_sh in ./mem2-lme ./.githooks/pre-commit; do
-  if [[ -f "$extra_sh" ]]; then
-    bash -n "$extra_sh"
-  fi
-done
+if [[ -f ./.githooks/pre-commit ]]; then
+  bash -n ./.githooks/pre-commit
+fi
 
 echo "==> [2/4] Frontend & test JS/CJS syntax check (node --check)"
 if command -v node >/dev/null 2>&1; then
