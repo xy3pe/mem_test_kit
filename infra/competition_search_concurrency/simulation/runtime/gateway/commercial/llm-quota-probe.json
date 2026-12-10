@@ -1,5 +1,0 @@
-{
-  "model": "qwen3.8-max-0902",
-  "messages": [{"role": "user", "content": "health check"}],
-  "max_tokens": 1
-}

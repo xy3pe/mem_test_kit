@@ -1,0 +1,137 @@
+"""Pure evaluation metrics, canonical reports, latency, cache stats, and failure diagnosis."""
+
+from __future__ import annotations
+
+from mem_eval.metrics.add_usage import collect_add_usage, sum_add_usage
+from mem_eval.metrics.cache_stats import (
+    DEFAULT_CACHE_STAGES,
+    CacheAggregation,
+    aggregate_cache_events,
+    compute_hit_rate_percent,
+    parse_cache_events,
+)
+from mem_eval.metrics.context_tokens import ENCODING_NAME, count_context_tokens
+from mem_eval.metrics.daily_metrics import (
+    build_daily_metrics_snapshot,
+    write_daily_metrics_report,
+)
+from mem_eval.metrics.evaluation_report import (
+    CANONICAL_CUTOFFS,
+    REPORT_SCHEMA_VERSION,
+    QueryEvaluation,
+    build_evaluation_report,
+    render_evaluation_markdown,
+    summarize_primary_scores,
+    write_evaluation_report,
+)
+from mem_eval.metrics.failure_diagnosis import (
+    FAILURE_DISPLAY_ORDER,
+    FAILURE_TAXONOMY,
+    DiagnosisInput,
+    diagnose_question,
+    extract_gold_events,
+    extract_history_build_index,
+    failure_label,
+    failure_tone,
+    is_failed_or_imperfect,
+    normalize_agent_memory_contexts,
+    normalize_competitor_contexts,
+    summarize_failure_diagnoses,
+)
+from mem_eval.metrics.ir_metrics import (
+    average_precision,
+    evidence_source_recall_at_k,
+    ir_metrics,
+    ndcg_at_k,
+    precision_at_k,
+    recall_at_k,
+    reciprocal_rank,
+)
+from mem_eval.metrics.latency_stats import (
+    DEFAULT_LATENCY_GATE_MIN_DELTA_MS,
+    DEFAULT_LATENCY_GATE_MIN_SAMPLES,
+    HISTORY_LENGTH_BUCKETS,
+    LatencyGateInput,
+    WriteHistoryInput,
+    classify_write_history,
+    compute_distribution,
+    compute_relative_increase_pct,
+    evaluate_latency_gate,
+    history_length_bucket,
+)
+from mem_eval.metrics.llm_judge import (
+    GENERIC_PROMPT_PROFILE,
+    LONGMEMEVAL_PROMPT_PROFILE,
+    JudgeCallContext,
+    JudgeFailureClass,
+    JudgeParseError,
+    LLMJudge,
+    current_judge_call_context,
+    judge_call_boundary,
+)
+from mem_eval.metrics.perf_metrics import perf_metrics
+from mem_eval.metrics.qa_metrics import JudgeFn, qa_accuracy
+from mem_eval.metrics.run_summary import distribution, summarize_run
+
+__all__ = [
+    "CANONICAL_CUTOFFS",
+    "DEFAULT_CACHE_STAGES",
+    "DEFAULT_LATENCY_GATE_MIN_DELTA_MS",
+    "DEFAULT_LATENCY_GATE_MIN_SAMPLES",
+    "ENCODING_NAME",
+    "FAILURE_DISPLAY_ORDER",
+    "FAILURE_TAXONOMY",
+    "GENERIC_PROMPT_PROFILE",
+    "HISTORY_LENGTH_BUCKETS",
+    "LONGMEMEVAL_PROMPT_PROFILE",
+    "REPORT_SCHEMA_VERSION",
+    "CacheAggregation",
+    "DiagnosisInput",
+    "JudgeCallContext",
+    "JudgeFailureClass",
+    "JudgeFn",
+    "JudgeParseError",
+    "LLMJudge",
+    "LatencyGateInput",
+    "QueryEvaluation",
+    "WriteHistoryInput",
+    "aggregate_cache_events",
+    "average_precision",
+    "build_daily_metrics_snapshot",
+    "build_evaluation_report",
+    "classify_write_history",
+    "collect_add_usage",
+    "compute_distribution",
+    "compute_hit_rate_percent",
+    "compute_relative_increase_pct",
+    "count_context_tokens",
+    "current_judge_call_context",
+    "diagnose_question",
+    "distribution",
+    "evaluate_latency_gate",
+    "evidence_source_recall_at_k",
+    "extract_gold_events",
+    "extract_history_build_index",
+    "failure_label",
+    "failure_tone",
+    "history_length_bucket",
+    "ir_metrics",
+    "is_failed_or_imperfect",
+    "judge_call_boundary",
+    "ndcg_at_k",
+    "normalize_agent_memory_contexts",
+    "normalize_competitor_contexts",
+    "parse_cache_events",
+    "perf_metrics",
+    "precision_at_k",
+    "qa_accuracy",
+    "recall_at_k",
+    "reciprocal_rank",
+    "render_evaluation_markdown",
+    "sum_add_usage",
+    "summarize_failure_diagnoses",
+    "summarize_primary_scores",
+    "summarize_run",
+    "write_daily_metrics_report",
+    "write_evaluation_report",
+]

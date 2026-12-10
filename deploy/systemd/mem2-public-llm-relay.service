@@ -1,0 +1,17 @@
+[Unit]
+Description=Mem2 Public LLM Relay Gateway
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/agent-memory/daily-bench/current
+EnvironmentFile=-/etc/mem2-public-llm-relay.env
+ExecStart=/home/agent-memory/daily-bench/current/.venv/bin/python -m mem_eval_gateway.public_relay
+Restart=on-failure
+RestartSec=5
+KillMode=control-group
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target

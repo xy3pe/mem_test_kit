@@ -1,0 +1,25 @@
+# `mem_eval_workbench/frontend` — Web 工作台前端（原生 ES Modules）
+
+零 Node 构建链、零打包器、零外部 CDN 的原生 ES Modules 前端，服务任务管理（`#/tasks`、`#/launch`、`#/suite/:batchId`、`#/task/:id`）、统一配置管理（`#/configs` / `#/profiles`、`#/profile-new`、`#/profile-copy/:id`、`#/profile-edit/:id`、`#/profile-diff`）、环境与运维（`#/environments`）、记忆检视（`#/storage`）与日评趋势（`#/daily`）。
+
+> 旧版 `#/config` / `#/copy` 单任务草稿页已按工程整改蓝图退役，路由自动重定向至 `#/configs` 或 `#/launch`；统一 `SystemProfile + ModelProfile` 工作台为唯一权威配置入口。
+
+## 目录结构
+
+| 路径 | 职责 |
+| --- | --- |
+| `index.html` | 主工作台入口（分层 CSS + `<script type="module" src="/static/js/main.js">`，零内联脚本） |
+| `styles/` | 分层样式：`tokens`、`base`、`layout`、`components*`、`pages-*`、`canvas`（每文件 `<= 380` 行） |
+| `js/main.js` | 应用启动、主题切换初始化与 Hash 路由装配 |
+| `js/core/` | 无副作用基础设施：`format`、`dom`、`cache`、`state`、`api`、`router` |
+| `js/components/` | 可复用组件：画布布局/渲染/交互、原生配置图、样本选择器、记忆方案编辑器、1D 扫描控件 |
+| `js/pages/` | 顶层视图：任务列表/详情/批次详情/发起评测、配置工作台、日评趋势、环境与运维、三栏记忆检视器 |
+| `explorer/` | 独立同源记忆检视子视图（MCP 实时模式与只读快照兼容），遵守 Apache 2.0 许可 |
+
+## 工程红线
+
+- 规模上限：生产 `.js` `<= 420` 行（硬上限 `450`）、`.css` `<= 380` 行（硬上限 `400`）。
+- 严格单向静态 ESM 依赖：`main.js -> pages/ -> components/ -> core/`，禁止断链与循环依赖。
+- 严格遵守 `default-src 'self'` CSP（零内联 `<script>` 与内联事件属性）；所有动态文本必须通过 `escapeHTML` 或 `textContent` 安全渲染。
+- 禁止硬编码真实生产主机 IP 或明文 API Key；默认模型端点从 `/api/defaults` 或 `/api/model-profiles` 读取。
+- 改动后必须执行 `node --check`（覆盖全部 `.js`/`.mjs`）与 `node --test tests/unit/mem_eval_workbench/frontend/test_*.mjs`。

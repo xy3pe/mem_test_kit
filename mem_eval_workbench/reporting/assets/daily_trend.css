@@ -1,0 +1,25 @@
+html.is-embed{
+  --bg:transparent;
+  --shadow-sm:none;
+}
+html.is-embed body{background:transparent;overflow-x:hidden}
+html.is-embed .topbar,html.is-embed header.page-head,html.is-embed footer{display:none!important}
+html.is-embed .embed-hide{display:none!important}
+html.is-embed main{max-width:none;margin:0;padding:0 0 8px}
+html.is-embed .toolbar{margin:0 0 14px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:11px 14px}
+html.is-embed .cards{margin:0 0 16px}
+html.is-embed h2{margin:20px 0 10px;font-size:15px;font-weight:650}
+html.is-embed h2::before{display:none}
+html.is-embed .chart-wrap{margin:0 0 16px}
+html.is-embed .scroll{margin:0 0 16px}
+html.is-embed .chip.active{background:#18181b;border-color:#18181b;color:#ffffff;font-weight:600}
+html.is-embed .card .val.val-accent{color:var(--ink)}
+.card-actions{display:flex;align-items:center;gap:10px;margin-top:10px;padding-top:9px;border-top:1px solid var(--line);font-size:12px;font-weight:600}
+.card-actions a{color:var(--accent)}
+th.col-sticky-r,td.col-sticky-r{position:sticky;right:0;z-index:2;white-space:nowrap;box-shadow:-1px 0 0 var(--line)}
+th.col-sticky-r{background:var(--surface-2);z-index:3}
+tbody tr td.col-sticky-r{background:var(--surface)}
+tbody tr:nth-child(even) td.col-sticky-r{background:var(--surface-2)}
+tbody tr:hover td.col-sticky-r{background:var(--surface-hover)}
+.subj-link{color:var(--ink);font-weight:600}
+.subj-link:hover{color:var(--accent)}

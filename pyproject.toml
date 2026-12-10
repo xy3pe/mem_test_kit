@@ -4,13 +4,16 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mem-eval-kit"
-version = "0.2.0"
+version = "0.3.0"
 description = "Multi-dataset memory evaluation control plane, gateway, daily runner, and web workbench."
 requires-python = ">=3.11"
 dependencies = [
     "pyyaml>=6.0,<7.0",
     "httpx>=0.28,<1.0",
     "tiktoken>=0.12,<1.0",
+    "fastapi>=0.115,<1.0",
+    "pydantic>=2.9,<3.0",
+    "uvicorn>=0.32,<1.0",
 ]
 
 [project.optional-dependencies]
@@ -37,22 +40,28 @@ dev = [
     "mypy>=1.14",
 ]
 
-# 国内机器可按需通过环境变量加速 uv：
-#   export UV_DEFAULT_INDEX=https://mirrors.aliyun.com/pypi/simple/
-# 不在仓库 pyproject.toml 中硬编码区域默认镜像，避免海外 GitHub Actions runner 回源慢或超时。
+[project.scripts]
+mem-eval = "mem_eval_workbench.cli.eval_cli:main"
+mem-daily = "mem_eval_workbench.cli.daily_cli:main"
+mem-workbench = "mem_eval_workbench.cli.workbench_cli:main"
 
-# 过渡期（Stage 0–3）显式发现 template/ 下的正式包，避免 flat-layout 多目录冲突；
-# Stage 4（Phase 78）物理归位后切换为 where = ["."], include = ["mem_eval*", "mem_eval_gateway*", "mem_eval_workbench*"]。
 [tool.setuptools.packages.find]
-where = ["template"]
-include = ["evaluation*", "gateway*"]
-exclude = ["evaluation.smoke_test*"]
+where = ["."]
+include = ["mem_eval*", "mem_eval_gateway*", "mem_eval_workbench*"]
+exclude = ["tests*"]
 
 [tool.setuptools.package-data]
-"evaluation.configs" = ["*.yml", "*.yaml", "*.json"]
+"mem_eval_workbench.reporting" = ["assets/*.css", "assets/*.js"]
+"mem_eval_workbench.frontend" = [
+    "*.html",
+    "styles/*.css",
+    "js/*.js",
+    "js/*/*.js",
+    "explorer/*",
+]
 
 [tool.pytest.ini_options]
-pythonpath = [".", "template", "local-mini8"]
+pythonpath = ["."]
 testpaths = ["tests"]
 addopts = "-ra -q"
 markers = [
@@ -72,7 +81,6 @@ extend-exclude = [
     "work",
     "cache",
     "datasets",
-    "local-mini8/reports",
     "__pycache__",
 ]
 
@@ -103,7 +111,6 @@ ignore = ["UP042"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "PLR0913"]
-"template/evaluation/smoke_test/**" = ["S101", "PLR0913"]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 12
@@ -126,6 +133,4 @@ exclude = [
     "^work/",
     "^cache/",
     "^datasets/",
-    "^local-mini8/reports/",
-    "^template/evaluation/core/",
 ]

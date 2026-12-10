@@ -1,11 +1,12 @@
 config.env
+configs/local.env
 docs/az-api.txt
+docs/ali-api-key.txt
 .env
-work/secrets/
 work/
+cache/
 formal91p8/
 formal91p8
-cache/
 *.log
 *.pid
 *.tgz
@@ -16,9 +17,7 @@ __pycache__/
 *.py[cod]
 .venv/
 .pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
 .DS_Store
-template/evaluation/benchmark/data/*.json
-.codex-staging-locomo-latest/
-docs/ali-api-key.txt
-local-mini8/local.env
-local-mini8/reports/

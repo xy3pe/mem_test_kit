@@ -1,8 +1,7 @@
-"""Repository hygiene gates: sys.path ratchet, secret scanning, TOML/Shell/JS syntax."""
+"""Zero-exception repository hygiene gates: zero sys.path hacks, secrets, syntax."""
 
 from __future__ import annotations
 
-import json
 import re
 import shutil
 import subprocess
@@ -11,8 +10,6 @@ import unittest
 from pathlib import Path
 
 from tests.architecture._repo_scan import REPO_ROOT, iter_repo_files
-
-SYS_PATH_BASELINE_PATH = Path(__file__).resolve().with_name("sys_path_baseline.json")
 
 _SYS_PATH_RX = re.compile(r"sys\.path\.(?:insert|append)|spec_from_file_location")
 
@@ -25,7 +22,7 @@ _SECRET_RX = re.compile(
 )
 
 _SECRET_SCAN_SUFFIXES = frozenset(
-    {".py", ".sh", ".js", ".css", ".yml", ".yaml", ".json", ".toml", ".md", ".env"}
+    {".py", ".sh", ".js", ".cjs", ".mjs", ".css", ".yml", ".yaml", ".json", ".toml", ".md", ".env"}
 )
 
 
@@ -45,28 +42,13 @@ def collect_sys_path_bypasses(root: Path = REPO_ROOT) -> dict[str, int]:
     return counts
 
 
-def evaluate_sys_path_ratchet(
-    counts: dict[str, int],
-    baseline: dict[str, int],
-) -> list[str]:
-    """Reject new or increased sys.path/importlib bypasses and flag stale baseline items."""
-    errors: list[str] = []
-    for rel_path, count in sorted(counts.items()):
-        if rel_path not in baseline:
-            errors.append(
-                f"NEW SYS.PATH/IMPORTLIB BYPASS: {rel_path} has {count} occurrence(s). "
-                "Use package imports instead of mutating sys.path."
-            )
-        elif count > baseline[rel_path]:
-            errors.append(
-                f"SYS.PATH REGRESSION: {rel_path} increased from {baseline[rel_path]} to {count}."
-            )
-    for rel_path in sorted(set(baseline) - set(counts)):
-        errors.append(
-            f"STALE SYS.PATH BASELINE: {rel_path} now has 0 occurrences; "
-            "remove it from sys_path_baseline.json."
-        )
-    return errors
+def format_sys_path_violations(counts: dict[str, int]) -> list[str]:
+    """Format violation messages for any sys.path/importlib bypass."""
+    return [
+        f"FORBIDDEN SYS.PATH/IMPORTLIB BYPASS: {rel_path} has {count} occurrence(s). "
+        "Use standard package imports instead."
+        for rel_path, count in sorted(counts.items())
+    ]
 
 
 def scan_hardcoded_secrets(root: Path = REPO_ROOT) -> list[str]:
@@ -90,23 +72,24 @@ def scan_hardcoded_secrets(root: Path = REPO_ROOT) -> list[str]:
 
 
 class HygieneAndSecretsTest(unittest.TestCase):
-    """Static hygiene, secret scanning, and syntax checks for repo assets."""
+    """Static hygiene, zero sys.path bypasses, secret scanning, and syntax checks."""
 
-    def test_sys_path_ratchet(self) -> None:
-        baseline: dict[str, int] = json.loads(SYS_PATH_BASELINE_PATH.read_text(encoding="utf-8"))
+    def test_zero_sys_path_or_spec_bypasses(self) -> None:
         counts = collect_sys_path_bypasses(REPO_ROOT)
-        errors = evaluate_sys_path_ratchet(counts, baseline)
+        errors = format_sys_path_violations(counts)
         if errors:
             self.fail("\n".join(errors))
 
-    def test_sys_path_ratchet_rejects_new_and_increased_usage(self) -> None:
-        errors = evaluate_sys_path_ratchet(
-            counts={"mem_eval/new_mod.py": 1, "local-mini8/daily_runner.py": 6},
-            baseline={"local-mini8/daily_runner.py": 5},
-        )
-        joined = "\n".join(errors)
-        self.assertIn("NEW SYS.PATH/IMPORTLIB BYPASS: mem_eval/new_mod.py", joined)
-        self.assertIn("SYS.PATH REGRESSION: local-mini8/daily_runner.py", joined)
+    def test_sys_path_checker_rejects_bypasses(self) -> None:
+        errors = format_sys_path_violations({"mem_eval/new_mod.py": 1})
+        self.assertIn("FORBIDDEN SYS.PATH/IMPORTLIB BYPASS: mem_eval/new_mod.py", "\n".join(errors))
+
+    def test_no_legacy_directories_remain(self) -> None:
+        for legacy in ("local-mini8", "template", "infra"):
+            self.assertFalse(
+                (REPO_ROOT / legacy).exists(),
+                f"Legacy directory '{legacy}/' must not exist in v2 clean architecture.",
+            )
 
     def test_secret_scanner_detects_leaked_key_pattern(self) -> None:
         fake_key = "sk-" + ("A1b2C3d4E5" * 3)
@@ -123,6 +106,8 @@ class HygieneAndSecretsTest(unittest.TestCase):
         self.assertIn("project", data)
         self.assertIn("ruff", data.get("tool", {}))
         self.assertIn("pytest", data.get("tool", {}))
+        scripts = data["project"].get("scripts", {})
+        self.assertEqual(set(scripts), {"mem-eval", "mem-daily", "mem-workbench"})
 
     def test_shell_scripts_pass_bash_syntax(self) -> None:
         if shutil.which("bash") is None:

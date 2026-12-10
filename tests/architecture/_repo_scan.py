@@ -23,12 +23,11 @@ SKIP_DIR_NAMES = frozenset(
         ".pytest_cache",
         ".ruff_cache",
         ".mypy_cache",
-        ".codex-staging-locomo-latest",
+        "mem_eval_kit.egg-info",
     }
 )
 
 SKIP_REL_PREFIXES = (
-    "local-mini8/reports",
     "work/",
     "cache/",
     "datasets/",
@@ -38,7 +37,7 @@ LOCAL_SECRET_FILES = frozenset(
     {
         "config.env",
         ".env",
-        "local-mini8/local.env",
+        "configs/local.env",
         "docs/az-api.txt",
         "docs/ali-api-key.txt",
     }
@@ -51,7 +50,7 @@ def iter_repo_files(root: Path = REPO_ROOT) -> Iterator[tuple[str, Path]]:
         rel_dir = Path(dirpath).relative_to(root).as_posix()
         kept_dirs: list[str] = []
         for dirname in sorted(dirnames):
-            if dirname in SKIP_DIR_NAMES:
+            if dirname in SKIP_DIR_NAMES or dirname.endswith(".egg-info"):
                 continue
             child_rel = dirname if rel_dir == "." else f"{rel_dir}/{dirname}"
             if any(
@@ -78,6 +77,4 @@ def count_lines(path: Path) -> int:
 def is_test_python_file(rel_path: str) -> bool:
     """Return True when ``rel_path`` is a test module."""
     name = Path(rel_path).name
-    return rel_path.startswith(("tests/", "template/evaluation/smoke_test/")) or name.startswith(
-        "test_"
-    )
+    return rel_path.startswith("tests/") or name.startswith("test_")
