@@ -12,6 +12,8 @@
    RunStore、SUT、发布和恢复的运行级不变量。
 4. [最终实施计划](longmemeval-implementation-plan.md)：Phase 0-7 的文件级实施、测试和回滚。
 5. [工程结构](engineering-structure.md)：目录归属、依赖方向和 `AGENTS.md` 层级。
+6. [全景工程整改设计方案](engineering-overhaul-design.md)：三顶层包物理隔离（`mem_eval` / `mem_eval_gateway` / `mem_eval_workbench`）、无用/重复代码清理与六阶段重构路线。
+7. [编码与工程规范](coding-standards.md)：Python/JS/CSS/Shell 规范、规模棘轮红线、异常与 API 契约、配置安全、存储留存与发布门禁。
 
 ## 当前系统摘要
 
@@ -39,6 +41,8 @@ YAML sampling
 | `longmemeval-final-architecture.md` | 运行、身份、Gateway、缓存、状态、发布和恢复不变量 |
 | `longmemeval-implementation-plan.md` | Phase 0-7 的 canonical 实施计划 |
 | `engineering-structure.md` | 目录边界、依赖方向、测试布局和 Agent 文档层级 |
+| `engineering-overhaul-design.md` | 全景工程整改目标架构、清理清单与六阶段迁移计划 |
+| `coding-standards.md` | Python/前端/Shell 编码规范、规模红线、安全、留存与发布门禁 |
 | `README.md` | 架构文档入口和当前状态摘要 |
 
 ## 文档规则

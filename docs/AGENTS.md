@@ -11,6 +11,8 @@
 | `architecture/evaluation-system-architecture-evolution.md` | 当前多数据集 canonical 架构、数据契约、YAML sampling、执行链和状态边界 |
 | `architecture/longmemeval-implementation-plan.md` | Phase 0-7 的文件级实施、验收和回滚计划 |
 | `architecture/engineering-structure.md` | 目录归属、依赖方向和各级 `AGENTS.md` 约定 |
+| `architecture/engineering-overhaul-design.md` | 全景工程整改设计方案、三顶层包隔离与六阶段落地路线 |
+| `architecture/coding-standards.md` | 编码规范、文件规模红线、异常/API 契约、安全、留存与测试发布门禁 |
 | `architecture/README.md` | canonical 文档入口和历史材料边界 |
 | `development/` | 每个 Phase 的执行指南、完备性门禁、最小充分测试和完成记录 |
 | `development/new-evaluation-system-implementation-roadmap.md` | 新测评系统 Phase 25-36 的统一顺序、依赖、门禁和 P00-P16 映射 |
