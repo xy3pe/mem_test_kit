@@ -528,7 +528,7 @@ def _default_model_profile_doc(kit: Path | None = None, bench: Path | None = Non
     emb_d = defaults.get("embedding") or {}
     env_map = effective_credential_env(os.environ, kit=kit, bench=bench)
     llm_model = _resolve_env_placeholder(llm_d.get("model"), "DeepSeek-V4.1-Flash-1017", env_map)
-    llm_url = _resolve_env_placeholder(llm_d.get("endpoint"), "http://113.46.219.251/v1", env_map)
+    llm_url = _resolve_env_placeholder(llm_d.get("endpoint"), "https://113.46.219.251/v1", env_map)
     llm_max_tokens = int(llm_d.get("max_tokens", 65536))
     llm_temp = float(llm_d.get("temperature", 0.0))
     llm_rpm = float(_resolve_env_placeholder(llm_d.get("rpm"), "45", env_map))

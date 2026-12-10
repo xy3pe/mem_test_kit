@@ -49,7 +49,7 @@ DEFAULT = {
     "backend_mode": "external",
     "sut_source": dict(sut_source.EMPTY_SUT_SOURCE),
     "name": "Agent Memory 单题验证", "sample": "one",
-    "endpoint": "http://113.46.219.251/v1", "model": "DeepSeek-V4.1-Flash-1017",
+    "endpoint": "https://113.46.219.251/v1", "model": "DeepSeek-V4.1-Flash-1017",
     "max_tokens": 4096, "workers": 1, "cutoff": 10, "infer": False,
     "classifier": "keyword", "rewrite": False, "redis_port": 16483,
     "es_port": 19200, "milvus_port": 19539, "overrides": {},

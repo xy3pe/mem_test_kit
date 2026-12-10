@@ -14,7 +14,7 @@ defaults:
   workers: "${MINI8_WORKERS:-32}"
   llm:
     model: "${MODEL_NAME:-DeepSeek-V4.1-Flash-1017}"
-    endpoint: "${API_BASE:-http://113.46.219.251/v1}"
+    endpoint: "${API_BASE:-https://113.46.219.251/v1}"
     max_tokens: 65536
     thinking_enabled: false
     reasoning_effort: ""
