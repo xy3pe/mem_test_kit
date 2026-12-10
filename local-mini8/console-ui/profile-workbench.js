@@ -759,9 +759,9 @@ async function profilesPage(gen, query, defaultsP, opts = {}) {
   function openModelProfileEditor(existing) {
     const isEdit = Boolean(existing);
     const baseRoles = existing?.roles || (modProfiles[0]?.roles) || {
-      construction_llm: { model: "DeepSeek-V4.1-Flash-1017", base_url: "http://113.46.219.251/v1", api_key_env: "CONSOLE_DEFAULT_API_KEY", max_tokens: 65536, temperature: 0, rpm: 45 },
-      qa_llm: { model: "DeepSeek-V4.1-Flash-1017", base_url: "http://113.46.219.251/v1", api_key_env: "CONSOLE_DEFAULT_API_KEY", max_tokens: 65536, temperature: 0, rpm: 45 },
-      judge_llm: { model: "DeepSeek-V4.1-Flash-1017", base_url: "http://113.46.219.251/v1", api_key_env: "CONSOLE_DEFAULT_API_KEY", max_tokens: 65536, temperature: 0, rpm: 45 },
+      construction_llm: { model: "DeepSeek-V4.1-Flash-1017", base_url: "https://113.46.219.251/v1", api_key_env: "CONSOLE_DEFAULT_API_KEY", max_tokens: 65536, temperature: 0, rpm: 45 },
+      qa_llm: { model: "DeepSeek-V4.1-Flash-1017", base_url: "https://113.46.219.251/v1", api_key_env: "CONSOLE_DEFAULT_API_KEY", max_tokens: 65536, temperature: 0, rpm: 45 },
+      judge_llm: { model: "DeepSeek-V4.1-Flash-1017", base_url: "https://113.46.219.251/v1", api_key_env: "CONSOLE_DEFAULT_API_KEY", max_tokens: 65536, temperature: 0, rpm: 45 },
       embedding: { model: "bge-m3:567m", base_url: "http://127.0.0.1:11434/v1", api_key_env: "", dimensions: 1024, max_batch: 64 },
       reranker: { enabled: false, model: "", base_url: "", api_key_env: "", dialect: "cohere" },
     };

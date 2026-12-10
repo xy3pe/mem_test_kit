@@ -17,7 +17,7 @@ from evaluation.control import console_profiles as profiles
 def _sample_model_payload(**overrides):
     base_llm = {
         "model": "DeepSeek-V4.1-Flash-1017",
-        "base_url": "http://113.46.219.251/v1",
+        "base_url": "https://113.46.219.251/v1",
         "api_key_env": "CONSOLE_DEFAULT_API_KEY",
         "max_tokens": 65536,
         "temperature": 0.0,
@@ -318,7 +318,7 @@ class ConsoleProfilesUnitTests(unittest.TestCase):
             )
             (bench / "mem_test_kit/local-mini8/local.env").write_text(
                 'export MODEL_NAME="DeepSeek-V4.1-Flash-1017"\n'
-                'export API_BASE="http://113.46.219.251/v1"\n'
+                'export API_BASE="https://113.46.219.251/v1"\n'
                 'export EMBED_MODEL_NAME="BAAI/bge-m3"  # inline comment\n'
                 'export EMBED_BASE_URL="https://api.siliconflow.cn/v1"\n'
                 'export EMBED_API_KEY="sk-embed-from-bench"\n',
