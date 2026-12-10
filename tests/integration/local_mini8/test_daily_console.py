@@ -781,6 +781,10 @@ class ConsoleTests(unittest.TestCase):
         d2_run.mkdir(parents=True)
         write_daily_report(rep_a, d1_run)
         write_daily_report(rep_b, d2_run)
+        # An archived standalone report predating the responsive table layout.
+        archived_path = d1_run / "daily_eval_report.html"
+        archived_html = b'<html><head><title>Archive</title></head><body><table id="q-detail-table"></table></body></html>'
+        archived_path.write_bytes(archived_html)
         write_daily_summary(build_daily_summary(daily_root / "2026-12-01"), daily_root / "2026-12-01")
         # Secret file inside run dir that must NEVER be served
         (d1_run / "runtime.sqlite3").write_bytes(b"secret-db")
@@ -845,7 +849,24 @@ class ConsoleTests(unittest.TestCase):
 
         code, _, body = get("/daily-reports/2026-12-01/agent_memory__baseline_top50/daily_eval_report.html")
         self.assertEqual(code, 200)
+        marker = b'<style id="daily-question-layout">'
+        self.assertEqual(body.count(marker), 1)
+        self.assertEqual(archived_path.read_bytes(), archived_html)
+        self.assertIn(marker, (d2_run / "daily_eval_report.html").read_bytes())
+        code, _, body = get("/daily-reports/2026-12-02/agent_memory__baseline_top50/daily_eval_report.html")
+        self.assertEqual(code, 200)
+        self.assertEqual(body.count(marker), 1)
         self.assertIn("每日评测报告", body.decode("utf-8"))
+
+        # The console also refreshes reports exported with an earlier layout.
+        old_layout = marker + b"/* old layout */</style><script>/* old script */</script>"
+        older_export = archived_html.replace(b"</head>", old_layout + b"</head>")
+        archived_path.write_bytes(older_export)
+        code, _, body = get("/daily-reports/2026-12-01/agent_memory__baseline_top50/daily_eval_report.html")
+        self.assertEqual(code, 200)
+        self.assertEqual(body.count(marker), 1)
+        self.assertNotIn(old_layout, body)
+        self.assertEqual(archived_path.read_bytes(), older_export)
 
         code, _, body = get("/daily-diffs/2026-12-01/agent_memory__baseline_top50/2026-12-02/agent_memory__baseline_top50")
         self.assertEqual(code, 200)

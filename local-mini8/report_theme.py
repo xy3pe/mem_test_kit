@@ -16,6 +16,76 @@ from typing import Any, Mapping, Sequence
 
 _SAFE_CSS_COLOR_RE = re.compile(r"^[#a-zA-Z0-9(),.%_\s-]+$")
 
+# Embedded in standalone subject reports and in the console response for archived reports.
+DAILY_QUESTION_LAYOUT = """<style id="daily-question-layout">
+@media screen {
+  main, .topbar-inner {max-width:1536px;padding-inline:clamp(12px,1vw,20px)}
+  :is(#s4,#s5) .wide-table :is(th,td) {
+    white-space:normal;overflow-wrap:anywhere;padding-inline:clamp(4px,.5vw,8px)
+  }
+  :is(#s4,#s5) .wide-table .col-sticky {width:20%;position:static}
+  :is(#s4,#s5) .hotspot-qid {max-width:100%;overflow-wrap:anywhere;text-align:left}
+  #s5 table:not(.wide-table) th:first-child {width:18%}
+  .q-toolbar .toolbar-actions {flex-wrap:wrap}
+  #q-detail-table {width:100%;table-layout:fixed}
+  #q-detail-table thead th, #q-detail-table .q-row > td {
+    position:static;min-width:0;padding:7px clamp(4px,.4vw,9px);
+    white-space:normal;overflow-wrap:anywhere;line-height:1.45;box-shadow:none
+  }
+  #q-detail-table .col-sticky-idx {width:4.5ch;max-width:none}
+  #q-detail-table th.col-sticky {width:14%}
+  #q-detail-table[data-view="all"] th.col-sticky {width:8%}
+  #q-detail-table thead th:nth-child(5) {width:7ch;white-space:nowrap}
+  #q-detail-table thead th:nth-child(7) {width:5.5ch}
+  #q-detail-table .badge {max-width:100%;white-space:normal;padding-inline:5px}
+  #q-detail-table .err-clip {display:block;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+  #q-detail-table .only-ov {display:block}
+  #q-detail-table:not([data-view="overview"]) .only-ov {display:none}
+  #q-detail-table .diag-body {position:static;max-width:none;overflow-wrap:anywhere}
+  #q-detail-table .q-perf-strip span {max-width:100%;white-space:normal;flex-wrap:wrap}
+
+  /* When the visible columns cannot be read side by side, keep each question
+     together and label its values with the same headings as the table. */
+  #q-detail-table.q-fields, #q-detail-table.q-fields > tbody {display:block}
+  #q-detail-table.q-fields > thead {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  #q-detail-table.q-fields .q-row:not([hidden]) {
+    display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8.5rem),1fr));
+    gap:6px 12px;padding:10px 12px;border-bottom:1px solid var(--line)
+  }
+  #q-detail-table.q-fields .q-row > td {
+    width:auto;max-width:none;text-align:left;border:0;padding:0;background:transparent
+  }
+  #q-detail-table.q-fields .q-row > td::before {
+    content:attr(data-heading);display:block;color:var(--muted);font-size:11.5px;font-weight:600
+  }
+  #q-detail-table.q-fields .diag-row:not([hidden]), #q-detail-table.q-fields .empty-filter-row:not([hidden]),
+  #q-detail-table.q-fields .diag-row > td, #q-detail-table.q-fields .empty-filter-row > td {display:block}
+}
+</style>
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+  const table = document.getElementById('q-detail-table');
+  if (!table?.tHead) return;
+  const panel = table.parentElement;
+  let labelled = false;
+  function fitQuestions() {
+    const width = panel.clientWidth;
+    const grouped = width < 920 || (width < 1440 && table.dataset.view === 'all');
+    if (grouped && !labelled) {
+      const headings = Array.from(table.tHead.rows[0].cells, th => th.textContent.trim());
+      table.querySelectorAll('tr.q-row').forEach(row => {
+        Array.from(row.cells).forEach((cell, i) => { cell.dataset.heading = headings[i]; });
+      });
+      labelled = true;
+    }
+    table.classList.toggle('q-fields', grouped);
+  }
+  new MutationObserver(fitQuestions).observe(table, {attributes:true, attributeFilter:['data-view']});
+  new ResizeObserver(fitQuestions).observe(panel);
+  fitQuestions();
+});
+</script>"""
+
 # Synchronous head script prevents dark-mode flash of unstyled content (FOUC).
 THEME_INIT_SCRIPT = (
     "<script>"

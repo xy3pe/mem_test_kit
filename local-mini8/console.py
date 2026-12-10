@@ -37,12 +37,15 @@ from report_config import CONFIG_FILENAME, render_report_config
 from daily_runner import build_daily_trend, render_daily_trend_markdown, write_daily_trend
 from daily_summary import build_task_comparison, render_daily_summary_html
 from daily_trend_html import render_daily_trend_html
-from report_theme import sanitize_json_value
+from report_theme import DAILY_QUESTION_LAYOUT, sanitize_json_value
 
 DATE_DIR_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:_\d{2}-\d{2}-\d{2})?$")
 RUN_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,160}$")
 REMOTE_USER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$")
 DAILY_REPORT_EXT_MIME = {"html": "text/html", "md": "text/plain", "json": "application/json"}
+_REPORT_LAYOUT = DAILY_QUESTION_LAYOUT.encode()
+_ARCHIVED_LAYOUT = re.compile(br'<style id="daily-question-layout">.*?</style>\s*<script>.*?</script>', re.DOTALL)
+SUBJECT_REPORT_ETAG = "config-link-v1-" + hashlib.sha256(_REPORT_LAYOUT).hexdigest()[:12]
 
 
 def _parse_public_origin(raw: str | None) -> tuple[str, str] | None:
@@ -450,6 +453,11 @@ def _inject_console_report_meta(
     if task_id and re.fullmatch(r"[a-f0-9]{32}", str(task_id)):
         tags.append(f'<meta name="mem2-console-task" content="{task_id}">')
     if config_href:
+        if b'id="q-detail-table"' in raw and _REPORT_LAYOUT not in raw:
+            head, end, body = raw.partition(b"</head>")
+            if end:
+                head = _ARCHIVED_LAYOUT.sub(b"", head, count=1)
+                raw = head + _REPORT_LAYOUT + b"\n" + end + body
         relative_href = f'href="{CONFIG_FILENAME}"'.encode()
         if relative_href in raw:
             # The task report also has an extensionless URL, where a sibling link resolves differently.
@@ -1433,7 +1441,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.report_config(_safe_daily_child(d_root, match[1], match[2]))
                 target = _safe_daily_child(d_root, match[1], match[2], f"daily_eval_report.{match[3]}")
                 resolved_tid = explorer.resolve_report_task(root, date=match[1], run_name=match[2]) if match[3] == "html" else ""
-                etag = _file_etag(target.stat(), f"config-link-v1-{resolved_tid or ''}" if match[3] == "html" else "")
+                etag = _file_etag(target.stat(), f"{SUBJECT_REPORT_ETAG}-{resolved_tid or ''}" if match[3] == "html" else "")
                 if _etag_matches(self.headers.get("If-None-Match"), etag):
                     return self._send_not_modified(etag, report=True)
                 data = target.read_bytes()
@@ -1460,7 +1468,7 @@ class Handler(BaseHTTPRequestHandler):
                 ext = match[2] or "html"
                 mime = {"html": "text/html", "md": "text/plain", "json": "application/json"}[ext]
                 target = folder / "run" / f"daily_eval_report.{ext}"
-                etag = _file_etag(target.stat(), f"config-link-v1-{match[1]}" if ext == "html" else "")
+                etag = _file_etag(target.stat(), f"{SUBJECT_REPORT_ETAG}-{match[1]}" if ext == "html" else "")
                 if _etag_matches(self.headers.get("If-None-Match"), etag):
                     return self._send_not_modified(etag, report=True)
                 data = target.read_bytes()

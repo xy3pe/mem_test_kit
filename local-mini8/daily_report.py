@@ -46,6 +46,7 @@ from latency_stats import (
     is_finite_number,
 )
 from report_theme import (
+    DAILY_QUESTION_LAYOUT,
     DATASET_LABELS,
     REPORT_THEME_CSS,
     TASK_FAMILY_LABELS,
@@ -4365,6 +4366,7 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
 <style>
 {REPORT_THEME_CSS}
 </style>
+{DAILY_QUESTION_LAYOUT}
 </head>
 <body>
 {topbar_html}
