@@ -1,0 +1,104 @@
+"""Translate the console's scheduled daily completion event to a Feishu bot message."""
+
+import json
+import logging
+import os
+import re
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.error import URLError
+from urllib.parse import urlsplit
+from urllib.request import Request, urlopen
+
+
+class FeishuRejected(Exception):
+    pass
+
+
+class ReportWebhook:
+    def __init__(self, reports: Path, console: str, webhook: str):
+        base = urlsplit(console)
+        if (base.scheme not in {"https", "http"} or not base.hostname
+                or base.username is not None or base.query or base.fragment):
+            raise ValueError("Invalid console base URL")
+        if not re.fullmatch(r"https://open\.feishu\.cn/open-apis/bot/v2/hook/[A-Za-z0-9-]+", webhook):
+            raise ValueError("Invalid Feishu bot URL")
+        self.reports = reports
+        self.console = console.rstrip("/")
+        self.webhook = webhook
+
+    def deliver(self, event: dict) -> None:
+        if event.get("event") != "daily_evaluation_completed":
+            return
+        batch = event.get("run_date")
+        if not isinstance(batch, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}(?:_[0-9]{2}-[0-9]{2}-[0-9]{2})?", batch):
+            raise ValueError("Invalid run date")
+        directory = self.reports / batch
+        suite = directory / ".console-suite" / "suite.json"
+        if not suite.is_file():
+            return
+        if json.loads(suite.read_text(encoding="utf-8")).get("trigger_source") != "daily_schedule":
+            return
+        if not (directory / "daily-summary.html").is_file():
+            raise FileNotFoundError("Scheduled summary unavailable")
+        statuses = {"succeeded": "成功", "failed": "失败", "time_boxed": "达到时间上限"}
+        status = statuses.get(event.get("status"))
+        if status is None:
+            raise ValueError("Unknown suite status")
+        link = f"{self.console}/daily-reports/{batch}/daily-summary.html"
+        message = f"Mem2 评测日报 · {batch[:10]}\n评测状态：{status}\n查看当日汇总：{link}"
+        body = json.dumps({"msg_type": "text", "content": {"text": message}}, ensure_ascii=False)
+        request = Request(self.webhook, data=body.encode(), headers={"Content-Type": "application/json"})
+        try:
+            with urlopen(request, timeout=6) as response:
+                receipt = json.load(response)
+        except (OSError, URLError, ValueError) as exc:
+            raise FeishuRejected(type(exc).__name__) from None
+        code = receipt.get("code") if isinstance(receipt, dict) else None
+        if type(code) is not int or code != 0:
+            raise FeishuRejected(f"code={code}" if type(code) is int else "Invalid receipt")
+        logging.info("Delivered daily report %s", batch)
+
+
+class ReportHandler(BaseHTTPRequestHandler):
+    timeout = 8
+
+    def do_POST(self):
+        if self.path != "/daily-report":
+            self.send_error(404)
+            return
+        if self.headers.get_content_type() != "application/json":
+            self.send_error(415)
+            return
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+            if not 0 < length <= 1024 * 1024:
+                self.send_error(413)
+                return
+            event = json.loads(self.rfile.read(length))
+            if not isinstance(event, dict):
+                raise ValueError("Expected JSON object")
+            self.server.webhook.deliver(event)
+        except (TypeError, ValueError):
+            self.send_error(400)
+            return
+        except FeishuRejected as exc:
+            logging.warning("Feishu delivery failed: %s", exc)
+            self.send_error(502)
+            return
+        except OSError as exc:
+            logging.warning("Daily report unavailable: %s", type(exc).__name__)
+            self.send_error(503)
+            return
+        self.send_response(204)
+        self.end_headers()
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
+    credential = Path(os.environ["CREDENTIALS_DIRECTORY"]) / "webhook"
+    webhook = ReportWebhook(Path(os.environ["REPORTS_ROOT"]), os.environ["CONSOLE_BASE_URL"],
+                            credential.read_text(encoding="utf-8").strip())
+    with ThreadingHTTPServer(("127.0.0.1", 18746), ReportHandler) as server:
+        server.webhook = webhook
+        server.serve_forever()

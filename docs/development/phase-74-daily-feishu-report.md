@@ -1,0 +1,18 @@
+# Phase 74 每日评测飞书报告通知
+
+状态：ready
+
+## 边界
+
+沿用[最终架构的收尾边界](../architecture/longmemeval-final-architecture.md)、[实施计划的运行策略](../architecture/longmemeval-implementation-plan.md)和[工程结构](../architecture/engineering-structure.md)。Phase 67 的告警策略已将通用 Webhook 传入例行执行器。线上控制台和执行器是两个有独立本地变更的 checkout。使用已有完成事件接入独立部署的飞书转换服务，保留原运行流程和两套 checkout。部署配置不参与方法身份。
+
+## 接口与文件
+
+- `template/evaluation/control/feishu_report_webhook.py` 处理回环 HTTP POST，将完成事件的完整 `run_date` 映射到控制台的 `/daily-reports/<run_date>/daily-summary.html`。读取已归档的 `.console-suite/suite.json` 的 `trigger_source` 确认控制台定时批次及汇总文件存在。其它事件及非定时批次返回 204。测试、手动运行和历史重建不推送。
+- `infra/mem2-feishu-report.service` 固定回环地址，通过 systemd credential 读取机器人地址。控制台基址、报告根目录和程序版本由部署配置提供。飞书超时小于执行器的 10 秒通知超时。应用回执仅整型 code 为零时成功，错误返回非 2xx 并记录脱敏错误，不自动重发。评测退出码不受影响。
+- `local-mini8/README.md` 说明现有 Webhook 策略如何使用转发地址，`template/evaluation/control/AGENTS.md` 记录模块职责。运行配置在服务器上，不提交机密。
+- `tests/integration/local_mini8/test_feishu_report_webhook.py` 覆盖本机 HTTP 请求、飞书载荷、成功与失败回执及错误隔离，禁用真实外网。用根目录的 uv 环境执行定向用例及全量 unittest。
+
+## 验收与回滚
+
+在目标机检查报告可访问、服务开机启用和控制台保存的 Webhook 策略；通过非消息事件验证连通性，正式投递由下一次定时批次完成触发。使用固定 commit 发布，无上游 SUT 改动，无数据迁移。还原告警策略并停用转发服务即可回滚。未决事项为零。
