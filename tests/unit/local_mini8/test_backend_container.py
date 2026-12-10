@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import stat
 import subprocess
 import sys
 import tempfile
@@ -363,6 +364,70 @@ class BackendContainerTests(unittest.TestCase):
         self.assertEqual(body["transient"]["cluster.routing.allocation.disk.watermark.flood_stage"], "1gb")
         entrypoint = (Path(__file__).resolve().parents[3] / "local-mini8" / "backend" / "entrypoint.sh").read_text(encoding="utf-8")
         self.assertIn("cluster.routing.allocation.disk.watermark.high", entrypoint)
+
+    def test_bind_mount_root_is_traversable_under_strict_umask(self) -> None:
+        observed_modes: list[int] = []
+
+        def fake_run(cmd, *, capture_output, text, check, timeout):
+            sub = cmd[1]
+            if sub == "ps":
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            if sub == "run":
+                for arg in cmd:
+                    if arg.startswith("type=bind,source=") and arg.endswith(",target=/bench-data"):
+                        src = Path(arg.split("source=", 1)[1].split(",target=", 1)[0])
+                        observed_modes.append(stat.S_IMODE(src.stat().st_mode))
+                return subprocess.CompletedProcess(cmd, 0, "cid-perm\n", "")
+            if sub == "inspect":
+                return subprocess.CompletedProcess(cmd, 0, "running healthy\n", "")
+            if sub == "port":
+                port_map = {
+                    "6379/tcp": "127.0.0.1:43001\n",
+                    "9200/tcp": "127.0.0.1:43002\n",
+                    "19530/tcp": "127.0.0.1:43003\n",
+                }
+                return subprocess.CompletedProcess(cmd, 0, port_map[cmd[3]], "")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        old_umask = os.umask(0o077)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                run_dir = Path(tmp) / "run_strict"
+                run_dir.mkdir()
+                staging_dir = run_dir / ".history-snapshot-staging"
+                seed_dir = run_dir / ".reused-backend-data"
+                seed_dir.mkdir(mode=0o700)
+
+                with mock.patch.object(subprocess, "run", side_effect=fake_run):
+                    with backend_container.ephemeral_backend(
+                        run_dir,
+                        target_id="override_perm",
+                        keep_data=True,
+                        data_dir_override=staging_dir,
+                        poll_interval=0.01,
+                    ):
+                        pass
+                    with backend_container.ephemeral_backend(
+                        run_dir,
+                        target_id="seed_perm",
+                        keep_data=False,
+                        seed_data_dir=seed_dir,
+                        poll_interval=0.01,
+                    ):
+                        pass
+                    with backend_container.ephemeral_backend(
+                        run_dir,
+                        target_id="keep_perm",
+                        keep_data=True,
+                        poll_interval=0.01,
+                    ):
+                        pass
+        finally:
+            os.umask(old_umask)
+
+        self.assertEqual(observed_modes, [0o755, 0o755, 0o755])
+        entrypoint = (MINI8_DIR / "backend" / "entrypoint.sh").read_text(encoding="utf-8")
+        self.assertIn("chmod 0755 /bench-data", entrypoint)
 
 
 if __name__ == "__main__":
