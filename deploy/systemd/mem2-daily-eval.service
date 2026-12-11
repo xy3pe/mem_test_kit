@@ -1,0 +1,14 @@
+[Unit]
+Description=Mem2 Daily Evaluation Suite Run
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/agent-memory/daily-bench/current
+EnvironmentFile=-/etc/agent-memory-console.env
+ExecStart=/home/agent-memory/daily-bench/current/.venv/bin/mem-daily run \
+  --bench /home/agent-memory/daily-bench \
+  --sut /home/agent-memory/daily-bench/env/sut \
+  --reports-root /home/agent-memory/daily-bench/reports
+TimeoutStartSec=0
+KillMode=control-group

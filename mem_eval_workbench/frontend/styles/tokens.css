@@ -1,0 +1,61 @@
+/* Design tokens: Anthropic Warm White light theme + dark theme override. */
+:root {
+  --bg: #faf9f5;
+  --paper: #ffffff;
+  --surface-2: #f4f2ec;
+  --surface-hover: #eeece4;
+  --ink: #18181b;
+  --ink-2: #3f3f46;
+  --muted: #71717a;
+  --line: #e6e4dd;
+  --line-strong: #d4d1c7;
+  --accent: #c2410c;
+  --accent-hover: #9a3412;
+  --soft: #fff5ee;
+  --accent-border: #f2cbb0;
+  --pass-bg: #ecfdf5;
+  --pass-ink: #047857;
+  --pass-border: #a7f3d0;
+  --fail-bg: #fef2f2;
+  --fail-ink: #b91c1c;
+  --fail-border: #fecaca;
+  --switch-on: #c2410c;
+  --mast-bg: rgba(255, 255, 255, 0.94);
+  --bar-bg: rgba(255, 255, 255, 0.96);
+  --row-hover: #f8f7f3;
+  --suite-row-bg: #fcfbf8;
+  --suite-row-hover: #f5f3ec;
+  --radius: 8px;
+  --radius-sm: 6px;
+  --gutter: clamp(10px, 1.15vw, 26px);
+  --sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+}
+
+:root[data-theme="dark"] {
+  --bg: #141413;
+  --paper: #1c1b19;
+  --surface-2: #252420;
+  --surface-hover: #2f2d28;
+  --ink: #f4f3ee;
+  --ink-2: #d4d2c8;
+  --muted: #a1a09a;
+  --line: #32302b;
+  --line-strong: #45423b;
+  --accent: #ea6c36;
+  --accent-hover: #f38756;
+  --soft: #2e1d14;
+  --accent-border: #69341d;
+  --pass-bg: #0f2920;
+  --pass-ink: #34d399;
+  --pass-border: #1d5742;
+  --fail-bg: #2f1414;
+  --fail-ink: #f87171;
+  --fail-border: #6b2525;
+  --switch-on: #ea6c36;
+  --mast-bg: rgba(28, 27, 25, 0.94);
+  --bar-bg: rgba(28, 27, 25, 0.96);
+  --row-hover: #24231f;
+  --suite-row-bg: #201f1c;
+  --suite-row-hover: #292723;
+}

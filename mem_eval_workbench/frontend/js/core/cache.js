@@ -1,0 +1,116 @@
+// In-memory + sessionStorage stale-while-revalidate view cache.
+
+export const viewCache = new Map();
+export const SESSION_CACHE_PREFIX = "mem2.vc.v1:";
+export const SESSION_DEFAULTS_KEY = "mem2.defaults.v1";
+const SESSION_PERSIST_KEYS = new Set(["tasks", "daily-reports", "profiles"]);
+
+function getStorage(storageOverride) {
+  if (storageOverride !== undefined) return storageOverride;
+  try {
+    return globalThis.sessionStorage || null;
+  } catch {
+    return null;
+  }
+}
+
+export function shouldPersistCacheKey(key) {
+  return (
+    SESSION_PERSIST_KEYS.has(key) ||
+    key.startsWith("suite:") ||
+    key.startsWith("task:")
+  );
+}
+
+export function readViewCache(key, storageOverride) {
+  if (viewCache.has(key)) return viewCache.get(key);
+  if (shouldPersistCacheKey(key)) {
+    const storage = getStorage(storageOverride);
+    try {
+      const raw = storage?.getItem(SESSION_CACHE_PREFIX + key);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object" && "value" in parsed && typeof parsed.sig === "string") {
+          viewCache.set(key, parsed);
+          return parsed;
+        }
+      }
+    } catch { /* ignore corrupt or unavailable storage */ }
+  }
+  return null;
+}
+
+export function writeViewCache(key, value, storageOverride) {
+  const sig = JSON.stringify(value);
+  const entry = { value, at: Date.now(), sig };
+  viewCache.set(key, entry);
+  if (shouldPersistCacheKey(key)) {
+    const storage = getStorage(storageOverride);
+    try {
+      storage?.setItem(SESSION_CACHE_PREFIX + key, JSON.stringify(entry));
+    } catch { /* ignore quota exceeded */ }
+  }
+  return entry;
+}
+
+export function invalidateViewCache(prefix = "", storageOverride) {
+  const storage = getStorage(storageOverride);
+  if (!prefix) {
+    viewCache.clear();
+    try {
+      if (storage) {
+        const toRemove = [];
+        for (let i = 0; i < storage.length; i += 1) {
+          const k = storage.key(i);
+          if (k && k.startsWith(SESSION_CACHE_PREFIX)) toRemove.push(k);
+        }
+        toRemove.forEach((k) => storage.removeItem(k));
+      }
+    } catch { /* ignore */ }
+    return;
+  }
+  for (const key of [...viewCache.keys()]) {
+    if (key.startsWith(prefix)) viewCache.delete(key);
+  }
+  try {
+    if (storage) {
+      const fullPrefix = SESSION_CACHE_PREFIX + prefix;
+      const toRemove = [];
+      for (let i = 0; i < storage.length; i += 1) {
+        const k = storage.key(i);
+        if (k && k.startsWith(fullPrefix)) toRemove.push(k);
+      }
+      toRemove.forEach((k) => storage.removeItem(k));
+    }
+  } catch { /* ignore */ }
+}
+
+export function peekTaskCache(id, storageOverride) {
+  const direct = readViewCache(`task:${id}`, storageOverride);
+  if (direct && direct.value) return { task: direct.value, sig: direct.sig };
+  const listEntry = readViewCache("tasks", storageOverride);
+  const rows = listEntry?.value?.items || listEntry?.value?.tasks;
+  if (Array.isArray(rows)) {
+    const found = rows.find((item) => item && item.id === id);
+    if (found) return { task: found, sig: "" };
+  }
+  return null;
+}
+
+export function hydrateDefaultsFromSession(storageOverride) {
+  const storage = getStorage(storageOverride);
+  try {
+    const raw = storage?.getItem(SESSION_DEFAULTS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && parsed.subjects) return parsed;
+  } catch { /* ignore */ }
+  return null;
+}
+
+export function persistDefaultsToSession(doc, storageOverride) {
+  const storage = getStorage(storageOverride);
+  try {
+    storage?.setItem(SESSION_DEFAULTS_KEY, JSON.stringify(doc));
+  } catch { /* ignore */ }
+}

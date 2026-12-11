@@ -21,11 +21,12 @@ if [[ -n "$STAGED_PY" ]] && command -v ruff >/dev/null 2>&1; then
   python3 scripts/ruff_diff.py --staged
 fi
 
-STAGED_GUARD="$(git diff --cached --name-only --diff-filter=ACMR -- '*.py' '*.js' '*.css' '*.sh' 'AGENTS.md' 'pyproject.toml' || true)"
+STAGED_GUARD="$(git diff --cached --name-only --diff-filter=ACMR -- '*.py' '*.js' '*.cjs' '*.mjs' '*.css' '*.sh' 'AGENTS.md' 'pyproject.toml' || true)"
 if [[ -d tests/architecture ]] && [[ -n "$STAGED_GUARD" ]]; then
-  if command -v uv >/dev/null 2>&1; then
-    uv run --offline --no-project --python 3.11 \
-      python -m unittest discover -s tests/architecture -v
+  if [[ -x .venv/bin/python ]]; then
+    .venv/bin/python -m pytest tests/architecture -q
+  elif command -v uv >/dev/null 2>&1; then
+    uv run --offline --python 3.11 python -m pytest tests/architecture -q
   fi
 fi
 
@@ -34,7 +35,7 @@ if [[ ! -t 0 ]]; then
   exit 0
 fi
 
-STAGED_CODE="$(git diff --cached --name-only --diff-filter=ACMR | grep -E '^(template/|local-mini8/|mem_eval|mem_eval_gateway|mem_eval_workbench).*\.(py|ya?ml|js|css)$' || true)"
+STAGED_CODE="$(git diff --cached --name-only --diff-filter=ACMR | grep -E '^(mem_eval|mem_eval_gateway|mem_eval_workbench).*\.(py|ya?ml|js|css)$' || true)"
 STAGED_DOCS="$(git diff --cached --name-only --diff-filter=ACMR | grep -E '(^docs/|AGENTS\.md$)' || true)"
 
 if [[ -n "$STAGED_CODE" ]] && [[ -z "$STAGED_DOCS" ]]; then

@@ -1,0 +1,348 @@
+"""Integration tests for daily trigger API, /api/launch single & suite, and Explorer API."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+from mem_eval_workbench.server import WorkbenchConfig, create_app
+
+SAME_ORIGIN = {"Origin": "http://testserver"}
+
+
+def _setup_client(tmp_path: Path) -> tuple[TestClient, Path, Path]:
+    bench, sut, root = tmp_path / "bench", tmp_path / "sut", tmp_path / "tasks"
+    reports = bench / "reports"
+    reports.mkdir(parents=True)
+    sut.mkdir(parents=True)
+    cfg = WorkbenchConfig(bench=bench, sut=sut, root=root, daily_reports=reports)
+    return TestClient(create_app(cfg)), root, reports
+
+
+def test_daily_trigger_start_conflict_stop_schedule_and_delete(tmp_path: Path) -> None:
+    client, _, reports = _setup_client(tmp_path)
+
+    # Trigger defaults & schedule
+    td = client.get("/api/daily/trigger-defaults")
+    assert td.status_code == 200
+    assert td.json()["default_ref"] == "mem2.0"
+
+    sched = client.post(
+        "/api/daily/schedule",
+        json={
+            "enabled": True,
+            "trigger_at": "01:30",
+            "deadline_at": "08:00",
+            "targets": [td.json()["available_targets"][0]["id"]],
+            "sampling_preset": "daily_422",
+            "sut_mode": "branch",
+        },
+        headers=SAME_ORIGIN,
+    )
+    assert sched.status_code == 200
+    assert sched.json()["enabled"] is True
+
+    # Start daily run (mocked Popen with live PID)
+    with patch("mem_eval_workbench.server.services.daily_trigger_service.subprocess.Popen") as mp:
+        mp.return_value = SimpleNamespace(pid=os.getpid())
+        started = client.post(
+            "/api/daily/runs",
+            json={"sampling_preset": "smoke_8", "targets": ["agent_memory__baseline_top50"]},
+            headers=SAME_ORIGIN,
+        )
+        assert started.status_code == 202
+        batch_id = started.json()["batch_id"]
+
+        # Active status reports running
+        active = client.get("/api/daily/runs/active")
+        assert active.status_code == 200
+        assert active.json()["active"] is True
+        assert active.json()["batch_id"] == batch_id
+
+        # Second trigger returns 409
+        again = client.post("/api/daily/runs", json={}, headers=SAME_ORIGIN)
+        assert again.status_code == 409
+
+        # Detail & list
+        assert client.get(f"/api/daily/runs/{batch_id}").status_code == 200
+        assert len(client.get("/api/daily/runs").json()["runs"]) >= 1
+
+        # Stop active run
+        with patch("mem_eval_workbench.server.services.daily_trigger_service.os.killpg"):
+            stopped = client.post("/api/daily/runs/stop", json={}, headers=SAME_ORIGIN)
+            assert stopped.status_code == 200
+            assert stopped.json()["stopping"] is True
+
+    # Delete finished batch
+    deleted = client.post(
+        f"/api/daily/runs/{batch_id}/delete",
+        json={"confirm_batch_id": batch_id},
+        headers=SAME_ORIGIN,
+    )
+    assert deleted.status_code == 200
+    assert not (reports / batch_id).exists()
+
+
+def test_launch_single_and_suite_via_api(tmp_path: Path) -> None:
+    client, _, _ = _setup_client(tmp_path)
+    profiles = client.get("/api/system-profiles").json()["profiles"]
+    assert len(profiles) >= 2
+    p1_id, p2_id = profiles[0]["id"], profiles[1]["id"]
+
+    with patch("mem_eval_workbench.server.services.task_service.subprocess.Popen") as task_popen:
+        task_popen.return_value = SimpleNamespace(pid=999999)
+        single = client.post(
+            "/api/launch",
+            json={"profile_ids": [p1_id], "sample": "one"},
+            headers=SAME_ORIGIN,
+        )
+        assert single.status_code == 201
+        assert single.json()["mode"] == "single"
+
+    with patch(
+        "mem_eval_workbench.server.services.daily_trigger_service.subprocess.Popen"
+    ) as suite_popen:
+        suite_popen.return_value = SimpleNamespace(pid=999999)
+        suite = client.post(
+            "/api/launch",
+            json={"profile_ids": [p1_id, p2_id], "sample": "mini"},
+            headers=SAME_ORIGIN,
+        )
+        assert suite.status_code == 202
+        assert suite.json()["mode"] == "suite"
+
+
+def test_explorer_api_routes(tmp_path: Path) -> None:
+    client, root, _ = _setup_client(tmp_path)
+    tid = "d" * 32
+    shash = "e" * 64
+    folder = root / tid
+    bdir = folder / "run" / "artifacts" / "canonical" / "history-builds"
+    bdir.mkdir(parents=True)
+    scope = {"org": "local", "space": "default", "user": "dev", "agent": "", "session": ""}
+    (folder / "task.json").write_text(
+        json.dumps(
+            {
+                "id": tid,
+                "created": "2026-04-12T00:00:00+00:00",
+                "status": "succeeded",
+                "config": {"name": "Expl", "subject_id": "agent_memory", "cutoff": 10},
+            }
+        ),
+        encoding="utf-8",
+    )
+    (folder / "execution.log").write_text("explorer log\n", encoding="utf-8")
+    (folder / "run" / "mini8-run.json").write_text(json.dumps({"run_id": "r1"}), encoding="utf-8")
+    (bdir / f"{shash}.json").write_text(
+        json.dumps(
+            {
+                "history_id": "h1",
+                "source_id": "locomo",
+                "memory_store_allocation": {
+                    "schema_version": 1,
+                    "memory_store_id": "2" * 64,
+                    "run_id": "r1",
+                    "sample_id": 0,
+                    "sample_attempt": 1,
+                    "purpose": "formal_eval",
+                    "method_fingerprint": "f" * 64,
+                    "created_at": "2026-04-12T00:00:00+00:00",
+                    "scope": scope,
+                    "redis": {
+                        "url_identity": "redis://127.0.0.1:6399/0",
+                        "database": 0,
+                        "scope_prefix": "local:default:dev:_:_:",
+                    },
+                    "elasticsearch": {
+                        "endpoint_identity": "http://127.0.0.1:9299",
+                        "indexes": ["i0", "i1", "i2"],
+                    },
+                    "milvus": {
+                        "uri_identity": "http://127.0.0.1:19599",
+                        "collections": ["c0", "c1", "c2"],
+                    },
+                },
+                "persisted_units": [{"id": "u1", "scope": scope, "tier": "core", "content": "hi"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    assert len(client.get("/api/explorer").json()["tasks"]) == 1
+    assert len(client.get(f"/api/explorer/{tid}/stores").json()["stores"]) == 1
+    assert client.get(f"/api/explorer/{tid}/questions").status_code == 200
+    assert client.get(f"/api/explorer/{tid}/{shash}/logs").json()["text"] == "explorer log\n"
+    listed = client.post(
+        f"/api/explorer/{tid}/{shash}/list",
+        json={"scope": scope},
+        headers=SAME_ORIGIN,
+    )
+    assert listed.status_code == 200
+    assert listed.json()["total"] == 1
+
+
+def test_resolve_ref_api_branch_and_mr_without_errors(tmp_path: Path) -> None:
+    client, _, _ = _setup_client(tmp_path)
+    fake_sha = "a" * 40
+    with patch("mem_eval_workbench.daily.sut_source.ls_remote_commit", return_value=fake_sha):
+        resp_branch = client.post(
+            "/api/daily/resolve-ref",
+            json={
+                "mode": "branch",
+                "repo_url": "https://gitcode.com/openJiuwen/agent-memory.git",
+                "ref": "mem2.0",
+            },
+            headers=SAME_ORIGIN,
+        )
+        assert resp_branch.status_code == 200
+        body = resp_branch.json()
+        assert body["commit"] == fake_sha
+        assert body["ref"] == "mem2.0"
+        assert body["is_official_main"] is True
+
+        resp_mr = client.post(
+            "/api/daily/resolve-ref",
+            json={"mode": "mr", "mr": "42"},
+            headers=SAME_ORIGIN,
+        )
+        assert resp_mr.status_code == 200
+        mr_body = resp_mr.json()
+        assert mr_body["commit"] == fake_sha
+        assert mr_body["sut_mr"] == "42"
+        assert mr_body["ref"] == "PR#42"
+        assert mr_body["is_official_main"] is False
+
+
+def test_delete_official_daily_batch_requires_confirm_batch_id(tmp_path: Path) -> None:
+    client, _, reports = _setup_client(tmp_path)
+    batch_id = "2026-04-10"
+    run_dir = reports / batch_id / "agent_memory__baseline_top50"
+    run_dir.mkdir(parents=True)
+    (run_dir / "daily_eval_report.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 2,
+                "1_test_subject": {
+                    "subject_id": "agent_memory",
+                    "subject_name": "Agent Memory",
+                    "repository": "https://gitcode.com/openJiuwen/agent-memory.git",
+                    "ref": "mem2.0",
+                    "commit": "abcdef1234567890",
+                    "selection": {"selection_key": "daily-422-v1"},
+                },
+                "2_config_group": {"config_group": "baseline_top50", "primary_cutoff": 50},
+                "3_question_results_and_accuracy": {
+                    "primary_cutoff": 50,
+                    "overall_accuracy": {
+                        "overall_mean_score_percent": 82.0,
+                        "planned_questions": 422,
+                        "succeeded_questions": 422,
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    resp_delete_no_confirm = client.delete(
+        f"/api/daily/runs/{batch_id}",
+        headers=SAME_ORIGIN,
+    )
+    assert resp_delete_no_confirm.status_code == 400
+    assert (reports / batch_id).is_dir()
+
+    resp_post_empty = client.post(
+        f"/api/daily/runs/{batch_id}/delete",
+        json={},
+        headers=SAME_ORIGIN,
+    )
+    assert resp_post_empty.status_code == 400
+    assert (reports / batch_id).is_dir()
+
+    resp_ok = client.post(
+        f"/api/daily/runs/{batch_id}/delete",
+        json={"confirm_batch_id": batch_id},
+        headers=SAME_ORIGIN,
+    )
+    assert resp_ok.status_code == 200
+    assert not (reports / batch_id).exists()
+
+
+def test_daily_runs_forwards_flags_alerts_and_launch_suite_synthesizes_yaml(
+    tmp_path: Path,
+) -> None:
+    from mem_eval_workbench.daily.suite_config import load_suite_config
+
+    client, _, reports = _setup_client(tmp_path)
+    alert_res = client.post(
+        "/api/alerts/policy",
+        json={
+            "enabled": True,
+            "webhook_url": "https://hooks.example.invalid/mem2",
+            "max_score_drop_pct": 2.5,
+            "max_retrieval_p95_increase_pct": 20.0,
+            "notify_on_judge_change": True,
+        },
+        headers=SAME_ORIGIN,
+    )
+    assert alert_res.status_code == 200
+
+    with patch("mem_eval_workbench.server.services.daily_trigger_service.subprocess.Popen") as mp:
+        mp.return_value = SimpleNamespace(pid=999999)
+        started = client.post(
+            "/api/daily/runs",
+            json={
+                "sampling_preset": "smoke_8",
+                "deadline_at": "07:30",
+                "sut_repo": "https://gitcode.com/fork/agent-memory.git",
+                "sut_ref": "feat/demo",
+                "targets": ["agent_memory__baseline_top50"],
+            },
+            headers=SAME_ORIGIN,
+        )
+        assert started.status_code == 202
+        cmd = mp.call_args.args[0]
+        env = mp.call_args.kwargs["env"]
+        assert "--deadline-at" in cmd and "07:30" in cmd
+        assert "--sampling-preset" in cmd and "smoke_8" in cmd
+        assert "--sut-repo" in cmd and "https://gitcode.com/fork/agent-memory.git" in cmd
+        assert "--sut-ref" in cmd and "feat/demo" in cmd
+        assert env["DAILY_NOTIFY_WEBHOOK_URL"] == "https://hooks.example.invalid/mem2"
+
+    profiles = client.get("/api/system-profiles").json()["profiles"]
+    p1_id, p2_id = profiles[0]["id"], profiles[1]["id"]
+    with patch("mem_eval_workbench.server.services.daily_trigger_service.subprocess.Popen") as sp:
+        sp.return_value = SimpleNamespace(pid=999999)
+        launched = client.post(
+            "/api/launch",
+            json={
+                "profile_ids": [p1_id, p2_id],
+                "sample": "one",
+                "deadline_at": "06:15",
+                "sut_source": {"ref": "feat/compare"},
+                "runtime": {"workers": 4, "backend_mode": "ephemeral-docker"},
+                "service_keys": {"api_key": "sk-suite-1", "embedding_api_key": "sk-emb-1"},
+            },
+            headers=SAME_ORIGIN,
+        )
+        assert launched.status_code == 202
+        batch_id = launched.json()["batch"]["batch_id"]
+        suite_yml = reports / batch_id / ".console-suite" / "suite.yml"
+        assert suite_yml.is_file()
+        loaded_suite = load_suite_config(suite_yml)
+        assert len(loaded_suite.targets) >= 2
+        cmd = sp.call_args.args[0]
+        env = sp.call_args.kwargs["env"]
+        assert "--suite-config" in cmd and str(suite_yml.resolve()) in cmd
+        assert "--targets" in cmd
+        assert "--deadline-at" in cmd and "06:15" in cmd
+        assert "--sut-ref" in cmd and "feat/compare" in cmd
+        assert env["API_KEY"] == "sk-suite-1"
+        assert env["MINI8_PROVIDER_KEY"] == "sk-suite-1"
+        assert env["EMBED_API_KEY"] == "sk-emb-1"
+        assert not any(k.startswith("MINI8_SVC_") for k in env)

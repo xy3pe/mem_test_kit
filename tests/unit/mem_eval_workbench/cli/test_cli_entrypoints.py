@@ -1,0 +1,159 @@
+"""Unit tests for thin CLI entrypoints: mem-eval, mem-daily, and mem-workbench."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from unittest.mock import patch
+
+from mem_eval.common.errors import ConfigError, ExitCode, LockConflictError
+from mem_eval_workbench.cli import daily_cli, eval_cli, workbench_cli
+
+
+def test_eval_cli_help_invalid_args_and_dispatch() -> None:
+    assert eval_cli.main(["--help"]) == int(ExitCode.OK)
+    assert eval_cli.main([]) == int(ExitCode.CONFIG_ERROR)
+    assert eval_cli.main(["unknown-cmd"]) == int(ExitCode.CONFIG_ERROR)
+
+    with patch("mem_eval.engine.workers.evalctl_commands.main", return_value=0) as mock_ctl:
+        rc = eval_cli.main(["ctl", "--help"])
+        assert rc == 0
+        mock_ctl.assert_called_once_with(["--help"])
+
+    with patch(
+        "mem_eval.engine.cache_doctor.main",
+        side_effect=LockConflictError("busy"),
+    ):
+        assert eval_cli.main(["cache-doctor", "scan"]) == int(ExitCode.LOCK_CONFLICT)
+
+    with patch(
+        "mem_eval.engine.workers.ir_runner.main",
+        side_effect=ConfigError("bad cfg"),
+    ):
+        assert eval_cli.main(["ir"]) == int(ExitCode.CONFIG_ERROR)
+
+
+def test_daily_cli_help_fail_fast_and_reporting_dispatch(tmp_path: Path) -> None:
+    assert daily_cli.main(["--help"]) == int(ExitCode.OK)
+    assert daily_cli.main([]) == int(ExitCode.CONFIG_ERROR)
+    assert daily_cli.main(["prune", "--reports-root", str(tmp_path), "--keep-days", "0"]) == int(
+        ExitCode.CONFIG_ERROR
+    )
+
+    with patch("mem_eval_workbench.cli.daily_cli.write_daily_trend") as mock_trend:
+        rc = daily_cli.main(["trend", "--reports-root", str(tmp_path)])
+        assert rc == 0
+        mock_trend.assert_called_once()
+        trend_arg, out_arg = mock_trend.call_args.args
+        assert isinstance(trend_arg, dict)
+        assert out_arg == tmp_path.resolve()
+
+    with patch("mem_eval_workbench.cli.daily_cli.generate_daily_summary") as mock_sum:
+        rc = daily_cli.main(["summary", "--date-dir", str(tmp_path)])
+        assert rc == 0
+        mock_sum.assert_called_once_with(tmp_path.resolve())
+
+    with (
+        patch("mem_eval_workbench.reporting.diff.diff_runs", return_value={"schema_version": 1}),
+        patch("mem_eval_workbench.cli.daily_cli.write_daily_diff") as mock_diff,
+    ):
+        rc = daily_cli.main(
+            [
+                "diff",
+                "--base",
+                str(tmp_path / "a"),
+                "--head",
+                str(tmp_path / "b"),
+                "--out",
+                str(tmp_path / "out"),
+                "--cutoff",
+                "10",
+            ]
+        )
+        assert rc == 0
+        assert mock_diff.called
+
+
+def test_workbench_cli_help_fail_fast_and_worker_dispatch(tmp_path: Path) -> None:
+    assert workbench_cli.main(["--help"]) == int(ExitCode.OK)
+    assert workbench_cli.main([]) == int(ExitCode.CONFIG_ERROR)
+
+    # Invalid port -> exit code 2
+    rc = workbench_cli.main(["serve", "--sut", str(tmp_path), "--port", "99999"])
+    assert rc == int(ExitCode.CONFIG_ERROR)
+
+    # Invalid public-origin -> exit code 2
+    rc_origin = workbench_cli.main(
+        ["serve", "--sut", str(tmp_path), "--public-origin", "ftp://bad"]
+    )
+    assert rc_origin == int(ExitCode.CONFIG_ERROR)
+
+    # Worker subcommand dispatches to execute_task
+    with patch("mem_eval_workbench.cli.workbench_cli.execute_task", return_value=0) as mock_exec:
+        rc_worker = workbench_cli.main(
+            [
+                "worker",
+                "--task-dir",
+                str(tmp_path / "t1"),
+                "--bench",
+                str(tmp_path / "bench"),
+                "--sut",
+                str(tmp_path / "sut"),
+            ]
+        )
+        assert rc_worker == 0
+        assert mock_exec.called
+
+
+def test_daily_cli_run_env_defaults_flags_and_packaging_checks(tmp_path: Path, monkeypatch) -> None:
+    import os
+    import tomllib
+
+    bench = tmp_path / "bench"
+    (bench / "reports").mkdir(parents=True)
+    monkeypatch.setenv("DAILY_BENCH_ROOT", str(bench))
+    monkeypatch.delenv("MINI8_REPORTS_ROOT", raising=False)
+    monkeypatch.delenv("MINI8_SUT", raising=False)
+    monkeypatch.delenv("MINI8_SAMPLING_CONFIG", raising=False)
+
+    observed_env: dict[str, str] = {}
+
+    def fake_run_suite(suite, *, options):
+        for k in (
+            "DAILY_BENCH_ROOT",
+            "MINI8_KIT",
+            "MINI8_SUT",
+            "MINI8_DATA",
+            "MINI8_CACHE_DIR",
+            "MINI8_SAMPLING_CONFIG",
+            "DAILY_AUTO_UPDATE",
+        ):
+            observed_env[k] = os.environ.get(k, "")
+        assert options.reports_root == (bench / "reports").resolve()
+        assert options.deadline_at == "07:00"
+        return 0, {}
+
+    with patch("mem_eval_workbench.daily.runner.run_daily_suite", side_effect=fake_run_suite):
+        rc = daily_cli.main(
+            ["run", "--sampling-preset", "smoke_8", "--deadline-at", "07:00", "--no-auto-update"]
+        )
+    assert rc == 0
+    assert observed_env["DAILY_BENCH_ROOT"] == str(bench.resolve())
+    assert observed_env["MINI8_SUT"] == str((bench / "env" / "sut").resolve())
+    assert observed_env["MINI8_DATA"] == str((bench / "datasets").resolve())
+    assert observed_env["MINI8_CACHE_DIR"] == str((bench / "cache").resolve())
+    assert observed_env["MINI8_SAMPLING_CONFIG"].endswith("configs/sampling/sampling.yml")
+    assert observed_env["DAILY_AUTO_UPDATE"] == "false"
+
+    # Verify R5 pyproject package-data & systemd unit flags
+    repo_root = Path(__file__).resolve().parents[4]
+    pyproj = tomllib.loads((repo_root / "pyproject.toml").read_text(encoding="utf-8"))
+    fe_data = pyproj["tool"]["setuptools"]["package-data"]["mem_eval_workbench.frontend"]
+    assert "explorer/js/*.js" in fe_data
+    assert "explorer/styles/*.css" in fe_data
+
+    unit_text = (repo_root / "deploy" / "systemd" / "mem2-daily-eval.service").read_text(
+        encoding="utf-8"
+    )
+    assert "--bench" in unit_text
+    assert "--sut" in unit_text
+    assert "--reports-root" in unit_text
