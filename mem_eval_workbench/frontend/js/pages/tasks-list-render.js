@@ -60,6 +60,8 @@ export function renderChildRow(sub, availTargets, isArchived = false) {
     const sMs = Date.parse(sub.started_at);
     const eMs = Date.parse(sub.finished_at);
     if (Number.isFinite(sMs) && Number.isFinite(eMs) && eMs >= sMs) subDurHtml = escapeHTML(formatClockDuration((eMs - sMs) / 1000));
+  } else if (!sub.is_running && sub.elapsed_seconds != null && Number.isFinite(Number(sub.elapsed_seconds))) {
+    subDurHtml = escapeHTML(formatClockDuration(Number(sub.elapsed_seconds)));
   } else if (sub.is_running && sub.started_at && Number.isFinite(Date.parse(sub.started_at))) {
     subDurHtml = `<span data-live-since="${Date.parse(sub.started_at)}" data-live-fmt="clock">${escapeHTML(formatClockDuration((Date.now() - Date.parse(sub.started_at)) / 1000))}</span>`;
   }

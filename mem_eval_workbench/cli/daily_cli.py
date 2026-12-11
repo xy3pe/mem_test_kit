@@ -4,25 +4,20 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
 from mem_eval.common.errors import ConfigError, ExitCode, LockConflictError, MemEvalError
+from mem_eval_workbench.daily.runtime_config import (
+    DailyRuntimeConfig,
+    DailyRuntimeOverrides,
+    load_daily_runtime_config,
+    scoped_daily_env,
+)
 from mem_eval_workbench.reporting.diff import DiffOptions, write_daily_diff
 from mem_eval_workbench.reporting.summary import generate_daily_summary
 from mem_eval_workbench.reporting.trend import write_daily_trend
-
-_SAMPLING_PRESET_FILES: dict[str, str] = {
-    "daily_422": "configs/sampling/multi_dataset_sampling.daily-422.yml",
-    "extended": "configs/sampling/multi_dataset_sampling.daily-422.yml",
-    "smoke_8": "configs/sampling/sampling.yml",
-    "mini": "configs/sampling/sampling.yml",
-    "daily": "configs/sampling/multi_dataset_sampling.daily.yml",
-    "one": "configs/sampling/multi_dataset_sampling.console-one.yml",
-    "full": "configs/sampling/multi_dataset_sampling.daily-444.yml",
-}
 
 
 def _add_run_subparser(sub: argparse._SubParsersAction) -> None:
@@ -95,81 +90,15 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _resolve_runtime_paths(
-    bench_arg: Path | None,
-    sut_arg: Path | None,
-    reports_arg: Path | None = None,
-) -> tuple[Path, Path, Path, Path]:
-    from mem_eval_workbench.daily.suite_config import REPO_ROOT
-
-    kit_root = Path(os.environ.get("MINI8_KIT") or REPO_ROOT).resolve()
-    env_bench = os.environ.get("DAILY_BENCH_ROOT", "").strip()
-    env_reports = os.environ.get("MINI8_REPORTS_ROOT", "").strip()
-    env_sut = os.environ.get("MINI8_SUT", "").strip()
-
-    reports_root = (
-        reports_arg.resolve()
-        if reports_arg is not None
-        else (Path(env_reports).resolve() if env_reports else None)
-    )
-    if bench_arg is not None:
-        bench_root = bench_arg.resolve()
-    elif env_bench:
-        bench_root = Path(env_bench).resolve()
-    elif reports_root is not None:
-        bench_root = reports_root.parent.resolve()
-    else:
-        raise ConfigError("需要提供 --bench 或设置环境变量 DAILY_BENCH_ROOT")
-
-    if reports_root is None:
-        reports_root = (bench_root / "reports").resolve()
-    if sut_arg is not None:
-        sut_root = sut_arg.resolve()
-    elif env_sut:
-        sut_root = Path(env_sut).resolve()
-    else:
-        sut_root = (bench_root / "env" / "sut").resolve()
-    return kit_root, bench_root, sut_root, reports_root
-
-
-def _export_daily_env(
-    kit_root: Path,
-    bench_root: Path,
-    sut_root: Path,
-    reports_root: Path,
-) -> None:
-    os.environ["MINI8_KIT"] = str(kit_root)
-    os.environ["DAILY_BENCH_ROOT"] = str(bench_root)
-    os.environ["MINI8_SUT"] = str(sut_root)
-    os.environ["MINI8_REPORTS_ROOT"] = str(reports_root)
-    os.environ.setdefault("MINI8_DATA", str((bench_root / "datasets").resolve()))
-    os.environ.setdefault("MINI8_WORK", str((bench_root / "env").resolve()))
-    os.environ.setdefault("MINI8_CACHE_DIR", str((bench_root / "cache").resolve()))
-
-
-def _apply_sampling_override(ns: argparse.Namespace, kit_root: Path) -> None:
-    if ns.sampling_config is not None:
-        os.environ["MINI8_SAMPLING_CONFIG"] = str(ns.sampling_config.resolve())
-        return
-    preset = str(ns.sampling_preset or "").strip()
-    if not preset or preset == "from_config":
-        return
-    rel = _SAMPLING_PRESET_FILES.get(preset)
-    if rel is None:
-        raise ConfigError(f"不支持的采样档位: {preset}")
-    os.environ["MINI8_SAMPLING_CONFIG"] = str((kit_root / rel).resolve())
-
-
-def _apply_sut_source_override(
+def _build_sut_source_env(
     ns: argparse.Namespace,
-    bench_root: Path,
-    sut_root: Path,
-) -> None:
+    runtime_cfg: DailyRuntimeConfig,
+) -> dict[str, str]:
     repo = str(ns.sut_repo or "").strip()
     ref = str(ns.sut_ref or "").strip()
     mr = str(ns.sut_mr or "").strip()
     if not (repo or ref or mr):
-        return
+        return {}
     from mem_eval_workbench.daily.sut_source import (
         SutResolveOptions,
         is_official_default_source,
@@ -178,33 +107,34 @@ def _apply_sut_source_override(
 
     effective_ref = (f"pr/{mr}" if mr.isdigit() else mr) if mr else ref
     if is_official_default_source(repo, effective_ref):
+        out: dict[str, str] = {"MINI8_SUT_NON_PRIMARY": "false"}
         if repo:
-            os.environ["MINI8_SUT_REPO"] = repo
+            out["MINI8_SUT_REPO"] = repo
         if effective_ref:
-            os.environ["MINI8_SUT_REF"] = effective_ref
-        os.environ["MINI8_SUT_NON_PRIMARY"] = "false"
-        return
-    env_allow = os.getenv("MINI8_ALLOW_LOCAL_SUT", "").strip().lower() in {"1", "true", "yes"}
-    allow_local = bool(ns.allow_local_sut) or env_allow
+            out["MINI8_SUT_REF"] = effective_ref
+        return out
     resolved = prepare_sut_checkout(
-        bench_root,
+        runtime_cfg.bench_root,
         repo_url=repo,
         ref=effective_ref,
         options=SutResolveOptions(
-            allow_local=allow_local,
+            allow_local=runtime_cfg.allow_local_sut,
             materialize=True,
-            base_sut=sut_root,
+            base_sut=runtime_cfg.sut_root,
         ),
     )
+    out = {
+        "MINI8_SUT_REPO": str(resolved.get("repo_url") or ""),
+        "MINI8_SUT_REF": str(resolved.get("ref") or ""),
+        "MINI8_SUT_BRANCH_LABEL": str(resolved.get("sut_branch") or ""),
+        "MINI8_SUT_MR": str(resolved.get("sut_mr") or ""),
+        "MINI8_SUT_NON_PRIMARY": "false" if resolved.get("is_official_main") else "true",
+    }
     if resolved.get("checkout_dir"):
-        os.environ["MINI8_SUT"] = str(Path(resolved["checkout_dir"]).resolve())
+        out["MINI8_SUT"] = str(Path(resolved["checkout_dir"]).resolve())
     if resolved.get("commit"):
-        os.environ["MINI8_SUT_REV"] = str(resolved["commit"])
-    os.environ["MINI8_SUT_REPO"] = str(resolved.get("repo_url") or "")
-    os.environ["MINI8_SUT_REF"] = str(resolved.get("ref") or "")
-    os.environ["MINI8_SUT_BRANCH_LABEL"] = str(resolved.get("sut_branch") or "")
-    os.environ["MINI8_SUT_MR"] = str(resolved.get("sut_mr") or "")
-    os.environ["MINI8_SUT_NON_PRIMARY"] = "false" if resolved.get("is_official_main") else "true"
+        out["MINI8_SUT_REV"] = str(resolved["commit"])
+    return out
 
 
 def _cmd_run(ns: argparse.Namespace) -> int:
@@ -212,40 +142,50 @@ def _cmd_run(ns: argparse.Namespace) -> int:
     from mem_eval_workbench.daily.runner import DailyRunOptions, run_daily_suite
     from mem_eval_workbench.daily.suite_config import load_suite_config
 
-    kit_root, bench_root, sut_root, reports_root = _resolve_runtime_paths(
-        ns.bench, ns.sut, ns.reports_root
+    runtime_cfg = load_daily_runtime_config(
+        DailyRuntimeOverrides(
+            bench=ns.bench,
+            sut=ns.sut,
+            reports_root=ns.reports_root,
+            sampling_config=ns.sampling_config,
+            sampling_preset=ns.sampling_preset,
+            deadline_at=ns.deadline_at,
+            no_auto_update=bool(ns.no_auto_update),
+            allow_local_sut=bool(ns.allow_local_sut),
+        )
     )
-    _export_daily_env(kit_root, bench_root, sut_root, reports_root)
-    if ns.no_auto_update:
-        os.environ["DAILY_AUTO_UPDATE"] = "false"
-    _apply_sampling_override(ns, kit_root)
-    _apply_sut_source_override(ns, bench_root, sut_root)
-
-    suite = load_suite_config(ns.suite_config.resolve() if ns.suite_config else None)
-    targets = tuple(t.strip() for t in ns.targets.split(",") if t.strip()) if ns.targets else ()
-    run_date = str(ns.date or now_shanghai().strftime("%Y-%m-%d"))
-    opts = DailyRunOptions(
-        run_date=run_date,
-        reports_root=reports_root,
-        target_ids=targets,
-        deadline_at=ns.deadline_at or None,
-    )
-    rc, _summary = run_daily_suite(suite, options=opts)
-    return int(rc)
+    sut_updates = _build_sut_source_env(ns, runtime_cfg)
+    updates, unset = runtime_cfg.to_env_overlay(extra_updates=sut_updates)
+    with scoped_daily_env(updates, unset=unset) as active_env:
+        suite = load_suite_config(
+            ns.suite_config.resolve() if ns.suite_config else None,
+            env=active_env,
+        )
+        targets = tuple(t.strip() for t in ns.targets.split(",") if t.strip()) if ns.targets else ()
+        run_date = str(ns.date or now_shanghai().strftime("%Y-%m-%d"))
+        opts = DailyRunOptions(
+            run_date=run_date,
+            reports_root=runtime_cfg.reports_root,
+            target_ids=targets,
+            deadline_at=runtime_cfg.deadline_at,
+        )
+        rc, _summary = run_daily_suite(suite, options=opts)
+        return int(rc)
 
 
 def _cmd_target(ns: argparse.Namespace) -> int:
     from mem_eval_workbench.daily.run_target import run_target
 
-    kit_root, bench_root, sut_root, reports_root = _resolve_runtime_paths(ns.bench, ns.sut)
-    _export_daily_env(kit_root, bench_root, sut_root, reports_root)
-    return int(
-        run_target(
-            ns.run_dir.resolve(),
-            suite_config=ns.suite_config.resolve(),
-            target_id=ns.target_id,
+    runtime_cfg = load_daily_runtime_config(DailyRuntimeOverrides(bench=ns.bench, sut=ns.sut))
+    updates, unset = runtime_cfg.to_env_overlay()
+    with scoped_daily_env(updates, unset=unset):
+        return int(
+            run_target(
+                ns.run_dir.resolve(),
+                suite_config=ns.suite_config.resolve(),
+                target_id=ns.target_id,
+            )
         )
-    )
 
 
 def _cmd_prune(ns: argparse.Namespace) -> int:
@@ -267,13 +207,18 @@ def _cmd_update(ns: argparse.Namespace) -> int:
     from mem_eval_workbench.daily.suite_config import load_suite_config
     from mem_eval_workbench.daily.updater import run_daily_update
 
-    suite = load_suite_config()
-    result = run_daily_update(
-        suite=suite,
-        reports_root=ns.bench.resolve() / "reports",
-        kit_dir=ns.kit.resolve() if ns.kit else None,
-        sut_dir=ns.sut.resolve() if ns.sut else None,
+    runtime_cfg = load_daily_runtime_config(
+        DailyRuntimeOverrides(bench=ns.bench, kit_root=ns.kit, sut=ns.sut)
     )
+    updates, unset = runtime_cfg.to_env_overlay()
+    with scoped_daily_env(updates, unset=unset) as active_env:
+        suite = load_suite_config(env=active_env)
+        result = run_daily_update(
+            suite=suite,
+            reports_root=runtime_cfg.reports_root,
+            kit_dir=ns.kit.resolve() if ns.kit else None,
+            sut_dir=ns.sut.resolve() if ns.sut else None,
+        )
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return int(ExitCode.OK)
 

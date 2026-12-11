@@ -12,17 +12,24 @@
   line-height: 1.45;
   white-space: nowrap;
 }
-.succeeded {
+.succeeded,
+.completed {
   color: var(--pass-ink);
   background: var(--pass-bg);
   border-color: var(--pass-border);
 }
-.running {
+.running,
+.stopping {
   color: var(--accent);
   background: var(--soft);
   border-color: var(--accent-border);
 }
-.queued {
+.queued,
+.partial,
+.time_boxed,
+.skipped_time_boxed,
+.incomplete,
+.stopped {
   color: #92400e;
   background: #fffbeb;
   border-color: #fde68a;

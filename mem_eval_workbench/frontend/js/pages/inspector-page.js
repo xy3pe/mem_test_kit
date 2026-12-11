@@ -14,8 +14,15 @@ import { inspectorShellHtml, loadTask, queryInspectorDom, selectStore } from "./
 export async function storagePage(gen, query) {
   const main = getMain();
   const isCurrent = () => gen === state.generation;
-  const catalog = await api("/api/explorer");
+  const cachedCat = readViewCache("explorer-catalog");
+  const catalog = cachedCat ? cachedCat.value : await api("/api/explorer");
   if (!isCurrent()) return;
+  if (!cachedCat) writeViewCache("explorer-catalog", catalog);
+  else {
+    api("/api/explorer")
+      .then((fresh) => writeViewCache("explorer-catalog", fresh))
+      .catch(() => {});
+  }
 
   const taskEntries = buildTaskEntries(catalog);
   const entryById = new Map(taskEntries.map((x) => [x.id, x]));

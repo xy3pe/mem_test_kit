@@ -157,3 +157,50 @@ def test_daily_cli_run_env_defaults_flags_and_packaging_checks(tmp_path: Path, m
     assert "--bench" in unit_text
     assert "--sut" in unit_text
     assert "--reports-root" in unit_text
+
+
+def test_daily_cli_run_scopes_env_overrides_across_consecutive_calls(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import os
+
+    bench = tmp_path / "bench"
+    (bench / "reports").mkdir(parents=True)
+    monkeypatch.setenv("DAILY_BENCH_ROOT", str(bench))
+    monkeypatch.delenv("MINI8_SAMPLING_CONFIG", raising=False)
+    monkeypatch.delenv("DAILY_AUTO_UPDATE", raising=False)
+
+    seen_sampling_paths: list[str] = []
+    seen_env_sampling: list[str] = []
+
+    def fake_run_suite(suite, *, options):
+        del options
+        seen_sampling_paths.append(str(suite.targets[0].sampling_config))
+        seen_env_sampling.append(os.environ.get("MINI8_SAMPLING_CONFIG", ""))
+        return 0, {}
+
+    with patch("mem_eval_workbench.daily.runner.run_daily_suite", side_effect=fake_run_suite):
+        rc1 = daily_cli.main(["run", "--sampling-preset", "mini", "--no-auto-update"])
+        assert rc1 == 0
+        # First call must NOT leak overrides into process-level os.environ.
+        assert "MINI8_SAMPLING_CONFIG" not in os.environ
+        assert "DAILY_AUTO_UPDATE" not in os.environ
+
+        # Second call with from_config must use suite YAML default, not call #1's mini preset.
+        rc2 = daily_cli.main(["run", "--sampling-preset", "from_config"])
+        assert rc2 == 0
+        assert "MINI8_SAMPLING_CONFIG" not in os.environ
+
+        # Even if caller pre-set MINI8_SAMPLING_CONFIG, from_config clears it for that call
+        # and restores the original env value afterwards.
+        monkeypatch.setenv("MINI8_SAMPLING_CONFIG", "/tmp/outer-override.yml")
+        rc3 = daily_cli.main(["run", "--sampling-preset", "from_config"])
+        assert rc3 == 0
+        assert os.environ["MINI8_SAMPLING_CONFIG"] == "/tmp/outer-override.yml"
+
+    assert seen_sampling_paths[0].endswith("configs/sampling/sampling.yml")
+    assert seen_env_sampling[0].endswith("configs/sampling/sampling.yml")
+    assert not seen_sampling_paths[1].endswith("configs/sampling/sampling.yml")
+    assert seen_env_sampling[1] == ""
+    assert not seen_sampling_paths[2].endswith("configs/sampling/sampling.yml")
+    assert seen_env_sampling[2] == ""

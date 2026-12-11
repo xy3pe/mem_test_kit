@@ -274,3 +274,71 @@ def test_daily_schedule_crud_next_trigger_and_once_per_day_tick(tmp_path: Path) 
     )
     reloaded = daily_schedule.get_daily_schedule(reports)
     assert reloaded["targets"] == ["agent_memory__extra"]
+
+
+def test_daily_index_reads_suite_index_failed_status_and_elapsed_timing(tmp_path: Path) -> None:
+    reports = tmp_path / "reports"
+    day = reports / "2026-12-07_00-00-05"
+    t1 = day / "agent_memory__baseline_top50"
+    t2 = day / "resurface__resurface_default_top50"
+    t1.mkdir(parents=True)
+    t2.mkdir(parents=True)
+    # Report exists on disk but had 0/422 succeeded questions (actual failed run)
+    (t1 / "daily_eval_report.json").write_text(
+        json.dumps(
+            {
+                "1_test_subject": {
+                    "subject_id": "agent_memory",
+                    "subject_name": "Agent Memory",
+                    "ref": "mem2.0",
+                    "commit": "3527a4c951f2",
+                },
+                "2_config_group": {"config_group": "baseline_top50", "primary_cutoff": 50},
+                "3_question_results_and_accuracy": {
+                    "overall_accuracy": {
+                        "planned_questions": 422,
+                        "succeeded_questions": 0,
+                        "overall_mean_score_percent": None,
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    (day / "daily-suite-index.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "run_date": "2026-12-07_00-00-05",
+                "generated_at": "2026-12-07T00:11:10+08:00",
+                "target_count": 2,
+                "succeeded_targets": 0,
+                "failed_targets": 2,
+                "reports": [
+                    {
+                        "target_id": "agent_memory__baseline_top50",
+                        "output_dir": "agent_memory__baseline_top50",
+                        "status": "failed",
+                        "elapsed_seconds": 57.36,
+                        "planned_questions": 422,
+                        "succeeded_questions": 0,
+                    },
+                    {
+                        "target_id": "resurface__default_top50",
+                        "output_dir": "resurface__resurface_default_top50",
+                        "status": "failed",
+                        "elapsed_seconds": 1.2,
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    listing = daily_index.list_daily_runs(reports)
+    batches = listing["runs"]
+    assert len(batches) == 1
+    batch = batches[0]
+    assert batch["status"] == "failed"
+    assert batch["completed_targets"] == 0
+    assert batch["elapsed_seconds"] == 59
+    assert all(t["status"] == "failed" for t in batch["targets"])
