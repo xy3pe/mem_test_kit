@@ -292,6 +292,13 @@ def check_ephemeral_docker_ready(
     return True, f"docker ready, image={resolved_image}"
 
 
+def _prepare_bind_mount_dir(data_dir: Path) -> None:
+    """Create /bench-data subdirectories and keep the mount root traversable by uid 1000."""
+    for sub in ("redis", "elasticsearch", "milvus"):
+        (data_dir / sub).mkdir(parents=True, exist_ok=True)
+    os.chmod(data_dir, 0o755)
+
+
 def _prepare_mount(
     run_root: Path,
     slug: str,
@@ -307,8 +314,7 @@ def _prepare_mount(
         bind_dir = run_root / "backend-data"
 
     if bind_dir is not None:
-        for sub in ("redis", "elasticsearch", "milvus"):
-            (bind_dir / sub).mkdir(parents=True, exist_ok=True)
+        _prepare_bind_mount_dir(bind_dir)
         return bind_dir, None, f"type=bind,source={bind_dir},target=/bench-data"
     volume_name = f"mem2-vol-{slug}-{suffix}"
     return None, volume_name, f"type=volume,source={volume_name},target=/bench-data"

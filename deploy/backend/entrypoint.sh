@@ -26,6 +26,7 @@ fi
 # All three state directories land on the same explicit host bind mount.
 mountpoint -q /bench-data || { echo 'Missing /bench-data bind mount' >&2; exit 1; }
 mkdir -p /bench-data/{redis,elasticsearch,milvus} /tmp/bench-es-logs
+chmod 0755 /bench-data
 chown 1000:0 /bench-data/elasticsearch /tmp/bench-es-logs
 
 # ES reads its own bundled JDK; its native library search path must stay independent of Milvus.
