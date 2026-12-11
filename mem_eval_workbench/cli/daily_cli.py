@@ -30,7 +30,7 @@ def _add_run_subparser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--targets", default="", help="逗号分隔的目标 ID 列表")
     p.add_argument("--deadline-at", default="", help="优雅截止时间 HH:MM")
     p.add_argument("--sampling-config", type=Path, default=None, help="采样配置 YAML 路径")
-    p.add_argument("--sampling-preset", default="", help="采样档位（daily_422 / smoke_8 等）")
+    p.add_argument("--sampling-preset", default="", help="采样档位（daily_1152 / smoke_8 等）")
     p.add_argument("--no-auto-update", action="store_true", help="跳过仓库自动更新")
     p.add_argument("--sut-repo", default="", help="自定义 SUT 代码仓库 URL")
     p.add_argument("--sut-ref", default="", help="自定义 SUT 分支或 Commit")

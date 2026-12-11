@@ -26,7 +26,9 @@ from mem_eval.common.contracts.serialization import ContractError, canonical_sha
 _ALLOWED_SAMPLING_FIELDS = frozenset(
     {"selection_key", "sources", "selection_kind", "is_smoke", "targeted_query_ids"}
 )
-_ALLOWED_SOURCE_FIELDS = frozenset({"context_profile_id", "family_query_quotas", "options"})
+_ALLOWED_SOURCE_FIELDS = frozenset(
+    {"context_profile_id", "family_query_quotas", "options", "selection_key"}
+)
 
 
 class SourceRegistryError(ValueError):
@@ -311,10 +313,13 @@ def _parse_source_entry(
     request_options = dict(options)
     if targeted_qids:
         request_options["targeted_query_ids"] = targeted_qids
+    source_key = raw.get("selection_key", f"{effective_selection_key}:{source_id}")
+    if not isinstance(source_key, str) or not source_key.strip():
+        raise SourceRegistryError(f"sampling selection_key for {source_id} must be non-empty")
     return SourceSelectionRequest(
         context_profile_id=context_profile_id,
         family_query_quotas=dict(quotas),
-        selection_key=f"{effective_selection_key}:{source_id}",
+        selection_key=source_key,
         options=request_options,
     )
 

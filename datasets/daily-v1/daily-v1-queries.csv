@@ -443,3 +443,733 @@ halumem,知识更新,找出唐纳德在2026年2月20日的社区服务计划,hal
 halumem,偏好与个性化,结合唐纳德的文化偏好推断他与人交往的方式,halumem:medium:6106afc1-6ad6-c821-3f0f-b491e3e0b833:22:qa:0,halumem:medium-6106afc1-6ad6-c821-3f0f-b491e3e0b833-s022
 halumem,矛盾信息消解,核对唐纳德当时是否表达过对说唱音乐的失望,halumem:medium:6106afc1-6ad6-c821-3f0f-b491e3e0b833:22:qa:1,halumem:medium-6106afc1-6ad6-c821-3f0f-b491e3e0b833-s022
 halumem,证据不足时拒答,判断能否从历史指认推荐说唱专辑的朋友,halumem:medium:6106afc1-6ad6-c821-3f0f-b491e3e0b833:22:qa:2,halumem:medium-6106afc1-6ad6-c821-3f0f-b491e3e0b833-s022
+locomo_refined,时间推理,卡罗琳参加 LGBTQ 互助小组的日期,locomo_refined:conv-26#q0000,locomo_refined:conv-26
+locomo_refined,时间推理,梅拉妮画日出的时间,locomo_refined:conv-26#q0001,locomo_refined:conv-26
+locomo_refined,隐含信息推理,推断卡罗琳可能进修的领域,locomo_refined:conv-26#q0002,locomo_refined:conv-26
+locomo_refined,多事实综合,卡罗琳研究过的主题,locomo_refined:conv-26#q0003,locomo_refined:conv-26
+locomo_refined,多事实综合,卡罗琳的身份认同,locomo_refined:conv-26#q0004,locomo_refined:conv-26
+locomo_refined,时间推理,梅拉妮参加慈善跑的日期,locomo_refined:conv-26#q0005,locomo_refined:conv-26
+locomo_refined,时间推理,梅拉妮计划露营的时间,locomo_refined:conv-26#q0006,locomo_refined:conv-26
+locomo_refined,多事实综合,卡罗琳的感情状况,locomo_refined:conv-26#q0007,locomo_refined:conv-26
+locomo_refined,时间推理,卡罗琳到学校演讲的日期,locomo_refined:conv-26#q0008,locomo_refined:conv-26
+locomo_refined,时间推理,卡罗琳与亲友、导师见面的时间,locomo_refined:conv-26#q0009,locomo_refined:conv-26
+locomo_refined,时间推理,卡罗琳与现有朋友圈相识多久,locomo_refined:conv-26#q0010,locomo_refined:conv-26
+locomo_refined,多事实综合,卡罗琳四年前从哪里搬来,locomo_refined:conv-26#q0011,locomo_refined:conv-26
+locomo_refined,时间推理,距卡罗琳十八岁生日有多久,locomo_refined:conv-26#q0012,locomo_refined:conv-26
+locomo_refined,多事实综合,卡罗琳决定从事的职业,locomo_refined:conv-26#q0013,locomo_refined:conv-26
+locomo_refined,时间推理,梅拉妮报名陶艺课的时间,locomo_refined:conv-26#q0014,locomo_refined:conv-26
+locomo_refined,时间推理,卡罗琳计划参加跨性别者大会的时间,locomo_refined:conv-26#q0015,locomo_refined:conv-26
+locomo_refined,多事实综合,梅拉妮露营过的地点,locomo_refined:conv-26#q0016,locomo_refined:conv-26
+locomo_refined,时间推理,梅拉妮参观博物馆的日期,locomo_refined:conv-26#q0017,locomo_refined:conv-26
+locomo_refined,时间推理,卡罗琳野餐的时间,locomo_refined:conv-26#q0018,locomo_refined:conv-26
+locomo_refined,隐含信息推理,推断卡罗琳是否会收藏苏斯博士的书,locomo_refined:conv-26#q0019,locomo_refined:conv-26
+locomo_refined,时间推理,卡罗琳参加 LGBTQ 大会的日期,locomo_refined:conv-26#q0020,locomo_refined:conv-26
+locomo_refined,隐含信息推理,推断卡罗琳是否会以写作为业,locomo_refined:conv-26#q0021,locomo_refined:conv-26
+locomo_refined,时间推理,卡罗琳参加收养说明会的日期,locomo_refined:conv-26#q0022,locomo_refined:conv-26
+locomo_refined,时间推理,梅拉妮参加陶艺工作坊的日期,locomo_refined:conv-26#q0023,locomo_refined:conv-26
+locomo_refined,隐含信息推理,推断梅拉妮是否属于 LGBTQ 群体,locomo_refined:conv-26#q0024,locomo_refined:conv-26
+locomo_refined,时间推理,梅拉妮六月露营的具体时间,locomo_refined:conv-26#q0025,locomo_refined:conv-26
+locomo_refined,时间推理,梅拉妮七月露营的具体时间,locomo_refined:conv-26#q0026,locomo_refined:conv-26
+locomo_refined,时间推理,卡罗琳加入导师计划的时间,locomo_refined:conv-26#q0027,locomo_refined:conv-26
+locomo_refined,多事实综合,梅拉妮最近画了什么,locomo_refined:conv-26#q0028,locomo_refined:conv-26
+locomo_refined,多事实综合,卡罗琳参与 LGBTQ 社群的方式,locomo_refined:conv-26#q0029,locomo_refined:conv-26
+locomo_refined,多事实综合,统计梅拉妮在 2023 年去海滩的次数,locomo_refined:conv-26#q0030,locomo_refined:conv-26
+locomo_refined,时间推理,卡罗琳加入新倡议团体的日期,locomo_refined:conv-26#q0031,locomo_refined:conv-26
+locomo_refined,隐含信息推理,推断梅拉妮更喜欢国家公园还是主题乐园,locomo_refined:conv-26#q0032,locomo_refined:conv-26
+locomo_refined,时间推理,梅拉妮女儿的生日,locomo_refined:conv-26#q0033,locomo_refined:conv-26
+locomo_refined,时间推理,卡罗琳八月参加骄傲游行的日期,locomo_refined:conv-26#q0034,locomo_refined:conv-26
+locomo_refined,隐含信息推理,推断梅拉妮是否支持跨性别群体,locomo_refined:conv-26#q0035,locomo_refined:conv-26
+locomo_refined,多事实综合,卡罗琳遭遇挫折时获得谁的支持,locomo_refined:conv-26#q0036,locomo_refined:conv-26
+locomo_refined,时间推理,两人一起参加骄傲节的时间,locomo_refined:conv-26#q0037,locomo_refined:conv-26
+locomo_refined,多事实综合,梅拉妮家宠物的名字,locomo_refined:conv-26#q0038,locomo_refined:conv-26
+locomo_refined,时间推理,卡罗琳向收养机构提交申请的日期,locomo_refined:conv-26#q0039,locomo_refined:conv-26
+locomo_refined,时间推理,卡罗琳画自画像的时间,locomo_refined:conv-26#q0040,locomo_refined:conv-26
+locomo_refined,多事实综合,两人都画过的题材,locomo_refined:conv-26#q0041,locomo_refined:conv-26
+locomo_refined,多事实综合,对卡罗琳意义重大的象征物,locomo_refined:conv-26#q0042,locomo_refined:conv-26
+locomo_refined,时间推理,卡罗琳徒步时遇到不愉快经历的日期,locomo_refined:conv-26#q0043,locomo_refined:conv-26
+locomo_refined,时间推理,梅拉妮在陶艺课做盘子的日期,locomo_refined:conv-26#q0044,locomo_refined:conv-26
+locomo_refined,多事实综合,梅拉妮会演奏的乐器,locomo_refined:conv-26#q0045,locomo_refined:conv-26
+locomo_refined,多事实综合,梅拉妮看过哪些音乐人或乐队的演出,locomo_refined:conv-26#q0046,locomo_refined:conv-26
+locomo_refined,时间推理,梅拉妮去公园的日期,locomo_refined:conv-26#q0047,locomo_refined:conv-26
+locomo_refined,时间推理,卡罗琳所在青年中心举办才艺秀的时间,locomo_refined:conv-26#q0048,locomo_refined:conv-26
+locomo_refined,隐含信息推理,推断梅拉妮是否喜欢维瓦尔第的《四季》,locomo_refined:conv-26#q0049,locomo_refined:conv-26
+locomo_refined,多事实综合,卡罗琳在性别过渡期间经历的变化,locomo_refined:conv-26#q0050,locomo_refined:conv-26
+locomo_refined,多事实综合,梅拉妮徒步时与家人做的事,locomo_refined:conv-26#q0051,locomo_refined:conv-26
+locomo_refined,时间推理,卡罗琳与朋友骑车的日期,locomo_refined:conv-26#q0052,locomo_refined:conv-26
+locomo_refined,时间推理,梅拉妮学习艺术的时长,locomo_refined:conv-26#q0053,locomo_refined:conv-26
+locomo_refined,多事实综合,卡罗琳参加过哪些跨性别主题活动,locomo_refined:conv-26#q0054,locomo_refined:conv-26
+locomo_refined,多事实综合,梅拉妮读过卡罗琳推荐的哪本书,locomo_refined:conv-26#q0055,locomo_refined:conv-26
+locomo_refined,时间推理,梅拉妮朋友收养孩子的时间,locomo_refined:conv-26#q0056,locomo_refined:conv-26
+locomo_refined,时间推理,梅拉妮受伤的时间,locomo_refined:conv-26#q0057,locomo_refined:conv-26
+locomo_refined,时间推理,梅拉妮全家自驾游的时间,locomo_refined:conv-26#q0058,locomo_refined:conv-26
+locomo_refined,多事实综合,梅拉妮的子女数,locomo_refined:conv-26#q0059,locomo_refined:conv-26
+locomo_refined,多事实综合,自驾游后梅拉妮徒步的日期,locomo_refined:conv-26#q0060,locomo_refined:conv-26
+locomo_refined,隐含信息推理,推断梅拉妮近期是否愿意再自驾游,locomo_refined:conv-26#q0061,locomo_refined:conv-26
+locomo_refined,多事实综合,梅拉妮买过的物品,locomo_refined:conv-26#q0062,locomo_refined:conv-26
+locomo_refined,时间推理,卡罗琳通过收养面试的时间,locomo_refined:conv-26#q0063,locomo_refined:conv-26
+locomo_refined,时间推理,梅拉妮购买小雕像的时间,locomo_refined:conv-26#q0064,locomo_refined:conv-26
+locomo_refined,隐含信息推理,推断卡罗琳近期是否想搬回原籍国,locomo_refined:conv-26#q0065,locomo_refined:conv-26
+locomo_refined,多事实综合,梅拉妮读过的书,locomo_refined:conv-26#q0128,locomo_refined:conv-26
+locomo_refined,时间推理,梅拉妮阅读《Nothing Is Impossible》的时间,locomo_refined:conv-26#q0129,locomo_refined:conv-26
+locomo_refined,多事实综合,卡罗琳创作的艺术类型,locomo_refined:conv-26#q0130,locomo_refined:conv-26
+locomo_refined,多事实综合,约翰的篮球生涯目标,locomo_refined:conv-43#q0000,locomo_refined:conv-43
+locomo_refined,多事实综合,约翰在篮球技术之外的职业目标,locomo_refined:conv-43#q0001,locomo_refined:conv-43
+locomo_refined,隐含信息推理,推断蒂姆更偏爱哪位作家的书,locomo_refined:conv-43#q0002,locomo_refined:conv-43
+locomo_refined,多事实综合,约翰收到过哪些代言邀约,locomo_refined:conv-43#q0004,locomo_refined:conv-43
+locomo_refined,多事实综合,约翰在篮球之外喜欢的运动,locomo_refined:conv-43#q0006,locomo_refined:conv-43
+locomo_refined,多事实综合,蒂姆暂时逃离现实的方式,locomo_refined:conv-43#q0008,locomo_refined:conv-43
+locomo_refined,多事实综合,蒂姆从事的写作类型,locomo_refined:conv-43#q0009,locomo_refined:conv-43
+locomo_refined,多事实综合,统计约翰提及获胜的场次,locomo_refined:conv-43#q0010,locomo_refined:conv-43
+locomo_refined,多事实综合,约翰向蒂姆提到去过的美国城市,locomo_refined:conv-43#q0012,locomo_refined:conv-43
+locomo_refined,多事实综合,两人都拥有的体育收藏品,locomo_refined:conv-43#q0016,locomo_refined:conv-43
+locomo_refined,多事实综合,蒂姆提到看过的电视剧,locomo_refined:conv-43#q0017,locomo_refined:conv-43
+locomo_refined,隐含信息推理,蒂姆备考时使用的时间管理法,locomo_refined:conv-43#q0018,locomo_refined:conv-43
+locomo_refined,隐含信息推理,由环球影城行程推断蒂姆九月可能所在的州,locomo_refined:conv-43#q0020,locomo_refined:conv-43
+locomo_refined,多事实综合,约翰喜欢的户外活动,locomo_refined:conv-43#q0022,locomo_refined:conv-43
+locomo_refined,多事实综合,两人最喜欢的篮球运动员,locomo_refined:conv-43#q0023,locomo_refined:conv-43
+locomo_refined,多事实综合,蒂姆出游最频繁的国家,locomo_refined:conv-43#q0025,locomo_refined:conv-43
+locomo_refined,多事实综合,蒂姆创作的小说类型,locomo_refined:conv-43#q0028,locomo_refined:conv-43
+locomo_refined,多事实综合,约翰做过的菜,locomo_refined:conv-43#q0029,locomo_refined:conv-43
+locomo_refined,多事实综合,约翰欣赏勒布朗·詹姆斯哪些方面,locomo_refined:conv-43#q0030,locomo_refined:conv-43
+locomo_refined,多事实综合,约翰在 2023 年扭伤脚踝的时间,locomo_refined:conv-43#q0035,locomo_refined:conv-43
+locomo_refined,多事实综合,约翰养伤时读的书,locomo_refined:conv-43#q0036,locomo_refined:conv-43
+locomo_refined,多事实综合,约翰用哪些活动辅助篮球训练,locomo_refined:conv-43#q0037,locomo_refined:conv-43
+locomo_refined,多事实综合,蒂姆会演奏的乐器,locomo_refined:conv-43#q0040,locomo_refined:conv-43
+locomo_refined,多事实综合,约翰 2023 年创下的个人最佳成绩,locomo_refined:conv-43#q0042,locomo_refined:conv-43
+locomo_refined,多事实综合,约翰分享知识的方式,locomo_refined:conv-43#q0044,locomo_refined:conv-43
+locomo_refined,多事实综合,蒂姆喜欢的奇幻电影,locomo_refined:conv-43#q0047,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰在 2023 年 5 月 21 日签约的球队,locomo_refined:conv-43#q0050,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰在新球队的位置,locomo_refined:conv-43#q0051,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰在季前训练中遇到的困难,locomo_refined:conv-43#q0052,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰的合作项目探讨哈利·波特世界的哪些方面,locomo_refined:conv-43#q0053,locomo_refined:conv-43
+locomo_refined,单事实回忆,蒂姆最近加入的论坛,locomo_refined:conv-43#q0054,locomo_refined:conv-43
+locomo_refined,单事实回忆,蒂姆分享的哈利·波特藏书照片内容,locomo_refined:conv-43#q0055,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰近期单场最高得分,locomo_refined:conv-43#q0056,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰与队友在餐厅庆祝的事,locomo_refined:conv-43#q0057,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰与耐克、佳得乐所签协议的性质,locomo_refined:conv-43#q0058,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰期待去哪座城市比赛,locomo_refined:conv-43#q0059,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰冲浪的时长,locomo_refined:conv-43#q0060,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰冲浪时的感受,locomo_refined:conv-43#q0061,locomo_refined:conv-43
+locomo_refined,单事实回忆,蒂姆为网络杂志撰写的文章主题,locomo_refined:conv-43#q0062,locomo_refined:conv-43
+locomo_refined,单事实回忆,蒂姆特别喜欢写哪两部奇幻小说,locomo_refined:conv-43#q0063,locomo_refined:conv-43
+locomo_refined,单事实回忆,安东尼与约翰在慈善活动上一起玩什么,locomo_refined:conv-43#q0064,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰在 Skype 通话中分享的内容,locomo_refined:conv-43#q0065,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰怎样描述队友间的关系,locomo_refined:conv-43#q0066,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰最初如何接触篮球,locomo_refined:conv-43#q0067,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰篮球生涯的首要目标,locomo_refined:conv-43#q0068,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰做慈善时合作的组织,locomo_refined:conv-43#q0069,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰在 2023 年八月旅行后与队友重聚的时间,locomo_refined:conv-43#q0070,locomo_refined:conv-43
+locomo_refined,单事实回忆,队友在 8 月 15 日送给约翰的礼物,locomo_refined:conv-43#q0071,locomo_refined:conv-43
+locomo_refined,单事实回忆,队友在送给约翰的篮球上签名的原因,locomo_refined:conv-43#q0072,locomo_refined:conv-43
+locomo_refined,单事实回忆,蒂姆在 2023 年八月开始学习的新活动,locomo_refined:conv-43#q0074,locomo_refined:conv-43
+locomo_refined,单事实回忆,蒂姆最爱用钢琴弹哪部电影的主题曲,locomo_refined:conv-43#q0075,locomo_refined:conv-43
+locomo_refined,单事实回忆,《哈利·波特与魔法石》唤起蒂姆的哪段回忆,locomo_refined:conv-43#q0076,locomo_refined:conv-43
+locomo_refined,单事实回忆,蒂姆喜欢在感恩节看的电影,locomo_refined:conv-43#q0077,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰与高中篮球队友共同打球的时长,locomo_refined:conv-43#q0078,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰在纽约的体验,locomo_refined:conv-43#q0079,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰介绍的哪些纽约特色吸引了蒂姆,locomo_refined:conv-43#q0080,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰最近做的汤,locomo_refined:conv-43#q0081,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰在汤里加的香料,locomo_refined:conv-43#q0082,locomo_refined:conv-43
+locomo_refined,单事实回忆,蒂姆期待在环球影城看到什么,locomo_refined:conv-43#q0083,locomo_refined:conv-43
+locomo_refined,单事实回忆,蒂姆为球队下个月旅行推荐的城市,locomo_refined:conv-43#q0084,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰结束篮球生涯后想做什么,locomo_refined:conv-43#q0085,locomo_refined:conv-43
+locomo_refined,单事实回忆,蒂姆对挑选代言的建议,locomo_refined:conv-43#q0086,locomo_refined:conv-43
+locomo_refined,单事实回忆,蒂姆推荐约翰旅途中读的书,locomo_refined:conv-43#q0087,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰与女友选定的婚礼场地类型,locomo_refined:conv-43#q0088,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰夫妇跳第一支舞时的场景,locomo_refined:conv-43#q0089,locomo_refined:conv-43
+locomo_refined,单事实回忆,蒂姆靠什么爱好结识世界各地的人,locomo_refined:conv-43#q0091,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰怎样描述球队的赛季表现,locomo_refined:conv-43#q0092,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰的球队如何应对强敌,locomo_refined:conv-43#q0093,locomo_refined:conv-43
+locomo_refined,单事实回忆,球队在赛季末赢得了什么,locomo_refined:conv-43#q0095,locomo_refined:conv-43
+locomo_refined,单事实回忆,蒂姆拍摄群山日落的地点,locomo_refined:conv-43#q0096,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰如何看待年轻球员视他为导师,locomo_refined:conv-43#q0097,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰在指导年轻球员时收获了什么,locomo_refined:conv-43#q0098,locomo_refined:conv-43
+locomo_refined,单事实回忆,年轻球员在约翰帮助下取得的进步,locomo_refined:conv-43#q0099,locomo_refined:conv-43
+locomo_refined,单事实回忆,蒂姆正在写的小说体裁,locomo_refined:conv-43#q0100,locomo_refined:conv-43
+locomo_refined,单事实回忆,蒂姆写作灵感来自谁,locomo_refined:conv-43#q0101,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰在白板上写什么来激励自己,locomo_refined:conv-43#q0103,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰在球场外靠什么爱好放松,locomo_refined:conv-43#q0104,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰常用慢炖锅做哪类饭菜,locomo_refined:conv-43#q0105,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰计划如何分享蜂蜜蒜香鸡食谱,locomo_refined:conv-43#q0106,locomo_refined:conv-43
+locomo_refined,单事实回忆,蒂姆在 11 月 6 日提到的上周写作难题,locomo_refined:conv-43#q0107,locomo_refined:conv-43
+locomo_refined,单事实回忆,蒂姆珍藏的哪件物品让他想起付出的努力,locomo_refined:conv-43#q0108,locomo_refined:conv-43
+locomo_refined,单事实回忆,勒布朗为何能激励蒂姆和约翰,locomo_refined:conv-43#q0109,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰对欧洲海岸自驾沿途景色的描述,locomo_refined:conv-43#q0110,locomo_refined:conv-43
+locomo_refined,单事实回忆,蒂姆在 11 月 11 日提到的心爱奇幻剧,locomo_refined:conv-43#q0111,locomo_refined:conv-43
+locomo_refined,单事实回忆,蒂姆在学习吃力时保持动力的方法,locomo_refined:conv-43#q0112,locomo_refined:conv-43
+locomo_refined,单事实回忆,蒂姆 11 月 21 日在写作项目上遭遇的挫折,locomo_refined:conv-43#q0114,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰怎样从上赛季的脚踝伤势中恢复,locomo_refined:conv-43#q0115,locomo_refined:conv-43
+locomo_refined,单事实回忆,促使蒂姆坚持提高读写能力的动力,locomo_refined:conv-43#q0116,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰如何走出篮球大赛中一次失误的影响,locomo_refined:conv-43#q0117,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰重读后深受鼓舞的是哪本书,locomo_refined:conv-43#q0118,locomo_refined:conv-43
+locomo_refined,单事实回忆,《牧羊少年奇幻之旅》如何改变约翰对追梦的看法,locomo_refined:conv-43#q0119,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰伤愈后尝试什么来提高力量和柔韧性,locomo_refined:conv-43#q0120,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰通常保持所展示的瑜伽姿势多久,locomo_refined:conv-43#q0121,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰 12 月 1 日分享的森林照片拍摄地,locomo_refined:conv-43#q0122,locomo_refined:conv-43
+locomo_refined,单事实回忆,蒂姆在旅行社团和学业之外新学的项目,locomo_refined:conv-43#q0123,locomo_refined:conv-43
+locomo_refined,单事实回忆,蒂姆 2023 年十二月在学的乐器,locomo_refined:conv-43#q0124,locomo_refined:conv-43
+locomo_refined,单事实回忆,截至 2023 年十二月蒂姆弹钢琴多久,locomo_refined:conv-43#q0125,locomo_refined:conv-43
+locomo_refined,单事实回忆,蒂姆在 12 月 8 日刚读完的书,locomo_refined:conv-43#q0126,locomo_refined:conv-43
+locomo_refined,单事实回忆,蒂姆在 12 月 8 日推荐给约翰的书,locomo_refined:conv-43#q0127,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰在哪类比赛中刷新个人助攻纪录,locomo_refined:conv-43#q0128,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰对迎战宿敌时赛场气氛的感受,locomo_refined:conv-43#q0130,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰恢复无痛慢跑后的心情,locomo_refined:conv-43#q0131,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰在十二月获得的合约类型,locomo_refined:conv-43#q0132,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰的球队训练中进步最大的方面,locomo_refined:conv-43#q0134,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰举办的讲座类型,locomo_refined:conv-43#q0135,locomo_refined:conv-43
+locomo_refined,单事实回忆,蒂姆读完喜马拉雅徒步故事后做了什么,locomo_refined:conv-43#q0136,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰用影响力和资源支持的事业,locomo_refined:conv-43#q0137,locomo_refined:conv-43
+locomo_refined,单事实回忆,蒂姆正在学习的语言,locomo_refined:conv-43#q0139,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰最喜欢的系列书籍,locomo_refined:conv-43#q0142,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰最喜欢的《指环王》角色,locomo_refined:conv-43#q0143,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰喜欢阿拉贡的原因,locomo_refined:conv-43#q0144,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰房间里挂着怎样的画来提醒自己,locomo_refined:conv-43#q0145,locomo_refined:conv-43
+locomo_refined,单事实回忆,阿拉贡画像提醒约翰做事时应具备什么品质,locomo_refined:conv-43#q0146,locomo_refined:conv-43
+locomo_refined,单事实回忆,蒂姆向约翰展示的地图,locomo_refined:conv-43#q0147,locomo_refined:conv-43
+locomo_refined,单事实回忆,蒂姆出国交换一学期的目的地,locomo_refined:conv-43#q0148,locomo_refined:conv-43
+locomo_refined,单事实回忆,蒂姆交换期间在爱尔兰居住的城市,locomo_refined:conv-43#q0149,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰 2024 年近期组织的慈善活动,locomo_refined:conv-43#q0150,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰签下饮料公司合约时的反应,locomo_refined:conv-43#q0152,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰 2024 年一月向蒂姆推荐的城市,locomo_refined:conv-43#q0153,locomo_refined:conv-43
+locomo_refined,隐含信息推理,推断蒂姆可能喜欢哪本星球大战小说,locomo_refined:conv-43#q0154,locomo_refined:conv-43
+locomo_refined,单事实回忆,约翰与蒂姆在 2023 年 12 月 11 日讨论的主题,locomo_refined:conv-43#q0155,locomo_refined:conv-43
+locomo_refined,隐含信息推理,安东尼的身份,locomo_refined:conv-43#q0156,locomo_refined:conv-43
+locomo_refined,隐含信息推理,约翰合作的慈善机构类型,locomo_refined:conv-43#q0157,locomo_refined:conv-43
+locomo_refined,隐含信息推理,蒂姆喜欢用钢琴弹哪部电影的主题曲,locomo_refined:conv-43#q0158,locomo_refined:conv-43
+locomo_refined,隐含信息推理,推断约翰退役后的职业方向,locomo_refined:conv-43#q0159,locomo_refined:conv-43
+locomo_refined,隐含信息推理,推断哪些其他训练能改善约翰的篮球表现,locomo_refined:conv-43#q0160,locomo_refined:conv-43
+locomo_refined,单事实回忆,蒂姆为约翰全队旅行推荐的城市,locomo_refined:conv-43#q0161,locomo_refined:conv-43
+locomo_refined,多事实综合,奥黛丽为照顾狗参加的课程或团体,locomo_refined:conv-44#q0007,locomo_refined:conv-44
+locomo_refined,多事实综合,安德鲁在城里工作时格外想念什么,locomo_refined:conv-44#q0011,locomo_refined:conv-44
+locomo_refined,多事实综合,奥黛丽与安德鲁养狗时共同的烦恼,locomo_refined:conv-44#q0012,locomo_refined:conv-44
+locomo_refined,多事实综合,统计两人计划一起徒步的次数,locomo_refined:conv-44#q0013,locomo_refined:conv-44
+locomo_refined,多事实综合,奥黛丽从哪里得到皮克西,locomo_refined:conv-44#q0014,locomo_refined:conv-44
+locomo_refined,多事实综合,奥黛丽带狗参加过哪些课,locomo_refined:conv-44#q0016,locomo_refined:conv-44
+locomo_refined,多事实综合,安德鲁收养托比之前面临的困难,locomo_refined:conv-44#q0018,locomo_refined:conv-44
+locomo_refined,多事实综合,两人小时候各自是否养过狗,locomo_refined:conv-44#q0019,locomo_refined:conv-44
+locomo_refined,多事实综合,除无法常去徒步外安德鲁最大的压力源,locomo_refined:conv-44#q0021,locomo_refined:conv-44
+locomo_refined,多事实综合,安德鲁对目前工作的感受,locomo_refined:conv-44#q0022,locomo_refined:conv-44
+locomo_refined,多事实综合,奥黛丽常用什么装扮她的狗,locomo_refined:conv-44#q0023,locomo_refined:conv-44
+locomo_refined,多事实综合,奥黛丽家狗狗的名字,locomo_refined:conv-44#q0024,locomo_refined:conv-44
+locomo_refined,多事实综合,奥黛丽手臂上的纹身图案,locomo_refined:conv-44#q0027,locomo_refined:conv-44
+locomo_refined,多事实综合,安德鲁家狗狗的名字,locomo_refined:conv-44#q0029,locomo_refined:conv-44
+locomo_refined,多事实综合,奥黛丽喜欢的食物,locomo_refined:conv-44#q0030,locomo_refined:conv-44
+locomo_refined,多事实综合,养这么多只狗给奥黛丽带来了什么,locomo_refined:conv-44#q0033,locomo_refined:conv-44
+locomo_refined,多事实综合,适合狗自由奔跑和结交伙伴的地点,locomo_refined:conv-44#q0034,locomo_refined:conv-44
+locomo_refined,多事实综合,奥黛丽所养狗的品种,locomo_refined:conv-44#q0035,locomo_refined:conv-44
+locomo_refined,多事实综合,奥黛丽管教狗的方法,locomo_refined:conv-44#q0036,locomo_refined:conv-44
+locomo_refined,多事实综合,安德鲁把宠物视为什么,locomo_refined:conv-44#q0040,locomo_refined:conv-44
+locomo_refined,多事实综合,奥黛丽把宠物视为什么,locomo_refined:conv-44#q0041,locomo_refined:conv-44
+locomo_refined,多事实综合,奥黛丽为照顾狗学会的技能,locomo_refined:conv-44#q0042,locomo_refined:conv-44
+locomo_refined,多事实综合,奥黛丽给狗买过或做过的物品,locomo_refined:conv-44#q0043,locomo_refined:conv-44
+locomo_refined,多事实综合,奥黛丽的狗在狗公园喜欢的活动,locomo_refined:conv-44#q0044,locomo_refined:conv-44
+locomo_refined,多事实综合,安德鲁是否为狗搬进新公寓,locomo_refined:conv-44#q0045,locomo_refined:conv-44
+locomo_refined,时间推理,詹姆斯在 2022 年 3 月 16 日的休闲活动,locomo_refined:conv-47#q0000,locomo_refined:conv-47
+locomo_refined,多事实综合,詹姆斯和约翰是否都养宠物,locomo_refined:conv-47#q0001,locomo_refined:conv-47
+locomo_refined,时间推理,约翰成年后重新开始打鼓的时间,locomo_refined:conv-47#q0002,locomo_refined:conv-47
+locomo_refined,多事实综合,约翰和詹姆斯各自最喜欢的游戏,locomo_refined:conv-47#q0003,locomo_refined:conv-47
+locomo_refined,多事实综合,詹姆斯的宠物数量,locomo_refined:conv-47#q0004,locomo_refined:conv-47
+locomo_refined,多事实综合,詹姆斯家狗狗的名字,locomo_refined:conv-47#q0005,locomo_refined:conv-47
+locomo_refined,时间推理,詹姆斯收养内德的时间,locomo_refined:conv-47#q0006,locomo_refined:conv-47
+locomo_refined,时间推理,詹姆斯前往意大利的时间,locomo_refined:conv-47#q0008,locomo_refined:conv-47
+locomo_refined,时间推理,詹姆斯给自己买冒险书的时间,locomo_refined:conv-47#q0009,locomo_refined:conv-47
+locomo_refined,多事实综合,约翰推荐给詹姆斯的书,locomo_refined:conv-47#q0011,locomo_refined:conv-47
+locomo_refined,多事实综合,统计约翰已组织的慈善赛事次数,locomo_refined:conv-47#q0012,locomo_refined:conv-47
+locomo_refined,时间推理,约翰首次与朋友举办慈善赛事的时间,locomo_refined:conv-47#q0013,locomo_refined:conv-47
+locomo_refined,多事实综合,约翰举办的慈善赛事帮助过谁,locomo_refined:conv-47#q0014,locomo_refined:conv-47
+locomo_refined,多事实综合,詹姆斯去过的国家,locomo_refined:conv-47#q0016,locomo_refined:conv-47
+locomo_refined,时间推理,詹姆斯在机构当志愿者的时间,locomo_refined:conv-47#q0017,locomo_refined:conv-47
+locomo_refined,时间推理,詹姆斯启程去加拿大的时间,locomo_refined:conv-47#q0018,locomo_refined:conv-47
+locomo_refined,时间推理,詹姆斯计划在加拿大旅行的天数,locomo_refined:conv-47#q0020,locomo_refined:conv-47
+locomo_refined,时间推理,詹姆斯在 2022 年 7 月 12 日所在的地点,locomo_refined:conv-47#q0021,locomo_refined:conv-47
+locomo_refined,多事实综合,詹姆斯在 2022 年七月去过的国家,locomo_refined:conv-47#q0022,locomo_refined:conv-47
+locomo_refined,时间推理,约翰与姐妹和狗相聚的时间,locomo_refined:conv-47#q0025,locomo_refined:conv-47
+locomo_refined,多事实综合,约翰在 2022 年的工作变动,locomo_refined:conv-47#q0026,locomo_refined:conv-47
+locomo_refined,时间推理,约翰开始从事 IT 工作的时间,locomo_refined:conv-47#q0027,locomo_refined:conv-47
+locomo_refined,时间推理,詹姆斯结识萨曼莎的时间,locomo_refined:conv-47#q0028,locomo_refined:conv-47
+locomo_refined,时间推理,詹姆斯带三只狗去海滩的时间,locomo_refined:conv-47#q0029,locomo_refined:conv-47
+locomo_refined,时间推理,约翰计划下次与兄弟姐妹相聚的时间,locomo_refined:conv-47#q0030,locomo_refined:conv-47
+locomo_refined,多事实综合,麦基酒吧供应的啤酒类型,locomo_refined:conv-47#q0032,locomo_refined:conv-47
+locomo_refined,时间推理,约翰和詹姆斯在麦基酒吧见面的时间,locomo_refined:conv-47#q0033,locomo_refined:conv-47
+locomo_refined,时间推理,詹姆斯邀请萨曼莎做女友的时间,locomo_refined:conv-47#q0034,locomo_refined:conv-47
+locomo_refined,时间推理,三人一起去看棒球比赛的时间,locomo_refined:conv-47#q0035,locomo_refined:conv-47
+locomo_refined,多事实综合,约翰购买或翻新的游戏设备,locomo_refined:conv-47#q0036,locomo_refined:conv-47
+locomo_refined,时间推理,詹姆斯开始上烹饪课的时间,locomo_refined:conv-47#q0037,locomo_refined:conv-47
+locomo_refined,多事实综合,约翰在与詹姆斯交谈期间开始玩的新游戏,locomo_refined:conv-47#q0038,locomo_refined:conv-47
+locomo_refined,时间推理,詹姆斯完成受《巫师》启发的游戏所用时间,locomo_refined:conv-47#q0039,locomo_refined:conv-47
+locomo_refined,多事实综合,约翰主持过的编程活动类型,locomo_refined:conv-47#q0040,locomo_refined:conv-47
+locomo_refined,时间推理,约翰和朋友举办线上编程比赛的时间,locomo_refined:conv-47#q0041,locomo_refined:conv-47
+locomo_refined,多事实综合,过去一年来探望詹姆斯的家人,locomo_refined:conv-47#q0042,locomo_refined:conv-47
+locomo_refined,时间推理,詹姆斯的母亲与她的朋友来访的时间,locomo_refined:conv-47#q0043,locomo_refined:conv-47
+locomo_refined,时间推理,詹姆斯试玩《赛博朋克 2077》的时间,locomo_refined:conv-47#q0044,locomo_refined:conv-47
+locomo_refined,时间推理,约翰与游戏伙伴组织慈善赛的时间,locomo_refined:conv-47#q0045,locomo_refined:conv-47
+locomo_refined,多事实综合,约翰和朋友在慈善赛事上玩过的游戏,locomo_refined:conv-47#q0046,locomo_refined:conv-47
+locomo_refined,时间推理,詹姆斯与萨曼莎在 2022 年十月的重要时刻,locomo_refined:conv-47#q0047,locomo_refined:conv-47
+locomo_refined,时间推理,詹姆斯与家人带狗启程自驾的时间,locomo_refined:conv-47#q0048,locomo_refined:conv-47
+locomo_refined,时间推理,詹姆斯一家拜访马克和乔希的时间,locomo_refined:conv-47#q0049,locomo_refined:conv-47
+locomo_refined,时间推理,约翰与游戏开发者合作项目的时间,locomo_refined:conv-47#q0050,locomo_refined:conv-47
+locomo_refined,时间推理,约翰在 2022 年 4 月 18 日的心情,locomo_refined:conv-47#q0135,locomo_refined:conv-47
+locomo_refined,时间推理,乔琳在 2023 年一月初进行的项目,locomo_refined:conv-48#q0000,locomo_refined:conv-48
+locomo_refined,时间推理,乔琳母亲去世的时间,locomo_refined:conv-48#q0002,locomo_refined:conv-48
+locomo_refined,时间推理,乔琳母亲送她吊坠的时间,locomo_refined:conv-48#q0003,locomo_refined:conv-48
+locomo_refined,时间推理,乔琳与母亲在 2010 年游历的国家,locomo_refined:conv-48#q0005,locomo_refined:conv-48
+locomo_refined,多事实综合,黛博拉在痛失亲友后靠什么恢复平静,locomo_refined:conv-48#q0006,locomo_refined:conv-48
+locomo_refined,时间推理,黛博拉父亲去世的时间,locomo_refined:conv-48#q0007,locomo_refined:conv-48
+locomo_refined,时间推理,黛博拉父母举行婚礼的时间,locomo_refined:conv-48#q0008,locomo_refined:conv-48
+locomo_refined,多事实综合,令黛博拉感到平静的地方,locomo_refined:conv-48#q0011,locomo_refined:conv-48
+locomo_refined,多事实综合,黛博拉母亲生前的爱好,locomo_refined:conv-48#q0012,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳养的宠物,locomo_refined:conv-48#q0013,locomo_refined:conv-48
+locomo_refined,时间推理,乔琳买下宠物塞拉芬的时间,locomo_refined:conv-48#q0015,locomo_refined:conv-48
+locomo_refined,多事实综合,乔琳去过法国的次数,locomo_refined:conv-48#q0017,locomo_refined:conv-48
+locomo_refined,多事实综合,乔琳与伴侣一起玩过的游戏,locomo_refined:conv-48#q0018,locomo_refined:conv-48
+locomo_refined,时间推理,两人计划完成《行尸走肉》游戏的时间,locomo_refined:conv-48#q0019,locomo_refined:conv-48
+locomo_refined,时间推理,黛博拉认识安娜的时间,locomo_refined:conv-48#q0020,locomo_refined:conv-48
+locomo_refined,多事实综合,黛博拉尝试过的新瑜伽体式,locomo_refined:conv-48#q0022,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳最喜欢的书,locomo_refined:conv-48#q0023,locomo_refined:conv-48
+locomo_refined,时间推理,乔琳在 2023 年一月读的书,locomo_refined:conv-48#q0024,locomo_refined:conv-48
+locomo_refined,时间推理,乔琳在波哥大的时间,locomo_refined:conv-48#q0025,locomo_refined:conv-48
+locomo_refined,时间推理,乔琳短暂休整以思考职业方向的时间,locomo_refined:conv-48#q0027,locomo_refined:conv-48
+locomo_refined,时间推理,乔琳与朋友聚餐喝酒的时间,locomo_refined:conv-48#q0028,locomo_refined:conv-48
+locomo_refined,时间推理,黛博拉与卡莉最后一张合照的拍摄时间,locomo_refined:conv-48#q0029,locomo_refined:conv-48
+locomo_refined,时间推理,黛博拉去巴厘岛的时间,locomo_refined:conv-48#q0030,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳与伴侣交往了多久,locomo_refined:conv-48#q0031,locomo_refined:conv-48
+locomo_refined,时间推理,乔琳与伴侣开始交往的年份,locomo_refined:conv-48#q0032,locomo_refined:conv-48
+locomo_refined,时间推理,黛博拉开办社区瑜伽课的时间,locomo_refined:conv-48#q0035,locomo_refined:conv-48
+locomo_refined,多事实综合,黛博拉与乔琳各自的时间管理方法,locomo_refined:conv-48#q0036,locomo_refined:conv-48
+locomo_refined,多事实综合,两人提升瑜伽练习效果的方法,locomo_refined:conv-48#q0038,locomo_refined:conv-48
+locomo_refined,单事实回忆,黛博拉练习瑜伽时听的曲目,locomo_refined:conv-48#q0039,locomo_refined:conv-48
+locomo_refined,时间推理,黛博拉和安娜一起骑车的时间,locomo_refined:conv-48#q0040,locomo_refined:conv-48
+locomo_refined,时间推理,乔琳在塔尔基特纳练瑜伽的时间,locomo_refined:conv-48#q0043,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳练习瑜伽和冥想的时长,locomo_refined:conv-48#q0045,locomo_refined:conv-48
+locomo_refined,时间推理,乔琳开始练瑜伽的年份,locomo_refined:conv-48#q0046,locomo_refined:conv-48
+locomo_refined,时间推理,乔琳丢失大量工作进度的时间,locomo_refined:conv-48#q0048,locomo_refined:conv-48
+locomo_refined,时间推理,判断乔琳先收养苏茜还是塞拉芬,locomo_refined:conv-48#q0050,locomo_refined:conv-48
+locomo_refined,时间推理,黛博拉在日落时带领冥想的时间,locomo_refined:conv-48#q0052,locomo_refined:conv-48
+locomo_refined,时间推理,乔琳送伴侣新游戏机的时间,locomo_refined:conv-48#q0053,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳向黛博拉推荐的游戏,locomo_refined:conv-48#q0054,locomo_refined:conv-48
+locomo_refined,单事实回忆,黛博拉与丈夫一起做的事,locomo_refined:conv-48#q0055,locomo_refined:conv-48
+locomo_refined,时间推理,黛博拉在母亲家附近参加瑜伽静修的时间,locomo_refined:conv-48#q0056,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳为下一年计划的项目,locomo_refined:conv-48#q0057,locomo_refined:conv-48
+locomo_refined,单事实回忆,黛博拉从哪里得到她的猫,locomo_refined:conv-48#q0058,locomo_refined:conv-48
+locomo_refined,单事实回忆,黛博拉家猫的年龄,locomo_refined:conv-48#q0059,locomo_refined:conv-48
+locomo_refined,单事实回忆,判断黛博拉是否喜欢猫,locomo_refined:conv-48#q0060,locomo_refined:conv-48
+locomo_refined,时间推理,乔琳 2023 年八月最后一周所在的国家,locomo_refined:conv-48#q0061,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳与伴侣在里约热内卢的活动,locomo_refined:conv-48#q0063,locomo_refined:conv-48
+locomo_refined,时间推理,黛博拉访问巴西的时间,locomo_refined:conv-48#q0064,locomo_refined:conv-48
+locomo_refined,单事实回忆,两人是否都到过里约热内卢,locomo_refined:conv-48#q0065,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳收到父母送的第一台游戏机的时间,locomo_refined:conv-48#q0067,locomo_refined:conv-48
+locomo_refined,多事实综合,乔琳是否自学使用游戏机,locomo_refined:conv-48#q0068,locomo_refined:conv-48
+locomo_refined,单事实回忆,两人约在新咖啡馆尝试的东西,locomo_refined:conv-48#q0069,locomo_refined:conv-48
+locomo_refined,时间推理,乔琳与伴侣上水肺潜水课的时间,locomo_refined:conv-48#q0071,locomo_refined:conv-48
+locomo_refined,时间推理,两人在 2023 年九月大部分时间所处的地点,locomo_refined:conv-48#q0072,locomo_refined:conv-48
+locomo_refined,多事实综合,黛博拉是否尝试过冲浪,locomo_refined:conv-48#q0073,locomo_refined:conv-48
+locomo_refined,多事实综合,乔琳是否尝试过冲浪,locomo_refined:conv-48#q0074,locomo_refined:conv-48
+locomo_refined,时间推理,黛博拉与乔琳约定去冲浪的时间,locomo_refined:conv-48#q0075,locomo_refined:conv-48
+locomo_refined,多事实综合,乔琳参与过的工程项目类型,locomo_refined:conv-48#q0076,locomo_refined:conv-48
+locomo_refined,多事实综合,黛博拉和安娜参加过的社区活动,locomo_refined:conv-48#q0077,locomo_refined:conv-48
+locomo_refined,多事实综合,黛博拉去过的国家,locomo_refined:conv-48#q0078,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳在 2023 年 1 月 23 日前一周完成的项目,locomo_refined:conv-48#q0079,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳购买宠物蛇的时间,locomo_refined:conv-48#q0080,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳在 2023 年 2 月 1 日进行的项目,locomo_refined:conv-48#q0081,locomo_refined:conv-48
+locomo_refined,单事实回忆,黛博拉结识新邻居安娜的地方,locomo_refined:conv-48#q0082,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳与伴侣计划用哪项活动替代恢复瑜伽练习,locomo_refined:conv-48#q0083,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳在 2023 年 2 月 4 日提到的近期里程碑,locomo_refined:conv-48#q0084,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳在 2 月 4 日提到的最爱书籍,locomo_refined:conv-48#q0085,locomo_refined:conv-48
+locomo_refined,单事实回忆,黛博拉怀念母亲时总会带上什么,locomo_refined:conv-48#q0086,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳在 2 月 9 日短暂静修后获得的新看法,locomo_refined:conv-48#q0087,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳在 2 月 9 日的静修中完成了什么,locomo_refined:conv-48#q0088,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳计划如何邀请当地工程师为弱势儿童教授 STEM,locomo_refined:conv-48#q0090,locomo_refined:conv-48
+locomo_refined,单事实回忆,花园里什么让黛博拉心境平静,locomo_refined:conv-48#q0091,locomo_refined:conv-48
+locomo_refined,单事实回忆,黛博拉在花园停留的原因,locomo_refined:conv-48#q0092,locomo_refined:conv-48
+locomo_refined,单事实回忆,锻炼带给乔琳的感受,locomo_refined:conv-48#q0094,locomo_refined:conv-48
+locomo_refined,单事实回忆,黛博拉分享了什么照片逗笑乔琳,locomo_refined:conv-48#q0095,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳在谈到不堪重负时分享的图片,locomo_refined:conv-48#q0097,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳在 3 月 13 日请黛博拉帮什么忙,locomo_refined:conv-48#q0098,locomo_refined:conv-48
+locomo_refined,单事实回忆,黛博拉觉得哪类音乐有助于练瑜伽,locomo_refined:conv-48#q0103,locomo_refined:conv-48
+locomo_refined,单事实回忆,黛博拉推荐用来冥想和放松的专辑,locomo_refined:conv-48#q0105,locomo_refined:conv-48
+locomo_refined,单事实回忆,看艺术展有哪些方面让黛博拉感到安慰,locomo_refined:conv-48#q0107,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳如何形容与宠物蛇及伴侣共处的时光,locomo_refined:conv-48#q0108,locomo_refined:conv-48
+locomo_refined,单事实回忆,一天结束后乔琳喜欢和伴侣做什么,locomo_refined:conv-48#q0109,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳养塞拉芬多久了,locomo_refined:conv-48#q0111,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳与塞拉芬相处时的感受,locomo_refined:conv-48#q0112,locomo_refined:conv-48
+locomo_refined,单事实回忆,黛博拉分享了哪种新瑜伽体式的照片,locomo_refined:conv-48#q0113,locomo_refined:conv-48
+locomo_refined,单事实回忆,黛博拉与安娜发起的集体活动,locomo_refined:conv-48#q0114,locomo_refined:conv-48
+locomo_refined,单事实回忆,跑步小组的哪些特点帮助黛博拉保持动力,locomo_refined:conv-48#q0115,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳选择养蛇的原因,locomo_refined:conv-48#q0116,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳与伴侣一起玩时最爱的游戏,locomo_refined:conv-48#q0117,locomo_refined:conv-48
+locomo_refined,单事实回忆,黛博拉与猫一起做的活动,locomo_refined:conv-48#q0118,locomo_refined:conv-48
+locomo_refined,单事实回忆,走失的蛇在床下被找到时乔琳的感受,locomo_refined:conv-48#q0119,locomo_refined:conv-48
+locomo_refined,单事实回忆,黛博拉每天带猫去公园跑步的原因,locomo_refined:conv-48#q0120,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳得到宠物苏茜的经过,locomo_refined:conv-48#q0121,locomo_refined:conv-48
+locomo_refined,单事实回忆,黛博拉给乔琳推荐的瑜伽练习方式,locomo_refined:conv-48#q0122,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳用哪种手账记录任务,locomo_refined:conv-48#q0124,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳推荐的哪款游戏可爱又令人平静,locomo_refined:conv-48#q0125,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳推荐的 Switch 开放世界游戏,locomo_refined:conv-48#q0126,locomo_refined:conv-48
+locomo_refined,单事实回忆,黛博拉夫妇过去靠玩什么增进感情,locomo_refined:conv-48#q0127,locomo_refined:conv-48
+locomo_refined,单事实回忆,黛博拉与母亲坐在公园长椅上聊的话题,locomo_refined:conv-48#q0129,locomo_refined:conv-48
+locomo_refined,单事实回忆,黛博拉回想与母亲共度的时光有何感受,locomo_refined:conv-48#q0130,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳喜欢用哪种瑜伽体式休息放松,locomo_refined:conv-48#q0131,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳练瑜伽的时长,locomo_refined:conv-48#q0132,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳在网上会议获得正面反馈后的心情,locomo_refined:conv-48#q0134,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳最近在哪类活动上作报告,locomo_refined:conv-48#q0135,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳母亲强调的哪种价值影响她做工程项目,locomo_refined:conv-48#q0136,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳未来想参与的项目类型,locomo_refined:conv-48#q0137,locomo_refined:conv-48
+locomo_refined,单事实回忆,黛博拉得到猫咪露娜的经过,locomo_refined:conv-48#q0138,locomo_refined:conv-48
+locomo_refined,单事实回忆,马克斯的年龄,locomo_refined:conv-48#q0139,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳与伴侣在里约旅行时考察的课程类型,locomo_refined:conv-48#q0140,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳通常去什么地方冥想,locomo_refined:conv-48#q0141,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳 8 月 30 日新买的植物用来提醒她什么,locomo_refined:conv-48#q0142,locomo_refined:conv-48
+locomo_refined,单事实回忆,黛博拉刚练瑜伽时母亲如何支持她,locomo_refined:conv-48#q0145,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳十岁时收到父母送的哪款游戏机,locomo_refined:conv-48#q0146,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳喜欢和母亲在 Wii 上玩的游戏,locomo_refined:conv-48#q0147,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳在 2023 年 9 月 6 日报名的课程,locomo_refined:conv-48#q0148,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳与伴侣在九月旅行数周的地点,locomo_refined:conv-48#q0150,locomo_refined:conv-48
+locomo_refined,单事实回忆,静修期间让乔琳印象深刻的课程主题,locomo_refined:conv-48#q0151,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳对自己练习正念和感恩的进展有何感受,locomo_refined:conv-48#q0152,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳在静修期间经历的积极变化,locomo_refined:conv-48#q0153,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳向黛博拉描述自己最近玩过什么,locomo_refined:conv-48#q0154,locomo_refined:conv-48
+locomo_refined,单事实回忆,黛博拉与母亲的老朋友一起做了什么,locomo_refined:conv-48#q0155,locomo_refined:conv-48
+locomo_refined,单事实回忆,黛博拉举行婚礼的地点,locomo_refined:conv-48#q0156,locomo_refined:conv-48
+locomo_refined,单事实回忆,海滩瑜伽带给黛博拉什么,locomo_refined:conv-48#q0157,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳如何描述家里的房间,locomo_refined:conv-48#q0158,locomo_refined:conv-48
+locomo_refined,单事实回忆,黛博拉与邻居在 9 月 16 日组织的社区活动,locomo_refined:conv-48#q0159,locomo_refined:conv-48
+locomo_refined,单事实回忆,黛博拉母亲过去在她生日时做的食物,locomo_refined:conv-48#q0160,locomo_refined:conv-48
+locomo_refined,单事实回忆,乔琳过去与亲近的人一起烤哪种饼干,locomo_refined:conv-48#q0161,locomo_refined:conv-48
+locomo_refined,单事实回忆,黛博拉提议与乔琳一同尝试的户外活动,locomo_refined:conv-48#q0162,locomo_refined:conv-48
+locomo_refined,单事实回忆,黛博拉在 9 月 20 日音乐节上与朋友享受的活动,locomo_refined:conv-48#q0163,locomo_refined:conv-48
+locomo_refined,单事实回忆,音乐节上什么让黛博拉感到自由,locomo_refined:conv-48#q0164,locomo_refined:conv-48
+locomo_refined,多事实综合,埃文有哪些东西坏了,locomo_refined:conv-49#q0001,locomo_refined:conv-49
+locomo_refined,多事实综合,埃文与家人自驾游去过的地方,locomo_refined:conv-49#q0002,locomo_refined:conv-49
+locomo_refined,多事实综合,埃文拥有过几辆普锐斯,locomo_refined:conv-49#q0003,locomo_refined:conv-49
+locomo_refined,时间推理,萨姆在 2023 年五月开始的爱好,locomo_refined:conv-49#q0004,locomo_refined:conv-49
+locomo_refined,多事实综合,埃文几年前开始并一直喜欢的爱好,locomo_refined:conv-49#q0007,locomo_refined:conv-49
+locomo_refined,时间推理,埃文和家人前往贾斯珀的时间,locomo_refined:conv-49#q0008,locomo_refined:conv-49
+locomo_refined,多事实综合,促使萨姆改变生活方式的健康问题,locomo_refined:conv-49#q0010,locomo_refined:conv-49
+locomo_refined,时间推理,萨姆初次就诊并发现体重问题的时间,locomo_refined:conv-49#q0011,locomo_refined:conv-49
+locomo_refined,多事实综合,埃文最喜欢的食物,locomo_refined:conv-49#q0012,locomo_refined:conv-49
+locomo_refined,多事实综合,萨姆喜欢的不健康零食,locomo_refined:conv-49#q0013,locomo_refined:conv-49
+locomo_refined,多事实综合,萨姆在杂货店反复遇到的烦心事,locomo_refined:conv-49#q0014,locomo_refined:conv-49
+locomo_refined,时间推理,萨姆因体重被朋友取笑的时间,locomo_refined:conv-49#q0015,locomo_refined:conv-49
+locomo_refined,时间推理,埃文结识未来妻子的时间,locomo_refined:conv-49#q0019,locomo_refined:conv-49
+locomo_refined,时间推理,萨姆开始在健身房锻炼的时间,locomo_refined:conv-49#q0020,locomo_refined:conv-49
+locomo_refined,时间推理,埃文开始认真管理健康的年份,locomo_refined:conv-49#q0021,locomo_refined:conv-49
+locomo_refined,多事实综合,萨姆靠哪种写作放松并应对健康问题,locomo_refined:conv-49#q0023,locomo_refined:conv-49
+locomo_refined,多事实综合,埃文在加拿大遇见谁、回程又与谁同行,locomo_refined:conv-49#q0024,locomo_refined:conv-49
+locomo_refined,时间推理,埃文与伴侣度假后返程的时间,locomo_refined:conv-49#q0025,locomo_refined:conv-49
+locomo_refined,多事实综合,埃文反复遇到的烦恼,locomo_refined:conv-49#q0026,locomo_refined:conv-49
+locomo_refined,多事实综合,埃文的儿子最近遭遇过哪些意外,locomo_refined:conv-49#q0028,locomo_refined:conv-49
+locomo_refined,时间推理,埃文儿子踢足球受伤的时间,locomo_refined:conv-49#q0029,locomo_refined:conv-49
+locomo_refined,时间推理,萨姆两次就诊相隔几个月,locomo_refined:conv-49#q0031,locomo_refined:conv-49
+locomo_refined,时间推理,埃文开始上绘画课的时间,locomo_refined:conv-49#q0032,locomo_refined:conv-49
+locomo_refined,时间推理,埃文在 2023 年八月中旬参加的课程,locomo_refined:conv-49#q0033,locomo_refined:conv-49
+locomo_refined,时间推理,埃文在 2023 年七月到访的加拿大地点,locomo_refined:conv-49#q0035,locomo_refined:conv-49
+locomo_refined,时间推理,埃文去班夫滑雪的时间,locomo_refined:conv-49#q0037,locomo_refined:conv-49
+locomo_refined,时间推理,埃文与萨姆计划在 2023 年九月一起做的活动,locomo_refined:conv-49#q0040,locomo_refined:conv-49
+locomo_refined,时间推理,两人决定一起画画的时间,locomo_refined:conv-49#q0041,locomo_refined:conv-49
+locomo_refined,多事实综合,萨姆的手机一直有什么问题,locomo_refined:conv-49#q0043,locomo_refined:conv-49
+locomo_refined,时间推理,萨姆与朋友决定尝试划皮划艇的时间,locomo_refined:conv-49#q0045,locomo_refined:conv-49
+locomo_refined,时间推理,萨姆在 2023 年十月开始的新活动,locomo_refined:conv-49#q0046,locomo_refined:conv-49
+locomo_refined,时间推理,萨姆在 2023 年十月承受的压力类型,locomo_refined:conv-49#q0047,locomo_refined:conv-49
+locomo_refined,时间推理,萨姆去急诊的时间,locomo_refined:conv-49#q0048,locomo_refined:conv-49
+locomo_refined,多事实综合,萨姆因体重而面临的疾病,locomo_refined:conv-49#q0049,locomo_refined:conv-49
+locomo_refined,时间推理,埃文失业的时间,locomo_refined:conv-49#q0051,locomo_refined:conv-49
+locomo_refined,时间推理,埃文与萨姆计划一起去海滩的时间,locomo_refined:conv-49#q0052,locomo_refined:conv-49
+locomo_refined,时间推理,萨姆在 2023 年 12 月 4 日做的事,locomo_refined:conv-49#q0053,locomo_refined:conv-49
+locomo_refined,多事实综合,萨姆在 2023 年十二月重新开始的活动,locomo_refined:conv-49#q0056,locomo_refined:conv-49
+locomo_refined,时间推理,埃文计划举办大型家庭聚会的时间,locomo_refined:conv-49#q0057,locomo_refined:conv-49
+locomo_refined,时间推理,埃文的儿子从自行车上摔下来的时间,locomo_refined:conv-49#q0058,locomo_refined:conv-49
+locomo_refined,时间推理,埃文向大家庭宣布结婚的时间,locomo_refined:conv-49#q0059,locomo_refined:conv-49
+locomo_refined,时间推理,埃文完成参展画作的时间,locomo_refined:conv-49#q0060,locomo_refined:conv-49
+locomo_refined,多事实综合,婚后埃文与新婚妻子如何共度时光,locomo_refined:conv-49#q0061,locomo_refined:conv-49
+locomo_refined,时间推理,埃文与伴侣计划去加拿大度蜜月的时间,locomo_refined:conv-49#q0063,locomo_refined:conv-49
+locomo_refined,时间推理,埃文和朋友喝醉的那一晚是什么时候,locomo_refined:conv-49#q0064,locomo_refined:conv-49
+perltqa_zh,单事实回忆,王小明与姐姐近期的出游计划,perltqa_zh:perlt-wangxiaoming-dialogues-1_0_0#0-q1,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,时间推理,两人启程探索大峡谷的日期,perltqa_zh:perlt-wangxiaoming-dialogues-1_0_0#0-q2,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,王小明向助手交代的抵达进度,perltqa_zh:perlt-wangxiaoming-dialogues-1_0_0#0-q3,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,王小明次日打算游览的地点和看点,perltqa_zh:perlt-wangxiaoming-dialogues-1_0_0#0-q6,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,王小明听说的环保家居展览,perltqa_zh:perlt-wangxiaoming-dialogues-1_0_1#1-q1,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,绿盈居展览的发电方式,perltqa_zh:perlt-wangxiaoming-dialogues-1_0_1#1-q5,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,王小明与助手谈及的家居展名,perltqa_zh:perlt-wangxiaoming-dialogues-1_0_1#1-q7,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,姐弟在选举期间谈论的议题,perltqa_zh:perlt-wangxiaoming-dialogues-1_0_2#2-q1,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,对话中提到的言论自由限制,perltqa_zh:perlt-wangxiaoming-dialogues-1_0_2#2-q2,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,王小红在张华案中提供的帮助,perltqa_zh:perlt-wangxiaoming-dialogues-1_0_2#2-q4,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,信息归属判断,张华案的主审法官,perltqa_zh:perlt-wangxiaoming-dialogues-1_0_2#2-q5,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,信息归属判断,参观别墅的设计团队归属,perltqa_zh:perlt-wangxiaoming-dialogues-1_1_0#3-q1,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,十月参观别墅时看到的照明设备与技术,perltqa_zh:perlt-wangxiaoming-dialogues-1_1_0#3-q2,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,别墅各空间的照明布置,perltqa_zh:perlt-wangxiaoming-dialogues-1_1_0#3-q3,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,王小明参赛获得的奖项,perltqa_zh:perlt-wangxiaoming-dialogues-1_1_1#4-q1,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,时间推理,王小明参加科技创新大赛的日期,perltqa_zh:perlt-wangxiaoming-dialogues-1_1_1#4-q2,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,信息归属判断,张伟在科技创新大赛中承担的工作,perltqa_zh:perlt-wangxiaoming-dialogues-1_1_1#4-q4,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,王小明对二〇一二年篮球赛的体会,perltqa_zh:perlt-wangxiaoming-dialogues-1_1_2#5-q1,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,信息归属判断,工作后王小明参与篮球运动的情况,perltqa_zh:perlt-wangxiaoming-dialogues-1_1_2#5-q2,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,篮球赛如何影响王小明后来的工作与生活,perltqa_zh:perlt-wangxiaoming-dialogues-1_1_2#5-q3,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,信息归属判断,助手对拍摄地点提议的反馈,perltqa_zh:perlt-wangxiaoming-dialogues-1_2_0#6-q1,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,王小明五月十日想在麦田拍的景象,perltqa_zh:perlt-wangxiaoming-dialogues-1_2_0#6-q5,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,偏好与个性化,王小明最近分享的风景照片,perltqa_zh:perlt-wangxiaoming-dialogues-1_2_1#7-q1,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,王小明与李婷在梦幻之境的行程,perltqa_zh:perlt-wangxiaoming-dialogues-1_2_1#7-q2,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,梦幻之境值得看的景点,perltqa_zh:perlt-wangxiaoming-dialogues-1_2_1#7-q3,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,王小明与投资经理交谈的内容,perltqa_zh:perlt-wangxiaoming-dialogues-1_3_0#8-q2,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,王小明打算怎样运用赵明的建议,perltqa_zh:perlt-wangxiaoming-dialogues-1_3_0#8-q4,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,王小明描述的投资项目进展,perltqa_zh:perlt-wangxiaoming-dialogues-1_3_0#8-q5,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,王小明出任高级软件工程师的单位,perltqa_zh:perlt-wangxiaoming-dialogues-1_3_2#10-q1,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,偏好与个性化,王小明在对话中提到的业余爱好,perltqa_zh:perlt-wangxiaoming-dialogues-1_3_2#10-q2,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,王小明在指定日期参加的公司活动,perltqa_zh:perlt-wangxiaoming-dialogues-1_4_0#11-q1,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,偏好与个性化,王小明对元宵活动的印象,perltqa_zh:perlt-wangxiaoming-dialogues-1_4_0#11-q2,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,王小明与同事在元宵活动中的经历,perltqa_zh:perlt-wangxiaoming-dialogues-1_4_0#11-q3,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,信息归属判断,王小明如何解释与刘丽合作成功的原因,perltqa_zh:perlt-wangxiaoming-dialogues-1_4_1#12-q1,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,王小明怎样看待沟通协作的作用,perltqa_zh:perlt-wangxiaoming-dialogues-1_4_1#12-q2,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,王小明分享软件项目经验的打算,perltqa_zh:perlt-wangxiaoming-dialogues-1_4_1#12-q3,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,王小明对五月作品发布会的回忆,perltqa_zh:perlt-wangxiaoming-dialogues-1_4_2#13-q1,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,信息归属判断,发布会上介绍奥胖作品创作过程的人,perltqa_zh:perlt-wangxiaoming-dialogues-1_4_2#13-q2,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,王小明与发布会来宾交流的话题,perltqa_zh:perlt-wangxiaoming-dialogues-1_4_2#13-q3,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,王小明在二〇二一年三月参加的赛事,perltqa_zh:perlt-wangxiaoming-dialogues-1_5_1#15-q1,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,王小明备战风筝冲浪比赛的方式,perltqa_zh:perlt-wangxiaoming-dialogues-1_5_1#15-q3,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,高性能风筝对王小明参赛表现的影响,perltqa_zh:perlt-wangxiaoming-dialogues-1_5_1#15-q4,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,王小明和张文参观智能工厂的城市,perltqa_zh:perlt-wangxiaoming-dialogues-1_5_2#16-q1,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,两人在智能工厂看到的设备,perltqa_zh:perlt-wangxiaoming-dialogues-1_5_2#16-q2,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,对话里介绍的智能机器人工作方式,perltqa_zh:perlt-wangxiaoming-dialogues-1_5_2#16-q4,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,参观时提到的智能机器人应用领域,perltqa_zh:perlt-wangxiaoming-dialogues-1_5_2#16-q5,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,王小明与李明六月十五日晚的安排,perltqa_zh:perlt-wangxiaoming-dialogues-1_6_0#17-q2,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,两人讨论的摄影和篮球话题,perltqa_zh:perlt-wangxiaoming-dialogues-1_6_0#17-q3,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,聚餐后王小明与李明对再聚的打算,perltqa_zh:perlt-wangxiaoming-dialogues-1_6_0#17-q5,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,王小明认为经常聚会有什么益处,perltqa_zh:perlt-wangxiaoming-dialogues-1_6_0#17-q6,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,王小明介绍的智能办公方案名称,perltqa_zh:perlt-wangxiaoming-dialogues-1_6_1#18-q1,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,王小明一天中使用 iConnect 的场景,perltqa_zh:perlt-wangxiaoming-dialogues-1_6_1#18-q4,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,对话中介绍的 iConnect 安装设置流程,perltqa_zh:perlt-wangxiaoming-dialogues-1_6_1#18-q5,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,信息归属判断,王小明推荐 iConnect 的对象,perltqa_zh:perlt-wangxiaoming-dialogues-1_6_1#18-q6,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,助手如何回应安排周末聚餐的请求,perltqa_zh:perlt-wangxiaoming-dialogues-1_6_2#19-q1,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,偏好与个性化,王小明对附近餐馆推荐的回应,perltqa_zh:perlt-wangxiaoming-dialogues-1_6_2#19-q3,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,信息归属判断,Crystal Blossom 项链的设计者,perltqa_zh:perlt-wangxiaoming-dialogues-1_7_0#20-q1,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,偏好与个性化,王小明欣赏 Crystal Blossom 的原因,perltqa_zh:perlt-wangxiaoming-dialogues-1_7_0#20-q3,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,两人观赏珠宝时引出的话题,perltqa_zh:perlt-wangxiaoming-dialogues-1_7_0#20-q4,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,对话中提到的项链佩戴场合,perltqa_zh:perlt-wangxiaoming-dialogues-1_7_0#20-q5,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,王小明与陈华讨论的克莱因瓶性质,perltqa_zh:perlt-wangxiaoming-dialogues-1_7_2#21-q2,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,讨论克莱因瓶后两人的后续计划,perltqa_zh:perlt-wangxiaoming-dialogues-1_7_2#21-q3,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,偏好与个性化,王小明对克莱因瓶的看法,perltqa_zh:perlt-wangxiaoming-dialogues-1_7_2#21-q4,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,姐弟选定的探索目的地,perltqa_zh:perlt-wangxiaoming-events-1_0_0-q1,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,姐弟在北卡尼奴峡谷看到的景观,perltqa_zh:perlt-wangxiaoming-events-1_0_0-q5,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,两人在大峡谷还看见的其他景观,perltqa_zh:perlt-wangxiaoming-events-1_0_0-q7,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,姐弟在大峡谷遇见的珍稀动植物,perltqa_zh:perlt-wangxiaoming-events-1_0_0-q8,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,王小明介绍的绿盈居环保材料,perltqa_zh:perlt-wangxiaoming-events-1_0_1-q2,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,王小明向姐姐介绍的环保系统,perltqa_zh:perlt-wangxiaoming-events-1_0_1-q3,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,王小明提到的室内绿植作用,perltqa_zh:perlt-wangxiaoming-events-1_0_1-q4,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,王小红在诉讼期间给予的支持,perltqa_zh:perlt-wangxiaoming-events-1_0_2-q4,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,王小红协助准备的诉讼材料,perltqa_zh:perlt-wangxiaoming-events-1_0_2-q5,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,信息归属判断,姐弟期待由谁作出公正判决,perltqa_zh:perlt-wangxiaoming-events-1_0_2-q7,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,王小明设计的别墅照明方案所在区域,perltqa_zh:perlt-wangxiaoming-events-1_1_0-q1,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,信息归属判断,张伟对别墅照明方案的评价,perltqa_zh:perlt-wangxiaoming-events-1_1_0-q4,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,时间推理,王小明与张伟相识的时期,perltqa_zh:perlt-wangxiaoming-events-1_1_1-q1,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,两人在科技创新大赛中获得的奖项,perltqa_zh:perlt-wangxiaoming-events-1_1_1-q3,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,王小明与张伟的友谊涉及哪些生活场景,perltqa_zh:perlt-wangxiaoming-events-1_1_1-q4,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,两人二〇一二年组队参加的比赛,perltqa_zh:perlt-wangxiaoming-events-1_1_2-q2,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,王小明在比赛中展示的技巧,perltqa_zh:perlt-wangxiaoming-events-1_1_2-q3,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,张伟在比赛中展示的能力,perltqa_zh:perlt-wangxiaoming-events-1_1_2-q4,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,两人带队参加比赛取得的成绩,perltqa_zh:perlt-wangxiaoming-events-1_1_2-q5,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,王小明与李婷周末摄影的目的地,perltqa_zh:perlt-wangxiaoming-events-1_2_1-q1,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,梦幻之境风景区的主题,perltqa_zh:perlt-wangxiaoming-events-1_2_1-q2,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,王小明与李婷在景区拍下的题材,perltqa_zh:perlt-wangxiaoming-events-1_2_1-q3,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,摄影之旅对两人关系的影响,perltqa_zh:perlt-wangxiaoming-events-1_2_1-q4,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,王小明结识赵明的场合,perltqa_zh:perlt-wangxiaoming-events-1_3_0-q1,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,赵明在投资公司的职责,perltqa_zh:perlt-wangxiaoming-events-1_3_0-q3,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,偏好与个性化,王小明对赵明职业经历的态度,perltqa_zh:perlt-wangxiaoming-events-1_3_0-q6,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,信息归属判断,赵明在投资公司的职位,perltqa_zh:perlt-wangxiaoming-events-1_3_2-q1,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,偏好与个性化,王小明向赵明介绍的爱好,perltqa_zh:perlt-wangxiaoming-events-1_3_2-q2,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,信息归属判断,赵明听到王小明爱好后的反应,perltqa_zh:perlt-wangxiaoming-events-1_3_2-q3,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,时间推理,公司举办庆祝活动的日期,perltqa_zh:perlt-wangxiaoming-events-1_4_0-q2,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,王小明与刘丽参加的元宵节目,perltqa_zh:perlt-wangxiaoming-events-1_4_0-q3,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,公司活动如何影响两人的关系,perltqa_zh:perlt-wangxiaoming-events-1_4_0-q4,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,公司举办活动的目的,perltqa_zh:perlt-wangxiaoming-events-1_4_0-q5,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,王小明在合作项目中的技术专长,perltqa_zh:perlt-wangxiaoming-events-1_4_1-q2,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,刘丽在合作项目中的经验,perltqa_zh:perlt-wangxiaoming-events-1_4_1-q3,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,王小明与刘丽顺利合作的原因,perltqa_zh:perlt-wangxiaoming-events-1_4_1-q6,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,王小明与导师一起准备的赛事,perltqa_zh:perlt-wangxiaoming-events-1_5_1-q1,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,王小明在冲浪比赛中使用的风筝,perltqa_zh:perlt-wangxiaoming-events-1_5_1-q3,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,王小明的冲浪比赛成绩,perltqa_zh:perlt-wangxiaoming-events-1_5_1-q4,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,王小明与张文共同庆祝的事情,perltqa_zh:perlt-wangxiaoming-events-1_5_1-q6,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,智能工厂所属的省份,perltqa_zh:perlt-wangxiaoming-events-1_5_2-q1,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,智能工厂机器人具备的能力,perltqa_zh:perlt-wangxiaoming-events-1_5_2-q2,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,信息归属判断,王小明在参观结束后致谢的对象,perltqa_zh:perlt-wangxiaoming-events-1_5_2-q4,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,时间推理,王小明与李明聚餐的时间,perltqa_zh:perlt-wangxiaoming-events-1_6_0-q1,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,信息归属判断,李明从事的职业,perltqa_zh:perlt-wangxiaoming-events-1_6_0-q2,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,王小明在工作中使用的办公方案,perltqa_zh:perlt-wangxiaoming-events-1_6_1-q1,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,iConnect 的主要功能,perltqa_zh:perlt-wangxiaoming-events-1_6_1-q2,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,iConnect 提高王小明工作效率的方式,perltqa_zh:perlt-wangxiaoming-events-1_6_1-q3,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,iConnect 在通勤途中提供的帮助,perltqa_zh:perlt-wangxiaoming-events-1_6_1-q4,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,王小明与陈华参观的展览,perltqa_zh:perlt-wangxiaoming-events-1_7_0-q1,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,偏好与个性化,王小明在展览中欣赏的项链,perltqa_zh:perlt-wangxiaoming-events-1_7_0-q2,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,信息归属判断,展览中 Crystal Blossom 的设计归属,perltqa_zh:perlt-wangxiaoming-events-1_7_0-q3,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,王小明与陈华观展时讨论的话题,perltqa_zh:perlt-wangxiaoming-events-1_7_0-q4,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,参加购物活动的品牌商家,perltqa_zh:perlt-wangxiaoming-events-1_7_1-q3,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,王小明在购物活动中买的服装,perltqa_zh:perlt-wangxiaoming-events-1_7_1-q4,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,偏好与个性化,两人对购物活动的评价,perltqa_zh:perlt-wangxiaoming-events-1_7_1-q8,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,王小明与陈华共同参加的讨论活动,perltqa_zh:perlt-wangxiaoming-events-1_7_2-q1,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,讨论会聚焦的主题,perltqa_zh:perlt-wangxiaoming-events-1_7_2-q2,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,讨论会给王小明与陈华带来的影响,perltqa_zh:perlt-wangxiaoming-events-1_7_2-q6,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,讨论会后两人的计划,perltqa_zh:perlt-wangxiaoming-events-1_7_2-q7,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,信息归属判断,刘强从事的职业,perltqa_zh:perlt-wangxiaoming-events-1_8_0-q1,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,偏好与个性化,公交车谈话中刘强感兴趣的话题,perltqa_zh:perlt-wangxiaoming-events-1_8_0-q2,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,偏好与个性化,同一段公交车谈话中王小明感兴趣的话题,perltqa_zh:perlt-wangxiaoming-events-1_8_0-q3,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,档案中王小明的性别,perltqa_zh:perlt-wangxiaoming-profile-q1,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,王小明档案登记的民族,perltqa_zh:perlt-wangxiaoming-profile-q10,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,王小明档案中的雇主,perltqa_zh:perlt-wangxiaoming-profile-q12,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,王小明的昵称,perltqa_zh:perlt-wangxiaoming-profile-q2,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,王小明档案中的头衔,perltqa_zh:perlt-wangxiaoming-profile-q3,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,王小明的年龄,perltqa_zh:perlt-wangxiaoming-profile-q4,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,王小明档案中的具体职业,perltqa_zh:perlt-wangxiaoming-profile-q5,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,多事实综合,王小明档案中的外貌特征,perltqa_zh:perlt-wangxiaoming-profile-q7,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,偏好与个性化,王小明档案记录的爱好,perltqa_zh:perlt-wangxiaoming-profile-q8,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,王小明档案中的获奖成就,perltqa_zh:perlt-wangxiaoming-profile-q9,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,信息归属判断,王小明与张伟的关系,perltqa_zh:perlt-wangxiaoming-social_relationship-1_1-q1,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,信息归属判断,张伟在王小明关系网中的身份,perltqa_zh:perlt-wangxiaoming-social_relationship-1_1-q3,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,信息归属判断,李婷与王小明的关系,perltqa_zh:perlt-wangxiaoming-social_relationship-1_2-q2,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,信息归属判断,王小明与赵明的关系,perltqa_zh:perlt-wangxiaoming-social_relationship-1_3-q1,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,信息归属判断,王小明与刘丽的关系,perltqa_zh:perlt-wangxiaoming-social_relationship-1_4-q1,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,信息归属判断,王小明的导师身份,perltqa_zh:perlt-wangxiaoming-social_relationship-1_5-q1,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,信息归属判断,在成长中指导王小明的人,perltqa_zh:perlt-wangxiaoming-social_relationship-1_5-q2,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,信息归属判断,王小明的邻居身份,perltqa_zh:perlt-wangxiaoming-social_relationship-1_6-q1,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,信息归属判断,陈华在王小明社区中的身份,perltqa_zh:perlt-wangxiaoming-social_relationship-1_7-q1,perltqa_zh:perlt-wangxiaoming
+perltqa_zh,单事实回忆,张小明向姐姐倾诉的困惑,perltqa_zh:perlt-zhangxiaohong-dialogues-4_0_0#0-q1,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,多事实综合,张小红回应弟弟困惑的建议,perltqa_zh:perlt-zhangxiaohong-dialogues-4_0_0#0-q2,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,偏好与个性化,张小明试戴学习手环后的感受,perltqa_zh:perlt-zhangxiaohong-dialogues-4_0_1#1-q1,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,信息归属判断,张小明是否愿意分享学习成果,perltqa_zh:perlt-zhangxiaohong-dialogues-4_0_1#1-q3,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,张小明在学习系统试用期的收获,perltqa_zh:perlt-zhangxiaohong-dialogues-4_0_1#1-q4,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,偏好与个性化,张小红是否愿意与弟弟一同探索学习系统,perltqa_zh:perlt-zhangxiaohong-dialogues-4_0_1#1-q5,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,张小红最近忙碌的事情,perltqa_zh:perlt-zhangxiaohong-dialogues-4_1_1#2-q1,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,张小红谈到的农业工程发现,perltqa_zh:perlt-zhangxiaohong-dialogues-4_1_1#2-q2,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,信息归属判断,张小红在建设集团的朋友,perltqa_zh:perlt-zhangxiaohong-dialogues-4_1_1#2-q3,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,张小红与王丽的合作情况,perltqa_zh:perlt-zhangxiaohong-dialogues-4_1_1#2-q4,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,张小红此前是否有跳伞经历,perltqa_zh:perlt-zhangxiaohong-dialogues-4_2_0#3-q1,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,多事实综合,张小红与王丽跳伞前看过的电影,perltqa_zh:perlt-zhangxiaohong-dialogues-4_2_0#3-q2,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,多事实综合,两人跳伞时的特别经历,perltqa_zh:perlt-zhangxiaohong-dialogues-4_2_0#3-q3,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,张小红与农场主人是否讨论过育种,perltqa_zh:perlt-zhangxiaohong-dialogues-4_2_1#4-q2,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,多事实综合,张小红和李阳野餐时吃的食物,perltqa_zh:perlt-zhangxiaohong-dialogues-4_2_1#4-q5,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,偏好与个性化,两人对农场之行的感受,perltqa_zh:perlt-zhangxiaohong-dialogues-4_2_1#4-q8,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,偏好与个性化,张小红听到米尔格伦实验结果时的反应,perltqa_zh:perlt-zhangxiaohong-dialogues-4_2_2#5-q1,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,信息归属判断,引发张小红联想古希腊政治理念的事,perltqa_zh:perlt-zhangxiaohong-dialogues-4_2_2#5-q3,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,多事实综合,张小红提及的尼采作品主题,perltqa_zh:perlt-zhangxiaohong-dialogues-4_3_1#6-q2,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,多事实综合,张小红对道德、自由和成长的理解,perltqa_zh:perlt-zhangxiaohong-dialogues-4_3_1#6-q3,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,多事实综合,张小红认为保持独立思考的方法,perltqa_zh:perlt-zhangxiaohong-dialogues-4_3_1#6-q4,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,张小红三月十五日想去的地方,perltqa_zh:perlt-zhangxiaohong-dialogues-4_3_2#7-q1,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,时尚潮流店会员计划的名称,perltqa_zh:perlt-zhangxiaohong-dialogues-4_3_2#7-q4,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,偏好与个性化,张小红是否决定加入会员计划,perltqa_zh:perlt-zhangxiaohong-dialogues-4_3_2#7-q5,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,信息归属判断,刘明在竞赛中介绍的项目,perltqa_zh:perlt-zhangxiaohong-dialogues-4_4_0#8-q2,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,偏好与个性化,张小红对刘明农业项目的评价,perltqa_zh:perlt-zhangxiaohong-dialogues-4_4_0#8-q3,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,信息归属判断,刘明对张小红建议的回应,perltqa_zh:perlt-zhangxiaohong-dialogues-4_4_0#8-q5,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,信息归属判断,刘明担任农业工程师的单位,perltqa_zh:perlt-zhangxiaohong-dialogues-4_4_1#9-q1,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,时间推理,刘明与张小红上次见面的日期,perltqa_zh:perlt-zhangxiaohong-dialogues-4_4_1#9-q2,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,多事实综合,那次咨询的参与者和讨论内容,perltqa_zh:perlt-zhangxiaohong-dialogues-4_4_1#9-q3,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,张小红在咨询中建议的食物,perltqa_zh:perlt-zhangxiaohong-dialogues-4_4_1#9-q5,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,张小红与公司科研团队讨论的话题,perltqa_zh:perlt-zhangxiaohong-dialogues-4_4_2#10-q2,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,Landsat 项目在农业领域的作用,perltqa_zh:perlt-zhangxiaohong-dialogues-4_4_2#10-q3,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,多事实综合,谈话中提到的卫星数据应用领域,perltqa_zh:perlt-zhangxiaohong-dialogues-4_4_2#10-q4,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,信息归属判断,助手介绍的王教授的专长,perltqa_zh:perlt-zhangxiaohong-dialogues-4_5_0#11-q2,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,张小红获得王教授联系方式的途径,perltqa_zh:perlt-zhangxiaohong-dialogues-4_5_0#11-q3,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,多事实综合,张小红与教授上次交流的内容,perltqa_zh:perlt-zhangxiaohong-dialogues-4_5_1#12-q1,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,张小红如何回顾与教授的谈话,perltqa_zh:perlt-zhangxiaohong-dialogues-4_5_1#12-q2,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,多事实综合,张小红与教授谈话涉及的知识领域,perltqa_zh:perlt-zhangxiaohong-dialogues-4_5_1#12-q3,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,张小红获得农业创新奖所凭借的研究,perltqa_zh:perlt-zhangxiaohong-dialogues-4_5_2#13-q1,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,多事实综合,王教授给予张小红的具体指导,perltqa_zh:perlt-zhangxiaohong-dialogues-4_5_2#13-q2,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,信息归属判断,张小红与王教授是否仍保持联系,perltqa_zh:perlt-zhangxiaohong-dialogues-4_5_2#13-q3,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,多事实综合,张小红咨询的投资组合包含的资产类别,perltqa_zh:perlt-zhangxiaohong-dialogues-4_6_0#14-q2,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,多事实综合,对话中针对投资分散疑问的解释,perltqa_zh:perlt-zhangxiaohong-dialogues-4_6_0#14-q3,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,时间推理,张小红咨询时听到的资产调整周期,perltqa_zh:perlt-zhangxiaohong-dialogues-4_6_0#14-q4,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,张小红去年观看的演出名称,perltqa_zh:perlt-zhangxiaohong-dialogues-4_6_1#15-q1,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,偏好与个性化,张小红观看《丝绸之路之旅》的感受,perltqa_zh:perlt-zhangxiaohong-dialogues-4_6_1#15-q2,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,偏好与个性化,李磊最喜欢的演出节目,perltqa_zh:perlt-zhangxiaohong-dialogues-4_6_1#15-q4,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,张小红是否参加了演出后的文化交流,perltqa_zh:perlt-zhangxiaohong-dialogues-4_6_1#15-q5,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,偏好与个性化,张小红听李磊讲起义故事时的感受,perltqa_zh:perlt-zhangxiaohong-dialogues-4_6_2#16-q1,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,信息归属判断,李磊讲述的斯巴达克斯起义失败原因,perltqa_zh:perlt-zhangxiaohong-dialogues-4_6_2#16-q2,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,交谈中提到的起义失败后的影响,perltqa_zh:perlt-zhangxiaohong-dialogues-4_6_2#16-q3,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,偏好与个性化,张小红研究社区服务时想了解的产品,perltqa_zh:perlt-zhangxiaohong-dialogues-4_7_0#17-q1,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,多事实综合,对话中提到的购物乐礼品卡用途,perltqa_zh:perlt-zhangxiaohong-dialogues-4_7_0#17-q2,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,信息归属判断,张小红是否认识用过礼品卡的人,perltqa_zh:perlt-zhangxiaohong-dialogues-4_7_0#17-q3,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,多事实综合,张小红表述的财务目标,perltqa_zh:perlt-zhangxiaohong-dialogues-4_7_1#18-q1,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,多事实综合,交流中对政府债券和企业债券的比较,perltqa_zh:perlt-zhangxiaohong-dialogues-4_7_1#18-q2,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,多事实综合,谈话中提到的房地产投资考量和参与方式,perltqa_zh:perlt-zhangxiaohong-dialogues-4_7_1#18-q4,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,张小红与张美丽是否有过交流,perltqa_zh:perlt-zhangxiaohong-dialogues-4_7_2#19-q2,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,时间推理,张小红通过 Connect 认识刘梅的日期,perltqa_zh:perlt-zhangxiaohong-dialogues-4_8_0#20-q1,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,对话中对 Connect 平台的介绍,perltqa_zh:perlt-zhangxiaohong-dialogues-4_8_0#20-q2,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,Connect 是否能帮助查找篮球活动,perltqa_zh:perlt-zhangxiaohong-dialogues-4_8_0#20-q3,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,偏好与个性化,张小红是否打算下载 Connect,perltqa_zh:perlt-zhangxiaohong-dialogues-4_8_0#20-q4,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,多事实综合,张小明向姐姐求教的方向,perltqa_zh:perlt-zhangxiaohong-events-4_0_0-q1,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,张小明感到压力的原因,perltqa_zh:perlt-zhangxiaohong-events-4_0_0-q2,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,多事实综合,张小明在姐姐帮助下取得的成长,perltqa_zh:perlt-zhangxiaohong-events-4_0_0-q4,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,偏好与个性化,张小明对智能学习手环的态度,perltqa_zh:perlt-zhangxiaohong-events-4_0_1-q2,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,信息归属判断,张小明放学后分享学习成果的对象,perltqa_zh:perlt-zhangxiaohong-events-4_0_1-q3,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,偏好与个性化,张小红关注智能学习系统的原因,perltqa_zh:perlt-zhangxiaohong-events-4_0_1-q4,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,互动学习系统对张小明的意义,perltqa_zh:perlt-zhangxiaohong-events-4_0_1-q5,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,张小红与李阳选定跳伞基地的国家,perltqa_zh:perlt-zhangxiaohong-events-4_2_0-q1,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,张小红与李阳准备野餐的地点,perltqa_zh:perlt-zhangxiaohong-events-4_2_1-q2,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,两人在农场散步时欣赏的景物,perltqa_zh:perlt-zhangxiaohong-events-4_2_1-q3,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,偏好与个性化,张小红对顺从实验感兴趣的表现,perltqa_zh:perlt-zhangxiaohong-events-4_2_2-q1,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,顺从实验在谈话中的研究目的,perltqa_zh:perlt-zhangxiaohong-events-4_2_2-q2,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,谈话中描述的顺从实验参与者任务,perltqa_zh:perlt-zhangxiaohong-events-4_2_2-q3,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,两人讨论的顺从实验结果,perltqa_zh:perlt-zhangxiaohong-events-4_2_2-q4,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,多事实综合,讨论中影响顺从行为的多种因素,perltqa_zh:perlt-zhangxiaohong-events-4_2_2-q5,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,偏好与个性化,张小红特别感兴趣的动漫,perltqa_zh:perlt-zhangxiaohong-events-4_3_0-q1,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,偏好与个性化,《火影忍者》激发张小红的兴趣方向,perltqa_zh:perlt-zhangxiaohong-events-4_3_0-q3,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,偏好与个性化,赵晓对尼采作品感兴趣的方面,perltqa_zh:perlt-zhangxiaohong-events-4_3_1-q1,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,信息归属判断,张小红所理解的尼采作品视角,perltqa_zh:perlt-zhangxiaohong-events-4_3_1-q2,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,多事实综合,张小红与赵晓讨论的尼采作品主题,perltqa_zh:perlt-zhangxiaohong-events-4_3_1-q3,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,张小红与赵晓到访的服装店品牌,perltqa_zh:perlt-zhangxiaohong-events-4_3_2-q1,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,时尚潮流品牌的智能购物助手名称,perltqa_zh:perlt-zhangxiaohong-events-4_3_2-q2,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,张小红与刘明在指定日期参加的活动,perltqa_zh:perlt-zhangxiaohong-events-4_4_0-q1,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,刘明的创新项目目标,perltqa_zh:perlt-zhangxiaohong-events-4_4_0-q2,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,多事实综合,刘明农业创新项目包含的技术方向,perltqa_zh:perlt-zhangxiaohong-events-4_4_0-q3,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,偏好与个性化,张小红听完刘明项目介绍后的回应,perltqa_zh:perlt-zhangxiaohong-events-4_4_0-q4,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,张小红与刘明在项目讨论中的互动,perltqa_zh:perlt-zhangxiaohong-events-4_4_0-q5,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,多事实综合,张小红在术前咨询中给李先生的建议,perltqa_zh:perlt-zhangxiaohong-events-4_4_1-q1,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,张小红对李先生术后随访的建议,perltqa_zh:perlt-zhangxiaohong-events-4_4_1-q2,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,两人讨论的环境监测卫星项目,perltqa_zh:perlt-zhangxiaohong-events-4_4_2-q1,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,卫星记录地表信息的设备,perltqa_zh:perlt-zhangxiaohong-events-4_4_2-q2,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,多事实综合,刘明提到卫星数据可评估的事项,perltqa_zh:perlt-zhangxiaohong-events-4_4_2-q3,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,环境监测讨论给两人科研带来的启发,perltqa_zh:perlt-zhangxiaohong-events-4_4_2-q4,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,信息归属判断,王教授指导创业时的专业领域,perltqa_zh:perlt-zhangxiaohong-events-4_5_0-q1,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,多事实综合,王教授支持张明创业的具体方式,perltqa_zh:perlt-zhangxiaohong-events-4_5_0-q2,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,张明从王教授身上学到的内容,perltqa_zh:perlt-zhangxiaohong-events-4_5_0-q3,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,张小红与王教授分享的内容,perltqa_zh:perlt-zhangxiaohong-events-4_5_1-q2,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,信息归属判断,王教授在五月十五日赞赏的表现,perltqa_zh:perlt-zhangxiaohong-events-4_5_1-q3,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,多事实综合,王教授给张小红的建议,perltqa_zh:perlt-zhangxiaohong-events-4_5_1-q4,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,偏好与个性化,二〇二二年五月的讨论给张小红的影响,perltqa_zh:perlt-zhangxiaohong-events-4_5_1-q5,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,王教授为张小红的发展提供的支持,perltqa_zh:perlt-zhangxiaohong-events-4_5_2-q1,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,信息归属判断,李磊在金融科技公司的职位,perltqa_zh:perlt-zhangxiaohong-events-4_6_0-q2,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,多事实综合,李明股票组合涉及的公司,perltqa_zh:perlt-zhangxiaohong-events-4_6_0-q3,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,多事实综合,李明持有的债券所涉及的金融机构,perltqa_zh:perlt-zhangxiaohong-events-4_6_0-q4,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,多事实综合,李明房地产组合中的两处物业,perltqa_zh:perlt-zhangxiaohong-events-4_6_0-q5,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,张小红与李磊观看的舞蹈作品,perltqa_zh:perlt-zhangxiaohong-events-4_6_1-q1,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,舞蹈作品的演出场地,perltqa_zh:perlt-zhangxiaohong-events-4_6_1-q2,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,偏好与个性化,张小红喜欢的舞剑表演来自哪国,perltqa_zh:perlt-zhangxiaohong-events-4_6_1-q5,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,偏好与个性化,李磊喜爱的传统舞蹈来自哪国,perltqa_zh:perlt-zhangxiaohong-events-4_6_1-q6,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,多事实综合,观众与舞者深入交流的途径,perltqa_zh:perlt-zhangxiaohong-events-4_6_1-q7,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,信息归属判断,向张小红讲述起义故事的人,perltqa_zh:perlt-zhangxiaohong-events-4_6_2-q1,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,时间推理,斯巴达克斯率众逃离并组织起义的年份,perltqa_zh:perlt-zhangxiaohong-events-4_6_2-q2,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,多事实综合,斯巴达克斯起义得到哪些群体支持,perltqa_zh:perlt-zhangxiaohong-events-4_6_2-q3,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,谈话中叙述的起义结局,perltqa_zh:perlt-zhangxiaohong-events-4_6_2-q4,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,事件记录中起义对罗马帝国的影响,perltqa_zh:perlt-zhangxiaohong-events-4_6_2-q5,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,信息归属判断,张美丽在社区中的身份,perltqa_zh:perlt-zhangxiaohong-events-4_7_1-q1,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,张美丽主动拜访张小红的目的,perltqa_zh:perlt-zhangxiaohong-events-4_7_1-q2,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,多事实综合,张美丽建议选股时关注的因素,perltqa_zh:perlt-zhangxiaohong-events-4_7_1-q3,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,多事实综合,张美丽提醒关注的房地产投资因素,perltqa_zh:perlt-zhangxiaohong-events-4_7_1-q5,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,张小红听到张美丽建议后的反应,perltqa_zh:perlt-zhangxiaohong-events-4_7_1-q6,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,张小红与刘梅赛后前往的地点,perltqa_zh:perlt-zhangxiaohong-events-4_8_0-q1,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,信息归属判断,刘梅在 Connect 中选择的圈子,perltqa_zh:perlt-zhangxiaohong-events-4_8_0-q2,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,多事实综合,两人在咖啡馆交流的内容,perltqa_zh:perlt-zhangxiaohong-events-4_8_0-q3,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,张小红档案中的教育背景,perltqa_zh:perlt-zhangxiaohong-profile-q11,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,张小红档案登记的雇主,perltqa_zh:perlt-zhangxiaohong-profile-q12,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,张小红档案登记的奖项,perltqa_zh:perlt-zhangxiaohong-profile-q13,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,张小红担任工程师的专业领域,perltqa_zh:perlt-zhangxiaohong-profile-q3,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,张小红档案中的年龄,perltqa_zh:perlt-zhangxiaohong-profile-q4,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,张小红档案中的职业,perltqa_zh:perlt-zhangxiaohong-profile-q5,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,张小红的国籍,perltqa_zh:perlt-zhangxiaohong-profile-q6,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,多事实综合,张小红档案中的外貌特征,perltqa_zh:perlt-zhangxiaohong-profile-q7,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,偏好与个性化,张小红档案记录的爱好,perltqa_zh:perlt-zhangxiaohong-profile-q8,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,单事实回忆,张小红获得的学位,perltqa_zh:perlt-zhangxiaohong-profile-q9,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,信息归属判断,张小红的兄弟身份,perltqa_zh:perlt-zhangxiaohong-social_relationship-4_0-q1,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,信息归属判断,张小红关系记录中的朋友,perltqa_zh:perlt-zhangxiaohong-social_relationship-4_1-q3,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,信息归属判断,张小红的男朋友是谁,perltqa_zh:perlt-zhangxiaohong-social_relationship-4_2-q1,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,信息归属判断,张小红关系记录中的伴侣,perltqa_zh:perlt-zhangxiaohong-social_relationship-4_2-q3,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,信息归属判断,张小红和赵晓的关系,perltqa_zh:perlt-zhangxiaohong-social_relationship-4_3-q3,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,信息归属判断,张小红的导师身份,perltqa_zh:perlt-zhangxiaohong-social_relationship-4_5-q1,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,信息归属判断,张小红新邻居的身份,perltqa_zh:perlt-zhangxiaohong-social_relationship-4_6-q1,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,信息归属判断,张小红与张美丽的关系,perltqa_zh:perlt-zhangxiaohong-social_relationship-4_7-q1,perltqa_zh:perlt-zhangxiaohong
+perltqa_zh,信息归属判断,张小红与刘梅的关系,perltqa_zh:perlt-zhangxiaohong-social_relationship-4_8-q1,perltqa_zh:perlt-zhangxiaohong

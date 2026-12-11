@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
@@ -184,6 +185,14 @@ class LoCoMoRefinedSource:
                 raw_family,
                 {"is_multi_modality": is_mm},
             )
+            evidence_ids = tuple(
+                dict.fromkeys(
+                    event_id
+                    for item in row.get("evidence", ())
+                    for event_id in re.split(r"[;,\s]+", str(item).strip())
+                    if event_id
+                )
+            )
             queries.append(
                 QueryCase(
                     query_id=str(row["qa_id"]),
@@ -199,12 +208,10 @@ class LoCoMoRefinedSource:
                         reference_answers=tuple(str(item) for item in row.get("answer", ())),
                         metadata={"category": raw_family, "is_multi_modality": is_mm},
                     ),
-                    evidence_event_ids=tuple(
-                        dict.fromkeys(str(item) for item in row.get("evidence", ()))
-                    ),
+                    evidence_event_ids=evidence_ids,
                     tags={"category": raw_family, "is_multi_modality": is_mm},
                     metadata={
-                        "evidence_message_count": len(row.get("evidence", ())),
+                        "evidence_message_count": len(evidence_ids),
                         "mapping_rule_id": mapping.rule_id,
                     },
                 )

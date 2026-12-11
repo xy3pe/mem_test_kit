@@ -412,7 +412,7 @@ def _parse_target(
     subject_id = _require_slug(merged.get("subject_id"), f"{target_id}.subject_id")
     config_group = _require_slug(merged.get("config_group"), f"{target_id}.config_group")
     sampling_raw = _require_non_empty_str(
-        merged.get("sampling_config", "../sampling/multi_dataset_sampling.daily.yml"),
+        merged.get("sampling_config", "../sampling/multi_dataset_sampling.daily-1152.yml"),
         f"{target_id}.sampling_config",
     )
     sampling_path = _resolve_sampling_path(sampling_raw, config_path, active_env)

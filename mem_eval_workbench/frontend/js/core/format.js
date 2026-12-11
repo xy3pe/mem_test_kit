@@ -171,7 +171,9 @@ export function batchPresetLabel(b, detailed = false) {
   }
   if (b.sampling_preset === "targeted") return "定向复测";
   if (b.sampling_preset === "custom") return "自选样本";
-  return detailed && b.is_formal_daily ? "422 题正式日评" : "422 题正式集";
+  const count = /^daily_(\d+)$/.exec(b.sampling_preset || "")?.[1];
+  const label = detailed && b.is_formal_daily ? "正式日评" : "正式集";
+  return count ? `${count} 题${label}` : label;
 }
 
 export function batchKindInfo(b) {

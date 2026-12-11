@@ -108,6 +108,8 @@ def test_cache_storage_counts_wal_and_shm(tmp_path: Path) -> None:
 
 def test_sampling_presets_targeted_preview_and_eval_sets(tmp_path: Path) -> None:
     presets = sampling_service.catalog()
+    assert presets["extended"]["count"] == 1152
+    assert presets["full"]["count"] == 1174
     assert "one" in presets
     assert "mini" in presets
     assert presets["one"]["count"] >= 1

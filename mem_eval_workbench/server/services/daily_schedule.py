@@ -23,7 +23,9 @@ SCHEDULE_LOCK = ".daily-schedule.lock"
 TIME_HHMM_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
 
 SAMPLING_PRESETS: tuple[dict[str, str], ...] = (
-    {"id": "daily_422", "label": "422 题正式日评"},
+    {"id": "daily_1152", "label": "1152 题正式日评"},
+    {"id": "daily_862", "label": "862 题旧版日评"},
+    {"id": "daily_422", "label": "422 题旧版日评"},
     {"id": "smoke_8", "label": "8 题快速冒烟"},
 )
 
@@ -41,7 +43,7 @@ def default_daily_schedule(
         "trigger_at": "00:00",
         "deadline_at": default_deadline,
         "targets": enabled_ids,
-        "sampling_preset": "daily_422",
+        "sampling_preset": "daily_1152",
         "sut_mode": "branch",
         "sut_repo": DEFAULT_SUT_REPO,
         "sut_ref": DEFAULT_SUT_REF,
@@ -147,7 +149,7 @@ def _validate_schedule_payload(
     deadline_at = str(payload.get("deadline_at") or "").strip()
     if deadline_at and not TIME_HHMM_RE.fullmatch(deadline_at):
         raise ValueError("deadline_at 必须为空或 HH:MM 格式")
-    preset = str(payload.get("sampling_preset") or "daily_422").strip()
+    preset = str(payload.get("sampling_preset") or "daily_1152").strip()
     valid_presets = {item["id"] for item in SAMPLING_PRESETS}
     if preset not in valid_presets:
         raise ValueError(f"不支持的采样档位: {preset}")

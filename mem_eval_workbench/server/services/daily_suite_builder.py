@@ -306,7 +306,7 @@ def _sample_preset_label(sample: Any) -> str:
     if sample == "mini":
         return "smoke_8"
     if sample == "extended":
-        return "daily_422"
+        return "daily_1152"
     if isinstance(sample, Mapping) and sample.get("kind") == "targeted":
         return "targeted"
     return "custom"

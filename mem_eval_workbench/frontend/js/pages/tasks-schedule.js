@@ -103,7 +103,7 @@ export function renderSchedulePanel({
             </label>
             <label>采样档位
               <select name="sched_sampling_preset">
-                ${samplingPresets.map((p) => opt(p.id, p.label, sched.sampling_preset || "daily_422")).join("")}
+                ${samplingPresets.map((p) => opt(p.id, p.label, sched.sampling_preset || "daily_1152")).join("")}
               </select>
             </label>
           </div>

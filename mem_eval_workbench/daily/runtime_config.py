@@ -20,12 +20,14 @@ from mem_eval_workbench.daily.suite_config import REPO_ROOT
 
 SAMPLING_PRESET_FILES: dict[str, str] = {
     "daily_422": "configs/sampling/multi_dataset_sampling.daily-422.yml",
-    "extended": "configs/sampling/multi_dataset_sampling.daily-422.yml",
+    "daily_862": "configs/sampling/multi_dataset_sampling.daily-862.yml",
+    "daily_1152": "configs/sampling/multi_dataset_sampling.daily-1152.yml",
+    "extended": "configs/sampling/multi_dataset_sampling.daily-1152.yml",
     "smoke_8": "configs/sampling/sampling.yml",
     "mini": "configs/sampling/sampling.yml",
     "daily": "configs/sampling/multi_dataset_sampling.daily.yml",
     "one": "configs/sampling/multi_dataset_sampling.console-one.yml",
-    "full": "configs/sampling/multi_dataset_sampling.daily-444.yml",
+    "full": "configs/sampling/multi_dataset_sampling.daily-1174.yml",
 }
 
 _CLOCK_HHMM_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
