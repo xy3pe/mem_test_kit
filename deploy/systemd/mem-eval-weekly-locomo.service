@@ -1,0 +1,15 @@
+[Unit]
+Description=Mem Eval Weekly Full LoCoMo Evaluation
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/agent-memory/daily-bench/current
+EnvironmentFile=-/etc/agent-memory-console.env
+ExecStart=/home/agent-memory/daily-bench/current/.venv/bin/mem-daily run \
+  --bench /home/agent-memory/daily-bench \
+  --sut /home/agent-memory/daily-bench/env/sut \
+  --reports-root /home/agent-memory/daily-bench/weekly-locomo-reports \
+  --sampling-preset locomo_refined_full
+TimeoutStartSec=0
+KillMode=control-group

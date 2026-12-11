@@ -22,7 +22,7 @@ export function renderSchedulePanel({
 
   return `<section class="daily-trigger-panel" id="daily-schedule-panel"${openInitially ? "" : " hidden"}>
     <div class="rowhead">
-      <h2>每日定时调度设置</h2>
+      <h2>例行评测调度</h2>
       <button type="button" id="daily-schedule-close">收起</button>
     </div>
     ${sched.host_cron_detected ? '<p class="schedule-warn">检测到宿主机系统 crontab 仍存在旧版每日例行任务。启用网站定时调度后，请移除宿主机 crontab 以免重复触发。</p>' : ""}
@@ -30,17 +30,20 @@ export function renderSchedulePanel({
       <div class="schedule-status-strip">
         <label>
           <span class="memory-switch"><input type="checkbox" role="switch" name="sched_enabled"${sched.enabled ? " checked" : ""}><span aria-hidden="true"></span></span>
-          启用每日自动定时触发（上海时间）
+          启用工作日日评和周五 LoCoMo 周评（上海时间）
         </label>
         <div class="schedule-meta">
-          <span>下次预计触发 <strong id="sched-next-text">${sched.next_trigger_at ? escapeHTML(time(sched.next_trigger_at)) : "未开启"}</strong></span>
-          <span>上次调度 <strong id="sched-last-text">${escapeHTML(schedLastText)}</strong></span>
+          <span>下次日评 <strong id="sched-next-text">${sched.next_trigger_at ? escapeHTML(time(sched.next_trigger_at)) : "未开启"}</strong></span>
+          <span>周五 20:00 · LoCoMo Refined 全量（1,382 题）</span>
+          <span>下次周评 <strong id="sched-weekly-next">${sched.weekly?.next_trigger_at ? escapeHTML(time(sched.weekly.next_trigger_at)) : "未开启"}</strong></span>
+          <span>上次周评 <strong>${sched.weekly?.last_triggered_at ? escapeHTML(time(sched.weekly.last_triggered_at) + " · " + (SCHED_STATUS_MAP[sched.weekly.last_status] || "已记录")) : "尚未触发过"}</strong></span>
+          <span>上次日评 <strong id="sched-last-text">${escapeHTML(schedLastText)}</strong></span>
         </div>
       </div>
       <div class="daily-trigger-grid">
         <div>
           <div class="rowhead daily-subhead">
-            <strong>每日评测目标（来自配置管理）</strong>
+            <strong>例行评测目标（来自配置管理）</strong>
             <div class="quick-chips">
               <a class="quick-chip" href="#/configs">管理例行配置 →</a>
               <button type="button" class="quick-chip" data-sched-preset="enabled">恢复默认</button>
@@ -95,13 +98,13 @@ export function renderSchedulePanel({
             </div>
           </div>
           <div class="daily-schedule-times">
-            <label>每日触发时间
+            <label>周一至周五日评时间
               <input type="text" name="sched_trigger_at" value="${escapeHTML(sched.trigger_at || "00:00")}" placeholder="00:00" required>
             </label>
-            <label>截止时间（留空不限时）
+            <label>日评截止时间（留空不限时）
               <input type="text" name="sched_deadline_at" value="${escapeHTML(sched.deadline_at ?? defaultDeadline)}" placeholder="08:00">
             </label>
-            <label>采样档位
+            <label>日评采样档位
               <select name="sched_sampling_preset">
                 ${samplingPresets.map((p) => opt(p.id, p.label, sched.sampling_preset || "daily_1152")).join("")}
               </select>
@@ -117,7 +120,7 @@ export function renderSchedulePanel({
         <span class="help">仅官方 mem2.0 + 正式日评题池的结果会纳入「日评趋势」主曲线；自定义分支或 8 题冒烟仅记录在本页，不影响主趋势。</span>
         <div class="actions">
           <span class="formerror" id="daily-schedule-err"></span>
-          <button type="button" id="daily-schedule-run-now"${liveStatus?.active ? " disabled" : ""}>按此配置立即运行</button>
+          <button type="button" id="daily-schedule-run-now"${liveStatus?.active ? " disabled" : ""}>立即运行日评</button>
           <button type="submit" class="primary" id="daily-schedule-save">保存定时配置</button>
         </div>
       </div>
@@ -259,10 +262,11 @@ export function wireSchedulePanel(main, { sched, availTargets, defaultRepo, defa
     try {
       const saved = await api("/api/daily/schedule", payload);
       main.querySelector("#sched-next-text").textContent = saved.next_trigger_at ? time(saved.next_trigger_at) : "未开启";
+      main.querySelector("#sched-weekly-next").textContent = saved.weekly?.next_trigger_at ? time(saved.weekly.next_trigger_at) : "未开启";
       schedToggle.innerHTML = saved.enabled
-        ? `<i class="sched-dot on" aria-hidden="true"></i>每日定时 · ${escapeHTML(saved.trigger_at || "00:00")}`
-        : `<i class="sched-dot" aria-hidden="true"></i>每日定时 · 未开启`;
-      notify(saved.enabled ? `每日定时已开启（每天 ${saved.trigger_at} 自动触发）` : "每日定时已暂停");
+        ? `<i class="sched-dot on" aria-hidden="true"></i>例行调度 · ${escapeHTML(saved.trigger_at || "00:00")}`
+        : `<i class="sched-dot" aria-hidden="true"></i>例行调度 · 未开启`;
+      notify(saved.enabled ? `例行调度已开启（工作日 ${saved.trigger_at} 日评，周五 20:00 周评）` : "例行调度已暂停");
     } catch (err) {
       schedErr.textContent = err.message;
     } finally {

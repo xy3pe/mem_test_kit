@@ -74,11 +74,13 @@ export const cacheHelp = {
 };
 
 export const isScheduledTask = (t) =>
+  t.trigger_source === "weekly_schedule" ||
   t.trigger_source === "daily_schedule" ||
   t.created_by === "daily" ||
   t.created_by === "daily-schedule";
 
 export function sourceTag(t) {
+  if (t.trigger_source === "weekly_schedule") return '<span class="source-tag scheduled">周例行</span>';
   if (isScheduledTask(t)) return '<span class="source-tag scheduled">每日定时</span>';
   if (t.trigger_source === "profile_suite") {
     return t.daily_is_sweep
@@ -90,6 +92,7 @@ export function sourceTag(t) {
 }
 
 export function sourceLabel(t) {
+  if (t.trigger_source === "weekly_schedule") return "周五 LoCoMo 全量评测";
   if (isScheduledTask(t)) return "每日定时自动触发";
   if (t.trigger_source === "profile_suite") {
     return t.daily_is_sweep ? "控制台发起参数扫描" : "控制台发起对比实验";
@@ -177,6 +180,13 @@ export function batchPresetLabel(b, detailed = false) {
 }
 
 export function batchKindInfo(b) {
+  if (b.trigger_source === "weekly_schedule") {
+    return {
+      isProfileSuite: false, isSweep: false, isRoutine: false, tagLabel: "周例行",
+      tagClass: "scheduled", title: `${fmtBatchTime(b.batch_id)} LoCoMo 周例行`,
+      subtitle: "LoCoMo Refined 全量评测", triggerText: "周五定时自动触发",
+    };
+  }
   const src = b.sut_source || {};
   const isProfileSuite = b.trigger_source === "profile_suite";
   const isSweep = isProfileSuite && Boolean(b.is_sweep);

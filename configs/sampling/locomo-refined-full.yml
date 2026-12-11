@@ -1,0 +1,14 @@
+# All 1,382 questions in LoCoMo Refined v1.0.0 (10 complete histories).
+sampling:
+  selection_key: weekly-locomo-refined-full-v1
+  sources:
+    locomo_refined:
+      context_profile_id: full
+      options:
+        evaluation_profile: locomo-refined-v1.0.0
+        qa_prompt_profile: daily-native-v1
+      family_query_quotas:
+        single_fact_recall: 802
+        multi_fact_synthesis: 213
+        temporal_reasoning: 299
+        inferential_reasoning: 68

@@ -2,8 +2,8 @@
 Description=Trigger Mem Eval Daily Evaluation Suite
 
 [Timer]
-OnCalendar=*-*-* 00:00:00
-Persistent=true
+OnCalendar=Mon..Fri *-*-* 00:00:00 Asia/Shanghai
+Persistent=false
 
 [Install]
 WantedBy=timers.target

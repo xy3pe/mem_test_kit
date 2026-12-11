@@ -178,7 +178,7 @@ def create_app(config: WorkbenchConfig) -> FastAPI:
                         kit=state.kit_root,
                         sut=state.sut,
                         triggered_by="scheduler",
-                        trigger_source="daily_schedule",
+                        trigger_source=cfg["trigger_source"],
                         credential=state.credential,
                     ),
                 ),
