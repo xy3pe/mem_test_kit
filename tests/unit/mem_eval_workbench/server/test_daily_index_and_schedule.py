@@ -109,11 +109,11 @@ def test_resolve_diff_cutoff_auto_and_explicit(tmp_path: Path) -> None:
 def test_daily_live_sqlite_job_progress_and_status(tmp_path: Path) -> None:
     reports = tmp_path / "reports"
     tdir = reports / "2026-04-12" / "agent_memory__baseline_top50"
-    tdir.mkdir(parents=True)
-    db = tdir / "run-store.sqlite3"
+    db = tdir / "runtime" / "run_store.sqlite3"
+    db.parent.mkdir(parents=True)
     conn = sqlite3.connect(db)
     try:
-        conn.execute("CREATE TABLE evaluation_jobs (job_kind TEXT, status TEXT)")
+        conn.execute("CREATE TABLE evaluation_jobs (kind TEXT, status TEXT)")
         conn.executemany(
             "INSERT INTO evaluation_jobs VALUES (?, ?)",
             [
@@ -128,13 +128,95 @@ def test_daily_live_sqlite_job_progress_and_status(tmp_path: Path) -> None:
 
     progress = daily_live.read_job_progress(tdir)
     assert progress == {
-        "history_build": {"succeeded": 1},
-        "query_eval": {"succeeded": 1, "pending": 1},
+        "history_build": {"total": 1, "succeeded": 1, "running": 0},
+        "query_eval": {"total": 2, "succeeded": 1, "running": 0, "pending": 1},
     }
 
     status = daily_live.get_daily_run_status(reports)
     assert status["active"] is False
     assert status["status"] == "idle"
+
+
+def test_daily_index_and_live_ui_payload_parity(tmp_path: Path) -> None:
+    reports = tmp_path / "reports"
+    batch_id = "2026-04-12"
+    tdir = reports / batch_id / "agent_memory__baseline_top50"
+    _write_report(tdir, {"score": 87.5})
+    rep_path = tdir / "daily_eval_report.json"
+    doc = json.loads(rep_path.read_text(encoding="utf-8"))
+    doc["1_test_subject"]["started_at"] = "2026-04-12T01:00:00+08:00"
+    doc["1_test_subject"]["finished_at"] = "2026-04-12T01:30:00+08:00"
+    doc["6_cache_hit_rate_stats"] = {
+        "llm_cache": {"hits": 80, "lookups": 100, "hit_rate_percent": 80.0},
+        "embedding_cache": {"item_hits": 45, "item_lookups": 50, "item_hit_rate_percent": 90.0},
+    }
+    rep_path.write_text(json.dumps(doc), encoding="utf-8")
+    (tdir / "daily_eval_report.md").write_text("# Report\n", encoding="utf-8")
+    (reports / batch_id / "daily-summary.html").write_text("<html>summary</html>", encoding="utf-8")
+    (reports / batch_id / "daily-trigger.log").write_text("line1\nline2\n", encoding="utf-8")
+    db = tdir / "runtime" / "run_store.sqlite3"
+    db.parent.mkdir(parents=True)
+    conn = sqlite3.connect(db)
+    try:
+        conn.execute("CREATE TABLE evaluation_jobs (kind TEXT, status TEXT)")
+        conn.executemany(
+            "INSERT INTO evaluation_jobs VALUES (?, ?)",
+            [("history_build", "succeeded"), ("query_eval", "succeeded")],
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    detail = daily_index.get_daily_run_detail(reports, batch_id)
+    for key in (
+        "total_targets",
+        "completed_targets",
+        "report_count",
+        "summary_url",
+        "can_stop",
+        "is_formal_daily",
+        "primary_score",
+        "sut_source",
+        "started_at",
+        "ended_at",
+        "elapsed_seconds",
+        "deadline_at",
+        "remaining_seconds",
+        "cache",
+        "log_tail",
+    ):
+        assert key in detail
+    assert detail["total_targets"] == 1
+    assert detail["completed_targets"] == 1
+    assert detail["report_count"] == 1
+    assert detail["summary_url"] == f"/daily-reports/{batch_id}/daily-summary.html"
+    assert detail["primary_score"] == 87.5
+    assert detail["is_formal_daily"] is True
+    assert detail["elapsed_seconds"] == 1800
+    assert detail["cache"]["llm"]["hit_rate_percent"] == 80.0
+    assert detail["cache"]["embedding"]["hit_rate_percent"] == 90.0
+    assert "line2" in detail["log_tail"]
+    assert detail["sut_source"]["short_commit"] == "abcdef123456"
+
+    target = detail["targets"][0]
+    assert target["subject_name"] == "Agent Memory"
+    assert target["state"] == "completed"
+    assert target["run_name"] == "agent_memory__baseline_top50"
+    assert target["jobs"]["history_build"]["total"] == 1
+    assert target["jobs"]["query_eval"]["succeeded"] == 1
+    assert target["cache"]["llm"]["hits"] == 80
+    assert (
+        target["html_url"]
+        == f"/daily-reports/{batch_id}/agent_memory__baseline_top50/daily_eval_report.html"
+    )
+    assert (
+        target["json_url"]
+        == f"/daily-reports/{batch_id}/agent_memory__baseline_top50/daily_eval_report.json"
+    )
+    assert (
+        target["md_url"]
+        == f"/daily-reports/{batch_id}/agent_memory__baseline_top50/daily_eval_report.md"
+    )
 
 
 def test_daily_schedule_crud_next_trigger_and_once_per_day_tick(tmp_path: Path) -> None:

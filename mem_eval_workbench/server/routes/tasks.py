@@ -234,6 +234,7 @@ def post_start_task(request: Request, task_id: str, body: TaskStartRequest) -> d
             service_keys=svc_keys,
             max_concurrent=wb.config.max_concurrent,
             kit=wb.kit_root,
+            allow_local_sut=wb.config.allow_local_sut,
         ),
     )
 
@@ -366,6 +367,16 @@ def post_launch(request: Request, body: LaunchRequest, response: Response) -> di
             credential=wb.credential,
             is_sweep=is_sweep,
             deadline_at=body.deadline_at,
+            task_root=wb.root,
+            allow_local_sut=wb.config.allow_local_sut,
+        ),
+        spec=daily_trigger_service.ProfileSuiteLaunchSpec(
+            sample=body.sample,
+            model_profile_id=body.model_profile_id,
+            sut_source_cfg=body.sut_source,
+            runtime=body.runtime,
+            service_keys=svc_keys,
+            allow_local_sut=wb.config.allow_local_sut,
         ),
     )
     response.status_code = status.HTTP_202_ACCEPTED

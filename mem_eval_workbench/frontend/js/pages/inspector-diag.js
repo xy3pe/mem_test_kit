@@ -1,4 +1,5 @@
 // Execution logs streaming and live backend diagnostics (ES Search / Redis / ES / Milvus) for Memory Inspector.
+import { extractErrorMessage } from "../core/api.js";
 import { el, escapeHTML } from "../core/dom.js";
 import { BACKEND_LABELS, BACKEND_NAMES, RECORD_PAGE_SIZE } from "./inspector-helpers.js";
 import { renderUnitRecordInto } from "./inspector-render.js";
@@ -90,7 +91,7 @@ export async function readLogs(ctx, direction) {
     const rawText = await res.text();
     let data = null;
     try { data = rawText ? JSON.parse(rawText) : null; } catch { data = null; }
-    if (!res.ok) throw new Error(data?.error || `读取日志失败 (${res.status})`);
+    if (!res.ok) throw new Error(extractErrorMessage(data, `读取日志失败 (${res.status})`));
     if (!data) throw new Error("日志接口返回了非 JSON 内容");
     if (signal.aborted || !isCurrent()) return;
 

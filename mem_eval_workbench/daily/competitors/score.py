@@ -117,7 +117,6 @@ def _build_memory_payload(target: TargetConfig, custom_config: Path | None) -> d
     candidates = [
         custom_config,
         REPO_ROOT / "configs" / "suites" / "longmemeval_0804.yml",
-        REPO_ROOT / "template" / "evaluation" / "configs" / "longmemeval_0804.yml",
     ]
     chosen = next((p for p in candidates if p is not None and p.is_file()), None)
     if chosen is None:

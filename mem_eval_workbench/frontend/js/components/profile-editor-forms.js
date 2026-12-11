@@ -244,7 +244,7 @@ export function renderProfileProperties(id, applicable, ctx) {
     if (!snapshot) html += '<a href="#/configs?tab=models" target="_blank" rel="noopener">管理模型预设 ↗</a>';
   }
   const roles = {
-    "llm.default": [["construction_llm", "写入 LLM"], ["qa_llm", "问答 LLM"], ["judge_llm", "判分 LLM"]],
+    "llm.default": [["memory_llm", "写入 LLM"], ["qa_llm", "问答 LLM"], ["judge_llm", "判分 LLM"]],
     "embedder.default": [["embedding", "Embedding"]],
     "reranker.default": [["reranker", "精排"]],
   }[id];

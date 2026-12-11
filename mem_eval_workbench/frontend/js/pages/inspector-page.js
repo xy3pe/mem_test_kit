@@ -1,5 +1,5 @@
 // Memory Inspector page controller: orchestrates rail, tabs, unit detail, and events.
-import { api } from "../core/api.js";
+import { api, extractErrorMessage } from "../core/api.js";
 import { readViewCache, writeViewCache } from "../core/cache.js";
 import { btn, el, empty, notify } from "../core/dom.js";
 import { getMain, state } from "../core/state.js";
@@ -85,7 +85,7 @@ export async function storagePage(gen, query) {
     const text = await res.text();
     let data = null;
     try { data = text ? JSON.parse(text) : null; } catch { data = null; }
-    if (!res.ok) throw new Error(data?.error || data?.message || `请求失败 (${res.status})`);
+    if (!res.ok) throw new Error(extractErrorMessage(data, `请求失败 (${res.status})`));
     if (data === null) throw new Error("服务返回了非 JSON 内容");
     if (cacheable) writeViewCache(cacheKey, data);
     return data;

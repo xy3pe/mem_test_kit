@@ -167,3 +167,28 @@ test("HTML entrypoints have zero inline scripts, valid local asset links, and no
     }
   }
 });
+
+test("profiles-models.js uses memory_llm role key consistently without construction_llm mismatches", () => {
+  const file = path.join(FRONTEND_ROOT, "js/pages/profiles-models.js");
+  const source = fs.readFileSync(file, "utf8");
+  assert.ok(source.includes("memory_llm"), "profiles-models.js must reference roles.memory_llm");
+  assert.equal(
+    source.includes("construction_llm"),
+    false,
+    "profiles-models.js must not use legacy construction_llm key",
+  );
+});
+
+test("all 5 frontend fetch wrappers unwrap structured FastAPI error envelopes via extractErrorMessage", () => {
+  const wrappers = [
+    "js/core/api.js",
+    "js/pages/inspector-diag.js",
+    "js/pages/inspector-page.js",
+    "explorer/js/api.js",
+    "explorer/js/inspect.js",
+  ];
+  for (const rel of wrappers) {
+    const source = fs.readFileSync(path.join(FRONTEND_ROOT, rel), "utf8");
+    assert.ok(source.includes("extractErrorMessage("), `${rel} must unwrap error payloads via extractErrorMessage`);
+  }
+});

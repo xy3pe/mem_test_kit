@@ -54,6 +54,33 @@ class TaskStartOptions:
     service_keys: Mapping[str, str] = field(default_factory=dict)
     max_concurrent: int = 0
     kit: Path | None = None
+    allow_local_sut: bool = False
+
+
+def service_key_env_overrides(
+    key: str = "",
+    service_keys: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    """Map workbench credential and service_keys fields to real evaluation env vars."""
+    keys = dict(service_keys or {})
+    api_key = str(keys.get("api_key") or key or "").strip()
+    qa_key = str(keys.get("qa_api_key") or api_key).strip()
+    judge_key = str(keys.get("judge_api_key") or api_key).strip()
+    embed_key = str(keys.get("embedding_api_key") or keys.get("embedding") or "").strip()
+    rerank_key = str(keys.get("reranker_api_key") or keys.get("reranker") or "").strip()
+    overrides: dict[str, str] = {}
+    if api_key:
+        overrides["API_KEY"] = api_key
+        overrides["MINI8_PROVIDER_KEY"] = api_key
+    if qa_key:
+        overrides["QA_API_KEY"] = qa_key
+    if judge_key:
+        overrides["JUDGE_API_KEY"] = judge_key
+    if embed_key:
+        overrides["EMBED_API_KEY"] = embed_key
+    if rerank_key:
+        overrides["MINI8_RERANK_KEY"] = rerank_key
+    return overrides
 
 
 @dataclass(frozen=True)
@@ -202,11 +229,13 @@ def start_task(folder: Path, options: TaskStartOptions) -> dict[str, Any]:
         task["planned"] = sampling.sample_count(options.config["sample"], kit=options.kit)
         store.write_json(Path(folder) / "task.json", task)
     env = dict(os.environ)
-    if options.key:
-        env["API_KEY"] = options.key
-    for sk, sv in options.service_keys.items():
-        if sv:
-            env[f"MINI8_SVC_{sk.upper()}"] = sv
+    key_overrides = service_key_env_overrides(options.key, options.service_keys)
+    if key_overrides.get("API_KEY"):
+        env.pop("MINI8_PROVIDER_KEYS", None)
+        env.pop("MINI8_PROVIDER_KEYS_FILE", None)
+    env.update(key_overrides)
+    if options.allow_local_sut:
+        env["MINI8_ALLOW_LOCAL_SUT"] = "1"
     cmd = [
         sys.executable,
         "-m",
@@ -283,6 +312,7 @@ def launch_from_profile(root: Path, options: ProfileLaunchOptions) -> dict[str, 
             service_keys=creds,
             max_concurrent=options.max_concurrent,
             kit=options.kit,
+            allow_local_sut=options.allow_local_sut,
         ),
     )
 

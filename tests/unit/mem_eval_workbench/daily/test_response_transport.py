@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sqlite3
@@ -13,6 +14,7 @@ from typing import Any
 from unittest.mock import patch
 
 from mem_eval.model_access.common_call import HttpResponse
+from mem_eval_gateway.cache import CACHE_KEY_VERSION, canonical_json_bytes
 from mem_eval_workbench.daily import response_cache_db as cache_db
 from mem_eval_workbench.daily import response_transport as rt
 
@@ -179,6 +181,108 @@ class ResponseTransportCacheTests(unittest.TestCase):
                 conn.close()
             self.assertEqual(user_ver, 1)
             self.assertEqual(journal, "wal")
+
+    def test_legacy_url_cache_model_id_matches_pre_pr70_key_without_400(self) -> None:
+        legacy_pin = "http://legacy.example/v1/chat/completions"
+        payload = {
+            "model": rt.MODEL,
+            "messages": [{"role": "user", "content": "legacy pin test"}],
+            "max_tokens": 256,
+        }
+        expected_key_doc = {
+            "cache_key_version": CACHE_KEY_VERSION,
+            "profile_id": "exact-chat-v1",
+            "request": {**payload, "model": f"{legacy_pin}|{rt.MODEL}"},
+        }
+        expected_key_hex = hashlib.sha256(canonical_json_bytes(expected_key_doc)).hexdigest()
+        headers = {
+            "X-Mem2-Stage": "answer",
+            "X-Mem2-Cache-Profile": "exact-chat-v1",
+        }
+        with patch.dict(os.environ, {"MINI8_CACHE_MODEL_ID": legacy_pin}, clear=False):
+            self.assertEqual(
+                cache_db.resolve_llm_cache_namespace(rt.MODEL),
+                f"{legacy_pin}|{rt.MODEL}",
+            )
+            r1 = self.transport.post_json(
+                "http://new-host.invalid/v1/chat/completions",
+                headers=headers,
+                payload=payload,
+                timeout=1.0,
+            )
+            r2 = self.transport.post_json(
+                "https://new-host.invalid/v1/chat/completions",
+                headers=headers,
+                payload=payload,
+                timeout=1.0,
+            )
+        self.assertEqual(r1.status_code, 200)
+        self.assertEqual(r1.header("X-Mem2-Cache-Status"), "miss")
+        self.assertEqual(r1.header("X-Mem2-Cache-Key-Sha256"), expected_key_hex)
+        self.assertEqual(r2.status_code, 200)
+        self.assertEqual(r2.header("X-Mem2-Cache-Status"), "hit")
+        self.assertEqual(r2.header("X-Mem2-Cache-Key-Sha256"), expected_key_hex)
+        self.assertEqual(len(self.upstream.calls), 1)
+
+    def test_default_llm_and_embedding_caches_are_protocol_agnostic(self) -> None:
+        llm_headers = {
+            "X-Mem2-Stage": "answer",
+            "X-Mem2-Cache-Profile": "exact-chat-v1",
+        }
+        llm_payload = {
+            "model": rt.MODEL,
+            "messages": [{"role": "user", "content": "http vs https llm"}],
+        }
+        env_clean = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in {"MINI8_CACHE_MODEL_ID", "MINI8_EMBED_CACHE_MODEL_ID"}
+        }
+        with patch.dict(os.environ, env_clean, clear=True):
+            llm_http = self.transport.post_json(
+                "http://relay.invalid/v1/chat/completions",
+                headers=llm_headers,
+                payload=llm_payload,
+                timeout=1.0,
+            )
+            llm_https = self.transport.post_json(
+                "https://relay.invalid/v1/chat/completions",
+                headers=llm_headers,
+                payload=llm_payload,
+                timeout=1.0,
+            )
+            self.assertEqual(llm_http.header("X-Mem2-Cache-Status"), "miss")
+            self.assertEqual(llm_https.header("X-Mem2-Cache-Status"), "hit")
+            self.assertEqual(
+                llm_http.header("X-Mem2-Cache-Key-Sha256"),
+                llm_https.header("X-Mem2-Cache-Key-Sha256"),
+            )
+
+            emb_http = self.transport.post_json(
+                "http://embed.invalid:11434/v1/embeddings",
+                headers={"X-Mem2-Stage": "embedding"},
+                payload={"model": "bge-m3:567m", "input": ["alpha", "beta"]},
+                timeout=1.0,
+            )
+            emb_https = self.transport.post_json(
+                "https://embed.invalid:11434/v1/embeddings",
+                headers={"X-Mem2-Stage": "embedding"},
+                payload={"model": "bge-m3:567m", "input": ["alpha", "beta"]},
+                timeout=1.0,
+            )
+            self.assertEqual(emb_http.header("X-Mem2-Cache-Status"), "miss")
+            self.assertEqual(emb_https.header("X-Mem2-Cache-Status"), "hit")
+            self.assertEqual(len(self.upstream.calls), 2)
+
+        with patch.dict(os.environ, {"MINI8_EMBED_CACHE_MODEL_ID": "custom-embed-ns"}, clear=False):
+            emb_override = self.transport.post_json(
+                "https://embed.invalid:11434/v1/embeddings",
+                headers={"X-Mem2-Stage": "embedding"},
+                payload={"model": "bge-m3:567m", "input": ["alpha"]},
+                timeout=1.0,
+            )
+            self.assertEqual(emb_override.header("X-Mem2-Cache-Status"), "miss")
+            self.assertEqual(len(self.upstream.calls), 3)
 
 
 class ResponseTransportPoolPerfTests(unittest.TestCase):

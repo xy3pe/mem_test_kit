@@ -184,3 +184,165 @@ def test_explorer_api_routes(tmp_path: Path) -> None:
     )
     assert listed.status_code == 200
     assert listed.json()["total"] == 1
+
+
+def test_resolve_ref_api_branch_and_mr_without_errors(tmp_path: Path) -> None:
+    client, _, _ = _setup_client(tmp_path)
+    fake_sha = "a" * 40
+    with patch("mem_eval_workbench.daily.sut_source.ls_remote_commit", return_value=fake_sha):
+        resp_branch = client.post(
+            "/api/daily/resolve-ref",
+            json={
+                "mode": "branch",
+                "repo_url": "https://gitcode.com/openJiuwen/agent-memory.git",
+                "ref": "mem2.0",
+            },
+            headers=SAME_ORIGIN,
+        )
+        assert resp_branch.status_code == 200
+        body = resp_branch.json()
+        assert body["commit"] == fake_sha
+        assert body["ref"] == "mem2.0"
+        assert body["is_official_main"] is True
+
+        resp_mr = client.post(
+            "/api/daily/resolve-ref",
+            json={"mode": "mr", "mr": "42"},
+            headers=SAME_ORIGIN,
+        )
+        assert resp_mr.status_code == 200
+        mr_body = resp_mr.json()
+        assert mr_body["commit"] == fake_sha
+        assert mr_body["sut_mr"] == "42"
+        assert mr_body["ref"] == "PR#42"
+        assert mr_body["is_official_main"] is False
+
+
+def test_delete_official_daily_batch_requires_confirm_batch_id(tmp_path: Path) -> None:
+    client, _, reports = _setup_client(tmp_path)
+    batch_id = "2026-04-10"
+    run_dir = reports / batch_id / "agent_memory__baseline_top50"
+    run_dir.mkdir(parents=True)
+    (run_dir / "daily_eval_report.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 2,
+                "1_test_subject": {
+                    "subject_id": "agent_memory",
+                    "subject_name": "Agent Memory",
+                    "repository": "https://gitcode.com/openJiuwen/agent-memory.git",
+                    "ref": "mem2.0",
+                    "commit": "abcdef1234567890",
+                    "selection": {"selection_key": "daily-422-v1"},
+                },
+                "2_config_group": {"config_group": "baseline_top50", "primary_cutoff": 50},
+                "3_question_results_and_accuracy": {
+                    "primary_cutoff": 50,
+                    "overall_accuracy": {
+                        "overall_mean_score_percent": 82.0,
+                        "planned_questions": 422,
+                        "succeeded_questions": 422,
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    resp_delete_no_confirm = client.delete(
+        f"/api/daily/runs/{batch_id}",
+        headers=SAME_ORIGIN,
+    )
+    assert resp_delete_no_confirm.status_code == 400
+    assert (reports / batch_id).is_dir()
+
+    resp_post_empty = client.post(
+        f"/api/daily/runs/{batch_id}/delete",
+        json={},
+        headers=SAME_ORIGIN,
+    )
+    assert resp_post_empty.status_code == 400
+    assert (reports / batch_id).is_dir()
+
+    resp_ok = client.post(
+        f"/api/daily/runs/{batch_id}/delete",
+        json={"confirm_batch_id": batch_id},
+        headers=SAME_ORIGIN,
+    )
+    assert resp_ok.status_code == 200
+    assert not (reports / batch_id).exists()
+
+
+def test_daily_runs_forwards_flags_alerts_and_launch_suite_synthesizes_yaml(
+    tmp_path: Path,
+) -> None:
+    from mem_eval_workbench.daily.suite_config import load_suite_config
+
+    client, _, reports = _setup_client(tmp_path)
+    alert_res = client.post(
+        "/api/alerts/policy",
+        json={
+            "enabled": True,
+            "webhook_url": "https://hooks.example.invalid/mem2",
+            "max_score_drop_pct": 2.5,
+            "max_retrieval_p95_increase_pct": 20.0,
+            "notify_on_judge_change": True,
+        },
+        headers=SAME_ORIGIN,
+    )
+    assert alert_res.status_code == 200
+
+    with patch("mem_eval_workbench.server.services.daily_trigger_service.subprocess.Popen") as mp:
+        mp.return_value = SimpleNamespace(pid=999999)
+        started = client.post(
+            "/api/daily/runs",
+            json={
+                "sampling_preset": "smoke_8",
+                "deadline_at": "07:30",
+                "sut_repo": "https://gitcode.com/fork/agent-memory.git",
+                "sut_ref": "feat/demo",
+                "targets": ["agent_memory__baseline_top50"],
+            },
+            headers=SAME_ORIGIN,
+        )
+        assert started.status_code == 202
+        cmd = mp.call_args.args[0]
+        env = mp.call_args.kwargs["env"]
+        assert "--deadline-at" in cmd and "07:30" in cmd
+        assert "--sampling-preset" in cmd and "smoke_8" in cmd
+        assert "--sut-repo" in cmd and "https://gitcode.com/fork/agent-memory.git" in cmd
+        assert "--sut-ref" in cmd and "feat/demo" in cmd
+        assert env["DAILY_NOTIFY_WEBHOOK_URL"] == "https://hooks.example.invalid/mem2"
+
+    profiles = client.get("/api/system-profiles").json()["profiles"]
+    p1_id, p2_id = profiles[0]["id"], profiles[1]["id"]
+    with patch("mem_eval_workbench.server.services.daily_trigger_service.subprocess.Popen") as sp:
+        sp.return_value = SimpleNamespace(pid=999999)
+        launched = client.post(
+            "/api/launch",
+            json={
+                "profile_ids": [p1_id, p2_id],
+                "sample": "one",
+                "deadline_at": "06:15",
+                "sut_source": {"ref": "feat/compare"},
+                "runtime": {"workers": 4, "backend_mode": "ephemeral-docker"},
+                "service_keys": {"api_key": "sk-suite-1", "embedding_api_key": "sk-emb-1"},
+            },
+            headers=SAME_ORIGIN,
+        )
+        assert launched.status_code == 202
+        batch_id = launched.json()["batch"]["batch_id"]
+        suite_yml = reports / batch_id / ".console-suite" / "suite.yml"
+        assert suite_yml.is_file()
+        loaded_suite = load_suite_config(suite_yml)
+        assert len(loaded_suite.targets) >= 2
+        cmd = sp.call_args.args[0]
+        env = sp.call_args.kwargs["env"]
+        assert "--suite-config" in cmd and str(suite_yml.resolve()) in cmd
+        assert "--targets" in cmd
+        assert "--deadline-at" in cmd and "06:15" in cmd
+        assert "--sut-ref" in cmd and "feat/compare" in cmd
+        assert env["API_KEY"] == "sk-suite-1"
+        assert env["MINI8_PROVIDER_KEY"] == "sk-suite-1"
+        assert env["EMBED_API_KEY"] == "sk-emb-1"
+        assert not any(k.startswith("MINI8_SVC_") for k in env)

@@ -58,6 +58,8 @@ exclude = ["tests*"]
     "js/*.js",
     "js/*/*.js",
     "explorer/*",
+    "explorer/js/*.js",
+    "explorer/styles/*.css",
 ]
 
 [tool.pytest.ini_options]
@@ -78,9 +80,9 @@ extend-exclude = [
     ".git",
     ".venv",
     "venv",
-    "work",
-    "cache",
-    "datasets",
+    "/work",
+    "/cache",
+    "/datasets",
     "__pycache__",
 ]
 

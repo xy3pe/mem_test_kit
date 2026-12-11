@@ -92,7 +92,6 @@ def _load_base_memory_config(kit_dir: Path) -> dict[str, Any]:
     candidates = [
         kit_dir / "configs" / "suites" / "longmemeval_0804.yml",
         REPO_ROOT / "configs" / "suites" / "longmemeval_0804.yml",
-        kit_dir / "template" / "evaluation" / "configs" / "longmemeval_0804.yml",
     ]
     chosen = next((p for p in candidates if p.is_file()), None)
     if chosen is None:

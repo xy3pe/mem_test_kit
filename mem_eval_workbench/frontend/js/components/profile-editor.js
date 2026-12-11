@@ -279,7 +279,7 @@ export function mountProfileDetail({
       if (!agent || Object.hasOwn(st.canonical.overrides, key)) return;
       const model = modelsById.get(plan.model);
       if (key === "llm.default.target") return { value: "evaluation_llm", help: "评测通过此适配器调用所选模型。" };
-      if (key === "llm.default.params.reasoning_effort") return { value: model?.roles.construction_llm?.reasoning_effort || "", help: "继承模型预设的推理强度。" };
+      if (key === "llm.default.params.reasoning_effort") return { value: model?.roles.memory_llm?.reasoning_effort || "", help: "继承模型预设的推理强度。" };
       if (/^vector_store\.(default|schema_entities)\.params\.dim$/.test(key)) return { value: model?.roles.embedding?.dimensions, help: "继承模型预设的 Embedding 维度。" };
       if (key === "reranker.default.params.reranker_dialect" && model?.roles.reranker?.enabled) return { value: model.roles.reranker.dialect, help: "继承模型预设的外部精排协议。" };
     },

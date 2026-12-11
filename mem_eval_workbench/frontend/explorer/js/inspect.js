@@ -4,6 +4,7 @@ import {
   BACKEND_NAMES,
   byId,
   call,
+  extractErrorMessage,
   formatShortTime,
   IS_MCP,
   LIFECYCLE_SHORT_MAP,
@@ -342,7 +343,7 @@ export async function readLogs(direction) {
     const response = await fetch(API_BASE + "logs?" + params, { signal, credentials: "same-origin", headers });
     if (response.status === 404 || response.status === 405) { retry = false; throw new Error("当前来源尚无可读取的日志。"); }
     const data = await parseJsonSafe(response);
-    if (!response.ok) throw new Error(data?.error || data?.message || "读取日志失败 (" + response.status + ")。");
+    if (!response.ok) throw new Error(extractErrorMessage(data, "读取日志失败 (" + response.status + ")。"));
     if (data === null) throw new Error("日志接口返回了非 JSON 内容。");
     if (signal.aborted) return;
     const MAX_LOG_CHARS = 512000;

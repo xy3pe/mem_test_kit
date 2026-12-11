@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  extractErrorMessage,
+} from "../../../../mem_eval_workbench/frontend/js/core/api.js";
+import {
+  extractErrorMessage as extractExplorerErrorMessage,
+} from "../../../../mem_eval_workbench/frontend/explorer/js/api.js";
+import {
   hydrateDefaultsFromSession,
   invalidateViewCache,
   peekTaskCache,
@@ -139,4 +145,27 @@ test("router parses hash routes, resolves nav sections, and retires legacy #/con
   assert.equal(redirectLegacyRoute("copy", "", "subject=agent_memory"), "#/profile-new?subject=agent_memory");
   assert.equal(redirectLegacyRoute("configs", "", ""), null);
   assert.equal(redirectLegacyRoute("tasks", "", ""), null);
+});
+
+test("extractErrorMessage unwraps FastAPI error envelopes, string errors, details, and fallbacks without [object Object]", () => {
+  for (const fn of [extractErrorMessage, extractExplorerErrorMessage]) {
+    const cases = [
+      [{ error: { code: "bad_request", message: "参数非法", request_id: "abc" } }, "fallback", "参数非法"],
+      [{ error: { code: "conflict", request_id: "req-1" } }, "fallback", "conflict"],
+      [{ error: {} }, "服务响应异常（HTTP 500）", "服务响应异常（HTTP 500）"],
+      [{ error: "旧错误" }, "fallback", "旧错误"],
+      [{ detail: "校验失败" }, "fallback", "校验失败"],
+      [{ detail: [{ loc: ["body", "roles", "memory_llm"], msg: "field required" }] }, "fallback", "body.roles.memory_llm: field required"],
+      [{ detail: { message: "嵌套详情错误" } }, "fallback", "嵌套详情错误"],
+      [{ message: "顶层消息" }, "fallback", "顶层消息"],
+      [null, "服务响应异常（HTTP 502）", "服务响应异常（HTTP 502）"],
+      [undefined, "请求失败 (500)", "请求失败 (500)"],
+      [{}, "默认兜底", "默认兜底"],
+    ];
+    for (const [payload, fallback, expected] of cases) {
+      const actual = fn(payload, fallback);
+      assert.equal(actual, expected);
+      assert.equal(actual.includes("[object Object]"), false);
+    }
+  }
 });

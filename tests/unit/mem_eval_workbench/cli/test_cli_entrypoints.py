@@ -102,3 +102,58 @@ def test_workbench_cli_help_fail_fast_and_worker_dispatch(tmp_path: Path) -> Non
         )
         assert rc_worker == 0
         assert mock_exec.called
+
+
+def test_daily_cli_run_env_defaults_flags_and_packaging_checks(tmp_path: Path, monkeypatch) -> None:
+    import os
+    import tomllib
+
+    bench = tmp_path / "bench"
+    (bench / "reports").mkdir(parents=True)
+    monkeypatch.setenv("DAILY_BENCH_ROOT", str(bench))
+    monkeypatch.delenv("MINI8_REPORTS_ROOT", raising=False)
+    monkeypatch.delenv("MINI8_SUT", raising=False)
+    monkeypatch.delenv("MINI8_SAMPLING_CONFIG", raising=False)
+
+    observed_env: dict[str, str] = {}
+
+    def fake_run_suite(suite, *, options):
+        for k in (
+            "DAILY_BENCH_ROOT",
+            "MINI8_KIT",
+            "MINI8_SUT",
+            "MINI8_DATA",
+            "MINI8_CACHE_DIR",
+            "MINI8_SAMPLING_CONFIG",
+            "DAILY_AUTO_UPDATE",
+        ):
+            observed_env[k] = os.environ.get(k, "")
+        assert options.reports_root == (bench / "reports").resolve()
+        assert options.deadline_at == "07:00"
+        return 0, {}
+
+    with patch("mem_eval_workbench.daily.runner.run_daily_suite", side_effect=fake_run_suite):
+        rc = daily_cli.main(
+            ["run", "--sampling-preset", "smoke_8", "--deadline-at", "07:00", "--no-auto-update"]
+        )
+    assert rc == 0
+    assert observed_env["DAILY_BENCH_ROOT"] == str(bench.resolve())
+    assert observed_env["MINI8_SUT"] == str((bench / "env" / "sut").resolve())
+    assert observed_env["MINI8_DATA"] == str((bench / "datasets").resolve())
+    assert observed_env["MINI8_CACHE_DIR"] == str((bench / "cache").resolve())
+    assert observed_env["MINI8_SAMPLING_CONFIG"].endswith("configs/sampling/sampling.yml")
+    assert observed_env["DAILY_AUTO_UPDATE"] == "false"
+
+    # Verify R5 pyproject package-data & systemd unit flags
+    repo_root = Path(__file__).resolve().parents[4]
+    pyproj = tomllib.loads((repo_root / "pyproject.toml").read_text(encoding="utf-8"))
+    fe_data = pyproj["tool"]["setuptools"]["package-data"]["mem_eval_workbench.frontend"]
+    assert "explorer/js/*.js" in fe_data
+    assert "explorer/styles/*.css" in fe_data
+
+    unit_text = (repo_root / "deploy" / "systemd" / "mem2-daily-eval.service").read_text(
+        encoding="utf-8"
+    )
+    assert "--bench" in unit_text
+    assert "--sut" in unit_text
+    assert "--reports-root" in unit_text

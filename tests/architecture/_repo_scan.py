@@ -13,10 +13,6 @@ SKIP_DIR_NAMES = frozenset(
         ".git",
         ".venv",
         "venv",
-        "work",
-        "cache",
-        "datasets",
-        "formal91p8",
         "__pycache__",
         "node_modules",
         ".assistant-artifacts",
@@ -31,6 +27,7 @@ SKIP_REL_PREFIXES = (
     "work/",
     "cache/",
     "datasets/",
+    "formal91p8/",
 )
 
 LOCAL_SECRET_FILES = frozenset(

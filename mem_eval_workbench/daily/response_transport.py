@@ -8,7 +8,7 @@ import struct
 import time
 import zlib
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -16,9 +16,14 @@ from mem_eval.model_access.common_call import HttpResponse, TransportFailure
 from mem_eval.model_access.embedding_call import parse_vectors
 from mem_eval.model_access.llm_stage import LLMStage, protocol_issue
 from mem_eval_gateway.cache import (
+    CACHE_KEY_VERSION,
+    CacheProfileError,
     CacheResponseInvalid,
     CacheWriteMetadata,
     canonical_json_bytes,
+    normalize_logical_model_id,
+    prepare_cache_request,
+    sha256_bytes,
     validate_cache_response,
 )
 from mem_eval_workbench.daily.embedding_proxy import (
@@ -68,6 +73,74 @@ NO_THINKING = {
 metric = record_cache_metric
 
 
+def _add_elapsed_ms(row: dict[str, Any], key: str, started: float) -> None:
+    prev = float(row.get(key) or 0.0)
+    row[key] = round(prev + (time.perf_counter() - started) * 1000.0, 3)
+
+
+def _resolve_embed_cache_namespace(payload: Mapping[str, Any]) -> str:
+    explicit = os.getenv("MINI8_EMBED_CACHE_MODEL_ID", "").strip()
+    if explicit:
+        return explicit
+    raw_model = str(payload.get("model") or "").strip()
+    if not raw_model:
+        return "default-embedding"
+    return normalize_logical_model_id(raw_model, allow_legacy_url_prefix=True)
+
+
+def _resolve_daily_llm_cache_state(
+    headers: Mapping[str, str],
+    payload: Mapping[str, Any],
+    *,
+    mode: str,
+    row: dict[str, Any],
+) -> tuple[Any, str, str, HttpResponse | None]:
+    explicit = os.getenv("MINI8_CACHE_MODEL_ID", "").strip()
+    if not explicit.lower().startswith(("http://", "https://")):
+        return resolve_llm_cache_state(headers, payload, mode=mode, row=row)
+    _, action, _, err = resolve_llm_cache_state(headers, payload, mode="bypass", row=row)
+    profile = str(headers.get("X-Mem2-Cache-Profile") or "").strip()
+    cache_enabled = bool(profile) and action != "bypass" and mode != "bypass"
+    if err is not None or not cache_enabled:
+        return None, action, "", err
+    row["bypass"] = 0
+    try:
+        raw_model = payload.get("model") if isinstance(payload, Mapping) else None
+        if not isinstance(raw_model, str) or not raw_model.strip():
+            raise CacheProfileError("cacheable request must contain a non-empty string model")
+        raw_str = raw_model.strip()
+        namespace = resolve_llm_cache_namespace(raw_str)
+        logical_model = normalize_logical_model_id(raw_str, allow_legacy_url_prefix=True)
+        base = prepare_cache_request(
+            profile, canonical_json_bytes(payload), logical_model_id=logical_model
+        )
+        legacy = {**base.canonical_payload, "model": namespace}
+        sem = {k: v for k, v in legacy.items() if k != "messages"}
+        key_doc = {
+            "cache_key_version": CACHE_KEY_VERSION,
+            "profile_id": base.profile.profile_id,
+            "request": legacy,
+        }
+        identity = replace(
+            base,
+            canonical_model_id=namespace,
+            cache_namespace=namespace,
+            canonical_payload=legacy,
+            cache_key=sha256_bytes(canonical_json_bytes(key_doc)),
+            request_semantics_sha256=sha256_bytes(canonical_json_bytes(sem)),
+        )
+        row["cache_key_sha256"] = identity.cache_key.hex()
+        return identity, action, raw_str, None
+    except CacheProfileError as exc:
+        row["bypass"] = 1
+        err_resp = tagged(
+            error_response("invalid_cache_request", status_code=400, message=str(exc)),
+            "bypass",
+            cache_action=action,
+        )
+        return None, action, "", err_resp
+
+
 @dataclass(frozen=True)
 class LocalTransportOptions:
     """Optional configuration overrides for ``LocalTransport``."""
@@ -106,9 +179,8 @@ class LocalTransport:
         return self._embedding_cache_mode or cache_mode("MINI8_EMBED_CACHE_MODE", "read-write")
 
     def _effective_embedding_dimensions(self) -> int:
-        if self._embedding_dimensions is not None:
-            return self._embedding_dimensions
-        return int(os.getenv("MINI8_EMBED_DIMENSIONS", "1024"))
+        val = self._embedding_dimensions
+        return val if val is not None else int(os.getenv("MINI8_EMBED_DIMENSIONS", "1024"))
 
     def _effective_allow_thinking(self) -> bool:
         if self._allow_thinking is not None:
@@ -140,10 +212,8 @@ class LocalTransport:
         attach_scope_fields(row, stage)
         started = time.perf_counter()
         try:
-            if stage == "embedding":
-                response = self.embedding(url, headers, payload, timeout=timeout, row=row)
-            else:
-                response = self.llm(url, headers, payload, timeout=timeout, row=row)
+            dispatch = self.embedding if stage == "embedding" else self.llm
+            response = dispatch(url, headers, payload, timeout=timeout, row=row)
             row["status"] = response.status_code
             row["cache_status"] = response.header("X-Mem2-Cache-Status", "unknown")
             return response
@@ -169,11 +239,7 @@ class LocalTransport:
             try:
                 selected_key, slot_id = acquire_llm_key_slot(deadline=deadline)
             finally:
-                row["admission_wait_ms"] = round(
-                    float(row.get("admission_wait_ms") or 0.0)
-                    + (time.perf_counter() - adm_started) * 1000.0,
-                    3,
-                )
+                _add_elapsed_ms(row, "admission_wait_ms", adm_started)
             timeout = deadline - time.monotonic()
             if timeout <= 0:
                 raise TransportFailure("Shared upstream admission exhausted the attempt time")
@@ -186,11 +252,7 @@ class LocalTransport:
         try:
             response = self.upstream.post_json(url, headers=clean, payload=payload, timeout=timeout)
         finally:
-            row["upstream_http_ms"] = round(
-                float(row.get("upstream_http_ms") or 0.0)
-                + (time.perf_counter() - http_started) * 1000.0,
-                3,
-            )
+            _add_elapsed_ms(row, "upstream_http_ms", http_started)
         if response.status_code == 429 and row["stage"] != "embedding":
             try:
                 delay = float(response.header("retry-after", "60"))
@@ -236,12 +298,8 @@ class LocalTransport:
         row["hits"] = 1
         if not self._effective_allow_thinking() and has_reasoning(cached_doc):
             row["reasoning_violation"] = True
-            return tagged(
-                error_response("thinking_mode_active"),
-                "hit",
-                cache_action=cache_action,
-                cache_key_sha256=key_hex,
-            )
+            err = error_response("thinking_mode_active")
+            return tagged(err, "hit", cache_action=cache_action, cache_key_sha256=key_hex)
         cached_usage = (cached_doc.get("usage") if isinstance(cached_doc, Mapping) else None) or {}
         if isinstance(cached_usage, dict) and cached_usage:
             row["cached_usage"] = cached_usage
@@ -295,7 +353,7 @@ class LocalTransport:
         """Handle one chat-completion request with exact-chat-v1 endpoint-agnostic caching."""
         mode = self._effective_llm_cache_mode()
         stage = LLMStage(headers["X-Mem2-Stage"])
-        identity, cache_action, raw_model_str, err_resp = resolve_llm_cache_state(
+        identity, cache_action, raw_model_str, err_resp = _resolve_daily_llm_cache_state(
             headers, payload, mode=mode, row=row
         )
         if err_resp is not None:
@@ -328,25 +386,17 @@ class LocalTransport:
                 row["reasoning_violation"] = True
                 if identity and mode == "read-write":
                     row["cache_write_rejected"] = "thinking_mode_active"
-                return tagged(
-                    error_response("thinking_mode_active"),
-                    status,
-                    cache_action=cache_action,
-                    cache_key_sha256=key_hex,
-                )
+                err = error_response("thinking_mode_active")
+                return tagged(err, status, cache_action=cache_action, cache_key_sha256=key_hex)
         if identity and mode == "read-write":
-            self._store_llm_response(
-                identity,
-                response,
-                context={
-                    "doc": doc,
-                    "stage": stage,
-                    "url": url,
-                    "raw_model": raw_model_str,
-                    "cache_action": cache_action,
-                },
-                row=row,
-            )
+            ctx = {
+                "doc": doc,
+                "stage": stage,
+                "url": url,
+                "raw_model": raw_model_str,
+                "cache_action": cache_action,
+            }
+            self._store_llm_response(identity, response, context=ctx, row=row)
         return tagged(response, status, cache_action=cache_action, cache_key_sha256=key_hex)
 
     def _embedding_bypass(
@@ -357,10 +407,12 @@ class LocalTransport:
         *,
         meta: Mapping[str, Any],
     ) -> HttpResponse:
-        texts: list[str] = meta["texts"]
-        dimension: int = meta["dimension"]
-        timeout: float = meta["timeout"]
-        row: dict[str, Any] = meta["row"]
+        texts, dimension, timeout, row = (
+            meta["texts"],
+            meta["dimension"],
+            meta["timeout"],
+            meta["row"],
+        )
         row.update(
             lookups=0,
             hits=0,
@@ -392,15 +444,14 @@ class LocalTransport:
         dimension = self._effective_embedding_dimensions()
         mode = self._effective_embedding_cache_mode()
         if mode == "bypass":
-            return self._embedding_bypass(
-                url,
-                headers,
-                payload,
-                meta={"texts": texts, "dimension": dimension, "timeout": timeout, "row": row},
-            )
+            meta = {"texts": texts, "dimension": dimension, "timeout": timeout, "row": row}
+            return self._embedding_bypass(url, headers, payload, meta=meta)
 
         settings = {k: v for k, v in payload.items() if k != "input"}
-        prefix = canonical_json_bytes([url, os.environ["MINI8_EMBED_DIGEST"], dimension, settings])
+        embed_ns = _resolve_embed_cache_namespace(payload)
+        prefix = canonical_json_bytes(
+            [embed_ns, os.environ["MINI8_EMBED_DIGEST"], dimension, settings]
+        )
         keys = [hashlib.sha256(prefix + b"\0" + text.encode()).digest() for text in texts]
         by_key = dict(zip(keys, texts, strict=True))
         layout = struct.Struct(f"<{dimension}d")
@@ -456,10 +507,7 @@ class CachedEmbeddingProxy(_BaseEmbeddingProxy):
     """Loopback ``/v1/embeddings`` proxy wired directly to ``LocalTransport``."""
 
     def __init__(
-        self,
-        *,
-        options: CachedEmbeddingProxyOptions | None = None,
-        **kwargs: Any,
+        self, *, options: CachedEmbeddingProxyOptions | None = None, **kwargs: Any
     ) -> None:
         super().__init__(transport_factory=LocalTransport, options=options, **kwargs)
 

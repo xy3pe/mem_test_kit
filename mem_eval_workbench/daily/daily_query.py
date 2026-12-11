@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 from collections.abc import Callable, Mapping
 from dataclasses import replace
@@ -13,11 +12,16 @@ from mem_eval.common.atomic_io import atomic_write_json
 from mem_eval.common.contracts.serialization import canonical_sha256
 from mem_eval.engine.launcher.freeze import CANONICAL_CUTOFFS
 from mem_eval.engine.launcher.manifest import (
-    history_build_path,
     history_from_mapping,
     query_from_mapping,
     query_result_path,
 )
+from mem_eval.engine.lifecycle import (
+    allocation_from_mapping,
+    apply_allocation_to_environment,
+    restore_source_scope,
+)
+from mem_eval.engine.workers import canonical_io
 from mem_eval.metrics.evaluation_report import QueryEvaluation
 from mem_eval.metrics.failure_diagnosis import (
     extract_history_build_index,
@@ -48,53 +52,42 @@ def configured_cutoffs() -> tuple[int, ...]:
 
 def read_json(path: str | Path) -> dict[str, Any]:
     """Read a UTF-8 JSON object from disk."""
-    return dict(json.loads(Path(path).read_bytes()))
+    return dict(canonical_io.read_json(path))
 
 
 def validate_job(job_file: str | Path, expected_kind: str) -> dict[str, Any]:
-    """Read and validate a canonical job descriptor file."""
-    job = read_json(job_file)
+    """Read and validate a canonical job descriptor file (envelope or flat dict)."""
+    raw = read_json(job_file)
+    if "job" in raw:
+        nested = raw["job"]
+        if not isinstance(nested, Mapping):
+            raise ValueError("job file must contain a job object")
+        job: Mapping[str, Any] = nested
+    else:
+        job = raw
     if job.get("kind") != expected_kind:
         raise ValueError(f"Expected job kind {expected_kind!r}, got {job.get('kind')!r}")
-    return job
+    return dict(job)
 
 
 def load_memory_config(path: str | Path) -> tuple[Any, dict[str, Any]]:
     """Load memory configuration YAML/JSON and build ``jiuwen_memory.config.Config``."""
-    import yaml
-    from jiuwen_memory.config import Config
-
-    raw = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
-    payload = dict(raw.get("memory_api", raw)) if isinstance(raw, Mapping) else {}
-    return Config.from_dict(payload), payload
+    return canonical_io.load_memory_config(path)
 
 
 def runtime_scope(history_payload: Mapping[str, Any]) -> Any:
     """Build ``jiuwen_memory.common.type_def.Scope`` from a canonical history artifact."""
-    from jiuwen_memory.common.type_def import Scope
-
-    raw_scope = history_payload["runtime_scope"]
-    return Scope(
-        org=str(raw_scope.get("org", "")),
-        space=str(raw_scope.get("space", "")),
-        user=str(raw_scope.get("user", "")),
-        agent=str(raw_scope.get("agent", "")),
-        session=str(raw_scope.get("session", "")),
-    )
+    return canonical_io.runtime_scope(history_payload)
 
 
 def load_query_build_payload(artifact_root: Path, history_id: str) -> dict[str, Any]:
-    """Load the sealed history-build artifact required for query evaluation."""
-    return read_json(artifact_root / history_build_path(history_id))
+    """Load the sealed history query index or full history-build artifact."""
+    return dict(canonical_io.load_query_build_payload(artifact_root, history_id))
 
 
-def provenance_index(build_payload: Mapping[str, Any]) -> dict[str, list[str]]:
-    """Invert ``key2ids`` into ``unit_id -> list[event_id]``."""
-    inverse: dict[str, list[str]] = {}
-    for event_id, unit_ids in (build_payload.get("key2ids") or {}).items():
-        for unit_id in unit_ids or ():
-            inverse.setdefault(str(unit_id), []).append(str(event_id))
-    return inverse
+def provenance_index(build_payload: Mapping[str, Any]) -> dict[str, tuple[str, ...]]:
+    """Resolve transitive ``unit_id -> (event_id, ...)`` provenance index."""
+    return canonical_io.provenance_index(build_payload)
 
 
 def _evaluate_cutoff(
@@ -214,12 +207,21 @@ def query_job(args: Any, *, harness_factory: Callable[..., Any] = EvalHarness) -
     job = validate_job(args.job_file, "query_eval")
     if job.get("history_id") != history.history_id or job.get("query_id") != query.query_id:
         raise ValueError("query job does not match query artifact")
+    if build_payload.get("build_mode") == "readonly_reuse":
+        if not isinstance(build_payload.get("reuse"), Mapping):
+            raise ValueError("readonly reuse build requires reuse evidence")
+        if not isinstance(build_payload.get("allocation"), Mapping):
+            raise ValueError("readonly reuse build requires source allocation")
+        allocation = allocation_from_mapping(build_payload["allocation"])
+        apply_allocation_to_environment(allocation)
+        scope = restore_source_scope(scope, allocation.scope)
 
     key_sessions = {
         str(key): [str(value) for value in values]
         for key, values in build_payload["key_sessions"].items()
     }
     config, memory_payload = load_memory_config(args.memory_config)
+    config = canonical_io.with_strong_milvus_config(config, memory_payload)
     harness = harness_factory(config=config, artifact_dir=args.output_dir)
     settings = memory_payload.get("globals", {})
     schema_enabled = settings.get("schema_temporal_enabled") is True

@@ -450,6 +450,99 @@ class ResponseCacheResilienceTests(unittest.TestCase):
             finally:
                 verify.close()
 
+    def test_schema_v1_with_user_version_zero_migrates_in_place_to_v3(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for initial_version in (0, CACHE_DB_SCHEMA_VERSION):
+                db_path = Path(tmp) / f"v1-ver-{initial_version}.sqlite3"
+                legacy_ident = _make_identity(f"legacy v1 ver={initial_version}")
+                legacy_body = _sample_body(f"legacy answer {initial_version}")
+                conn = sqlite3.connect(str(db_path))
+                conn.executescript(
+                    f"""
+                    PRAGMA user_version = {initial_version};
+                    CREATE TABLE llm_responses (
+                      cache_key BLOB PRIMARY KEY,
+                      schema_version INTEGER NOT NULL,
+                      profile_id TEXT NOT NULL,
+                      system_context_sha256 BLOB NOT NULL,
+                      user_input_sha256 BLOB NOT NULL,
+                      request_semantics_sha256 BLOB NOT NULL,
+                      response_codec TEXT NOT NULL,
+                      response_blob BLOB NOT NULL,
+                      response_sha256 BLOB NOT NULL,
+                      raw_size INTEGER NOT NULL,
+                      source_count INTEGER NOT NULL,
+                      created_at INTEGER NOT NULL
+                    ) WITHOUT ROWID;
+                    """
+                )
+                conn.execute(
+                    "INSERT INTO llm_responses VALUES "
+                    "(?, 1, ?, ?, ?, ?, 'zlib-v1', ?, ?, ?, 0, 1700000000)",
+                    (
+                        legacy_ident.cache_key,
+                        legacy_ident.profile.profile_id,
+                        legacy_ident.system_context_sha256,
+                        legacy_ident.user_input_sha256,
+                        legacy_ident.request_semantics_sha256,
+                        zlib.compress(legacy_body, level=3),
+                        hashlib.sha256(legacy_body).digest(),
+                        len(legacy_body),
+                    ),
+                )
+                conn.commit()
+                conn.close()
+
+                store = ResponseCacheStore(db_path, options=CacheStoreOptions(start_writer=False))
+                try:
+                    pre_hit = store.lookup(legacy_ident.cache_key)
+                    self.assertIsNotNone(pre_hit)
+                    assert pre_hit is not None
+                    self.assertEqual(pre_hit.body, legacy_body)
+                    self.assertEqual(pre_hit.upstream_url, "")
+                    self.assertEqual(pre_hit.logical_model_id, "")
+
+                    new_ident = _make_identity(f"new row ver={initial_version}")
+                    new_body = _sample_body(f"new answer {initial_version}")
+                    self.assertTrue(
+                        store.put_sync(
+                            new_ident,
+                            new_body,
+                            metadata=CacheWriteMetadata(
+                                upstream_id="up-migrated",
+                                provider_model="DeepSeek-V4.1-Flash-1017",
+                                upstream_url="https://api.example.invalid/v1/chat/completions",
+                                orig_upstream_elapsed_ms=88.5,
+                            ),
+                        )
+                    )
+                    new_hit = store.lookup(new_ident.cache_key)
+                    self.assertIsNotNone(new_hit)
+                    assert new_hit is not None
+                    self.assertEqual(new_hit.body, new_body)
+                    self.assertEqual(
+                        new_hit.upstream_url, "https://api.example.invalid/v1/chat/completions"
+                    )
+                    self.assertEqual(new_hit.logical_model_id, "DeepSeek-V4.1-Flash-1017")
+                finally:
+                    store.close()
+
+                verify = sqlite3.connect(str(db_path))
+                try:
+                    self.assertEqual(
+                        verify.execute("PRAGMA user_version").fetchone()[0],
+                        CACHE_DB_SCHEMA_VERSION,
+                    )
+                    cols = {
+                        row[1]
+                        for row in verify.execute("PRAGMA table_info(llm_responses)").fetchall()
+                    }
+                    self.assertIn("upstream_url", cols)
+                    self.assertIn("logical_model_id", cols)
+                    self.assertIn("upstream_id", cols)
+                finally:
+                    verify.close()
+
 
 if __name__ == "__main__":
     unittest.main()

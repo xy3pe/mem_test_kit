@@ -50,7 +50,6 @@ def _locate_env_catalog_file(kit_root: Path) -> Path:
     candidates = (
         kit_root / "configs" / "environments.yml",
         kit_root / "configs" / "environments.example.yml",
-        kit_root / "template" / "evaluation" / "configs" / "console_environments.yml",
     )
     for path in candidates:
         if path.is_file():

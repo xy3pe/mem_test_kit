@@ -11,7 +11,7 @@ function buildDefaultModelRoles(modProfiles) {
   const defaultUrl = cfg.endpoint || state.settings?.default_endpoint || "https://api.example.com/v1";
   const defaultMaxTokens = Number(cfg.max_tokens) || 65536;
   return {
-    construction_llm: { model: defaultModel, base_url: defaultUrl, api_key_env: "CONSOLE_DEFAULT_API_KEY", max_tokens: defaultMaxTokens, temperature: 0, rpm: 45 },
+    memory_llm: { model: defaultModel, base_url: defaultUrl, api_key_env: "CONSOLE_DEFAULT_API_KEY", max_tokens: defaultMaxTokens, temperature: 0, rpm: 45 },
     qa_llm: { model: defaultModel, base_url: defaultUrl, api_key_env: "CONSOLE_DEFAULT_API_KEY", max_tokens: defaultMaxTokens, temperature: 0, rpm: 45 },
     judge_llm: { model: defaultModel, base_url: defaultUrl, api_key_env: "CONSOLE_DEFAULT_API_KEY", max_tokens: defaultMaxTokens, temperature: 0, rpm: 45 },
     embedding: { model: "bge-m3:567m", base_url: "http://127.0.0.1:11434/v1", api_key_env: "", dimensions: 1024, max_batch: 64 },
@@ -40,16 +40,16 @@ export function openModelProfileEditor(existing, ctx) {
         <label>说明<input type="text" id="mp-desc" value="${escapeHTML(existing?.description || "")}" placeholder="可选，说明模型用途或评测对比维度" /></label>
         <label class="switch-inline wb-check-slot"><span class="memory-switch"><input type="checkbox" role="switch" id="mp-def" ${existing?.is_default ? "checked" : ""} /><span aria-hidden="true"></span></span>设为默认模型预设</label>
       </div>
-      <fieldset class="wb-fieldset wb-mt-12"><legend>写入 / 抽取 LLM（construction_llm）</legend>
+      <fieldset class="wb-fieldset wb-mt-12"><legend>写入 / 抽取 LLM（memory_llm）</legend>
         <div class="mp-role-grid-3">
-          <label>Model<input type="text" id="mp-c-model" required value="${escapeHTML(r.construction_llm?.model || "")}" /></label>
-          <label>Base URL<input type="url" id="mp-c-url" required value="${escapeHTML(r.construction_llm?.base_url || "")}" placeholder="https://api.example.com/v1" /></label>
-          <label>Key 环境变量名<input type="text" id="mp-c-env" value="${escapeHTML(r.construction_llm?.api_key_env || "")}" placeholder="CONSOLE_DEFAULT_API_KEY" /></label>
+          <label>Model<input type="text" id="mp-c-model" required value="${escapeHTML(r.memory_llm?.model || "")}" /></label>
+          <label>Base URL<input type="url" id="mp-c-url" required value="${escapeHTML(r.memory_llm?.base_url || "")}" placeholder="https://api.example.com/v1" /></label>
+          <label>Key 环境变量名<input type="text" id="mp-c-env" value="${escapeHTML(r.memory_llm?.api_key_env || "")}" placeholder="CONSOLE_DEFAULT_API_KEY" /></label>
         </div>
         <div class="mp-role-grid-3">
-          <label>max_tokens<input type="number" id="mp-c-max" value="${r.construction_llm?.max_tokens ?? 65536}" /></label>
-          <label>RPM（限流）<input type="number" id="mp-c-rpm" value="${r.construction_llm?.rpm ?? 45}" /></label>
-          <label>Temperature<input type="number" id="mp-c-temp" step="0.05" min="0" max="2" value="${r.construction_llm?.temperature ?? 0}" /></label>
+          <label>max_tokens<input type="number" id="mp-c-max" value="${r.memory_llm?.max_tokens ?? 65536}" /></label>
+          <label>RPM（限流）<input type="number" id="mp-c-rpm" value="${r.memory_llm?.rpm ?? 45}" /></label>
+          <label>Temperature<input type="number" id="mp-c-temp" step="0.05" min="0" max="2" value="${r.memory_llm?.temperature ?? 0}" /></label>
         </div>
       </fieldset>
       <fieldset class="wb-fieldset"><legend>问答 LLM（qa_llm）</legend>
@@ -135,7 +135,7 @@ export function openModelProfileEditor(existing, ctx) {
           rpm: Number(document.getElementById(`mp-${p}-rpm`).value) || 45,
         });
       const rolesOut = {
-        construction_llm: readLlm("c", r.construction_llm),
+        memory_llm: readLlm("c", r.memory_llm),
         qa_llm: readLlm("q", r.qa_llm),
         judge_llm: readLlm("j", r.judge_llm),
         embedding: mergeRole(r.embedding, {
@@ -186,7 +186,7 @@ export function renderModelProfilesTab({ bodyEl, editorSlot, gen, getModProfiles
       const r = m.roles || {};
       return `<tr>
         <td><strong>${escapeHTML(m.name)}</strong>${m.is_default ? '<span class="source-tag scheduled">默认</span>' : ""}${m.description ? `<small>${escapeHTML(m.description)}</small>` : ""}</td>
-        <td><code>${escapeHTML(r.construction_llm?.model || "")}</code><small>${escapeHTML(r.construction_llm?.base_url || "")}</small></td>
+        <td><code>${escapeHTML(r.memory_llm?.model || "")}</code><small>${escapeHTML(r.memory_llm?.base_url || "")}</small></td>
         <td class="col-fit"><code>${escapeHTML(r.qa_llm?.model || "")}</code></td>
         <td class="col-fit"><code>${escapeHTML(r.judge_llm?.model || "")}</code><small>FP ${escapeHTML(shortFp(m.judge_model_fingerprint))}</small></td>
         <td class="col-fit"><code>${escapeHTML(r.embedding?.model || "")}</code><small>${r.embedding?.dimensions || 1024}d</small></td>

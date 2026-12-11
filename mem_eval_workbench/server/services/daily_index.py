@@ -60,6 +60,7 @@ def _read_report_summary_cached(
         "3_question_results_and_accuracy": compact_s3,
         "4_question_token_usage_by_stage": raw.get("4_question_token_usage_by_stage") or {},
         "5_question_duration_by_stage": raw.get("5_question_duration_by_stage") or {},
+        "6_cache_hit_rate_stats": raw.get("6_cache_hit_rate_stats") or {},
         "6_cache_and_transport_summary": raw.get("6_cache_and_transport_summary") or {},
     }
 
@@ -310,7 +311,12 @@ def resolve_diff_cutoff(
     return common[0] if common else None
 
 
-def _build_batch_summary(day_dir: Path, *, active_batch_id: str) -> dict[str, Any]:
+def _build_batch_summary(
+    day_dir: Path,
+    *,
+    active_batch_id: str,
+    active_status: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
     suite_meta_path = day_dir / ".console-suite" / "suite.json"
     suite_meta: dict[str, Any] = {}
     if suite_meta_path.is_file():
@@ -320,31 +326,93 @@ def _build_batch_summary(day_dir: Path, *, active_batch_id: str) -> dict[str, An
                 suite_meta = loaded
         except (OSError, ValueError):
             pass
+    is_active = day_dir.name == active_batch_id
     targets: list[dict[str, Any]] = []
     for sub in sorted(day_dir.iterdir(), key=lambda p: p.name):
         if not sub.is_dir() or not RUN_NAME_RE.fullmatch(sub.name):
             continue
-        info = daily_live.inspect_target_dir(sub, suite_active=day_dir.name == active_batch_id)
-        info["run_dir"] = f"{day_dir.name}/{sub.name}"
+        info = daily_live.inspect_target_dir(
+            sub,
+            suite_active=is_active,
+            batch_id=day_dir.name,
+        )
         targets.append(info)
-    is_active = day_dir.name == active_batch_id
-    all_ok = bool(targets) and all(t.get("status") == "succeeded" for t in targets)
+
+    trigger_source = str(suite_meta.get("trigger_source") or "daily")
+    is_sweep = bool(suite_meta.get("is_sweep", False))
+    agent_targets = [t for t in targets if t.get("subject_id") == "agent_memory"]
+    if trigger_source == "profile_suite" or suite_meta.get("is_official_main") is False:
+        is_official_main = False
+    elif agent_targets:
+        is_official_main = all(t.get("is_official_main", True) for t in agent_targets)
+    else:
+        is_official_main = bool(suite_meta.get("is_official_main", True))
+
+    all_smoke = bool(targets) and all(t.get("is_smoke") for t in targets)
+    sampling_preset = str(
+        suite_meta.get("sampling_preset") or ("smoke_8" if all_smoke else "daily_422")
+    )
+    is_smoke = sampling_preset == "smoke_8" or (
+        sampling_preset not in {"targeted", "custom"} and all_smoke
+    )
+    is_formal_daily = bool(is_official_main and not is_smoke and trigger_source != "profile_suite")
+    completed_targets = sum(1 for t in targets if t.get("status") == "succeeded")
+    report_count = sum(1 for t in targets if t.get("has_report"))
+    all_ok = bool(targets) and completed_targets == len(targets)
     any_fail = any(t.get("status") == "failed" for t in targets)
     status = (
         "running"
         if is_active
         else ("succeeded" if all_ok else ("failed" if any_fail else "completed"))
     )
+
+    def _is_primary_baseline(item: Mapping[str, Any]) -> bool:
+        return (
+            item.get("subject_id") == "agent_memory"
+            and item.get("config_group") == "baseline_top50"
+            and item.get("score") is not None
+        )
+
+    primary_target = next(
+        (t for t in targets if _is_primary_baseline(t)),
+        next((t for t in targets if t.get("score") is not None), None),
+    )
+    has_summary = (day_dir / "daily-summary.html").is_file()
+    timing = daily_live.resolve_batch_timing(is_active, suite_meta, targets, active_status)
+    live_map = active_status if (is_active and isinstance(active_status, Mapping)) else {}
+    cache_stats = (
+        dict(live_map.get("cache") or {}) if is_active else daily_live.aggregate_cache(targets)
+    )
+    log_tail = (
+        str(live_map.get("log_tail") or "")
+        if is_active
+        else daily_live.tail_text(day_dir / "daily-trigger.log")
+    )
     return {
         "batch_id": day_dir.name,
         "date": day_dir.name,
+        "kind": "daily_routine" if is_formal_daily else "custom_suite",
         "active": is_active,
+        "can_stop": bool(live_map.get("can_stop", False)) if is_active else False,
         "status": status,
-        "trigger_source": str(suite_meta.get("trigger_source") or "daily"),
+        "phase": str(live_map.get("phase") or "running") if is_active else status,
+        "trigger_source": trigger_source,
         "triggered_by": str(suite_meta.get("triggered_by") or ""),
-        "is_official_main": bool(suite_meta.get("is_official_main", True)),
-        "is_sweep": bool(suite_meta.get("is_sweep", False)),
-        "has_summary": (day_dir / "daily-summary.html").is_file(),
+        "is_official_main": is_official_main,
+        "is_smoke": is_smoke,
+        "is_sweep": is_sweep,
+        "is_formal_daily": is_formal_daily,
+        "sampling_preset": sampling_preset,
+        "has_summary": has_summary,
+        "summary_url": f"/daily-reports/{day_dir.name}/daily-summary.html" if has_summary else "",
+        "total_targets": len(targets),
+        "completed_targets": completed_targets,
+        "report_count": report_count,
+        "primary_score": primary_target.get("score") if primary_target else None,
+        "sut_source": daily_live.resolve_batch_sut_source(suite_meta, targets),
+        **timing,
+        "cache": cache_stats,
+        "log_tail": log_tail,
         "targets": targets,
         "archived_runs": [],
     }
@@ -367,7 +435,13 @@ def list_daily_runs(
         for day_dir in sorted(root.iterdir(), key=lambda p: p.name, reverse=True):
             if not day_dir.is_dir() or not DATE_DIR_RE.fullmatch(day_dir.name):
                 continue
-            runs.append(_build_batch_summary(day_dir, active_batch_id=active_bid))
+            runs.append(
+                _build_batch_summary(
+                    day_dir,
+                    active_batch_id=active_bid,
+                    active_status=active_status,
+                )
+            )
     return {"runs": runs, "active": dict(active_status) if active_status else None}
 
 
@@ -388,6 +462,10 @@ def get_daily_run_detail(
         if (active_status or {}).get("active")
         else ""
     )
-    detail = _build_batch_summary(day_dir, active_batch_id=active_bid)
+    detail = _build_batch_summary(
+        day_dir,
+        active_batch_id=active_bid,
+        active_status=active_status,
+    )
     detail["live"] = dict(active_status) if (active_status and active_bid == batch_id) else None
     return detail

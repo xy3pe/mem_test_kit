@@ -109,6 +109,37 @@ export function printable(value) {
   return typeof value === "object" ? JSON.stringify(value, null, 2) : String(value);
 }
 
+export function extractErrorMessage(payload, fallback = "") {
+  if (typeof payload === "string") {
+    const text = payload.trim();
+    return text || fallback;
+  }
+  if (!payload || typeof payload !== "object") return fallback;
+  const err = payload.error;
+  if (typeof err === "string" && err.trim()) return err.trim();
+  if (err && typeof err === "object") {
+    if (typeof err.message === "string" && err.message.trim()) return err.message.trim();
+    if (typeof err.code === "string" && err.code.trim()) return err.code.trim();
+  }
+  const detail = payload.detail;
+  if (typeof detail === "string" && detail.trim()) return detail.trim();
+  if (Array.isArray(detail) && detail.length > 0) {
+    const first = detail[0];
+    if (typeof first === "string" && first.trim()) return first.trim();
+    if (first && typeof first === "object") {
+      const msg = typeof first.msg === "string" ? first.msg.trim() : typeof first.message === "string" ? first.message.trim() : "";
+      if (msg) {
+        const loc = Array.isArray(first.loc) ? first.loc.map(String).join(".") : "";
+        return loc ? `${loc}: ${msg}` : msg;
+      }
+    }
+  } else if (detail && typeof detail === "object" && typeof detail.message === "string" && detail.message.trim()) {
+    return detail.message.trim();
+  }
+  if (typeof payload.message === "string" && payload.message.trim()) return payload.message.trim();
+  return fallback;
+}
+
 export async function parseJsonSafe(response) {
   const raw = await response.text();
   if (!raw) return null;
@@ -139,7 +170,7 @@ export async function call(operation, payload, signal) {
   const data = await parseJsonSafe(response);
   if (!response.ok) {
     const hint = response.status === 401 ? " 请在更多范围选项中设置 API Key。" : "";
-    throw new Error((data?.error || data?.message || "请求失败 (" + response.status + ").") + hint);
+    throw new Error(extractErrorMessage(data, "请求失败 (" + response.status + ").") + hint);
   }
   if (data === null) throw new Error("服务返回了非 JSON 内容，请稍后刷新重试。");
   return data;

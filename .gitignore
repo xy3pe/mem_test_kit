@@ -3,10 +3,10 @@ configs/local.env
 docs/az-api.txt
 docs/ali-api-key.txt
 .env
-work/
-cache/
-formal91p8/
-formal91p8
+/work/
+/cache/
+/formal91p8/
+/formal91p8
 *.log
 *.pid
 *.tgz

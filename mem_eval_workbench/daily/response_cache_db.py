@@ -17,6 +17,7 @@ from pathlib import Path
 
 from mem_eval.model_access.common_call import TransportFailure
 from mem_eval_gateway.cache import (
+    CacheProfileError,
     CacheStoreOptions,
     ResponseCacheStore,
     normalize_logical_model_id,
@@ -67,12 +68,19 @@ def resolve_llm_cache_namespace(
     *,
     env: Mapping[str, str] | None = None,
 ) -> str:
-    """Return endpoint-agnostic logical cache namespace (decoupled from transport URLs)."""
+    """Return logical LLM cache namespace, preserving explicit legacy URL pins when configured."""
     source = env if env is not None else os.environ
     explicit = str(source.get("MINI8_CACHE_MODEL_ID") or "").strip()
-    logical_model = normalize_logical_model_id(raw_model, allow_legacy_url_prefix=True)
+    raw_model_str = str(raw_model or "").strip()
+    logical_model = normalize_logical_model_id(raw_model_str, allow_legacy_url_prefix=True)
     if explicit:
-        explicit_norm = normalize_logical_model_id(explicit, allow_legacy_url_prefix=False)
+        if explicit.lower().startswith(("http://", "https://")):
+            if any(ch.isspace() or ord(ch) < 32 for ch in explicit):
+                raise CacheProfileError(
+                    "MINI8_CACHE_MODEL_ID must not contain whitespace or control chars"
+                )
+            return f"{explicit}|{raw_model_str}"
+        explicit_norm = normalize_logical_model_id(explicit, allow_legacy_url_prefix=True)
         return (
             explicit_norm if explicit_norm == logical_model else f"{explicit_norm}|{logical_model}"
         )

@@ -5,35 +5,23 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from functools import partial
-from pathlib import Path
 from time import perf_counter
 from typing import Any
 
-from mem_eval.common.atomic_io import atomic_write_json
 from mem_eval.common.contracts.dataset_types import MemorySeed
-from mem_eval.engine.launcher.manifest import history_build_path, history_from_mapping
+from mem_eval.engine.workers import canonical_history, canonical_io, canonical_worker
 from mem_eval.metrics import evaluation_report
 from mem_eval.model_access.common_call import (
-    ModelCallContext,
     append_audit,
     audit_path,
     current_model_call_context,
-    model_call_boundary,
 )
 from mem_eval.model_access.llm_call import LLMCall
 from mem_eval.sut.eval_harness import EvalHarness
-from mem_eval.sut.observer import snapshot_value
-from mem_eval_workbench.daily.daily_query import (
-    configured_cutoffs,
-    load_memory_config,
-    query_job,
-    read_json,
-    runtime_scope,
-    validate_job,
-)
+from mem_eval_workbench.daily.daily_query import configured_cutoffs, query_job
 from mem_eval_workbench.daily.response_transport import (
     MAX_OUTPUT,
     NO_THINKING,
@@ -41,6 +29,10 @@ from mem_eval_workbench.daily.response_transport import (
     current_telemetry_scope,
     telemetry_scope,
 )
+
+_NATIVE_INGEST = EvalHarness.ingest
+_NATIVE_SEEDS_FROM_HISTORY = canonical_history.seeds_from_history
+_NATIVE_RUN_HISTORY_JOB = canonical_worker.run_history_job
 
 
 def _env_bool(name: str, default: bool) -> bool:
@@ -72,7 +64,9 @@ class DailyLLMCall(LLMCall):
 
     def execute(self, request: Any, context: Any) -> Any:
         """Execute ``request`` via ``LocalTransport`` with daily config-group constraints."""
-        is_history_job = len(sys.argv) > 1 and sys.argv[1] == "history_build"
+        is_history_job = (
+            len(sys.argv) > 1 and sys.argv[1] == "history_build"
+        ) or current_telemetry_scope().get("phase") == "history_build"
         if is_history_job and not _infer_enabled() and _expected_classifier() == "keyword":
             log_path = audit_path()
             if log_path is not None:
@@ -91,7 +85,7 @@ class DailyLLMCall(LLMCall):
             reasoning_effort = None
         else:
             reasoning_effort = request.reasoning_effort
-        uncapped = _env_bool("MINI8_SDK_UNCAPPED", False) and history_job
+        uncapped = _env_bool("MINI8_SDK_UNCAPPED", False) and is_history_job
         effective = replace(
             request,
             max_tokens=request.max_tokens if uncapped else _effective_max_tokens(),
@@ -107,35 +101,10 @@ def seeds_from_history(
     scope: Any,
     *,
     infer: bool | None = None,
-) -> tuple[MemorySeed, ...]:
-    """Convert canonical history events into ``MemorySeed`` items under ``MINI8_INFER_ENABLED``."""
-    history = history_from_mapping(history_payload["history"])
+) -> list[MemorySeed]:
+    """Build canonical ``MemorySeed`` items while enforcing ``MINI8_INFER_ENABLED``."""
     effective_infer = _infer_enabled() if infer is None else (bool(infer) and _infer_enabled())
-    seeds: list[MemorySeed] = []
-    for event in history.events:
-        metadata: dict[str, Any] = {
-            "event_id": event.event_id,
-            "session_id": event.session_id,
-            "source_id": str(history_payload["source_id"]),
-            "history_id": history.history_id,
-            "infer": effective_infer,
-        }
-        if event.role:
-            metadata["role"] = str(event.role)
-        if event.timestamp:
-            metadata["timestamp"] = event.timestamp
-        if event.metadata:
-            metadata.update(event.metadata)
-        seeds.append(
-            MemorySeed(
-                key=event.event_id,
-                content=event.content,
-                source_session_id=event.session_id,
-                scope=scope,
-                metadata={str(k): str(v) for k, v in metadata.items()},
-            )
-        )
-    return tuple(seeds)
+    return _NATIVE_SEEDS_FROM_HISTORY(history_payload, scope, infer=effective_infer)
 
 
 def recorded_ingest(
@@ -200,71 +169,27 @@ def recorded_ingest(
 
     harness.sut.add = _recorded_add
     try:
-        return harness.ingest(seeds, *args, **kwargs)
+        return _NATIVE_INGEST(harness, seeds, *args, **kwargs)
     finally:
         harness.sut.add = add
 
 
-def history_job(
-    args: argparse.Namespace,
-    *,
-    harness_factory: Callable[..., Any] = EvalHarness,
-) -> int:
-    """Execute one canonical ``history_build`` job with telemetry and audited ingest."""
-    history_payload = read_json(args.history_artifact)
-    history = history_from_mapping(history_payload["history"])
+def history_job(args: argparse.Namespace) -> int:
+    """Execute one canonical ``history_build`` job with daily telemetry scope."""
+    history_payload = canonical_io.read_json(args.history_artifact)
+    history_id = str(history_payload["history"]["history_id"])
     source_id = str(history_payload["source_id"])
-    job = validate_job(args.job_file, "history_build")
-    if job.get("history_id") != history.history_id:
-        raise ValueError("history job does not match history artifact")
+    with telemetry_scope(phase="history_build", source_id=source_id, history_id=history_id):
+        return _NATIVE_RUN_HISTORY_JOB(args)
 
-    scope = runtime_scope(history_payload)
-    config, memory_payload = load_memory_config(args.memory_config)
-    harness = harness_factory(config=config, artifact_dir=args.output_dir)
-    infer_default = bool((memory_payload.get("globals") or {}).get("add_infer", True))
-    seeds = seeds_from_history(history_payload, scope, infer=infer_default)
-    call_context = ModelCallContext.from_environment(
-        metadata={"history_id": history.history_id, "source_id": source_id},
-    )
-    with (
-        telemetry_scope(phase="history_build", source_id=source_id, history_id=history.history_id),
-        model_call_boundary(call_context),
-    ):
-        recorded_ingest(harness, seeds, scope=scope)
-        persisted = harness.persisted_units(scope)
-    key2ids = getattr(harness, "_key2ids", {})  # pylint: disable=protected-access
-    key_sessions = getattr(harness, "_key_sessions", {})  # pylint: disable=protected-access
-    units_by_id = {
-        str(getattr(unit, "id", "")): snapshot_value(unit)
-        for unit in persisted
-        if getattr(unit, "id", "")
-    }
-    atomic_write_json(
-        Path(args.artifact_root) / history_build_path(history.history_id),
-        {
-            "schema_version": 2,
-            "history_id": history.history_id,
-            "source_id": source_id,
-            "key2ids": key2ids,
-            "key_sessions": key_sessions,
-            "units_by_id": units_by_id,
-        },
-    )
-    return 0
+
+def build_parser() -> argparse.ArgumentParser:
+    """Return the canonical worker CLI parser accepting all launcher flags."""
+    return canonical_worker.build_parser()
 
 
 def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Canonical daily evaluation job worker")
-    parser.add_argument("job_kind", choices=("history_build", "query_eval"))
-    parser.add_argument("--job-file", required=True)
-    parser.add_argument("--history-artifact", required=True)
-    parser.add_argument("--query-artifact", default="")
-    parser.add_argument("--artifact-root", required=True)
-    parser.add_argument("--output-dir", required=True)
-    parser.add_argument("--memory-config", required=True)
-    parser.add_argument("--run-id", default="")
-    parser.add_argument("--method-fingerprint", default="")
-    return parser.parse_args(argv)
+    return canonical_worker.parse_args(argv)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -274,23 +199,56 @@ def main(argv: Sequence[str] | None = None) -> int:
     from mem_eval.model_access.sut_integration import install_evaluation_targets
 
     cutoffs = configured_cutoffs()
-    evaluation_report.CANONICAL_CUTOFFS = cutoffs
-    install_evaluation_targets()
-    llm_adapter.LLMCall = DailyLLMCall
-    embedding_adapter.HttpxTransport = LocalTransport
+    prev_report_cutoffs = evaluation_report.CANONICAL_CUTOFFS
+    prev_io_cutoffs = canonical_io.CANONICAL_CUTOFFS
+    prev_llm_call = llm_adapter.LLMCall
+    prev_embed_transport = embedding_adapter.HttpxTransport
+    prev_history_seeds = canonical_history.seeds_from_history
+    prev_worker_seeds = canonical_worker.seeds_from_history
+    prev_worker_priv_seeds = canonical_worker._seeds_from_history  # pylint: disable=protected-access
+    prev_ingest = EvalHarness.ingest
+    prev_history_job = canonical_worker.run_history_job
+    prev_query_job = canonical_worker.run_query_job
+    prev_history_harness = canonical_history.EvalHarness
+    prev_worker_harness = canonical_worker.EvalHarness
 
-    if os.getenv("MINI8_ACCESS_MODE") == "mcp":
-        from mem_eval.sut.mcp_client import McpAdapter
+    try:
+        evaluation_report.CANONICAL_CUTOFFS = cutoffs
+        canonical_io.CANONICAL_CUTOFFS = cutoffs
+        install_evaluation_targets()
+        llm_adapter.LLMCall = DailyLLMCall
+        embedding_adapter.HttpxTransport = LocalTransport
+        canonical_history.seeds_from_history = seeds_from_history
+        canonical_worker.seeds_from_history = seeds_from_history
+        canonical_worker._seeds_from_history = seeds_from_history  # pylint: disable=protected-access
+        EvalHarness.ingest = recorded_ingest
+        canonical_worker.run_history_job = history_job
+        canonical_worker.run_query_job = query_job
 
-        with McpAdapter(os.environ, current_telemetry_scope) as adapter:
-            factory = partial(EvalHarness, sut=adapter)
-            if args.job_kind == "history_build":
-                return history_job(args, harness_factory=factory)
-            return query_job(args, harness_factory=factory)
+        if os.getenv("MINI8_ACCESS_MODE") == "mcp":
+            from mem_eval.sut.mcp_client import McpAdapter
 
-    if args.job_kind == "history_build":
-        return history_job(args)
-    return query_job(args)
+            with McpAdapter(os.environ, current_telemetry_scope) as adapter:
+                factory = partial(EvalHarness, sut=adapter)
+                canonical_history.EvalHarness = factory  # type: ignore[assignment]
+                canonical_worker.EvalHarness = factory  # type: ignore[assignment]
+                canonical_worker.run_query_job = partial(query_job, harness_factory=factory)
+                return canonical_worker.execute_job(args)
+
+        return canonical_worker.execute_job(args)
+    finally:
+        evaluation_report.CANONICAL_CUTOFFS = prev_report_cutoffs
+        canonical_io.CANONICAL_CUTOFFS = prev_io_cutoffs
+        llm_adapter.LLMCall = prev_llm_call
+        embedding_adapter.HttpxTransport = prev_embed_transport
+        canonical_history.seeds_from_history = prev_history_seeds
+        canonical_worker.seeds_from_history = prev_worker_seeds
+        canonical_worker._seeds_from_history = prev_worker_priv_seeds  # pylint: disable=protected-access
+        EvalHarness.ingest = prev_ingest
+        canonical_worker.run_history_job = prev_history_job
+        canonical_worker.run_query_job = prev_query_job
+        canonical_history.EvalHarness = prev_history_harness
+        canonical_worker.EvalHarness = prev_worker_harness
 
 
 if __name__ == "__main__":
@@ -298,6 +256,7 @@ if __name__ == "__main__":
 
 __all__ = [
     "DailyLLMCall",
+    "build_parser",
     "history_job",
     "main",
     "recorded_ingest",
