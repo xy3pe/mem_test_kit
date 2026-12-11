@@ -34,12 +34,12 @@ def response(payload: dict[str, Any] | None = None, *, status: int = 200) -> Htt
         status_code=status,
         headers={
             "content-type": "application/json",
-            "x-mem2-cache-status": "bypass",
-            "x-mem2-key-id": "key-opaque",
-            "x-mem2-key-state": "active",
-            "x-mem2-scheduler-reason": "least_inflight_round_robin",
-            "x-mem2-admission-wait-ms": "2.500",
-            "x-mem2-upstream-elapsed-ms": "12.000",
+            "x-memeval-cache-status": "bypass",
+            "x-memeval-key-id": "key-opaque",
+            "x-memeval-key-state": "active",
+            "x-memeval-scheduler-reason": "least_inflight_round_robin",
+            "x-memeval-admission-wait-ms": "2.500",
+            "x-memeval-upstream-elapsed-ms": "12.000",
         },
         body=body,
     )

@@ -3,10 +3,10 @@ sut:
   kind: mnemotree
   repository: https://github.com/kurcontko/mnemotree.git
   commit: 6571649e7006bc30c721f708ca3336fbd9a9f196
-  adapter_contract: mem2-sut-v1
+  adapter_contract: mem-eval-sut-v1
   semantic_config_sha256: 16de13a028f3be5072d8e75e0a498499954a0aa6fd65c994dd0a747a0bbbbca3
 runtime:
   transport: http
   base_url: http://127.0.0.1:18952
-  token_env: MEM2_SUT_TOKEN
+  token_env: MEM_EVAL_SUT_TOKEN
   timeout_seconds: 300

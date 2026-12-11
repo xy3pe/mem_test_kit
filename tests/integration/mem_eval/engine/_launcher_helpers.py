@@ -158,12 +158,12 @@ def write_minimal_sut_config(path: Path) -> Path:
         "  kind: jiuwen\n"
         "  repository: fixture\n"
         f"  commit: {'a' * 40}\n"
-        "  adapter_contract: mem2-sut-v1\n"
+        "  adapter_contract: mem-eval-sut-v1\n"
         f"  semantic_config_sha256: {'b' * 64}\n"
         "runtime:\n"
         "  transport: http\n"
         "  base_url: http://127.0.0.1:1\n"
-        "  token_env: MEM2_SUT_TOKEN\n"
+        "  token_env: MEM_EVAL_SUT_TOKEN\n"
         "  timeout_seconds: 1\n",
         encoding="utf-8",
     )

@@ -412,7 +412,7 @@ def finalize_experiment(
             ),
         )
         _update_nightly_state(request, status="complete")
-        (exp / "LONGMEMEVAL_MEM2_NIGHTLY_COMPLETE").touch()
+        (exp / "LONGMEMEVAL_NIGHTLY_COMPLETE").touch()
         (exp / "EXPERIMENT_COMPLETE").touch()
         (exp / "EXPERIMENT_FAILED").unlink(missing_ok=True)
         atomic_write_json(runtime / "scheduler_finalize.json", finalized)

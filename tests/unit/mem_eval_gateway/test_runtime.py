@@ -250,7 +250,7 @@ class RuntimeCapacityTests(unittest.TestCase):
             runtime = GatewayRuntime(
                 GatewayRuntimeSettings(
                     upstream_url="http://127.0.0.1:1/v1/embeddings",
-                    local_tokens=["mem2-local"],
+                    local_tokens=["mem-eval-local"],
                     config_path=config_path,
                     state_file=root / "state.json",
                     audit_jsonl=root / "audit.jsonl",

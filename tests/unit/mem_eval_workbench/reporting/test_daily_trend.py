@@ -1,4 +1,4 @@
-"""Unit tests for v2 cross-day trend builder, HTML renderer, and unified theme."""
+"""Unit tests for cross-day trend builder, HTML renderer, and unified theme."""
 
 from __future__ import annotations
 
@@ -277,7 +277,7 @@ def test_trend_html_xss_escape_nan_sanitization_and_embed_invariants() -> None:
     assert "[\\u0000-\\u001f\\u007f]" in html_text
     assert "useBatchAxis" in html_text
     assert "chart-popover" in html_text
-    assert "mem2-daily-trend-height" in html_text
+    assert "mem-eval-daily-trend-height" in html_text
     assert "col-sticky-r" in html_text
 
 
@@ -413,7 +413,7 @@ def test_unified_theme_helpers_and_all_four_html_reports(tmp_path: Path) -> None
     for name, html_text in pages.items():
         assert "data-theme" in html_text, name
         assert 'id="theme-toggle"' in html_text, name
-        assert "mem2-report-theme" in html_text, name
+        assert "mem-eval-report-theme" in html_text, name
         assert 'class="topbar"' in html_text, name
         assert "<script src=" not in html_text, name
         assert "https://cdn" not in html_text, name

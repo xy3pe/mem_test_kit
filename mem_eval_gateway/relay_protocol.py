@@ -16,7 +16,7 @@ from .shared import GatewayError, RequestTooLarge
 RELAY_SERVICE_HEADER = "X-Relay-Service"
 RELAY_ADMISSION_WAIT_HEADER = "X-Relay-Admission-Wait-Ms"
 RELAY_UPSTREAM_ELAPSED_HEADER = "X-Relay-Upstream-Elapsed-Ms"
-RELAY_SERVICE_NAME = "mem2-llm-relay"
+RELAY_SERVICE_NAME = "mem-eval-llm-relay"
 
 
 class RelayConfigError(ValueError):

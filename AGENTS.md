@@ -1,4 +1,4 @@
-# Mem2 Evaluation Kit
+# Mem Eval Kit
 
 多数据集记忆评测、每日评测工作台（FastAPI + 原生 ES Modules）、双进程模型网关与评测控制面的代码仓库。本文件是 Agent 进入项目后的第一入口；更具体的模块约束由各目录最近的 `AGENTS.md` 提供。
 
@@ -26,8 +26,8 @@ deploy/                           部署资产（backend/compose/systemd/nginx/r
 datasets/                         轻量化 canonical 目录索引（大文件不入 Git）
 scripts/check.sh                  本地一键质量门禁（语法 + 全仓 ruff + 零基线架构护栏 + 单测 + mypy）
 tests/                            architecture / unit / integration / e2e（100% 镜像三顶层包）
-mem2-eval-launch-gate/            项目本地启动前评测规格与门禁 skill
-mem2-run-health/                  项目本地只读运行健康检查 skill
+mem-eval-launch-gate/            项目本地启动前评测规格与门禁 skill
+mem-eval-run-health/                  项目本地只读运行健康检查 skill
 ```
 
 ## 架构不变量
@@ -71,8 +71,8 @@ git config core.hooksPath .githooks
 
 ## 项目本地 Skills
 
-- **Mem2 Evaluation Launch Gate**（`mem2-eval-launch-gate/SKILL.md`）：规划、配置或复核新评测 run / feature arm 前必须先读此 skill 冻结规格与门禁（只读，不擅自启停）。
-- **Mem2 Run Health**（`mem2-run-health/SKILL.md`）：查询当前/最新 run 状态、进度或网关重试统计时，先读该 skill 并运行 `python3 mem2-run-health/scripts/check_mem2_run.py`（隔离 run 传 `--config <remote config.env>`），只读不改状态。勿将这两个本地 skill 暴露给无关仓库。
+- **Mem Eval Launch Gate**（`mem-eval-launch-gate/SKILL.md`）：规划、配置或复核新评测 run / feature arm 前必须先读此 skill 冻结规格与门禁（只读，不擅自启停）。
+- **Mem Eval Run Health**（`mem-eval-run-health/SKILL.md`）：查询当前/最新 run 状态、进度或网关重试统计时，先读该 skill 并运行 `python3 mem-eval-run-health/scripts/check_mem_eval_run.py`（隔离 run 传 `--config <remote config.env>`），只读不改状态。勿将这两个本地 skill 暴露给无关仓库。
 
 ## 完成标准
 

@@ -504,7 +504,7 @@ def _migrate_from_sdk_profile(
 
 
 def migrate_legacy_method_to_canonical(legacy_method: Mapping[str, Any]) -> dict[str, Any]:
-    """One-shot lossless upgrade from legacy method dicts to canonical schema v2."""
+    """Upgrade a flat method dict into the canonical method profile schema."""
     if "base_preset" in legacy_method or "feature_packs" in legacy_method:
         return validate_canonical_method(legacy_method)
     engine = _c.validate_engine(legacy_method.get("engine", _c.DEFAULT_ENGINE))

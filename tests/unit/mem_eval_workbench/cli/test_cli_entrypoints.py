@@ -151,7 +151,7 @@ def test_daily_cli_run_env_defaults_flags_and_packaging_checks(tmp_path: Path, m
     assert "explorer/js/*.js" in fe_data
     assert "explorer/styles/*.css" in fe_data
 
-    unit_text = (repo_root / "deploy" / "systemd" / "mem2-daily-eval.service").read_text(
+    unit_text = (repo_root / "deploy" / "systemd" / "mem-eval-daily.service").read_text(
         encoding="utf-8"
     )
     assert "--bench" in unit_text

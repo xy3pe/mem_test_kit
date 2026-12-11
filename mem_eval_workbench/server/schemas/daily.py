@@ -1,4 +1,4 @@
-"""Pydantic v2 request models for daily suite runs and schedules."""
+"""Pydantic request models for daily suite runs and schedules."""
 
 from __future__ import annotations
 

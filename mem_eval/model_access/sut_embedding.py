@@ -91,7 +91,7 @@ class ObservedTransport:
         if response is None:
             return {}, "missing", False
         usage: dict[str, Any] = {}
-        cache = response.header("X-Mem2-Cache-Status", "bypass")
+        cache = response.header("X-MemEval-Cache-Status", "bypass")
         valid_response = False
         try:
             decoded = response.json()

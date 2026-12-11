@@ -50,10 +50,10 @@ _SOURCE_ENV = {
     "ES_FULLTEXT_INDEX": "source_l2",
     "ES_FULLTEXT_INDEX_L0": "source_l0",
     "ES_FULLTEXT_INDEX_L1": "source_l1",
-    "MEM2_MILVUS_URI": "http://127.0.0.1:19530",
-    "MEM2_MILVUS_COLLECTION": "source_c2",
-    "MEM2_MILVUS_COLLECTION_L0": "source_c0",
-    "MEM2_MILVUS_COLLECTION_L1": "source_c1",
+    "MEM_EVAL_MILVUS_URI": "http://127.0.0.1:19530",
+    "MEM_EVAL_MILVUS_COLLECTION": "source_c2",
+    "MEM_EVAL_MILVUS_COLLECTION_L0": "source_c0",
+    "MEM_EVAL_MILVUS_COLLECTION_L1": "source_c1",
     "SUT_COMMIT": "c" * 40,
 }
 
@@ -280,7 +280,7 @@ class CanonicalLauncherRunTests(unittest.TestCase):
                         "observer": {},
                         "provenance": {
                             "sut_commit": "c" * 40,
-                            "adapter_contract_version": "mem2-sut-v1",
+                            "adapter_contract_version": "mem-eval-sut-v1",
                             "private_boundaries": [],
                         },
                         "allocation": snapshot_value(allocation),
@@ -458,7 +458,7 @@ class CanonicalLauncherRunTests(unittest.TestCase):
                         {
                             "redis": os.environ["REDIS_URL"],
                             "es": os.environ["ES_FULLTEXT_INDEX"],
-                            "milvus": os.environ["MEM2_MILVUS_COLLECTION"],
+                            "milvus": os.environ["MEM_EVAL_MILVUS_COLLECTION"],
                         }
                     )
                     return None, {}

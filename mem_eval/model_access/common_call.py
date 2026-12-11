@@ -306,14 +306,14 @@ def gateway_response_fields(response: HttpResponse) -> dict[str, Any]:
             return None
 
     return {
-        "cache_status": response.header("X-Mem2-Cache-Status", "bypass"),
-        "gateway_cache_action": response.header("X-Mem2-Cache-Action", "default"),
-        "cache_key_sha256": response.header("X-Mem2-Cache-Key-Sha256"),
-        "gateway_key_id": response.header("X-Mem2-Key-Id"),
-        "gateway_key_state": response.header("X-Mem2-Key-State"),
-        "gateway_scheduler_reason": response.header("X-Mem2-Scheduler-Reason"),
-        "gateway_admission_wait_ms": number("X-Mem2-Admission-Wait-Ms"),
-        "gateway_upstream_elapsed_ms": number("X-Mem2-Upstream-Elapsed-Ms"),
+        "cache_status": response.header("X-MemEval-Cache-Status", "bypass"),
+        "gateway_cache_action": response.header("X-MemEval-Cache-Action", "default"),
+        "cache_key_sha256": response.header("X-MemEval-Cache-Key-Sha256"),
+        "gateway_key_id": response.header("X-MemEval-Key-Id"),
+        "gateway_key_state": response.header("X-MemEval-Key-State"),
+        "gateway_scheduler_reason": response.header("X-MemEval-Scheduler-Reason"),
+        "gateway_admission_wait_ms": number("X-MemEval-Admission-Wait-Ms"),
+        "gateway_upstream_elapsed_ms": number("X-MemEval-Upstream-Elapsed-Ms"),
     }
 
 

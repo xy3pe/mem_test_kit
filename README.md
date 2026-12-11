@@ -1,4 +1,4 @@
-# Mem2 Evaluation Kit
+# Mem Eval Kit
 
 多数据集记忆评测控制面、独立双进程模型网关、每日例行评测与 FastAPI Web 工作台。
 
@@ -25,7 +25,7 @@ mem_test_kit/
 ├── mem_eval_workbench/           # 【顶层包 3】接入形态与工作台
 │   ├── daily/                    #   日评套件编排、时间盒、留存裁剪与孤儿进程回收、临时后端容器、竞品执行
 │   ├── reporting/                #   单对象报告 / 汇总 / 同题配对 Diff / 跨天趋势 / migrations / 外置 assets
-│   ├── server/                   #   FastAPI + Pydantic v2 + Uvicorn（/healthz, /readyz, CSP, 同源保护）
+│   ├── server/                   #   FastAPI + Pydantic + Uvicorn（/healthz, /readyz, CSP, 同源保护）
 │   ├── mcp/                      #   任务专属 loopback MCP 宿主与服务管理
 │   ├── frontend/                 #   原生 ES Modules + 分层 CSS（零构建链，含 explorer 存储浏览器）
 │   └── cli/                      #   mem-eval / mem-daily / mem-workbench 薄 CLI

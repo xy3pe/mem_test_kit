@@ -93,7 +93,7 @@ export async function dailyPage(gen, query, opts = {}) {
     state.dailyResizeListener = (ev) => {
       if (ev.source !== trendFrame.contentWindow) return;
       if (ev.origin !== "null" && ev.origin !== location.origin) return;
-      if (!ev.data || ev.data.type !== "mem2-daily-trend-height") return;
+      if (!ev.data || ev.data.type !== "mem-eval-daily-trend-height") return;
       const h = Number(ev.data.height);
       if (Number.isFinite(h) && h > 0) trendFrame.style.height = `${Math.max(520, Math.ceil(h))}px`;
     };

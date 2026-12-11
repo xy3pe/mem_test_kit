@@ -1,4 +1,4 @@
-# Mem2 Phase Development
+# Mem Eval Phase Development
 
 本目录保存每个实施 Phase 的受控开发指南。它是 canonical 架构与实施计划到具体编码任务之间的
 执行层，不重新定义目标架构。

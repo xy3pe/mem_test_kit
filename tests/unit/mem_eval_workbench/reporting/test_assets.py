@@ -21,7 +21,7 @@ class ReportAssetsTests(unittest.TestCase):
         self.assertIn('<style id="daily-question-layout">', layout)
         self.assertIn("MutationObserver", layout)
         self.assertIn("<script>", theme_init_script())
-        self.assertIn("mem2-report-theme", theme_init_script())
+        self.assertIn("mem-eval-report-theme", theme_init_script())
         self.assertIn("theme-toggle", theme_toggle_script())
         css = report_theme_css()
         self.assertIn(":root{", css)

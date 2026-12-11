@@ -283,7 +283,7 @@ class DailyScheduler:
         if self._thread is not None and self._thread.is_alive():
             return
         self._stop_event.clear()
-        self._thread = Thread(target=self._loop, name="mem2-daily-scheduler", daemon=True)
+        self._thread = Thread(target=self._loop, name="mem-eval-daily-scheduler", daemon=True)
         self._thread.start()
 
     def stop(self) -> None:

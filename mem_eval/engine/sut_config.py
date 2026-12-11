@@ -81,13 +81,13 @@ def load_sut_config(path: str | Path) -> SUTRuntimeConfig:
         "runtime",
     )
     if runtime.get("transport") != "http":
-        raise SUTConfigError("the only production transport is mem2-sut-v1 HTTP")
+        raise SUTConfigError("the only production transport is mem-eval-sut-v1 HTTP")
     return SUTRuntimeConfig(
         spec=SUTSpec(
             kind=str(sut["kind"]),
             repository=str(sut["repository"]),
             commit=str(sut["commit"]),
-            adapter_contract=str(sut.get("adapter_contract", "mem2-sut-v1")),
+            adapter_contract=str(sut.get("adapter_contract", "mem-eval-sut-v1")),
             semantic_config_sha256=str(sut["semantic_config_sha256"]),
         ),
         transport="http",

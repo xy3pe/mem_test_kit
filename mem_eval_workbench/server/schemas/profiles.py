@@ -1,4 +1,4 @@
-"""Pydantic v2 request models for system profiles, model profiles, and canonical resolution."""
+"""Pydantic request models for system profiles, model profiles, and canonical resolution."""
 
 from __future__ import annotations
 

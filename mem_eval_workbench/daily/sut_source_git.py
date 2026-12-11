@@ -64,7 +64,7 @@ def ephemeral_git_env(repo_url: str) -> Iterator[dict[str, str]]:
     if not token:
         yield env
         return
-    tmp_dir = Path(tempfile.mkdtemp(prefix="mem2-askpass-"))
+    tmp_dir = Path(tempfile.mkdtemp(prefix="mem-eval-askpass-"))
     try:
         os.chmod(tmp_dir, 0o700)
         script = tmp_dir / "askpass.sh"
@@ -72,13 +72,13 @@ def ephemeral_git_env(repo_url: str) -> Iterator[dict[str, str]]:
             "#!/bin/sh\n"
             'case "$1" in\n'
             '  *Username*|*username*) printf "%s\\n" "oauth2" ;;\n'
-            '  *) printf "%s\\n" "$MEM2_GIT_ASKPASS_TOKEN" ;;\n'
+            '  *) printf "%s\\n" "$MEM_EVAL_GIT_ASKPASS_TOKEN" ;;\n'
             "esac\n",
             encoding="utf-8",
         )
         os.chmod(script, stat.S_IRUSR | stat.S_IXUSR)
         env["GIT_ASKPASS"] = str(script)
-        env["MEM2_GIT_ASKPASS_TOKEN"] = token
+        env["MEM_EVAL_GIT_ASKPASS_TOKEN"] = token
         yield env
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)

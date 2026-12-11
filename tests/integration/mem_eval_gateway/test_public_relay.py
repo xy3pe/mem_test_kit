@@ -190,7 +190,7 @@ class PublicRelayIntegrationTests(unittest.TestCase):
                 headers={
                     "Authorization": "Bearer caller-key",
                     "Content-Type": "application/json",
-                    "X-Mem2-Request-Timeout-Ms": str(timeout_ms),
+                    "X-MemEval-Request-Timeout-Ms": str(timeout_ms),
                 },
                 timeout=3,
             )

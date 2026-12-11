@@ -234,10 +234,10 @@ class EvalctlResourceTests(unittest.TestCase):
             "ES_FULLTEXT_INDEX": "i2",
             "ES_FULLTEXT_INDEX_L0": "i0",
             "ES_FULLTEXT_INDEX_L1": "i1",
-            "MEM2_MILVUS_URI": "http://127.0.0.1:19530",
-            "MEM2_MILVUS_COLLECTION": "c2",
-            "MEM2_MILVUS_COLLECTION_L0": "c0",
-            "MEM2_MILVUS_COLLECTION_L1": "c1",
+            "MEM_EVAL_MILVUS_URI": "http://127.0.0.1:19530",
+            "MEM_EVAL_MILVUS_COLLECTION": "c2",
+            "MEM_EVAL_MILVUS_COLLECTION_L0": "c0",
+            "MEM_EVAL_MILVUS_COLLECTION_L1": "c1",
         }
         previous = {key: os.environ.get(key) for key in environment}
         try:

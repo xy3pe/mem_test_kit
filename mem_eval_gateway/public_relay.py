@@ -101,7 +101,7 @@ class PublicRelayHandler(BaseHTTPRequestHandler):
     """HTTP request handler for caller-key passthrough LLM relaying."""
 
     protocol_version = "HTTP/1.1"
-    server_version = "Mem2Relay/2.0"
+    server_version = "MemEvalRelay/2.0"
 
     @property
     def relay(self) -> PublicRelayHTTPServer:
@@ -452,21 +452,23 @@ def create_server(
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--host", default=os.getenv("MEM2_RELAY_HOST", "127.0.0.1"))
-    parser.add_argument("--port", type=int, default=int(os.getenv("MEM2_RELAY_PORT", "0") or 0))
-    parser.add_argument("--config", default=os.getenv("MEM2_RELAY_CONFIG", ""))
-    parser.add_argument("--audit-jsonl", default=os.getenv("MEM2_RELAY_AUDIT_JSONL", ""))
+    parser.add_argument("--host", default=os.getenv("MEM_EVAL_RELAY_HOST", "127.0.0.1"))
+    parser.add_argument("--port", type=int, default=int(os.getenv("MEM_EVAL_RELAY_PORT", "0") or 0))
+    parser.add_argument("--config", default=os.getenv("MEM_EVAL_RELAY_CONFIG", ""))
+    parser.add_argument("--audit-jsonl", default=os.getenv("MEM_EVAL_RELAY_AUDIT_JSONL", ""))
     return parser
 
 
 def _run(args: argparse.Namespace) -> int:
     if args.port <= 0:
-        raise RelayConfigError("relay port must be provided via --port or MEM2_RELAY_PORT")
+        raise RelayConfigError("relay port must be provided via --port or MEM_EVAL_RELAY_PORT")
     if not args.config:
-        raise RelayConfigError("relay config must be provided via --config or MEM2_RELAY_CONFIG")
+        raise RelayConfigError(
+            "relay config must be provided via --config or MEM_EVAL_RELAY_CONFIG"
+        )
     if not args.audit_jsonl:
         raise RelayConfigError(
-            "audit path must be provided via --audit-jsonl or MEM2_RELAY_AUDIT_JSONL"
+            "audit path must be provided via --audit-jsonl or MEM_EVAL_RELAY_AUDIT_JSONL"
         )
     config = load_relay_config(args.config)
     server = create_server(config, audit_jsonl=args.audit_jsonl, host=args.host, port=args.port)

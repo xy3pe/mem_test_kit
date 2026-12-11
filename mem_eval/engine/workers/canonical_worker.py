@@ -84,25 +84,6 @@ from mem_eval.sut.eval_harness import EvalHarness
 from mem_eval.sut.factory import build_memory_sut
 from mem_eval.sut.schema_temporal import method_query_extensions
 
-# Stable underscore aliases for compatibility with legacy metric and launcher test suites.
-_RUNNING_METRICS_FLUSH_SECONDS = RUNNING_METRICS_FLUSH_SECONDS
-_RUNNING_METRICS_FLUSH_TURNS = RUNNING_METRICS_FLUSH_TURNS
-_build_adapters = build_adapters
-_build_query_index_payload = build_query_index_payload
-_collect_query_usage = collect_query_usage
-_load_memory_config = load_memory_config
-_load_query_build_payload = load_query_build_payload
-_provenance_index = provenance_index
-_query_evaluation = build_query_evaluation
-_query_read_config_payload = query_read_config_payload
-_read_json = read_json
-_refresh_elasticsearch_indexes = refresh_elasticsearch_indexes
-_seeds_from_history = seeds_from_history
-_should_flush_running_metrics = should_flush_running_metrics
-_usage_from_sut_observations = usage_from_sut_observations
-_with_strong_milvus_config = with_strong_milvus_config
-_write_json = write_json
-
 
 def ranked_event_sessions(
     ranked_unit_ids: list[str],
@@ -121,9 +102,6 @@ def ranked_event_sessions(
             events.append(event_id)
             sessions.append(tuple(sorted(set(key_sessions.get(event_id, ())))) or (event_id,))
     return tuple(events), tuple(sessions)
-
-
-_ranked_event_sessions = ranked_event_sessions
 
 
 def run_history_reuse_job(args: argparse.Namespace, ctx: HistoryJobContext) -> int:
@@ -444,24 +422,6 @@ __all__ = [
     "HistoryJobContext",
     "QueryEvaluationSpec",
     "QueryRuntime",
-    "_RUNNING_METRICS_FLUSH_SECONDS",
-    "_RUNNING_METRICS_FLUSH_TURNS",
-    "_build_adapters",
-    "_build_query_index_payload",
-    "_collect_query_usage",
-    "_load_memory_config",
-    "_load_query_build_payload",
-    "_provenance_index",
-    "_query_evaluation",
-    "_query_read_config_payload",
-    "_ranked_event_sessions",
-    "_read_json",
-    "_refresh_elasticsearch_indexes",
-    "_seeds_from_history",
-    "_should_flush_running_metrics",
-    "_usage_from_sut_observations",
-    "_with_strong_milvus_config",
-    "_write_json",
     "build_adapters",
     "build_parser",
     "build_query_evaluation",

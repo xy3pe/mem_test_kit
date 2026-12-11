@@ -45,7 +45,7 @@ from mem_eval.engine.sut_config import load_evaluator_config, load_sut_config
 _EXTRACT_PROMPT_SOURCE = "jiuwen_memory/construction/extractor_impl/llm_extractor.py"
 _QUERY_REWRITE_PROMPT_SOURCE = "jiuwen_memory/retrieval/query_parser_impl/simple_query_parser.py"
 
-_V2_PROTOCOL_PROMPT_SOURCES: tuple[str, ...] = (
+_PROTOCOL_PROMPT_SOURCES: tuple[str, ...] = (
     "mem_eval/model_access/task_protocols.py",
     "mem_eval/model_access/task_protocol_runner.py",
     "mem_eval/model_access/dataset_protocols/longmemeval.py",
@@ -56,19 +56,6 @@ _V2_PROTOCOL_PROMPT_SOURCES: tuple[str, ...] = (
     "mem_eval/model_access/dataset_protocols/registry.py",
     "mem_eval/common/contracts/qa_prompt_profiles.py",
     "mem_eval/metrics/mem0_longmemeval_prompt.py",
-)
-
-_LEGACY_PROTOCOL_PROMPT_SOURCES: tuple[str, ...] = (
-    "evaluation/model_access/task_protocols.py",
-    "evaluation/model_access/task_protocol_runner.py",
-    "evaluation/model_access/dataset_protocols/longmemeval.py",
-    "evaluation/model_access/dataset_protocols/locomo_refined.py",
-    "evaluation/model_access/dataset_protocols/personamem.py",
-    "evaluation/model_access/dataset_protocols/beam.py",
-    "evaluation/model_access/dataset_protocols/qa_prompt_profiles.py",
-    "evaluation/model_access/dataset_protocols/registry.py",
-    "evaluation/contracts/qa_prompt_profiles.py",
-    "evaluation/metrics/mem0_longmemeval_prompt.py",
 )
 
 _EVALUATION_PROTOCOL_PROFILES: list[str] = [
@@ -101,16 +88,9 @@ def _source_digest(sources: Mapping[str, str], path: str) -> str:
         raise IdentityError(f"required prompt source is not allowlisted: {path}") from exc
 
 
-def _resolve_protocol_prompt_sources(sources: Mapping[str, str]) -> tuple[str, ...]:
-    if any(path.startswith("mem_eval/") for path in sources):
-        return _V2_PROTOCOL_PROMPT_SOURCES
-    return _LEGACY_PROTOCOL_PROMPT_SOURCES
-
-
 def _build_prompts(sources: Mapping[str, str]) -> dict[str, PromptSpec]:
-    protocol_sources = _resolve_protocol_prompt_sources(sources)
     protocol_prompt_digest = canonical_sha256(
-        {path: _source_digest(sources, path) for path in protocol_sources}
+        {path: _source_digest(sources, path) for path in _PROTOCOL_PROMPT_SOURCES}
     )
     return {
         "extract": PromptSpec(

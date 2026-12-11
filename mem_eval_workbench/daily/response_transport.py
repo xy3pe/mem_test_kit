@@ -99,7 +99,7 @@ def _resolve_daily_llm_cache_state(
     if not explicit.lower().startswith(("http://", "https://")):
         return resolve_llm_cache_state(headers, payload, mode=mode, row=row)
     _, action, _, err = resolve_llm_cache_state(headers, payload, mode="bypass", row=row)
-    profile = str(headers.get("X-Mem2-Cache-Profile") or "").strip()
+    profile = str(headers.get("X-MemEval-Cache-Profile") or "").strip()
     cache_enabled = bool(profile) and action != "bypass" and mode != "bypass"
     if err is not None or not cache_enabled:
         return None, action, "", err
@@ -196,7 +196,7 @@ class LocalTransport:
         timeout: float,
     ) -> HttpResponse:
         """Dispatch one LLM or embedding JSON request with telemetry recording."""
-        stage = headers["X-Mem2-Stage"]
+        stage = headers["X-MemEval-Stage"]
         row: dict[str, Any] = {
             "stage": stage,
             "upstream": 0,
@@ -207,7 +207,7 @@ class LocalTransport:
             "admission_wait_ms": 0.0,
             "upstream_http_ms": 0.0,
             "status": "error",
-            "correlation": headers.get("X-Mem2-Correlation-Id", ""),
+            "correlation": headers.get("X-MemEval-Correlation-Id", ""),
         }
         attach_scope_fields(row, stage)
         started = time.perf_counter()
@@ -215,7 +215,7 @@ class LocalTransport:
             dispatch = self.embedding if stage == "embedding" else self.llm
             response = dispatch(url, headers, payload, timeout=timeout, row=row)
             row["status"] = response.status_code
-            row["cache_status"] = response.header("X-Mem2-Cache-Status", "unknown")
+            row["cache_status"] = response.header("X-MemEval-Cache-Status", "unknown")
             return response
         finally:
             row["wall_ms"] = round((time.perf_counter() - started) * 1000.0, 3)
@@ -352,7 +352,7 @@ class LocalTransport:
     ) -> HttpResponse:
         """Handle one chat-completion request with exact-chat-v1 endpoint-agnostic caching."""
         mode = self._effective_llm_cache_mode()
-        stage = LLMStage(headers["X-Mem2-Stage"])
+        stage = LLMStage(headers["X-MemEval-Stage"])
         identity, cache_action, raw_model_str, err_resp = _resolve_daily_llm_cache_state(
             headers, payload, mode=mode, row=row
         )

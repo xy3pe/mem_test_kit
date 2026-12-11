@@ -86,7 +86,7 @@ export function mountPluginCanvas(panel, catalog, engines, initial, initialEngin
   let drag = null;
   let suppressClick = false;
   const clamp = (v, low, high) => Math.min(high, Math.max(low, v));
-  const storageKey = (id) => "mem2.plugin-canvas.v1." + id;
+  const storageKey = (id) => "mem_eval.plugin-canvas.v1." + id;
 
   function saveView(id = viewId) {
     if (readonly) return;

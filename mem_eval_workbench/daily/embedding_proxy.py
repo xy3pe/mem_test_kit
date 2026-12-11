@@ -91,7 +91,7 @@ class CachedEmbeddingProxy:
         if not send_dims and "dimensions" in payload:
             payload = {k: v for k, v in payload.items() if k != "dimensions"}
         scope = self.scope_provider() or {}
-        headers = {"X-Mem2-Stage": "embedding", "Content-Type": "application/json"}
+        headers = {"X-MemEval-Stage": "embedding", "Content-Type": "application/json"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
         elif auth_header:

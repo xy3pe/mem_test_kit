@@ -173,7 +173,7 @@ def _replace_identifiers(
             existing_count += 1
         placeholder = identifiers.get(identifier)
         if placeholder is None:
-            placeholder = f"__mem2_unit_{len(identifiers) + 1}__"
+            placeholder = f"__mem_eval_unit_{len(identifiers) + 1}__"
             identifiers[identifier] = placeholder
         parts.append(content[cursor:start])
         parts.append(placeholder)

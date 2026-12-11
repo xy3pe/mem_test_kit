@@ -67,11 +67,11 @@ fi
 
 echo "==> [3/5] Whole-repo Ruff lint & format check"
 if [[ -x "$RUFF_BIN" ]]; then
-  "$RUFF_BIN" check mem_eval mem_eval_gateway mem_eval_workbench scripts tests
-  "$RUFF_BIN" format --check mem_eval mem_eval_gateway mem_eval_workbench scripts tests
+  "$RUFF_BIN" check mem_eval mem_eval_gateway mem_eval_workbench mem-eval-run-health scripts tests
+  "$RUFF_BIN" format --check mem_eval mem_eval_gateway mem_eval_workbench mem-eval-run-health scripts tests
 else
-  uv run --offline --python 3.11 ruff check mem_eval mem_eval_gateway mem_eval_workbench scripts tests
-  uv run --offline --python 3.11 ruff format --check mem_eval mem_eval_gateway mem_eval_workbench scripts tests
+  uv run --offline --python 3.11 ruff check mem_eval mem_eval_gateway mem_eval_workbench mem-eval-run-health scripts tests
+  uv run --offline --python 3.11 ruff format --check mem_eval mem_eval_gateway mem_eval_workbench mem-eval-run-health scripts tests
 fi
 
 echo "==> [4/5] Architecture guard tests (zero-baseline offline)"

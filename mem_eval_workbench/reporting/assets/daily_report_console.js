@@ -1,9 +1,9 @@
 (function () {
   var table = document.getElementById('q-detail-table');
   if (!table) return;
-  var isConsole = !!document.querySelector('meta[name="mem2-console"]');
-  var consoleTaskMeta = document.querySelector('meta[name="mem2-console-task"]');
-  var consoleRouteMeta = document.querySelector('meta[name="mem2-console-route"]');
+  var isConsole = !!document.querySelector('meta[name="mem-eval-workbench"]');
+  var consoleTaskMeta = document.querySelector('meta[name="mem-eval-console-task"]');
+  var consoleRouteMeta = document.querySelector('meta[name="mem-eval-console-route"]');
   var consoleTaskId = consoleTaskMeta ? (consoleTaskMeta.getAttribute('content') || '').trim() : '';
 
   if (isConsole && consoleRouteMeta && consoleRouteMeta.getAttribute('content') === 'task') {
@@ -43,11 +43,11 @@
   if (reevalBtn && isConsole) {
     reevalBtn.hidden = false;
     reevalBtn.addEventListener('click', function () {
-      var helper = window.__mem2ReportSync;
+      var helper = window.__memEvalReportSync;
       var qids = reevalBtn.dataset.qids || (helper ? helper.collectMatchedUniqueQids().slice(0, 100).join(',') : '');
       if (qids) window.open('/#/launch?query_ids=' + encodeURIComponent(qids), '_blank', 'noopener,noreferrer');
     });
-    if (window.__mem2ReportSync) window.__mem2ReportSync.syncReevalButton();
+    if (window.__memEvalReportSync) window.__memEvalReportSync.syncReevalButton();
   }
 
   if (isConsole && table.getAttribute('data-subject-type') === 'agent_memory') {

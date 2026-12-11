@@ -282,7 +282,7 @@ def initialize_runtime(spec: RuntimeInitSpec) -> dict[str, Any]:
             "url": f"http://127.0.0.1:{int(spec.llm.port)}",
             "pid_file": str(root / "llm_gateway.pid"),
             "log_file": str(root / "llm_gateway.log"),
-            "local_tokens": ["mem2-extract", "mem2-qa"],
+            "local_tokens": ["mem-eval-extract", "mem-eval-qa"],
         }
     )
     manifest: dict[str, Any] = {
@@ -294,7 +294,7 @@ def initialize_runtime(spec: RuntimeInitSpec) -> dict[str, Any]:
                 "url": f"http://127.0.0.1:{int(spec.embedding.port)}",
                 "pid_file": str(root / "embedding_gateway.pid"),
                 "log_file": str(root / "embedding_gateway.log"),
-                "local_tokens": ["mem2-local"],
+                "local_tokens": ["mem-eval-local"],
             },
         },
     }

@@ -1,4 +1,4 @@
-"""CLI parser and command dispatcher for Mem2 evaluation control operations."""
+"""CLI parser and command dispatcher for Mem Eval evaluation control operations."""
 
 from __future__ import annotations
 
@@ -184,7 +184,7 @@ def _add_campaign_and_misc_parsers(resources: Any) -> None:
 def build_parser() -> argparse.ArgumentParser:
     """Build the full ``evalctl`` CLI argument parser."""
     parser = argparse.ArgumentParser(
-        description="Operational CLI for Mem2 runs, scheduler, memory stores, and gateways."
+        description="Operational CLI for Mem Eval runs, scheduler, memory stores, and gateways."
     )
     resources = parser.add_subparsers(dest="command", required=True)
     _add_gateway_parser(resources)

@@ -99,7 +99,7 @@ class HiddenRetryDisabledTests(unittest.TestCase):
         self.assertEqual(len(CaptureHandler.calls), 1)
         call = CaptureHandler.calls[0]
         self.assertEqual(call["path"], "/v1/chat/completions")
-        self.assertEqual(call["headers"]["X-Mem2-Stage"], "extract")
+        self.assertEqual(call["headers"]["X-MemEval-Stage"], "extract")
         self.assertEqual(call["body"]["reasoning_effort"], "high")
         self.assertNotIn("max_tokens", call["body"])
 

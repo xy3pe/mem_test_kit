@@ -81,11 +81,11 @@ class ResponseTransportCacheTests(unittest.TestCase):
 
     def _chat(self, limit: int = 65536, *, cache_action: str = "default") -> HttpResponse:
         headers = {
-            "X-Mem2-Stage": "answer",
-            "X-Mem2-Cache-Profile": "exact-chat-v1",
+            "X-MemEval-Stage": "answer",
+            "X-MemEval-Cache-Profile": "exact-chat-v1",
         }
         if cache_action != "default":
-            headers["X-Mem2-Cache-Action"] = cache_action
+            headers["X-MemEval-Cache-Action"] = cache_action
         return self.transport.post_json(
             "http://example.invalid/v1/chat/completions",
             headers=headers,
@@ -100,7 +100,7 @@ class ResponseTransportCacheTests(unittest.TestCase):
     def _embed(self, texts: list[str]) -> HttpResponse:
         return self.transport.post_json(
             "http://unit.invalid/v1/embeddings",
-            headers={"X-Mem2-Stage": "embedding"},
+            headers={"X-MemEval-Stage": "embedding"},
             payload={"model": "test", "input": texts},
             timeout=1.0,
         )
@@ -116,38 +116,38 @@ class ResponseTransportCacheTests(unittest.TestCase):
             self.transport.response_check = _reject
             second = self._chat()
             self.assertEqual(second.body, first.body)
-            self.assertEqual(second.header("X-Mem2-Cache-Status"), "hit")
+            self.assertEqual(second.header("X-MemEval-Cache-Status"), "hit")
         self.assertEqual(len(self.upstream.calls), 1)
-        self.assertEqual(self._chat(8192).header("X-Mem2-Cache-Status"), "miss")
+        self.assertEqual(self._chat(8192).header("X-MemEval-Cache-Status"), "miss")
 
     def test_thinking_violation_is_never_cached(self) -> None:
         self.upstream.reasoning = True
         self.assertEqual(self._chat().status_code, 422)
         rt.close_llm_stores()
         self.upstream.reasoning = False
-        self.assertEqual(self._chat().header("X-Mem2-Cache-Status"), "miss")
+        self.assertEqual(self._chat().header("X-MemEval-Cache-Status"), "miss")
 
     def test_embedding_partial_miss_preserves_duplicates_and_order(self) -> None:
         self._embed(["a", "bb"])
         mixed = self._embed(["bb", "ccc", "a", "ccc"])
         self.assertEqual(self.upstream.calls[-1][1]["input"], ["ccc"])
         self.assertEqual([x["embedding"][0] for x in mixed.json()["data"]], [2, 3, 1, 3])
-        self.assertEqual(self._embed(["ccc", "bb"]).header("X-Mem2-Cache-Status"), "hit")
+        self.assertEqual(self._embed(["ccc", "bb"]).header("X-MemEval-Cache-Status"), "hit")
         with patch.dict(os.environ, {"MINI8_EMBED_DIGEST": "different-digest"}):
-            self.assertEqual(self._embed(["a"]).header("X-Mem2-Cache-Status"), "miss")
+            self.assertEqual(self._embed(["a"]).header("X-MemEval-Cache-Status"), "miss")
 
     def test_cache_action_refresh_overwrites_row_and_records_provenance(self) -> None:
         self.upstream.content = "first-answer"
         first = self._chat()
-        self.assertEqual(first.header("X-Mem2-Cache-Status"), "miss")
-        key_hex = first.header("X-Mem2-Cache-Key-Sha256")
+        self.assertEqual(first.header("X-MemEval-Cache-Status"), "miss")
+        key_hex = first.header("X-MemEval-Cache-Key-Sha256")
         self.assertEqual(len(key_hex), 64)
 
         self.upstream.content = "refreshed-answer"
         refreshed = self._chat(cache_action="refresh")
-        self.assertEqual(refreshed.header("X-Mem2-Cache-Status"), "miss")
-        self.assertEqual(refreshed.header("X-Mem2-Cache-Action"), "refresh")
-        self.assertEqual(refreshed.header("X-Mem2-Cache-Key-Sha256"), key_hex)
+        self.assertEqual(refreshed.header("X-MemEval-Cache-Status"), "miss")
+        self.assertEqual(refreshed.header("X-MemEval-Cache-Action"), "refresh")
+        self.assertEqual(refreshed.header("X-MemEval-Cache-Key-Sha256"), key_hex)
         self.assertEqual(
             refreshed.json()["choices"][0]["message"]["content"],
             "refreshed-answer",
@@ -155,7 +155,7 @@ class ResponseTransportCacheTests(unittest.TestCase):
 
         rt.close_llm_stores()
         hit = self._chat()
-        self.assertEqual(hit.header("X-Mem2-Cache-Status"), "hit")
+        self.assertEqual(hit.header("X-MemEval-Cache-Status"), "hit")
         self.assertEqual(hit.json()["choices"][0]["message"]["content"], "refreshed-answer")
         store = rt.llm_store(read_only=True)
         row = store.lookup(bytes.fromhex(key_hex))
@@ -196,8 +196,8 @@ class ResponseTransportCacheTests(unittest.TestCase):
         }
         expected_key_hex = hashlib.sha256(canonical_json_bytes(expected_key_doc)).hexdigest()
         headers = {
-            "X-Mem2-Stage": "answer",
-            "X-Mem2-Cache-Profile": "exact-chat-v1",
+            "X-MemEval-Stage": "answer",
+            "X-MemEval-Cache-Profile": "exact-chat-v1",
         }
         with patch.dict(os.environ, {"MINI8_CACHE_MODEL_ID": legacy_pin}, clear=False):
             self.assertEqual(
@@ -217,17 +217,17 @@ class ResponseTransportCacheTests(unittest.TestCase):
                 timeout=1.0,
             )
         self.assertEqual(r1.status_code, 200)
-        self.assertEqual(r1.header("X-Mem2-Cache-Status"), "miss")
-        self.assertEqual(r1.header("X-Mem2-Cache-Key-Sha256"), expected_key_hex)
+        self.assertEqual(r1.header("X-MemEval-Cache-Status"), "miss")
+        self.assertEqual(r1.header("X-MemEval-Cache-Key-Sha256"), expected_key_hex)
         self.assertEqual(r2.status_code, 200)
-        self.assertEqual(r2.header("X-Mem2-Cache-Status"), "hit")
-        self.assertEqual(r2.header("X-Mem2-Cache-Key-Sha256"), expected_key_hex)
+        self.assertEqual(r2.header("X-MemEval-Cache-Status"), "hit")
+        self.assertEqual(r2.header("X-MemEval-Cache-Key-Sha256"), expected_key_hex)
         self.assertEqual(len(self.upstream.calls), 1)
 
     def test_default_llm_and_embedding_caches_are_protocol_agnostic(self) -> None:
         llm_headers = {
-            "X-Mem2-Stage": "answer",
-            "X-Mem2-Cache-Profile": "exact-chat-v1",
+            "X-MemEval-Stage": "answer",
+            "X-MemEval-Cache-Profile": "exact-chat-v1",
         }
         llm_payload = {
             "model": rt.MODEL,
@@ -251,37 +251,37 @@ class ResponseTransportCacheTests(unittest.TestCase):
                 payload=llm_payload,
                 timeout=1.0,
             )
-            self.assertEqual(llm_http.header("X-Mem2-Cache-Status"), "miss")
-            self.assertEqual(llm_https.header("X-Mem2-Cache-Status"), "hit")
+            self.assertEqual(llm_http.header("X-MemEval-Cache-Status"), "miss")
+            self.assertEqual(llm_https.header("X-MemEval-Cache-Status"), "hit")
             self.assertEqual(
-                llm_http.header("X-Mem2-Cache-Key-Sha256"),
-                llm_https.header("X-Mem2-Cache-Key-Sha256"),
+                llm_http.header("X-MemEval-Cache-Key-Sha256"),
+                llm_https.header("X-MemEval-Cache-Key-Sha256"),
             )
 
             emb_http = self.transport.post_json(
                 "http://embed.invalid:11434/v1/embeddings",
-                headers={"X-Mem2-Stage": "embedding"},
+                headers={"X-MemEval-Stage": "embedding"},
                 payload={"model": "bge-m3:567m", "input": ["alpha", "beta"]},
                 timeout=1.0,
             )
             emb_https = self.transport.post_json(
                 "https://embed.invalid:11434/v1/embeddings",
-                headers={"X-Mem2-Stage": "embedding"},
+                headers={"X-MemEval-Stage": "embedding"},
                 payload={"model": "bge-m3:567m", "input": ["alpha", "beta"]},
                 timeout=1.0,
             )
-            self.assertEqual(emb_http.header("X-Mem2-Cache-Status"), "miss")
-            self.assertEqual(emb_https.header("X-Mem2-Cache-Status"), "hit")
+            self.assertEqual(emb_http.header("X-MemEval-Cache-Status"), "miss")
+            self.assertEqual(emb_https.header("X-MemEval-Cache-Status"), "hit")
             self.assertEqual(len(self.upstream.calls), 2)
 
         with patch.dict(os.environ, {"MINI8_EMBED_CACHE_MODEL_ID": "custom-embed-ns"}, clear=False):
             emb_override = self.transport.post_json(
                 "https://embed.invalid:11434/v1/embeddings",
-                headers={"X-Mem2-Stage": "embedding"},
+                headers={"X-MemEval-Stage": "embedding"},
                 payload={"model": "bge-m3:567m", "input": ["alpha"]},
                 timeout=1.0,
             )
-            self.assertEqual(emb_override.header("X-Mem2-Cache-Status"), "miss")
+            self.assertEqual(emb_override.header("X-MemEval-Cache-Status"), "miss")
             self.assertEqual(len(self.upstream.calls), 3)
 
 
@@ -312,14 +312,14 @@ class ResponseTransportPoolPerfTests(unittest.TestCase):
     def _embed(self, texts: list[str]) -> HttpResponse:
         return self.transport.post_json(
             "http://unit.invalid/v1/embeddings",
-            headers={"X-Mem2-Stage": "embedding"},
+            headers={"X-MemEval-Stage": "embedding"},
             payload={"model": "bge-m3", "input": texts},
             timeout=5.0,
         )
 
     def test_embedding_cache_reuses_sqlite_reader_and_skips_json_roundtrip(self) -> None:
         first = self._embed(["alpha", "beta"])
-        self.assertEqual(first.header("X-Mem2-Cache-Status"), "miss")
+        self.assertEqual(first.header("X-MemEval-Cache-Status"), "miss")
         self.assertEqual(len(self.upstream.calls), 1)
 
         real_connect = sqlite3.connect
@@ -333,7 +333,7 @@ class ResponseTransportPoolPerfTests(unittest.TestCase):
         with patch.object(cache_db.sqlite3, "connect", counting_connect):
             for _ in range(5):
                 resp = self._embed(["alpha", "beta"])
-                self.assertEqual(resp.header("X-Mem2-Cache-Status"), "hit")
+                self.assertEqual(resp.header("X-MemEval-Cache-Status"), "hit")
                 with patch.object(json, "loads", side_effect=AssertionError("unexpected parse")):
                     parsed = resp.json()
                 self.assertEqual(parsed["data"][0]["embedding"][0], 5.0)
@@ -363,7 +363,7 @@ class ResponseTransportPoolPerfTests(unittest.TestCase):
         def worker_once() -> None:
             try:
                 resp = self._embed(["alpha"])
-                self.assertEqual(resp.header("X-Mem2-Cache-Status"), "hit")
+                self.assertEqual(resp.header("X-MemEval-Cache-Status"), "hit")
                 self.assertEqual(resp.json()["data"][0]["embedding"][0], 5.0)
             except BaseException as exc:  # noqa: BLE001
                 errors.append(exc)

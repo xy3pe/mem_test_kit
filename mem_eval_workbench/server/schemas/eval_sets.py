@@ -1,4 +1,4 @@
-"""Pydantic v2 request models for targeted evaluation sets and sampling previews."""
+"""Pydantic request models for targeted evaluation sets and sampling previews."""
 
 from __future__ import annotations
 

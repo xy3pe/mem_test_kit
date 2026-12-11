@@ -70,7 +70,7 @@ class _FakeTransport:
         ).encode("utf-8")
         return HttpResponse(
             200,
-            {"Content-Type": "application/json", "X-Mem2-Cache-Status": "bypass"},
+            {"Content-Type": "application/json", "X-MemEval-Cache-Status": "bypass"},
             body,
         )
 
@@ -316,7 +316,7 @@ class AnswerJudgeAdapterBindingTests(unittest.TestCase):
                 {"role": "user", "content": "user"},
             ],
         )
-        self.assertEqual(transport.calls[0]["headers"]["X-Mem2-Stage"], "judge")
+        self.assertEqual(transport.calls[0]["headers"]["X-MemEval-Stage"], "judge")
         self.assertEqual(transport.calls[0]["payload"]["reasoning_effort"], "high")
         self.assertNotIn("thinking", transport.calls[0]["payload"])
         self.assertEqual(transport.calls[0]["timeout"], 17.0)

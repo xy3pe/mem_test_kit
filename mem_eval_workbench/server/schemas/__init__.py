@@ -1,4 +1,4 @@
-"""Pydantic v2 request and response schemas for the Workbench API."""
+"""Pydantic request and response schemas for the Workbench API."""
 
 from __future__ import annotations
 

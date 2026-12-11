@@ -226,20 +226,20 @@ class CacheProxyAndKeyPoolTests(unittest.TestCase):
                 self.assertEqual(proxy.upstream_url, "http://127.0.0.1:11434/v1/embeddings")
                 r1 = proxy.transport.post_json(
                     proxy.upstream_url,
-                    headers={"X-Mem2-Stage": "embedding"},
+                    headers={"X-MemEval-Stage": "embedding"},
                     payload={"model": "bge-m3", "input": ["hello", "world"]},
                     timeout=5.0,
                 )
                 r2 = proxy.transport.post_json(
                     proxy.upstream_url,
-                    headers={"X-Mem2-Stage": "embedding"},
+                    headers={"X-MemEval-Stage": "embedding"},
                     payload={"model": "bge-m3", "input": ["world", "hello"]},
                     timeout=5.0,
                 )
                 self.assertEqual(r1.status_code, 200)
-                self.assertEqual(r1.header("X-Mem2-Cache-Status"), "miss")
+                self.assertEqual(r1.header("X-MemEval-Cache-Status"), "miss")
                 self.assertEqual(r2.status_code, 200)
-                self.assertEqual(r2.header("X-Mem2-Cache-Status"), "hit")
+                self.assertEqual(r2.header("X-MemEval-Cache-Status"), "hit")
                 self.assertEqual(len(embed_calls), 1)
 
                 # Verify multi-key pool isolates 429 cooldown to the offending key slot.
@@ -278,7 +278,7 @@ class CacheProxyAndKeyPoolTests(unittest.TestCase):
                 llm_headers = {
                     "Authorization": "Bearer fallback",
                     "Content-Type": "application/json",
-                    "X-Mem2-Stage": "answer",
+                    "X-MemEval-Stage": "answer",
                 }
                 first = transport.post_json(
                     "http://127.0.0.1:9999/v1/chat/completions",

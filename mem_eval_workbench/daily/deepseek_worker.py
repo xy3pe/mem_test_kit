@@ -205,7 +205,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     prev_embed_transport = embedding_adapter.HttpxTransport
     prev_history_seeds = canonical_history.seeds_from_history
     prev_worker_seeds = canonical_worker.seeds_from_history
-    prev_worker_priv_seeds = canonical_worker._seeds_from_history  # pylint: disable=protected-access
     prev_ingest = EvalHarness.ingest
     prev_history_job = canonical_worker.run_history_job
     prev_query_job = canonical_worker.run_query_job
@@ -220,7 +219,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         embedding_adapter.HttpxTransport = LocalTransport
         canonical_history.seeds_from_history = seeds_from_history
         canonical_worker.seeds_from_history = seeds_from_history
-        canonical_worker._seeds_from_history = seeds_from_history  # pylint: disable=protected-access
         EvalHarness.ingest = recorded_ingest
         canonical_worker.run_history_job = history_job
         canonical_worker.run_query_job = query_job
@@ -243,7 +241,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         embedding_adapter.HttpxTransport = prev_embed_transport
         canonical_history.seeds_from_history = prev_history_seeds
         canonical_worker.seeds_from_history = prev_worker_seeds
-        canonical_worker._seeds_from_history = prev_worker_priv_seeds  # pylint: disable=protected-access
         EvalHarness.ingest = prev_ingest
         canonical_worker.run_history_job = prev_history_job
         canonical_worker.run_query_job = prev_query_job

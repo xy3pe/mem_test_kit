@@ -47,8 +47,8 @@ _SDK_PREFIX_KEYS = (
     "ES_FULLTEXT_INDEX",
     "ES_FULLTEXT_INDEX_L0",
     "ES_FULLTEXT_INDEX_L1",
-    "MEM2_MILVUS_COLLECTION",
-    "MEM2_MILVUS_COLLECTION_L0",
+    "MEM_EVAL_MILVUS_COLLECTION",
+    "MEM_EVAL_MILVUS_COLLECTION_L0",
 )
 
 
@@ -300,10 +300,10 @@ def build_job_environment(spec: JobEnvironmentSpec) -> dict[str, str]:
         "ES_FULLTEXT_INDEX": f"{name}_l2",
         "ES_FULLTEXT_INDEX_L0": f"{name}_l0",
         "ES_FULLTEXT_INDEX_L1": f"{name}_l1",
-        "MEM2_MILVUS_URI": milvus_uri,
-        "MEM2_MILVUS_COLLECTION": f"{name}_l2",
-        "MEM2_MILVUS_COLLECTION_L0": f"{name}_l0",
-        "MEM2_MILVUS_COLLECTION_L1": f"{name}_l1",
+        "MEM_EVAL_MILVUS_URI": milvus_uri,
+        "MEM_EVAL_MILVUS_COLLECTION": f"{name}_l2",
+        "MEM_EVAL_MILVUS_COLLECTION_L0": f"{name}_l0",
+        "MEM_EVAL_MILVUS_COLLECTION_L1": f"{name}_l1",
         "LME_AUDIT_SAMPLE": f"h{spec.sample_id:05d}/{spec.attempt}",
         "CANONICAL_SAMPLE_ID": str(spec.sample_id),
         "CANONICAL_HISTORY_ID": spec.history_id,

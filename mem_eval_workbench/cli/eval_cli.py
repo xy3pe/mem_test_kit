@@ -21,7 +21,7 @@ _SUBCOMMANDS: dict[str, str] = {
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="mem-eval",
-        description="Mem2 Evaluation Kit 核心评测引擎命令行入口",
+        description="Mem Eval Kit 核心评测引擎命令行入口",
     )
     parser.add_argument(
         "command",

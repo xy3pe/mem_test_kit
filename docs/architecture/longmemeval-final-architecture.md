@@ -269,7 +269,7 @@ Reporter -> RunStore / Event / Artifact
 
 多 SUT 比较沿用同一 canonical 输入、Task Protocol 与 Reporter，厂商差异局限在
 `evaluation/sut`：JiuwenMemory、Resurface、Mnemotree、starwingMem 各自固定源码。
-第三方通过 `mem2-sut-v1` HTTP 暴露 identity、create/add/seal/status/search/observations/delete。
+第三方通过 `mem-eval-sut-v1` HTTP 暴露 identity、create/add/seal/status/search/observations/delete。
 服务 identity 必须匹配 MethodManifest 的 SUTSpec；原生配置、模型、输入映射进入方法身份，
 endpoint、token、timeout 与并发独立。统一模型配置下 starwing 的 sparse 通道显式关闭。
 
@@ -526,20 +526,20 @@ Preflight 产生的正式 artifact 只采纳一次；运行策略变化不会改
 
 ```text
 Authorization: Bearer <local-token>
-X-Mem2-Correlation-Id: <uuid>
-X-Mem2-Cache-Profile: <allowlisted-profile-or-empty>
-X-Mem2-Request-Timeout-Ms: <remaining-budget>
+X-MemEval-Correlation-Id: <uuid>
+X-MemEval-Cache-Profile: <allowlisted-profile-or-empty>
+X-MemEval-Request-Timeout-Ms: <remaining-budget>
 ```
 
 Gateway 响应头：
 
 ```text
-X-Mem2-Cache-Status: hit|miss|bypass
-X-Mem2-Key-Id: <opaque-id>
-X-Mem2-Key-State: active|cooling|quota_exceeded|auth_exhausted
-X-Mem2-Admission-Wait-Ms: <number>
-X-Mem2-Upstream-Elapsed-Ms: <number>
-X-Mem2-Scheduler-Reason: <machine-readable>
+X-MemEval-Cache-Status: hit|miss|bypass
+X-MemEval-Key-Id: <opaque-id>
+X-MemEval-Key-State: active|cooling|quota_exceeded|auth_exhausted
+X-MemEval-Admission-Wait-Ms: <number>
+X-MemEval-Upstream-Elapsed-Ms: <number>
+X-MemEval-Scheduler-Reason: <machine-readable>
 ```
 
 正常路径：

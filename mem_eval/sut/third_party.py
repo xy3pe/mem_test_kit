@@ -220,10 +220,10 @@ class MnemotreeNative:
 
         class _Embedder:
             spec = EmbeddingSpec(
-                provider="mem2-gateway",
+                provider="mem-eval-gateway",
                 model=seam.model,
                 dimensions=seam.dim,
-                revision="mem2-v1",
+                revision="mem-eval-v1",
             )
 
             @staticmethod
@@ -360,8 +360,8 @@ class StarwingNative:
 
         # pylint: disable=protected-access
         self.ds._embed_batch = embed_batch
-        original_embed = getattr(self.ds, "_mem2_original_embed", self.ds.embed)
-        self.ds._mem2_original_embed = original_embed
+        original_embed = getattr(self.ds, "_mem_eval_original_embed", self.ds.embed)
+        self.ds._mem_eval_original_embed = original_embed
 
         def embed(texts: Sequence[str], kind: str = "document", workers: int = 8) -> Any:
             clipped = [text[:24000] if text.strip() else "(empty)" for text in texts]

@@ -1,0 +1,9 @@
+[Unit]
+Description=Trigger Mem Eval Daily Evaluation Suite
+
+[Timer]
+OnCalendar=*-*-* 00:00:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

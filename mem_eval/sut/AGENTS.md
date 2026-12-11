@@ -11,7 +11,7 @@
 | `observer.py` | Observer 协议、JSON-safe `snapshot_value` 与 `ArtifactObserver` |
 | `message_visibility.py` / `schema_temporal.py` | 提问时刻可见性过滤（`t_message <= cutoff`）与 schema-temporal 扩展/溯源翻译 |
 | `backend_clients.py` / `memory_store_inventory.py` / `explorer_backends.py` | Redis/ES/Milvus 只读客户端、容量测量与回环诊断浏览器 |
-| `http_client.py` / `http_service.py` | `mem2-sut-v1` 严格校验 HTTP 客户端与并发服务端 |
+| `http_client.py` / `http_service.py` | `mem-eval-sut-v1` 严格校验 HTTP 客户端与并发服务端 |
 | `mcp_client.py` / `mcp_stdio.py` | 原生 Agent Memory MCP 工具面同步适配器与本机回环 stdio 中继 |
 | `service_backend.py` / `third_party.py` | 第三方固定源码原生引擎（Resurface/Mnemotree/starwingMem）的持久生命周期与 store 级隔离 |
 

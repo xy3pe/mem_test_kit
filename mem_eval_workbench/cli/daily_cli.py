@@ -84,7 +84,7 @@ def _add_reporting_subparsers(sub: argparse._SubParsersAction) -> None:
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="mem-daily",
-        description="Mem2 每日例行评测与报告生成命令行工具",
+        description="Mem Eval 每日例行评测与报告生成命令行工具",
     )
     sub = parser.add_subparsers(dest="command", required=True)
     _add_run_subparser(sub)

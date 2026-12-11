@@ -128,7 +128,9 @@ class CanonicalLauncherPrepareTests(unittest.TestCase):
         )
 
         self.assertNotEqual(first["ES_FULLTEXT_INDEX"], second["ES_FULLTEXT_INDEX"])
-        self.assertNotEqual(first["MEM2_MILVUS_COLLECTION"], second["MEM2_MILVUS_COLLECTION"])
+        self.assertNotEqual(
+            first["MEM_EVAL_MILVUS_COLLECTION"], second["MEM_EVAL_MILVUS_COLLECTION"]
+        )
 
     def test_history_seed_enables_infer_for_every_turn(self) -> None:
         payload = {

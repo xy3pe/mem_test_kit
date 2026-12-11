@@ -113,7 +113,7 @@ export async function copyText(text, label) {
   ta.remove();
 }
 
-const THEME_STORAGE_KEY = "mem2.workbench.theme";
+const THEME_STORAGE_KEY = "mem_eval.workbench.theme";
 
 export function applyTheme(theme) {
   const normalized = theme === "dark" ? "dark" : "light";

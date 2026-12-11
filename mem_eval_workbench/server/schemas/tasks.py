@@ -1,4 +1,4 @@
-"""Pydantic v2 request models for task lifecycle and profile-based launch."""
+"""Pydantic request models for task lifecycle and profile-based launch."""
 
 from __future__ import annotations
 

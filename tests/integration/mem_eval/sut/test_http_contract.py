@@ -1,4 +1,4 @@
-"""Integration tests for the ``mem2-sut-v1`` HTTP client, server, auth, and factory."""
+"""Integration tests for the ``mem-eval-sut-v1`` HTTP client, server, auth, and factory."""
 
 from __future__ import annotations
 

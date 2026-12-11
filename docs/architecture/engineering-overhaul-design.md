@@ -1,4 +1,4 @@
-# Mem2 Evaluation Kit 全景工程整改设计方案
+# Mem Eval Kit 全景工程整改设计方案
 
 状态：canonical engineering overhaul blueprint（已确认执行）。
 对标参考：同组织 `agent-memory` 工程规范（顶层多包物理隔离、`pyproject.toml` + `ruff` + `pytest` + `conftest` 内存夹具、`.codecheck.cfg`、`AGENTS.md` 三层体系、`docs/specs` + `docs/features` 双向同步、`.githooks/pre-commit`）及业界工程实践。
@@ -118,7 +118,7 @@ mem_test_kit/
 ├── configs/                             # 脱敏配置模板（sampling/、suites/、memory/、profiles/、environments.example.yml）
 ├── datasets/                            # 轻量化 canonical 目录索引（大文件不入 Git）
 ├── deploy/                              # 部署与基础设施资产（Dockerfiles、compose、backend entrypoint、systemd/nginx、release.sh）
-├── skills/                              # 项目本地 Skill 收拢目录（或过渡保留 mem2-eval-launch-gate/ 与 mem2-run-health/）
+├── skills/                              # 项目本地 Skill 收拢目录（或过渡保留 mem-eval-launch-gate/ 与 mem-eval-run-health/）
 ├── scripts/                             # 极简研发/运维包装脚本（check.sh，严禁写业务逻辑）
 ├── tests/                               # 100% 镜像三顶层包（统一 pytest 运行，原生兼容 unittest）
 │   ├── conftest.py                      #   AST 并发锁、日志/环境隔离、内存 Fake 夹具（零外网）
@@ -142,14 +142,14 @@ mem_test_kit/
 | `mem2-lme` + 11 个根 `*.sh`、`template/runtime_tools/`、`template/evaluation/core/` | 第一代夜跑套件与迁移壳 | 核实远端 0 线上引用后彻底退役删除 | Stage 1 |
 | `template/bootstrap_bootstrap/` | 仅剩 `start_nightly.sh` 引用 | 随第一代夜跑套件一并删除 | Stage 1 |
 | `template/locomo/` + `tests/e2e/locomo/` | LoCoMo 独立网关 overlay | 核实是否仍有独立回归需求：需保留则收编至 `mem_eval/benchmark/sources/locomo` + `mem_eval/engine/locomo_runner.py`，否则退役 | Stage 1 / 4 |
-| `template/gateway/public_relay.py` + `mem2-public-llm-relay.service` | 线上主机 `113.47.11.30` 常驻运行中的 LLM 中继服务（引用 `gateway.public_relay`） | Stage 4 归位至 `mem_eval_gateway/public_relay.py` 时，必须通过 `deploy/systemd/` 同步更新线上 unit 与启动路径并探活验证，严禁无联动直接删旧路径 | Stage 4 |
+| `template/gateway/public_relay.py` + `mem-eval-public-relay.service` | 线上主机 `mem2-lme` 常驻运行中的 LLM 中继服务（引用 `gateway.public_relay`） | Stage 4 归位至 `mem_eval_gateway/public_relay.py` 时，必须通过 `deploy/systemd/` 同步更新线上 unit 与启动路径并探活验证，严禁无联动直接删旧路径 | Stage 4 |
 | `infra/docker-compose.yml`、`elasticsearch-index-template.json`、`infra/memos/` | 基础设施编排与 MemOS 容器 | 迁入 `deploy/` 统一管理（`deploy/compose/`、`deploy/memos/`），不再与 `infra/` 双轨并存 | Stage 4 |
 | `infra/competition_*`（6 个竞赛 overlay） | 历史竞赛镜像补丁 | Stage 1 核实是否仍在竞赛线上使用：已结束则归档退役；仍活跃则隔离收归 `deploy/overlays/competition/`，排除在评测核心包之外 | Stage 1 / 4 |
 | `local-mini8/reports/`（12 个实验报告目录） | 违反「报告不入 Git」红线的历史产物 | Stage 1 移出 Git（必要摘要迁至 `docs/research/`），`.gitignore` 屏蔽报告目录 | Stage 1 |
 | `local-mini8/test_response_transport.py` | 散落在业务目录的单测 | Stage 1 迁入 `tests/unit/local_mini8/`（Stage 4 镜像至 `tests/unit/mem_eval_workbench/`） | Stage 1 |
 | `local-mini8/daily_mcp_host.py`、`control/mcp_services.py` | 工作台 MCP 接入形态 | Stage 4 统一归入 `mem_eval_workbench/mcp/` | Stage 4 |
 | `template/evaluation/conftest.py`、`smoke_test/` | 评测包内测试夹具与冒烟 | 统一收口至根目录 `tests/conftest.py` 与 `tests/e2e/smoke/` | Stage 4 |
-| `mem2-eval-launch-gate/`、`mem2-run-health/` | 项目本地只读/门禁 Skill | 保持项目内独立、不装为全局 skill；可在 Stage 4 统一移至 `skills/` 或保留根路径并同步更新 `AGENTS.md` | Stage 4 |
+| `mem-eval-launch-gate/`、`mem-eval-run-health/` | 项目本地只读/门禁 Skill | 保持项目内独立、不装为全局 skill；可在 Stage 4 统一移至 `skills/` 或保留根路径并同步更新 `AGENTS.md` | Stage 4 |
 | `jiuwenmemory-locomo-1013-evaluation.md`、`VERSION` | 根级散落报告与旧发布版本号 | 报告迁入 `docs/research/`；`VERSION` 统一由 `pyproject.toml` 管理并删除孤立文件 | Stage 1 |
 
 ### 2.2 严格单向依赖规则（机审强制执行）
@@ -233,8 +233,8 @@ flowchart TD
 | 阶段 | Phase 编号 | 主题 | 核心交付物 | 退出验收 KPI |
 | --- | --- | --- | --- | --- |
 | **Stage 0** | Phase 74 | **立规范与自动门禁** | 落盘设计文档与编码规范、`pyproject.toml`（含兼容区间/ruff/mypy/pytest）、`.codecheck.cfg`、`.editorconfig`、`tests/conftest.py`、`scripts/ruff_diff.py`（新增全量+存量 diff 行精确拦截）、`tests/architecture/`（含相对导入解析的依赖边界 + 规模棘轮 + 禁 `sys.path` + 密钥与 `.js`/`.cjs` 语法检查）、`scripts/check.sh`、`.githooks/pre-commit`、`.github/workflows/ci.yml`（含 Node 逻辑单测与离线 Python 单测） | 全部架构护栏测试通过且反例可拦截、CI 绿灯、新代码 100% 受门禁保护且不阻塞存量文件小修复 |
-| **Stage 1** | Phase 75 | **清无用与退役代码** | 核实远端 `113.47.11.30` 线上服务（含 `mem2-eval-console`、`mem2-public-llm-relay`、`agent-memory-model-server`）引用后，删除第一代套件/`bootstrap_bootstrap`/一次性脚本/`local-mini8/reports`/重复旧测试，迁出散落测试，清理硬编码 IP，砍掉 3 条存量跨层违规依赖，归档 `docs/development/archive/` | 无用文件清零、`import_boundary_baseline.json` 归零、全量回归通过、线上零影响 |
+| **Stage 1** | Phase 75 | **清无用与退役代码** | 核实远端 `mem2-lme` 线上服务（含 `mem2-eval-console`、`mem2-public-llm-relay`、`agent-memory-model-server`）引用后，删除第一代套件/`bootstrap_bootstrap`/一次性脚本/`local-mini8/reports`/重复旧测试，迁出散落测试，清理硬编码 IP，砍掉 3 条存量跨层违规依赖，归档 `docs/development/archive/` | 无用文件清零、`import_boundary_baseline.json` 归零、全量回归通过、线上零影响 |
 | **Stage 2** | Phase 76 | **新包骨架、公共基座与 Ports 抽象** | **Strangler Fig 起步**：建立顶层 `mem_eval/` 与 `mem_eval_workbench/` 包骨架并注册可编辑安装；落盘 `mem_eval.common.{hashing,atomic_io,timefmt,repo_url,errors,logging_utils,settings,ports}`（含启动期 Fail-Fast 与脱敏配置打印）、端点无关缓存键契约与 `reporting/assets/`；引入内存 Fake 解耦离线单测并全仓去重 7 类工具 | 新包可编辑安装就绪、重复工具 0 副本、报告 4 文件不再内嵌重复 CSS/JS、CI 离线跑通核心单测 |
 | **Stage 3** | Phase 77 | **Strangler Fig 拆即归位（P0→P1）** | 先为待拆巨型模块补齐 **Golden Snapshot / Contract 安全网**并完成 Web 框架选型 ADR；**拆出的新模块直接落位至 `mem_eval_workbench/` 与 `mem_eval/engine/`（只搬一次家，原旧文件留薄过渡壳直至拆空即删）**；**P0 批**：拆解高频巨型生产文件（`daily_report.py`、`daily_trigger.py`、`daily_runner.py`、`daily_summary.py`、`daily_diff.py`、`console.py`、`daily_console.py`、`console_profiles.py`、`canonical_launcher.py`、`run.py`、`console.js`、`memory-inspector.js`、`profile-workbench.js`、`console.css`）；**P1 批**：拆解其余超 600 行模块及超 800 行测试文件；为前端 `js/core/` 补 `node --test` 单测与静态 ES Module 导入图检查（无断链/循环依赖） | **全仓生产 `.py <= 600` 行、测试 `.py <= 800` 行、单 `.js <= 450` 行、单 `.css <= 400` 行**，`size_baseline.json` 清零，Golden Snapshot 与 fingerprint 零漂移 |
-| **Stage 4** | Phase 78 | **旧壳清零、Gateway 联动迁移与锁文件收口** | 清理 `local-mini8/` 与 `template/` 剩余薄壳；将 `template/gateway/`（含 `public_relay.py`）迁入 `mem_eval_gateway/` 并通过 `deploy/systemd/` 与 `mem2-public-llm-relay.service` 联动切换；将 `infra/` 收编至 `deploy/`；生成 `uv.lock`、注册 `[project.scripts]` 统一 CLI 入口并清零全部 `sys.path.insert` | `sys.path.insert` = **0**、`spec_from_file_location` = **0**、单向依赖 100% 机审通过、`uv run --frozen pytest` 全绿、线上中继与工作台零中断 |
+| **Stage 4** | Phase 78 | **旧壳清零、Gateway 联动迁移与锁文件收口** | 清理 `local-mini8/` 与 `template/` 剩余薄壳；将 `template/gateway/`（含 `public_relay.py`）迁入 `mem_eval_gateway/` 并通过 `deploy/systemd/` 与 `mem-eval-public-relay.service` 联动切换；将 `infra/` 收编至 `deploy/`；生成 `uv.lock`、注册 `[project.scripts]` 统一 CLI 入口并清零全部 `sys.path.insert` | `sys.path.insert` = **0**、`spec_from_file_location` = **0**、单向依赖 100% 机审通过、`uv run --frozen pytest` 全绿、线上中继与工作台零中断 |
 | **Stage 5** | Phase 79 | **运维、留存与不可变发布闭环** | 落地 `retention.py`（`canonical-worker/` 定时裁剪 + 磁盘水位保护）、孤儿进程回收、`deploy/release.sh` 单目录不可变发布与自动回滚（收口远端 `mem_test_kit`/`console-kit` 双目录漂移）、全仓 `ruff` + `mypy` 严控模式与文档双向同步终检 | 一键发布/回滚演练通过、远端单目录运行、零僵尸进程、零文档漂移 |

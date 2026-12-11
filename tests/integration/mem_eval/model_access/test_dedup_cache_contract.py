@@ -43,8 +43,8 @@ class _CachingGatewayHandler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", "0"))
         raw = self.rfile.read(length)
         payload = json.loads(raw)
-        profile = self.headers.get("X-Mem2-Cache-Profile", "")
-        action = self.headers.get("X-Mem2-Cache-Action", "default")
+        profile = self.headers.get("X-MemEval-Cache-Profile", "")
+        action = self.headers.get("X-MemEval-Cache-Action", "default")
         key = hashlib.sha256(
             json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
         ).hexdigest()
@@ -64,9 +64,9 @@ class _CachingGatewayHandler(BaseHTTPRequestHandler):
         type(self).cache_statuses.append(cache_status)
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
-        self.send_header("X-Mem2-Cache-Status", cache_status)
-        self.send_header("X-Mem2-Cache-Action", action)
-        self.send_header("X-Mem2-Cache-Key-Sha256", key)
+        self.send_header("X-MemEval-Cache-Status", cache_status)
+        self.send_header("X-MemEval-Cache-Action", action)
+        self.send_header("X-MemEval-Cache-Key-Sha256", key)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -108,7 +108,7 @@ class DedupCacheContractTests(unittest.TestCase):
                 stage=stage,
                 model=MODEL,
                 base_url=self.endpoint,
-                api_key="mem2-extract",
+                api_key="mem-eval-extract",
                 policy=CallPolicy(
                     max_attempts=max_attempts,
                     deadline_seconds=5,

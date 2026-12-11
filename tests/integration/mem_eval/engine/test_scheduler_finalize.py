@@ -136,7 +136,7 @@ class SchedulerFinalizeTests(unittest.TestCase):
             payload = self._finalize()
 
         self.assertEqual(payload["canonical_samples"], 1)
-        self.assertTrue((self.experiment / "LONGMEMEVAL_MEM2_NIGHTLY_COMPLETE").is_file())
+        self.assertTrue((self.experiment / "LONGMEMEVAL_NIGHTLY_COMPLETE").is_file())
         self.assertTrue((self.experiment / "EXPERIMENT_COMPLETE").is_file())
         self.assertFalse((self.experiment / "EXPERIMENT_FAILED").exists())
         self.assertTrue((self.runtime / "final_hashes.txt").is_file())

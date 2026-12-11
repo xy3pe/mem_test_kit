@@ -21,9 +21,9 @@ from typing import Any
 
 from mem_eval.common.errors import MemEvalError
 
-DEFAULT_BACKEND_IMAGE = "agent-memory-daily-backends:v2"
+DEFAULT_BACKEND_IMAGE = "mem-eval-backends:latest"
 DEFAULT_MILVUS_TIMETICK_MS = 50
-EPHEMERAL_ROLE_LABEL = "mem2.role=ephemeral-backend"
+EPHEMERAL_ROLE_LABEL = "mem_eval.role=ephemeral-backend"
 _SAFE_SLUG_RE = re.compile(r"[^a-zA-Z0-9._-]+")
 _STRICT_UINT_RE = re.compile(r"^[0-9]+$")
 
@@ -241,10 +241,10 @@ def cleanup_orphaned_containers(*, docker_bin: str = "docker") -> list[str]:
         return removed
     cids = [line.strip() for line in res.stdout.splitlines() if line.strip()]
     fmt = (
-        '{{index .Config.Labels "mem2.owner_pid"}}|'
-        '{{index .Config.Labels "mem2.data_dir"}}|'
-        '{{index .Config.Labels "mem2.keep_data"}}|'
-        '{{index .Config.Labels "mem2.volume_name"}}'
+        '{{index .Config.Labels "mem_eval.owner_pid"}}|'
+        '{{index .Config.Labels "mem_eval.data_dir"}}|'
+        '{{index .Config.Labels "mem_eval.keep_data"}}|'
+        '{{index .Config.Labels "mem_eval.volume_name"}}'
     )
     for cid in cids:
         insp = _run_docker(docker_bin, ["inspect", "-f", fmt, cid], check=False)
@@ -316,7 +316,7 @@ def _prepare_mount(
     if bind_dir is not None:
         _prepare_bind_mount_dir(bind_dir)
         return bind_dir, None, f"type=bind,source={bind_dir},target=/bench-data"
-    volume_name = f"mem2-vol-{slug}-{suffix}"
+    volume_name = f"mem-eval-vol-{slug}-{suffix}"
     return None, volume_name, f"type=volume,source={volume_name},target=/bench-data"
 
 
@@ -341,11 +341,11 @@ def _build_docker_run_args(
     ).strip()
     labels = (
         EPHEMERAL_ROLE_LABEL,
-        f"mem2.owner_pid={os.getpid()}",
-        f"mem2.run_dir={run_root}",
-        f"mem2.data_dir={data_dir or ''}",
-        f"mem2.volume_name={volume_name or ''}",
-        f"mem2.keep_data={'true' if opts.keep_data else 'false'}",
+        f"mem_eval.owner_pid={os.getpid()}",
+        f"mem_eval.run_dir={run_root}",
+        f"mem_eval.data_dir={data_dir or ''}",
+        f"mem_eval.volume_name={volume_name or ''}",
+        f"mem_eval.keep_data={'true' if opts.keep_data else 'false'}",
     )
     base_flags = [
         ("name", name),
@@ -466,7 +466,7 @@ def ephemeral_backend(
     run_root = Path(run_dir).resolve()
     slug = _SAFE_SLUG_RE.sub("-", opts.target_id).strip("-")[:32] or "run"
     suffix = uuid.uuid4().hex[:8]
-    container_name = f"mem2-run-{slug}-{suffix}"
+    container_name = f"mem-eval-run-{slug}-{suffix}"
     mount_info = _prepare_mount(run_root, slug, suffix, opts)
     data_dir, volume_name, _ = mount_info
 

@@ -59,8 +59,8 @@ jobs:
 
       - name: Ruff lint & format check (whole repo)
         run: |
-          uv run --frozen ruff check mem_eval mem_eval_gateway mem_eval_workbench scripts tests
-          uv run --frozen ruff format --check mem_eval mem_eval_gateway mem_eval_workbench scripts tests
+          uv run --frozen ruff check mem_eval mem_eval_gateway mem_eval_workbench mem-eval-run-health scripts tests
+          uv run --frozen ruff format --check mem_eval mem_eval_gateway mem_eval_workbench mem-eval-run-health scripts tests
 
       - name: Static type check (mypy core packages)
         run: uv run --frozen mypy mem_eval/common mem_eval/benchmark mem_eval/metrics mem_eval/storage

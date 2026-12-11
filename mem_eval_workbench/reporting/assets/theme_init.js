@@ -1,1 +1,1 @@
-(function(){var t=null;try{t=localStorage.getItem('mem2-report-theme');}catch(e){}try{if(t!=='dark'&&t!=='light'){t=window.matchMedia&&window.matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light';}document.documentElement.setAttribute('data-theme',t);}catch(e){}})();
+(function(){var t=null;try{t=localStorage.getItem('mem-eval-report-theme');}catch(e){}try{if(t!=='dark'&&t!=='light'){t=window.matchMedia&&window.matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light';}document.documentElement.setAttribute('data-theme',t);}catch(e){}})();

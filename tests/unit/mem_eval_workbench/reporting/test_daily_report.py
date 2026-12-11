@@ -1,4 +1,4 @@
-"""Unit tests for the v2 6-section single-subject daily report engine."""
+"""Unit tests for the 6-section single-subject daily report engine."""
 
 from __future__ import annotations
 

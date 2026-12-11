@@ -63,9 +63,10 @@ class BackendContainerTests(unittest.TestCase):
                 backend_container.ephemeral_backend(
                     run_dir,
                     target_id="agent_memory__baseline_top50",
-                    image="agent-memory-daily-backends:v2",
+                    image="mem-eval-backends:latest",
                     keep_data=False,
                     poll_interval=0.01,
+                    direct_ip="0",
                 ) as ep,
             ):
                 self.assertEqual(ep.redis_port, 41001)
@@ -78,13 +79,13 @@ class BackendContainerTests(unittest.TestCase):
                 self.assertEqual(overrides["MINI8_BACKEND_MODE"], "external")
                 self.assertIsNone(ep.data_dir)
                 self.assertIsNotNone(ep.volume_name)
-                self.assertTrue(str(ep.volume_name).startswith("mem2-vol-"))
+                self.assertTrue(str(ep.volume_name).startswith("mem-eval-vol-"))
                 self.assertFalse((run_dir / ".backend-tmp").exists())
                 raise RuntimeError("boom during eval")
 
             run_calls = [c for c in calls if len(c) >= 2 and c[1] == "run"]
             self.assertEqual(len(run_calls), 1)
-            self.assertTrue(any("type=volume,source=mem2-vol-" in arg for arg in run_calls[0]))
+            self.assertTrue(any("type=volume,source=mem-eval-vol-" in arg for arg in run_calls[0]))
             rm_calls = [c for c in calls if len(c) >= 3 and c[1] == "rm" and "-fv" in c]
             self.assertEqual(len(rm_calls), 1)
             vol_rm_calls = [c for c in calls if len(c) >= 4 and c[1] == "volume" and c[2] == "rm"]
@@ -113,6 +114,7 @@ class BackendContainerTests(unittest.TestCase):
                     target_id="agent_memory__baseline_top50",
                     keep_data=True,
                     poll_interval=0.01,
+                    direct_ip="0",
                 ) as ep,
             ):
                 self.assertEqual(ep.data_dir, (run_dir / "backend-data").resolve())
@@ -139,10 +141,10 @@ class BackendContainerTests(unittest.TestCase):
                     cid = cmd[-1]
                     if cid == "cid-dead":
                         return subprocess.CompletedProcess(
-                            cmd, 0, f"99999999|{orphan_tmp}|false|mem2-vol-dead\n", ""
+                            cmd, 0, f"99999999|{orphan_tmp}|false|mem-eval-vol-dead\n", ""
                         )
                     return subprocess.CompletedProcess(
-                        cmd, 0, f"{os.getpid()}|{live_tmp}|false|mem2-vol-live\n", ""
+                        cmd, 0, f"{os.getpid()}|{live_tmp}|false|mem-eval-vol-live\n", ""
                     )
                 if sub == "rm":
                     removed_cids.append(cmd[-1])
@@ -157,7 +159,7 @@ class BackendContainerTests(unittest.TestCase):
 
             self.assertEqual(removed, ["cid-dead"])
             self.assertEqual(removed_cids, ["cid-dead"])
-            self.assertEqual(removed_vols, ["mem2-vol-dead"])
+            self.assertEqual(removed_vols, ["mem-eval-vol-dead"])
             self.assertFalse(orphan_tmp.exists())
             self.assertTrue(live_tmp.is_dir())
 
@@ -169,7 +171,7 @@ class BackendContainerTests(unittest.TestCase):
 
         with mock.patch.object(subprocess, "run", side_effect=fake_run):
             ok, detail = backend_container.check_ephemeral_docker_ready(
-                image="agent-memory-daily-backends:v2"
+                image="mem-eval-backends:latest"
             )
         self.assertFalse(ok)
         self.assertIn("docker build", detail)
@@ -199,10 +201,15 @@ class BackendContainerTests(unittest.TestCase):
                 clear=False,
             ),
         ):
-            with backend_container.ephemeral_backend(Path(tmp), target_id="io_env_check"):
+            with backend_container.ephemeral_backend(
+                Path(tmp), target_id="io_env_check", direct_ip="0"
+            ):
                 pass
             with backend_container.ephemeral_backend(
-                Path(tmp), target_id="tt_default", milvus_timetick_ms="default"
+                Path(tmp),
+                target_id="tt_default",
+                milvus_timetick_ms="default",
+                direct_ip="0",
             ):
                 pass
 

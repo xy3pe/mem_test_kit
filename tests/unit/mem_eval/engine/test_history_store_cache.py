@@ -177,7 +177,7 @@ class HistoryStoreCacheTests(unittest.TestCase):
         base_kwargs: dict[str, Any] = {
             "sut_commit": "abc123456789",
             "selection_manifest_sha256": "f" * 64,
-            "backend_image": "agent-memory-daily-backends:v2",
+            "backend_image": "mem-eval-backends:latest",
             "construction_llm": {
                 "model": "DeepSeek-V4.1",
                 "max_tokens": 4096,
@@ -536,7 +536,7 @@ class HistoryStoreCacheTests(unittest.TestCase):
             self.assertTrue(env["REDIS_URL"].startswith("redis://172.17.0.9:6379/"))
             raw_prefix = f"canon_{hashlib.sha256(b'daily-source-run-abc').hexdigest()[:10]}"
             self.assertTrue(env["ES_FULLTEXT_INDEX"].startswith(raw_prefix))
-            self.assertTrue(env["MEM2_MILVUS_COLLECTION"].startswith(raw_prefix))
+            self.assertTrue(env["MEM_EVAL_MILVUS_COLLECTION"].startswith(raw_prefix))
             # pylint: disable=protected-access
             launcher._ensure_reused_history_loaded("h1", env)
             launcher._ensure_reused_history_loaded("h1", env)

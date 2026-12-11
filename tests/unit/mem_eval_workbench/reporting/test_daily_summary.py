@@ -1,4 +1,4 @@
-"""Unit tests for the v2 daily multi-subject comparison and summary report."""
+"""Unit tests for the daily multi-subject comparison and summary report."""
 
 from __future__ import annotations
 

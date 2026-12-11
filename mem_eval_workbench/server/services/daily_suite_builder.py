@@ -154,7 +154,7 @@ def _build_agent_memory_params(
                 "storage": {
                     "REDIS_URL": f"redis://{bhost}:{opts.backend.redis_port}",
                     "ES_HOSTS": f"http://{bhost}:{opts.backend.es_port}",
-                    "MEM2_MILVUS_URI": f"http://{bhost}:{opts.backend.milvus_port}",
+                    "MEM_EVAL_MILVUS_URI": f"http://{bhost}:{opts.backend.milvus_port}",
                 }
             }
         store.write_json(Path(folder) / prof_name, payload)

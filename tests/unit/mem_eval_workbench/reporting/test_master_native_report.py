@@ -1,4 +1,4 @@
-"""Unit tests for v2 reporting compatibility with master native multi-SUT run directories."""
+"""Unit tests for reporting with native multi-SUT run directories."""
 
 from __future__ import annotations
 

@@ -81,7 +81,7 @@ class RerankGatewayTests(unittest.TestCase):
             headers={
                 "Authorization": "Bearer rerank-local",
                 "Content-Type": "application/json",
-                "X-Mem2-Request-Timeout-Ms": "5000",
+                "X-MemEval-Request-Timeout-Ms": "5000",
             },
             timeout=6,
         )

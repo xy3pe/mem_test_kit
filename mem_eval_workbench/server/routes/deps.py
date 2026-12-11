@@ -92,11 +92,11 @@ def inject_console_report_meta(
     config_href: str = "",
 ) -> bytes:
     """Inject console-only <meta> tags and updated layout CSS into served HTML reports."""
-    tags = ['<meta name="mem2-console" content="1">']
+    tags = ['<meta name="mem-eval-workbench" content="1">']
     if route:
-        tags.append(f'<meta name="mem2-console-route" content="{route}">')
+        tags.append(f'<meta name="mem-eval-console-route" content="{route}">')
     if task_id and re.fullmatch(r"[a-f0-9]{32}", task_id):
-        tags.append(f'<meta name="mem2-console-task" content="{task_id}">')
+        tags.append(f'<meta name="mem-eval-console-task" content="{task_id}">')
     if config_href:
         if b'id="q-detail-table"' in raw and _REPORT_LAYOUT not in raw:
             head, end, body = raw.partition(b"</head>")

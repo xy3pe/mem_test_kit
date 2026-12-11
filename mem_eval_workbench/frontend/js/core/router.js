@@ -1,4 +1,4 @@
-// Hash router, navigation state sync, legacy route redirects, and dirty-form guard.
+// Hash router, navigation state sync, and dirty-form guard.
 import { peekTaskCache, readViewCache } from "./cache.js";
 import { btn, empty, escapeHTML } from "./dom.js";
 import { clearScheduledPoll, getMain, state, stopLiveClockTicker } from "./state.js";
@@ -38,17 +38,6 @@ export function resolveNavSection(page) {
   return "tasks";
 }
 
-export function redirectLegacyRoute(page, id, query) {
-  if (page === "reports") return "#/tasks";
-  if (page === "config" || page === "copy") {
-    const params = new URLSearchParams(query || "");
-    if (id) return `#/configs?profile=${encodeURIComponent(id)}`;
-    if (params.get("subject")) return `#/profile-new?subject=${encodeURIComponent(params.get("subject"))}`;
-    return "#/configs";
-  }
-  return null;
-}
-
 export function createRouter({ handlers, getDefaults }) {
   let lastHash = location.hash;
   let skipGuardOnce = false;
@@ -73,12 +62,6 @@ export function createRouter({ handlers, getDefaults }) {
 
     const gen = ++state.generation;
     const { page, id, query, routeKey } = parseHashRoute(location.hash);
-
-    const legacyTarget = redirectLegacyRoute(page, id, query);
-    if (legacyTarget) {
-      history.replaceState(null, "", legacyTarget);
-      return route(opts);
-    }
 
     main.classList.toggle("is-inspector-page", page === "storage");
     document.body.classList.toggle("is-inspector-page", page === "storage");
@@ -127,7 +110,7 @@ export function createRouter({ handlers, getDefaults }) {
   function start() {
     state.routeFn = route;
     window.addEventListener("storage", (event) => {
-      if (event.key === "mem2.profile.saved") document.getElementById("sp-refresh")?.click();
+      if (event.key === "mem_eval.profile.saved") document.getElementById("sp-refresh")?.click();
     });
     window.addEventListener("beforeunload", (ev) => {
       if (state.activeFormDirtyCheck?.()) {

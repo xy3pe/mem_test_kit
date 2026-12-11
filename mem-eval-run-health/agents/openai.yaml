@@ -1,0 +1,4 @@
+interface:
+  display_name: "Mem Eval Run Health"
+  short_description: "Summarize Mem Eval run and proxy health"
+  default_prompt: "Use $mem-eval-run-health to check the latest Mem Eval run and rolling LLM proxy health."

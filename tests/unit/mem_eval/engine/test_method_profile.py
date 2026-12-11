@@ -276,7 +276,7 @@ class CanonicalMethodProfileTests(unittest.TestCase):
                 }
             )
 
-    def test_open_schema_allows_future_mem2_params_but_rejects_deployment_and_secrets(self) -> None:
+    def test_open_schema_allows_future_sut_params_but_rejects_deployment_and_secrets(self) -> None:
         res = cmp_mod.resolve_canonical_method(
             {
                 "base_preset": "baseline_top50",

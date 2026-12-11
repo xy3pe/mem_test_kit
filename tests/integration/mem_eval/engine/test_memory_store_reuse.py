@@ -49,7 +49,7 @@ class MemoryStoreReusePipelineTests(MemoryStoreReuseTestCase):
         self.assertEqual(harness.seen_persisted_units[0]["id"], "unit-1")
         self.assertIn("127.0.0.1:6379/3", os.environ["REDIS_URL"])
         self.assertEqual(os.environ["ES_FULLTEXT_INDEX"], "baseline_l2")
-        self.assertEqual(os.environ["MEM2_MILVUS_COLLECTION"], "baseline_c2")
+        self.assertEqual(os.environ["MEM_EVAL_MILVUS_COLLECTION"], "baseline_c2")
         self.assertEqual(
             treatment_store.list_events("treatment-run", "memory_store.allocated"),
             (),
@@ -96,7 +96,7 @@ class MemoryStoreReusePipelineTests(MemoryStoreReuseTestCase):
                 {
                     "redis": os.environ["REDIS_URL"],
                     "es": os.environ["ES_FULLTEXT_INDEX"],
-                    "milvus": os.environ["MEM2_MILVUS_COLLECTION"],
+                    "milvus": os.environ["MEM_EVAL_MILVUS_COLLECTION"],
                 }
             )
             return sentinel

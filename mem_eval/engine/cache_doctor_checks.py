@@ -88,7 +88,7 @@ def iter_audit_files(paths: Sequence[str | Path]) -> list[Path]:
 
 
 def open_readonly_cache(cache_db: str | Path) -> tuple[sqlite3.Connection, bool]:
-    """Open SQLite cache strictly read-only and detect v2 provenance columns."""
+    """Open SQLite cache strictly read-only and detect provenance columns."""
     path = Path(cache_db).resolve()
     if not path.is_file():
         raise FileNotFoundError(f"cache database not found: {path}")

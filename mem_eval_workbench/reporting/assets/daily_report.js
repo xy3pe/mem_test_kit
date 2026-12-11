@@ -330,7 +330,7 @@
     });
   });
 
-  window.__mem2ReportSync = { collectMatchedUniqueQids: collectMatchedUniqueQids, syncReevalButton: syncReevalButton };
+  window.__memEvalReportSync = { collectMatchedUniqueQids: collectMatchedUniqueQids, syncReevalButton: syncReevalButton };
   setView('overview');
   applyFilters();
 })();

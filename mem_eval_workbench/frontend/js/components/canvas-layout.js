@@ -332,7 +332,7 @@ export function mountCanvasSplitters(shell) {
     const side = handle.dataset.sidebar;
     const direction = side === "library" ? 1 : -1;
     handle.setAttribute("aria-controls", shell.querySelector(".flow-" + side).id);
-    const key = "mem2.plugin-canvas.width." + side;
+    const key = "mem_eval.plugin-canvas.width." + side;
     let preferred;
     let gesture;
     try { preferred = JSON.parse(localStorage.getItem(key)); } catch { /* ignore */ }

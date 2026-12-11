@@ -1,4 +1,4 @@
-"""QA cutoff replay source preparation, execution, and reporting."""
+"""QA cutoff replay execution and reporting."""
 
 from __future__ import annotations
 
@@ -52,30 +52,17 @@ from mem_eval.engine.replay.report_render import (
     render_report_json,
     write_replay_export_artifacts,
 )
-from mem_eval.engine.replay.source import (
-    LEGACY_SOURCE_SCHEMA_VERSION,
-    QA_REPLAY_SOURCE_SCHEMA_VERSION,
-    REPLAY_SOURCE_REPORT_SCHEMA,
-    QASourceMigrationError,
-    QASourceMigrationSummary,
-    prepare_qa_replay_source,
-)
 
 __all__ = [
     "CSV_FIELDS",
-    "LEGACY_SOURCE_SCHEMA_VERSION",
     "QA_REPLAY_EXPORT_REPORT_KIND",
     "QA_REPLAY_EXPORT_SCHEMA_VERSION",
-    "QA_REPLAY_SOURCE_SCHEMA_VERSION",
-    "REPLAY_SOURCE_REPORT_SCHEMA",
     "QACutoffReplayError",
     "QACutoffReplayOutcome",
     "QACutoffReplayRequest",
     "QAReplayExportResult",
     "QAReplayReportBundle",
     "QAReplayReportError",
-    "QASourceMigrationError",
-    "QASourceMigrationSummary",
     "RankedReplaySource",
     "ReplayCase",
     "ReplayCaseExecution",
@@ -99,7 +86,6 @@ __all__ = [
     "load_replay_data",
     "load_retrieval_snapshot",
     "parse_cutoffs",
-    "prepare_qa_replay_source",
     "ranked_event_sessions",
     "render_csv",
     "render_details_jsonl",

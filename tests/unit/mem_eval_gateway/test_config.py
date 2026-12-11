@@ -63,7 +63,7 @@ def llm_config(revision: int = 1) -> dict[str, Any]:
         "quota_reset_timezone": "Asia/Shanghai",
         "quota_fallback_probe_interval_seconds": 3600,
         "cache_mode": "read-write",
-        "cache_path": "/tmp/mem2-phase4-cache.sqlite3",
+        "cache_path": "/tmp/mem-eval-cache.sqlite3",
         "cache_reader_connections": 2,
         "cache_writer_queue_size": 2048,
         "cache_zlib_level": 3,

@@ -63,14 +63,14 @@ def tagged(
     cache_action: str = "default",
     cache_key_sha256: str = "",
 ) -> HttpResponse:
-    """Return a copy of ``response`` annotated with Mem2 cache status headers."""
+    """Return a copy of ``response`` annotated with Mem Eval cache status headers."""
     headers = {
         **response.headers,
-        "X-Mem2-Cache-Status": status,
-        "X-Mem2-Cache-Action": cache_action,
+        "X-MemEval-Cache-Status": status,
+        "X-MemEval-Cache-Action": cache_action,
     }
     if cache_key_sha256:
-        headers["X-Mem2-Cache-Key-Sha256"] = cache_key_sha256
+        headers["X-MemEval-Cache-Key-Sha256"] = cache_key_sha256
     if isinstance(response, HttpResponse):
         return HttpResponse(
             response.status_code,
@@ -196,15 +196,17 @@ def resolve_llm_cache_state(
     row: dict[str, Any],
 ) -> tuple[Any, str, str, HttpResponse | None]:
     """Validate cache headers and derive the endpoint-agnostic cache identity."""
-    profile = str(headers.get("X-Mem2-Cache-Profile") or "").strip()
-    cache_action = str(headers.get("X-Mem2-Cache-Action") or "default").strip().lower() or "default"
+    profile = str(headers.get("X-MemEval-Cache-Profile") or "").strip()
+    cache_action = (
+        str(headers.get("X-MemEval-Cache-Action") or "default").strip().lower() or "default"
+    )
     if cache_action not in {"default", "bypass", "refresh"}:
         row["bypass"] = 1
         err = tagged(
             error_response(
                 "invalid_cache_action",
                 status_code=400,
-                message=f"unknown X-Mem2-Cache-Action value {cache_action!r}",
+                message=f"unknown X-MemEval-Cache-Action value {cache_action!r}",
             ),
             "bypass",
             cache_action=cache_action,

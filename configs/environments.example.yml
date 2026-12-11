@@ -18,8 +18,8 @@ python_envs:
     optional: true
 
 backends:
-  "agent-memory-daily-backends:v2":
-    name: 日评检索后端 (v2)
+  "mem-eval-backends:latest":
+    name: 日评检索后端
     subjects: [agent_memory]
   sqlite:
     name: 原生 SQLite（无需镜像）

@@ -62,7 +62,7 @@ export function renderQuestions({ onLoadRecord, onJumpVerify }) {
     headBtn.addEventListener("click", () => {
       st.openQuestionId = st.openQuestionId === q.query_id ? "" : q.query_id;
       if (st.openQuestionId && window.parent && window.parent !== window) {
-        try { window.parent.postMessage({ type: "mem2-inspector-question", queryId: st.openQuestionId }, location.origin); } catch { /* ignore */ }
+        try { window.parent.postMessage({ type: "mem-eval-inspector-question", queryId: st.openQuestionId }, location.origin); } catch { /* ignore */ }
       }
       resetDetail(onLoadRecord);
       renderQuestions({ onLoadRecord, onJumpVerify });

@@ -44,7 +44,7 @@ class EmbeddingGatewayTests(unittest.TestCase):
         self.runtime = EmbeddingGatewayRuntime(
             GatewayRuntimeSettings(
                 upstream_url=f"{self.upstream.url}/embeddings",
-                local_tokens=["mem2-local"],
+                local_tokens=["mem-eval-local"],
                 config_path=self.config_path,
                 state_file=self.root / "state.json",
                 audit_jsonl=self.root / "audit.jsonl",
@@ -70,9 +70,9 @@ class EmbeddingGatewayTests(unittest.TestCase):
             f"{self.url}/v1/embeddings",
             content=payload,
             headers={
-                "Authorization": "Bearer mem2-local",
+                "Authorization": "Bearer mem-eval-local",
                 "Content-Type": "application/json",
-                "X-Mem2-Request-Timeout-Ms": "5000",
+                "X-MemEval-Request-Timeout-Ms": "5000",
             },
             timeout=6,
         )

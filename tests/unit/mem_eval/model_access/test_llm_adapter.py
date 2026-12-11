@@ -63,7 +63,7 @@ class ScriptedTransport:
             status_code=200,
             headers={
                 "content-type": "application/json",
-                "x-mem2-cache-status": "miss",
+                "x-memeval-cache-status": "miss",
             },
             body=json.dumps(
                 {
@@ -195,7 +195,7 @@ class ExtractPassthroughAdapterTests(unittest.TestCase):
         self.assertEqual(result.attempts, 1)
         self.assertEqual(len(transport.calls), 1)
         call = transport.calls[0]
-        self.assertEqual(call["headers"]["X-Mem2-Cache-Profile"], "exact-chat-v1")
+        self.assertEqual(call["headers"]["X-MemEval-Cache-Profile"], "exact-chat-v1")
         self.assertEqual(
             call["payload"]["messages"][1]["content"],
             f"ID 1: ticket log [ID: {UUID_A}]",
@@ -226,9 +226,11 @@ class ExtractPassthroughAdapterTests(unittest.TestCase):
             )
             result = adapter.chat_result([{"role": "user", "content": "extract this"}])
             self.assertEqual(result.attempts, 2)
-            self.assertEqual(transport.calls[0]["headers"]["X-Mem2-Cache-Action"], "default")
-            self.assertEqual(transport.calls[1]["headers"]["X-Mem2-Cache-Action"], "refresh")
-            self.assertEqual(transport.calls[1]["headers"]["X-Mem2-Cache-Profile"], "exact-chat-v1")
+            self.assertEqual(transport.calls[0]["headers"]["X-MemEval-Cache-Action"], "default")
+            self.assertEqual(transport.calls[1]["headers"]["X-MemEval-Cache-Action"], "refresh")
+            self.assertEqual(
+                transport.calls[1]["headers"]["X-MemEval-Cache-Profile"], "exact-chat-v1"
+            )
 
             fail_audit = Path(tmp) / "fail_audit.jsonl"
             fail_transport = ScriptedTransport(["still-not-json", "still-bad"])

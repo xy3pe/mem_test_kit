@@ -134,9 +134,9 @@ class EmbeddingCall:
                 headers={
                     "Authorization": f"Bearer {self._config.api_key}",
                     "Content-Type": "application/json",
-                    "X-Mem2-Correlation-Id": meta.context.correlation_id,
-                    "X-Mem2-Stage": "embedding",
-                    "X-Mem2-Request-Timeout-Ms": str(max(1, math.ceil(timeout * 1000))),
+                    "X-MemEval-Correlation-Id": meta.context.correlation_id,
+                    "X-MemEval-Stage": "embedding",
+                    "X-MemEval-Request-Timeout-Ms": str(max(1, math.ceil(timeout * 1000))),
                 },
                 payload=payload,
                 timeout=timeout,

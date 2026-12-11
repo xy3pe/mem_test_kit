@@ -62,7 +62,7 @@ def _add_worker_parser(sub: argparse._SubParsersAction) -> None:
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="mem-workbench",
-        description="Mem2 Evaluation Workbench FastAPI 服务与任务执行器",
+        description="Mem Eval Workbench FastAPI 服务与任务执行器",
     )
     sub = parser.add_subparsers(dest="action", required=True)
     _add_serve_parser(sub)

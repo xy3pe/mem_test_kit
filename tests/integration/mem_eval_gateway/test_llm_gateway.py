@@ -54,7 +54,7 @@ def config(
         "quota_reset_timezone": "Asia/Shanghai",
         "quota_fallback_probe_interval_seconds": 3600,
         "cache_mode": "bypass",
-        "cache_path": "/tmp/mem2-test-cache.sqlite3",
+        "cache_path": "/tmp/mem-eval-test-cache.sqlite3",
         "cache_reader_connections": 2,
         "cache_writer_queue_size": 2048,
         "cache_zlib_level": 3,
@@ -87,7 +87,7 @@ class LLMGatewayTests(unittest.TestCase):
         )
         self.runtime = LLMGatewayRuntime(
             GatewayRuntimeSettings(
-                local_tokens=["mem2-extract", "mem2-qa"],
+                local_tokens=["mem-eval-extract", "mem-eval-qa"],
                 config_path=self.config_path,
                 state_file=self.root / "state.json",
                 audit_jsonl=self.root / "audit.jsonl",
@@ -109,17 +109,17 @@ class LLMGatewayTests(unittest.TestCase):
         self.thread.join(timeout=2)
         self.runtime.close()
 
-    def post(self, body_bytes: bytes, token: str = "mem2-extract") -> httpx.Response:
+    def post(self, body_bytes: bytes, token: str = "mem-eval-extract") -> httpx.Response:
         return httpx.post(
             f"{self.url}/v1/chat/completions",
             content=body_bytes,
             headers={
                 "Authorization": f"Bearer {token}",
                 "Content-Type": "application/json",
-                "X-Mem2-Correlation-Id": "corr",
-                "X-Mem2-Cache-Profile": "exact-chat-v1",
-                "X-Mem2-Stage": "extract",
-                "X-Mem2-Request-Timeout-Ms": "5000",
+                "X-MemEval-Correlation-Id": "corr",
+                "X-MemEval-Cache-Profile": "exact-chat-v1",
+                "X-MemEval-Stage": "extract",
+                "X-MemEval-Request-Timeout-Ms": "5000",
             },
             timeout=6,
         )
@@ -134,7 +134,7 @@ class LLMGatewayTests(unittest.TestCase):
         response = self.post(raw_payload)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.content, response_body)
-        self.assertEqual(response.headers["X-Mem2-Cache-Status"], "bypass")
+        self.assertEqual(response.headers["X-MemEval-Cache-Status"], "bypass")
         self.assertEqual(len(self.upstream.requests), 1)
         self.assertEqual(json.loads(self.upstream.requests[0]["body"]), json.loads(raw_payload))
         self.assertEqual(self.upstream.requests[0]["headers"]["Authorization"], "Bearer key-a")
@@ -356,7 +356,7 @@ class LLMGatewayTests(unittest.TestCase):
         self.assertEqual(unauthorized.status_code, 401)
         metrics = httpx.get(
             f"{self.url}/metrics",
-            headers={"Authorization": "Bearer mem2-qa"},
+            headers={"Authorization": "Bearer mem-eval-qa"},
             timeout=2,
         )
         self.assertEqual(metrics.status_code, 200)
@@ -368,9 +368,9 @@ class LLMGatewayTests(unittest.TestCase):
             f"{self.url}/v1/chat/completions",
             content=payload(),
             headers={
-                "Authorization": "Bearer mem2-extract",
+                "Authorization": "Bearer mem-eval-extract",
                 "Content-Type": "application/json",
-                "X-Mem2-Request-Timeout-Ms": "not-a-number",
+                "X-MemEval-Request-Timeout-Ms": "not-a-number",
             },
             timeout=2,
         )

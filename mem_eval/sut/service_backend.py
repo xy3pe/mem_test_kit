@@ -81,7 +81,7 @@ class NativeSUTBackend:
             "kind": kind,
             "repository": REPOSITORIES[kind],
             "commit": COMMITS[kind],
-            "adapter_contract": "mem2-sut-v1",
+            "adapter_contract": "mem-eval-sut-v1",
             "semantic_config_sha256": canonical_sha256(self.semantics),
         }
         self.journal = SUTJournal(config.root)

@@ -119,8 +119,8 @@ class EmbeddingCallTests(unittest.TestCase):
         result = self.execute(transport)
         self.assertEqual(result.vectors, [[1, 2, 3], [4, 5, 6]])
         self.assertNotIn("dimensions", transport.calls[0]["payload"])
-        self.assertEqual(transport.calls[0]["headers"]["X-Mem2-Stage"], "embedding")
-        self.assertEqual(transport.calls[0]["headers"]["X-Mem2-Request-Timeout-Ms"], "5000")
+        self.assertEqual(transport.calls[0]["headers"]["X-MemEval-Stage"], "embedding")
+        self.assertEqual(transport.calls[0]["headers"]["X-MemEval-Request-Timeout-Ms"], "5000")
 
     def test_non_json_overload_is_retried(self) -> None:
         transport = FakeTransport(
@@ -235,12 +235,12 @@ class EmbeddingCallTests(unittest.TestCase):
                         ],
                     },
                     headers={
-                        "x-mem2-cache-status": "hit",
-                        "x-mem2-key-id": "opaque-key",
-                        "x-mem2-key-state": "cache",
-                        "x-mem2-scheduler-reason": "cache_hit",
-                        "x-mem2-admission-wait-ms": "1.250",
-                        "x-mem2-upstream-elapsed-ms": "0",
+                        "x-memeval-cache-status": "hit",
+                        "x-memeval-key-id": "opaque-key",
+                        "x-memeval-key-state": "cache",
+                        "x-memeval-scheduler-reason": "cache_hit",
+                        "x-memeval-admission-wait-ms": "1.250",
+                        "x-memeval-upstream-elapsed-ms": "0",
                     },
                 )
             ]

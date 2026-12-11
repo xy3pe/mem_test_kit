@@ -1,4 +1,4 @@
-# Mem2 Evaluation Kit 编码与工程规范
+# Mem Eval Kit 编码与工程规范
 
 状态：canonical coding standards（永久生效）。
 上游蓝图：[全景工程整改设计方案](engineering-overhaul-design.md)、[工程结构与 Agent 开发约定](engineering-structure.md)。

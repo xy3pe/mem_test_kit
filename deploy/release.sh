@@ -4,7 +4,7 @@ set -euo pipefail
 
 DEPLOY_DIR="${DEPLOY_DIR:-/home/agent-memory/daily-bench/current}"
 TARGET_REF="${1:-origin/master}"
-SERVICE_NAME="${SERVICE_NAME:-mem2-eval-workbench.service}"
+SERVICE_NAME="${SERVICE_NAME:-mem-eval-workbench.service}"
 HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:8744/healthz}"
 READY_URL="${READY_URL:-http://127.0.0.1:8744/readyz}"
 PROBE_RETRIES="${PROBE_RETRIES:-15}"

@@ -28,6 +28,7 @@ _NATIVE_PROFILES: dict[str, str] = {
 def native_semantics(kind: str) -> dict[str, Any]:
     """Return frozen semantic identity mapping for native engine ``kind``."""
     return {
+        # This version is part of the persisted method fingerprint.
         "adapter": "native-suts-v2",
         "kind": kind,
         "commit": COMMITS[kind],

@@ -75,7 +75,7 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
     """Provider-neutral HTTP listener over one GatewayRuntime."""
 
     protocol_version = "HTTP/1.1"
-    server_version = "Mem2Gateway/2.0"
+    server_version = "MemEvalGateway/2.0"
 
     @property
     def runtime(self) -> GatewayRuntime:

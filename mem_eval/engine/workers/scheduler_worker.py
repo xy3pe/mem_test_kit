@@ -84,10 +84,10 @@ class SampleExecutor:
                 "ES_FULLTEXT_INDEX": f"{name}_l2",
                 "ES_FULLTEXT_INDEX_L0": f"{name}_l0",
                 "ES_FULLTEXT_INDEX_L1": f"{name}_l1",
-                "MEM2_MILVUS_COLLECTION": f"{name}_l2",
-                "MEM2_MILVUS_COLLECTION_L0": f"{name}_l0",
-                "MEM2_MILVUS_COLLECTION_L1": f"{name}_l1",
-                "MEM2_MILVUS_URI": milvus_uri,
+                "MEM_EVAL_MILVUS_COLLECTION": f"{name}_l2",
+                "MEM_EVAL_MILVUS_COLLECTION_L0": f"{name}_l0",
+                "MEM_EVAL_MILVUS_COLLECTION_L1": f"{name}_l1",
+                "MEM_EVAL_MILVUS_URI": milvus_uri,
                 "LME_AUDIT_SAMPLE": f"s{job.sample_id:03d}/attempt{job.sample_attempt}",
                 "LME_CLIENT_API_AUDIT_PATH": str(attempt / "api_audit.jsonl"),
                 "LME_CONTENT_POLICY_INCIDENTS_PATH": str(
@@ -294,7 +294,7 @@ class SampleExecutor:
 
 def build_parser() -> argparse.ArgumentParser:
     """Build CLI argument parser for the persistent scheduler worker pool."""
-    parser = argparse.ArgumentParser(description="Mem2 scheduler worker pool")
+    parser = argparse.ArgumentParser(description="Mem Eval scheduler worker pool")
     parser.add_argument("--run-store", required=True)
     parser.add_argument("--artifact-root", required=True)
     parser.add_argument("--run-id", required=True)

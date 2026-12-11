@@ -7,7 +7,7 @@
   var COLORS = ['#ea580c', '#0d9488', '#d97706', '#6366f1', '#db2777', '#0284c7', '#84cc16'];
   var allowServerDiff =
     document.documentElement.classList.contains('is-embed') ||
-    !!document.querySelector('meta[name="mem2-console"]');
+    !!document.querySelector('meta[name="mem-eval-workbench"]');
   var selEl = document.getElementById('sel-filter');
   var incEl = document.getElementById('show-incomplete');
   var autoYEl = document.getElementById('auto-scale-y');
@@ -107,7 +107,7 @@
       var h = Math.ceil(mainEl.offsetTop + mainEl.offsetHeight + 16);
       if (h > 0 && window.parent && window.parent !== window) {
         var targetOrigin = location.origin && location.origin !== 'null' ? location.origin : '*';
-        window.parent.postMessage({ type: 'mem2-daily-trend-height', height: h }, targetOrigin);
+        window.parent.postMessage({ type: 'mem-eval-daily-trend-height', height: h }, targetOrigin);
       }
     } catch (e) {}
   }

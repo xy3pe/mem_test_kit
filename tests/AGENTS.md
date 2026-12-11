@@ -1,16 +1,14 @@
-# Mem2 Tests
+# Mem Eval Tests
 
-当前测试以标准库 `unittest` 为主，顶格文件是从旧结构继承的回归集。目标测试路径镜像
-源码模块；迁移时移动测试和测试名，不保留重复副本。
+测试统一由 pytest 收集，单元测试按三个顶层包镜像组织。
 
-## 目标布局
+## 目录布局
 
 ```text
-tests/unit/evaluation/contracts/
-tests/unit/evaluation/model_access/
-tests/unit/evaluation/storage/
-tests/unit/evaluation/control/
-tests/unit/gateway/
+tests/architecture/
+tests/unit/mem_eval/
+tests/unit/mem_eval_gateway/
+tests/unit/mem_eval_workbench/
 tests/integration/
 tests/e2e/
 ```
@@ -27,15 +25,12 @@ tests/e2e/
 
 ## 运行
 
-所有 Python 测试必须使用根 `AGENTS.md` 定义的 `uv_test` 环境，不得直接调用宿主机
-`python3`、`pip` 或手工创建测试 venv。`uv_test` 固定 Python 3.11，并通过当前
-`FORMAL_BASE_COMMIT` 安装对应 SUT。
+使用 uv 锁定的 Python 3.11 环境。在仓库根目录运行：
 
 ```bash
-uv_test python -m unittest discover -s tests -v
-uv_test python -m unittest discover -s tests/unit/gateway -v
-uv_test python -m unittest discover -s tests/integration/gateway -v
-uv_test python -m pytest template/evaluation/smoke_test
+uv sync --frozen --python 3.11
+bash scripts/check.sh --full
+uv run --offline pytest tests/unit/mem_eval_gateway
 ```
 
 Linux-only nightly launcher 测试在非 Linux 主机上可跳过；不要用 skip 掩盖跨模块回归。

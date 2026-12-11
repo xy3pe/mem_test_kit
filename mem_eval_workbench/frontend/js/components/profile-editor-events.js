@@ -250,7 +250,7 @@ export function bindProfileEditorRuntime(ctx) {
       if (!current()) return;
       setState({ dirty: false });
       state.activeFormDirtyCheck = null;
-      try { localStorage.setItem("mem2.profile.saved", JSON.stringify([saved.id, Date.now()])); } catch { /* ignore */ }
+      try { localStorage.setItem("mem_eval.profile.saved", JSON.stringify([saved.id, Date.now()])); } catch { /* ignore */ }
       notify("已保存记忆方案");
       if (isEdit) await triggerRoute();
       else location.replace("#/profile-edit/" + encodeURIComponent(saved.id));

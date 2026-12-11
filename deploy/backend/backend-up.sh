@@ -2,8 +2,8 @@
 set -euo pipefail
 root="${DAILY_BENCH_ROOT:-/Volumes/data1/agent-memory-daily-bench}"
 mount="$root/data"
-image=agent-memory-daily-backends:v2
-name=agent-memory-daily-backends
+image=mem-eval-backends:latest
+name=mem-eval-backends
 docker_cmd=(docker --context colima-daily-bench)
 if ! "${docker_cmd[@]}" info >/dev/null 2>&1; then
   colima start daily-bench --activate=false --runtime docker --vm-type vz --cpu 4 --memory 6 --disk 36 --mount "$mount:w"

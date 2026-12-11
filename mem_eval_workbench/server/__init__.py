@@ -1,4 +1,4 @@
-"""FastAPI Web Workbench server package for Mem2 Evaluation Kit."""
+"""FastAPI Web Workbench server package for Mem Eval Kit."""
 
 from __future__ import annotations
 

@@ -1,8 +1,8 @@
 // In-memory + sessionStorage stale-while-revalidate view cache.
 
 export const viewCache = new Map();
-export const SESSION_CACHE_PREFIX = "mem2.vc.v1:";
-export const SESSION_DEFAULTS_KEY = "mem2.defaults.v1";
+export const SESSION_CACHE_PREFIX = "mem_eval.vc.v1:";
+export const SESSION_DEFAULTS_KEY = "mem_eval.defaults.v1";
 const SESSION_PERSIST_KEYS = new Set(["tasks", "daily-reports", "profiles"]);
 
 function getStorage(storageOverride) {

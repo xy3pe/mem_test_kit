@@ -34,7 +34,7 @@ def _scope(payload: Mapping[str, Any]) -> SUTScope:
 
 
 class SUTRequestHandler(BaseHTTPRequestHandler):
-    """HTTP JSON-RPC handler exposing ``mem2-sut-v1`` over a ``MemorySUT`` backend."""
+    """HTTP JSON-RPC handler exposing ``mem-eval-sut-v1`` over a ``MemorySUT`` backend."""
 
     backend: MemorySUT
     token: str = ""

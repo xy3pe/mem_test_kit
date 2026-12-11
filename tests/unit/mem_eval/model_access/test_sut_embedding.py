@@ -59,7 +59,7 @@ class NativeEmbeddingTests(unittest.TestCase):
                 HttpResponse(503, {}, b'{"error":{"message":"transient"}}'),
                 HttpResponse(
                     200,
-                    {"X-Mem2-Cache-Status": "hit"},
+                    {"X-MemEval-Cache-Status": "hit"},
                     json.dumps(
                         {
                             "data": [{"index": 0, "embedding": [1, 2]}],

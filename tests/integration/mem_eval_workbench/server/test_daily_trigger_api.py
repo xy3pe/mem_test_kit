@@ -283,7 +283,7 @@ def test_daily_runs_forwards_flags_alerts_and_launch_suite_synthesizes_yaml(
         "/api/alerts/policy",
         json={
             "enabled": True,
-            "webhook_url": "https://hooks.example.invalid/mem2",
+            "webhook_url": "https://hooks.example.invalid/mem-eval",
             "max_score_drop_pct": 2.5,
             "max_retrieval_p95_increase_pct": 20.0,
             "notify_on_judge_change": True,
@@ -312,7 +312,7 @@ def test_daily_runs_forwards_flags_alerts_and_launch_suite_synthesizes_yaml(
         assert "--sampling-preset" in cmd and "smoke_8" in cmd
         assert "--sut-repo" in cmd and "https://gitcode.com/fork/agent-memory.git" in cmd
         assert "--sut-ref" in cmd and "feat/demo" in cmd
-        assert env["DAILY_NOTIFY_WEBHOOK_URL"] == "https://hooks.example.invalid/mem2"
+        assert env["DAILY_NOTIFY_WEBHOOK_URL"] == "https://hooks.example.invalid/mem-eval"
 
     profiles = client.get("/api/system-profiles").json()["profiles"]
     p1_id, p2_id = profiles[0]["id"], profiles[1]["id"]

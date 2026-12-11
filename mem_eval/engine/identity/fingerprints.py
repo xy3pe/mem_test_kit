@@ -35,7 +35,7 @@ MUTABLE_OVERLAY_FILES: set[str] = {
     "configs/local.env",
 }
 
-KEY_POOL_HMAC_LABEL = b"mem2-lme-runtime-policy-v1"
+KEY_POOL_HMAC_LABEL = b"mem-eval-runtime-policy-v1"
 
 _RUNTIME_GLOBAL_PREFIXES: tuple[str, ...] = (
     "construction_llm_",

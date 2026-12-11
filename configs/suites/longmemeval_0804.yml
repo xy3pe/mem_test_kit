@@ -148,8 +148,8 @@ memory_api:
     default:
       target: milvus
       params:
-        uri: "${MEM2_MILVUS_URI:-./longmemeval_0804_milvus.db}"
-        collection: "${MEM2_MILVUS_COLLECTION:-longmemeval_0804_vectors}"
+        uri: "${MEM_EVAL_MILVUS_URI:-./longmemeval_0804_milvus.db}"
+        collection: "${MEM_EVAL_MILVUS_COLLECTION:-longmemeval_0804_vectors}"
         dim: 1024
         # pymilvus 3.0 / Milvus Lite returns COSINE *distance* (0 is identical),
         # while Mem2.0 treats vector scores as higher-is-better.  BGE-M3 emits
@@ -163,16 +163,16 @@ memory_api:
     layers_l0:
       target: milvus
       params:
-        uri: "${MEM2_MILVUS_URI:-./longmemeval_0804_milvus.db}"
-        collection: "${MEM2_MILVUS_COLLECTION_L0:-longmemeval_0804_vectors_l0}"
+        uri: "${MEM_EVAL_MILVUS_URI:-./longmemeval_0804_milvus.db}"
+        collection: "${MEM_EVAL_MILVUS_COLLECTION_L0:-longmemeval_0804_vectors_l0}"
         dim: 1024
         metric_type: IP
         consistency_level: Session
     layers_l1:
       target: milvus
       params:
-        uri: "${MEM2_MILVUS_URI:-./longmemeval_0804_milvus.db}"
-        collection: "${MEM2_MILVUS_COLLECTION_L1:-longmemeval_0804_vectors_l1}"
+        uri: "${MEM_EVAL_MILVUS_URI:-./longmemeval_0804_milvus.db}"
+        collection: "${MEM_EVAL_MILVUS_COLLECTION_L1:-longmemeval_0804_vectors_l1}"
         dim: 1024
         metric_type: IP
         consistency_level: Session

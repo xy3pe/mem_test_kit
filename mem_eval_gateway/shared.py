@@ -10,18 +10,18 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-CACHE_STATUS_HEADER = "X-Mem2-Cache-Status"
-CACHE_PROFILE_HEADER = "X-Mem2-Cache-Profile"
-CACHE_ACTION_HEADER = "X-Mem2-Cache-Action"
-CACHE_KEY_SHA256_HEADER = "X-Mem2-Cache-Key-Sha256"
-CORRELATION_ID_HEADER = "X-Mem2-Correlation-Id"
-STAGE_HEADER = "X-Mem2-Stage"
-REQUEST_TIMEOUT_HEADER = "X-Mem2-Request-Timeout-Ms"
-KEY_ID_HEADER = "X-Mem2-Key-Id"
-KEY_STATE_HEADER = "X-Mem2-Key-State"
-ADMISSION_WAIT_HEADER = "X-Mem2-Admission-Wait-Ms"
-UPSTREAM_ELAPSED_HEADER = "X-Mem2-Upstream-Elapsed-Ms"
-SCHEDULER_REASON_HEADER = "X-Mem2-Scheduler-Reason"
+CACHE_STATUS_HEADER = "X-MemEval-Cache-Status"
+CACHE_PROFILE_HEADER = "X-MemEval-Cache-Profile"
+CACHE_ACTION_HEADER = "X-MemEval-Cache-Action"
+CACHE_KEY_SHA256_HEADER = "X-MemEval-Cache-Key-Sha256"
+CORRELATION_ID_HEADER = "X-MemEval-Correlation-Id"
+STAGE_HEADER = "X-MemEval-Stage"
+REQUEST_TIMEOUT_HEADER = "X-MemEval-Request-Timeout-Ms"
+KEY_ID_HEADER = "X-MemEval-Key-Id"
+KEY_STATE_HEADER = "X-MemEval-Key-State"
+ADMISSION_WAIT_HEADER = "X-MemEval-Admission-Wait-Ms"
+UPSTREAM_ELAPSED_HEADER = "X-MemEval-Upstream-Elapsed-Ms"
+SCHEDULER_REASON_HEADER = "X-MemEval-Scheduler-Reason"
 
 CACHE_ACTIONS = frozenset({"default", "bypass", "refresh"})
 
@@ -79,7 +79,7 @@ def bearer_token(headers: Mapping[str, str]) -> str:
 
 
 def request_timeout_seconds(headers: Mapping[str, str], default_seconds: float) -> float:
-    """Parse X-Mem2-Request-Timeout-Ms or fall back to positive default_seconds."""
+    """Parse X-MemEval-Request-Timeout-Ms or fall back to positive default_seconds."""
     raw = str(headers.get(REQUEST_TIMEOUT_HEADER, "")).strip()
     if not raw:
         if default_seconds <= 0:
@@ -145,7 +145,7 @@ def request_stage(headers: Mapping[str, str]) -> str:
 
 
 def parse_cache_action(headers: Mapping[str, str]) -> str:
-    """Parse X-Mem2-Cache-Action (default | bypass | refresh), fail-closed on unknown values."""
+    """Parse X-MemEval-Cache-Action (default | bypass | refresh), fail-closed on unknown values."""
     raw = str(headers.get(CACHE_ACTION_HEADER, "")).strip().lower()
     if not raw:
         return "default"

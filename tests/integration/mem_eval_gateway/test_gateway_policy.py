@@ -54,7 +54,7 @@ def llm_config(revision: int) -> dict[str, Any]:
         "quota_reset_timezone": "Asia/Shanghai",
         "quota_fallback_probe_interval_seconds": 3600,
         "cache_mode": "bypass",
-        "cache_path": "/tmp/mem2-policy-cache.sqlite3",
+        "cache_path": "/tmp/mem-eval-policy-cache.sqlite3",
         "cache_reader_connections": 2,
         "cache_writer_queue_size": 2048,
         "cache_zlib_level": 3,
@@ -76,7 +76,7 @@ class GatewayPolicyControlTests(unittest.TestCase):
         self.addCleanup(self.upstream.close)
         self.runtime = LLMGatewayRuntime(
             GatewayRuntimeSettings(
-                local_tokens=["mem2-extract", "mem2-qa"],
+                local_tokens=["mem-eval-extract", "mem-eval-qa"],
                 config_path=self.config_path,
                 state_file=self.root / "runtime/llm-state.json",
                 audit_jsonl=self.root / "runtime/llm-audit.jsonl",
@@ -100,14 +100,14 @@ class GatewayPolicyControlTests(unittest.TestCase):
                             "url": f"http://127.0.0.1:{self.server.server_port}",
                             "pid_file": str(self.root / "runtime/llm.pid"),
                             "log_file": str(self.root / "runtime/llm.log"),
-                            "local_tokens": ["mem2-extract", "mem2-qa"],
+                            "local_tokens": ["mem-eval-extract", "mem-eval-qa"],
                         },
                         "embedding": {
                             "config_file": str(self.root / "runtime/embedding.json"),
                             "url": "http://127.0.0.1:1",
                             "pid_file": str(self.root / "runtime/embedding.pid"),
                             "log_file": str(self.root / "runtime/embedding.log"),
-                            "local_tokens": ["mem2-local"],
+                            "local_tokens": ["mem-eval-local"],
                         },
                     },
                 }

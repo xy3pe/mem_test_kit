@@ -1,4 +1,4 @@
-"""Strict HTTP client for the mem2-sut-v1 protocol."""
+"""Strict HTTP client for the mem-eval-sut-v1 protocol."""
 
 from __future__ import annotations
 
@@ -235,7 +235,7 @@ def _parse_response(
 
 
 class HTTPMemorySUT:
-    """Strict ``mem2-sut-v1`` HTTP client implementing ``MemorySUT``."""
+    """Strict ``mem-eval-sut-v1`` HTTP client implementing ``MemorySUT``."""
 
     def __init__(
         self,

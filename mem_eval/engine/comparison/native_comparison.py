@@ -149,12 +149,10 @@ def _verify_qa_parity(source_state: Path, memory_config: Path) -> None:
     deployment_root = source_state.parent / "deployment"
     for module in _PROMPT_MODULES:
         current = Path(str(module.__file__)).resolve()
-        rel_v2 = current.relative_to(_REPO_ROOT)
-        candidate = deployment_root / rel_v2
-        if not candidate.is_file():
-            candidate = deployment_root / "evaluation" / current.relative_to(_PKG_ROOT)
+        rel_path = current.relative_to(_REPO_ROOT)
+        candidate = deployment_root / rel_path
         if current.read_bytes() != candidate.read_bytes():
-            raise ValueError(f"Answer/Judge prompt code differs from A/B/C: {rel_v2}")
+            raise ValueError(f"Answer/Judge prompt code differs from A/B/C: {rel_path}")
 
 
 def _build_smoke_selection(

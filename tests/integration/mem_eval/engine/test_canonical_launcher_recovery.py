@@ -294,7 +294,7 @@ class CanonicalLauncherRecoveryTests(unittest.TestCase):
                         attempt=1,
                     )
                 )
-                l2_col = env["MEM2_MILVUS_COLLECTION"]
+                l2_col = env["MEM_EVAL_MILVUS_COLLECTION"]
 
                 # Not settled while history_build is queued/running or queries remain queued.
                 self.assertFalse(launcher.scheduler.is_history_settled(history.history_id))

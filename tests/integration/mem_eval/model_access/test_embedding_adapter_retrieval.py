@@ -111,7 +111,7 @@ class EmbeddingAdapterRetrievalTests(unittest.TestCase):
         self.assertEqual(result.vectors, [[0.1, 0.2, 0.3]])
         self.assertEqual(len(_EmbeddingHandler.calls), 1)
         self.assertEqual(_EmbeddingHandler.calls[0]["path"], "/v1/embeddings")
-        self.assertEqual(_EmbeddingHandler.calls[0]["headers"]["X-Mem2-Stage"], "embedding")
+        self.assertEqual(_EmbeddingHandler.calls[0]["headers"]["X-MemEval-Stage"], "embedding")
 
     def test_simple_query_parser_uses_official_embed_query_contract(self) -> None:
         pytest.importorskip("jiuwen_memory")

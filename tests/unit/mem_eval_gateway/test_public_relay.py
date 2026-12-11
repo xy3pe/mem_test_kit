@@ -74,7 +74,7 @@ class PublicRelayConfigTests(unittest.TestCase):
                 "Accept": "text/event-stream",
                 "User-Agent": "relay-test",
                 "Cookie": "session=secret",
-                "X-Mem2-Cache-Profile": "extract-v1",
+                "X-MemEval-Cache-Profile": "extract-v1",
             }
         )
         self.assertEqual(headers["Authorization"], "Bearer caller-key")
@@ -82,7 +82,7 @@ class PublicRelayConfigTests(unittest.TestCase):
         self.assertEqual(headers["Accept"], "text/event-stream")
         self.assertEqual(headers["User-Agent"], "relay-test")
         self.assertNotIn("Cookie", headers)
-        self.assertNotIn("X-Mem2-Cache-Profile", headers)
+        self.assertNotIn("X-MemEval-Cache-Profile", headers)
 
     def test_audit_never_contains_authorization_value_or_digest(self) -> None:
         config = parse_relay_config(relay_config())

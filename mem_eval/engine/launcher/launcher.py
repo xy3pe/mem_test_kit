@@ -306,11 +306,11 @@ class CanonicalLauncher:
             if history_id in self._loaded_reused_histories:
                 return
             self._milvus_releaser.ensure_loaded(
-                env.get("MEM2_MILVUS_URI", ""),
+                env.get("MEM_EVAL_MILVUS_URI", ""),
                 (
-                    env.get("MEM2_MILVUS_COLLECTION", ""),
-                    env.get("MEM2_MILVUS_COLLECTION_L0", ""),
-                    env.get("MEM2_MILVUS_COLLECTION_L1", ""),
+                    env.get("MEM_EVAL_MILVUS_COLLECTION", ""),
+                    env.get("MEM_EVAL_MILVUS_COLLECTION_L0", ""),
+                    env.get("MEM_EVAL_MILVUS_COLLECTION_L1", ""),
                 ),
             )
             self._loaded_reused_histories.add(history_id)
@@ -332,11 +332,11 @@ class CanonicalLauncher:
             attempt=job.lease_epoch,
         )
         self._milvus_releaser.release(
-            env.get("MEM2_MILVUS_URI", ""),
+            env.get("MEM_EVAL_MILVUS_URI", ""),
             (
-                env.get("MEM2_MILVUS_COLLECTION", ""),
-                env.get("MEM2_MILVUS_COLLECTION_L0", ""),
-                env.get("MEM2_MILVUS_COLLECTION_L1", ""),
+                env.get("MEM_EVAL_MILVUS_COLLECTION", ""),
+                env.get("MEM_EVAL_MILVUS_COLLECTION_L0", ""),
+                env.get("MEM_EVAL_MILVUS_COLLECTION_L1", ""),
             ),
         )
 

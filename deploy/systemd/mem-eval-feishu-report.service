@@ -1,0 +1,18 @@
+[Unit]
+Description=Mem Eval scheduled report delivery to Feishu
+After=network-online.target
+
+[Service]
+WorkingDirectory=/home/agent-memory/daily-bench/current
+ExecStart=/home/agent-memory/daily-bench/current/.venv/bin/python -B -m mem_eval_workbench.daily.feishu_report_webhook
+EnvironmentFile=/etc/mem-eval-feishu-report/notify.env
+LoadCredential=webhook:/etc/mem-eval-feishu-report/webhook
+DynamicUser=yes
+ProtectHome=read-only
+ProtectSystem=strict
+NoNewPrivileges=yes
+PrivateTmp=yes
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

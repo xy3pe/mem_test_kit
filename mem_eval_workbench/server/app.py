@@ -159,7 +159,7 @@ def create_app(config: WorkbenchConfig) -> FastAPI:
                 scheduler.stop()
 
     app = FastAPI(
-        title="Mem2 Evaluation Workbench",
+        title="Mem Eval Workbench",
         version="2.0.0",
         lifespan=lifespan,
     )

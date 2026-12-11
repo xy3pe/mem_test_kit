@@ -22,7 +22,7 @@ function renderEnvTables(catalog) {
     .map(([id, b]) => {
       const readyTxt = b.local_ready === true ? "已就绪" : b.local_ready === false ? "未拉取" : "状态未知";
       const readyCls = b.local_ready === true ? "succeeded" : b.local_ready === false ? "failed" : "";
-      return `<span class="env-image-pill"><code>${escapeHTML(id)}</code>${dockerBackends.length > 1 && id.includes(":v2") ? '<span class="source-tag routine">推荐</span>' : ""}<span class="badge ${readyCls}">${readyTxt}</span></span>`;
+      return `<span class="env-image-pill"><code>${escapeHTML(id)}</code><span class="badge ${readyCls}">${readyTxt}</span></span>`;
     })
     .join("");
   const backendsHtml = dockerBackends.length

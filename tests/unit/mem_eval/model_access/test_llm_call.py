@@ -151,9 +151,9 @@ class LLMCallTests(unittest.TestCase):
         self.assertEqual(result.attempts, 2)
         self.assertEqual(len(transport.calls), 2)
         self.assertEqual(sleeps, [])
-        self.assertEqual(transport.calls[0]["headers"]["X-Mem2-Stage"], "extract")
-        self.assertEqual(transport.calls[0]["headers"]["X-Mem2-Cache-Profile"], "exact-chat-v1")
-        self.assertEqual(transport.calls[0]["headers"]["X-Mem2-Request-Timeout-Ms"], "5000")
+        self.assertEqual(transport.calls[0]["headers"]["X-MemEval-Stage"], "extract")
+        self.assertEqual(transport.calls[0]["headers"]["X-MemEval-Cache-Profile"], "exact-chat-v1")
+        self.assertEqual(transport.calls[0]["headers"]["X-MemEval-Request-Timeout-Ms"], "5000")
 
     def test_quota_marker_is_distinct_from_rate_limit(self) -> None:
         transport = FakeTransport(
@@ -300,12 +300,12 @@ class LLMCallTests(unittest.TestCase):
             [
                 success(
                     headers={
-                        "x-mem2-cache-status": "hit",
-                        "x-mem2-key-id": "opaque-key",
-                        "x-mem2-key-state": "cache",
-                        "x-mem2-scheduler-reason": "cache_hit",
-                        "x-mem2-admission-wait-ms": "0",
-                        "x-mem2-upstream-elapsed-ms": "0",
+                        "x-memeval-cache-status": "hit",
+                        "x-memeval-key-id": "opaque-key",
+                        "x-memeval-key-state": "cache",
+                        "x-memeval-scheduler-reason": "cache_hit",
+                        "x-memeval-admission-wait-ms": "0",
+                        "x-memeval-upstream-elapsed-ms": "0",
                     }
                 )
             ]
@@ -373,17 +373,17 @@ class LLMCallTests(unittest.TestCase):
                 success(
                     "not-json",
                     headers={
-                        "X-Mem2-Cache-Status": "hit",
-                        "X-Mem2-Cache-Action": "default",
-                        "X-Mem2-Cache-Key-Sha256": key_hex,
+                        "X-MemEval-Cache-Status": "hit",
+                        "X-MemEval-Cache-Action": "default",
+                        "X-MemEval-Cache-Key-Sha256": key_hex,
                     },
                 ),
                 success(
                     '[{"content":"ok"}]',
                     headers={
-                        "X-Mem2-Cache-Status": "miss",
-                        "X-Mem2-Cache-Action": "refresh",
-                        "X-Mem2-Cache-Key-Sha256": key_hex,
+                        "X-MemEval-Cache-Status": "miss",
+                        "X-MemEval-Cache-Action": "refresh",
+                        "X-MemEval-Cache-Key-Sha256": key_hex,
                     },
                 ),
             ]
@@ -393,10 +393,10 @@ class LLMCallTests(unittest.TestCase):
         )
         self.assertEqual(result.attempts, 2)
         self.assertEqual(len(transport.calls), 2)
-        self.assertEqual(transport.calls[0]["headers"]["X-Mem2-Cache-Profile"], "exact-chat-v1")
-        self.assertEqual(transport.calls[0]["headers"]["X-Mem2-Cache-Action"], "default")
-        self.assertEqual(transport.calls[1]["headers"]["X-Mem2-Cache-Profile"], "exact-chat-v1")
-        self.assertEqual(transport.calls[1]["headers"]["X-Mem2-Cache-Action"], "refresh")
+        self.assertEqual(transport.calls[0]["headers"]["X-MemEval-Cache-Profile"], "exact-chat-v1")
+        self.assertEqual(transport.calls[0]["headers"]["X-MemEval-Cache-Action"], "default")
+        self.assertEqual(transport.calls[1]["headers"]["X-MemEval-Cache-Profile"], "exact-chat-v1")
+        self.assertEqual(transport.calls[1]["headers"]["X-MemEval-Cache-Action"], "refresh")
         rows = self._audit_rows()
         model_rows = [row for row in rows if row.get("event") == "model_call_attempt"]
         self.assertEqual(len(model_rows), 2)
@@ -422,13 +422,13 @@ class LLMCallTests(unittest.TestCase):
             self.call(answer_transport, stage=LLMStage.ANSWER).execute(
                 request(), ModelCallContext(run_id="run")
             )
-            self.assertEqual(answer_transport.calls[0]["headers"]["X-Mem2-Cache-Profile"], "")
+            self.assertEqual(answer_transport.calls[0]["headers"]["X-MemEval-Cache-Profile"], "")
             extract_transport = FakeTransport([success('[{"content":"ok"}]')])
             self.call(extract_transport, stage=LLMStage.EXTRACT).execute(
                 request(), ModelCallContext(run_id="run")
             )
             self.assertEqual(
-                extract_transport.calls[0]["headers"]["X-Mem2-Cache-Profile"], "exact-chat-v1"
+                extract_transport.calls[0]["headers"]["X-MemEval-Cache-Profile"], "exact-chat-v1"
             )
 
         with patch.dict(os.environ, {"MINI8_LLM_CACHE_BYPASS_STAGES": "answer"}, clear=False):

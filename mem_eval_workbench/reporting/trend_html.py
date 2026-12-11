@@ -106,7 +106,7 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
 {topbar_html}
 <main>
 <header class="page-head">
-  <div class="eyebrow">Mem2 每日多对象记忆评测 · 跨天趋势看板</div>
+  <div class="eyebrow">Mem Eval 每日多对象记忆评测 · 跨天趋势看板</div>
   <h1>每日评测历史趋势与根因演化</h1>
   <p class="meta">
     更新时间：{escape(generated_at)} · 累计留存 {date_count} 天 / {report_count} 份报告

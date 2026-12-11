@@ -18,7 +18,7 @@ class ExitCode(IntEnum):
 
 
 class MemEvalError(Exception):
-    """Base domain error for Mem2 Evaluation Kit."""
+    """Base domain error for Mem Eval Kit."""
 
     retryable: bool = False
     exit_code: int = int(ExitCode.RUNTIME_ERROR)

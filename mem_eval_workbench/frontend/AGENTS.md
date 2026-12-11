@@ -2,7 +2,7 @@
 
 零 Node 构建链、零打包器、零外部 CDN 的原生 ES Modules 前端，服务任务管理（`#/tasks`、`#/launch`、`#/suite/:batchId`、`#/task/:id`）、统一配置管理（`#/configs` / `#/profiles`、`#/profile-new`、`#/profile-copy/:id`、`#/profile-edit/:id`、`#/profile-diff`）、环境与运维（`#/environments`）、记忆检视（`#/storage`）与日评趋势（`#/daily`）。
 
-> 旧版 `#/config` / `#/copy` 单任务草稿页已按工程整改蓝图退役，路由自动重定向至 `#/configs` 或 `#/launch`；统一 `SystemProfile + ModelProfile` 工作台为唯一权威配置入口。
+> 统一 `SystemProfile + ModelProfile` 工作台为唯一权威配置入口（`#/configs` 与 `#/launch`）。
 
 ## 目录结构
 

@@ -111,11 +111,37 @@ class HygieneAndSecretsTest(unittest.TestCase):
         self.assertIn("FORBIDDEN SYS.PATH/IMPORTLIB BYPASS: mem_eval/new_mod.py", "\n".join(errors))
 
     def test_no_legacy_directories_remain(self) -> None:
-        for legacy in ("local-mini8", "template", "infra"):
+        for legacy in (
+            "local-mini8",
+            "template",
+            "infra",
+            "mem2-eval-launch-gate",
+            "mem2-run-health",
+        ):
             self.assertFalse(
                 (REPO_ROOT / legacy).exists(),
-                f"Legacy directory '{legacy}/' must not exist in v2 clean architecture.",
+                f"Retired directory '{legacy}/' must not exist in repository.",
             )
+
+    def test_no_retired_mem2_headers_or_units_remain(self) -> None:
+        systemd_dir = REPO_ROOT / "deploy" / "systemd"
+        retired_units = sorted(p.name for p in systemd_dir.glob("mem2-*"))
+        self.assertEqual(retired_units, [], f"Retired mem2 systemd units found: {retired_units}")
+
+        header_hits: list[str] = []
+        for rel_path, abs_path in iter_repo_files(REPO_ROOT):
+            if not rel_path.startswith(
+                ("mem_eval/", "mem_eval_gateway/", "mem_eval_workbench/", "tests/")
+            ):
+                continue
+            if rel_path == "tests/architecture/test_hygiene_and_secrets.py":
+                continue
+            if abs_path.suffix not in {".py", ".js", ".mjs", ".cjs"}:
+                continue
+            text = abs_path.read_text(encoding="utf-8", errors="ignore")
+            if "x-mem2-" in text.lower():
+                header_hits.append(rel_path)
+        self.assertEqual(header_hits, [], f"Retired X-Mem2-* headers found in: {header_hits}")
 
     def test_secret_scanner_detects_leaked_key_pattern(self) -> None:
         fake_key = "sk-" + ("A1b2C3d4E5" * 3)

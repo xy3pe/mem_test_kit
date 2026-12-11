@@ -202,7 +202,7 @@ class CacheDoctorTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            # 1. Trace sample joins audit rows with SQLite v2 provenance read-only.
+            # 1. Trace sample joins audit rows with SQLite provenance read-only.
             traced = trace_sample([audit_dir], query_id="q-42", cache_db=db_path)
             self.assertEqual(traced["attempt_count"], 2)
             self.assertEqual(traced["by_stage"]["extract"]["protocol_issues"], 1)

@@ -125,7 +125,7 @@ def test_task_crud_start_conflict_stop_reports_and_delete(tmp_path: Path) -> Non
 
     html_rep = client.get(f"/reports/{t1}/daily_eval_report.html")
     assert html_rep.status_code == 200
-    assert 'meta name="mem2-console"' in html_rep.text
+    assert 'meta name="mem-eval-workbench"' in html_rep.text
     assert "sandbox" in html_rep.headers["Content-Security-Policy"]
 
     assert client.get(f"/reports/{t1}/daily_eval_report.json").status_code == 200
@@ -162,7 +162,7 @@ def test_task_executor_runs_with_mocked_daily_runner(tmp_path: Path) -> None:
                 "cutoff": 10,
                 "workers": 1,
                 "backend_mode": "ephemeral-docker",
-                "environment": {"backend_image": "agent-memory-daily-backends:v2"},
+                "environment": {"backend_image": "mem-eval-backends:latest"},
             },
         },
     )
@@ -302,7 +302,7 @@ def test_task_executor_exports_env_backend_overrides_sut_source_and_suite_fields
                     "repo_url": "https://gitcode.com/fork/agent-memory.git",
                     "ref": "feat/custom",
                 },
-                "environment": {"backend_image": "agent-memory-daily-backends:v2"},
+                "environment": {"backend_image": "mem-eval-backends:latest"},
             },
         },
     )

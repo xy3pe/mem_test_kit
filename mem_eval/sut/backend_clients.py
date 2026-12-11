@@ -31,7 +31,7 @@ def _elasticsearch_url(allocation: MemoryStoreAllocation) -> str:
 
 
 def _milvus_uri(allocation: MemoryStoreAllocation) -> str:
-    return os.getenv("MEM2_MILVUS_URI", "").strip() or allocation.milvus.uri_identity
+    return os.getenv("MEM_EVAL_MILVUS_URI", "").strip() or allocation.milvus.uri_identity
 
 
 @contextmanager

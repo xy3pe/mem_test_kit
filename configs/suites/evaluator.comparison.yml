@@ -1,6 +1,6 @@
 schema_version: 1
 comparison:
-  profile_id: mem2-comparison-v1
+  profile_id: mem-eval-comparison-v1
   top_ns: [100]
   retrieval_input: question_only
   context_tokenizer: tiktoken:0.12.0:cl100k_base

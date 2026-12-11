@@ -216,7 +216,7 @@ def validate_sdk_profile(doc: Any) -> dict[str, Any]:
     for kind in ("default", "schema_entities"):
         if values[f"vector_store.{kind}.params.dim"] != values["globals.embedder_dim"]:
             raise ValueError("Milvus 集合维度必须等于 Embedding 维度")
-    for port in ("ES_HOSTS", "MEM2_MILVUS_URI"):
+    for port in ("ES_HOSTS", "MEM_EVAL_MILVUS_URI"):
         if len({values[k] for k, v in PORTS.items() if v == port}) > 1:
             raise ValueError("同一任务的同类存储实例需要共享服务地址，各实例使用独立索引或集合")
     return doc

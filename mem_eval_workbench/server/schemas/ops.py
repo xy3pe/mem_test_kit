@@ -1,4 +1,4 @@
-"""Pydantic v2 request models for operational maintenance, alerts, and cache settings."""
+"""Pydantic request models for operational maintenance, alerts, and cache settings."""
 
 from __future__ import annotations
 

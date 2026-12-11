@@ -16,7 +16,7 @@ from mem_eval.common.contracts.serialization import (
     require_unique_strings,
 )
 
-PROTOCOL = "mem2-sut-v1"
+PROTOCOL = "mem-eval-sut-v1"
 SUPPORTED_SUT_KINDS = frozenset({"jiuwen", "resurface", "mnemotree", "starwing"})
 
 

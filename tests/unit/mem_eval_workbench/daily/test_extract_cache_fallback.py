@@ -142,8 +142,8 @@ class ExtractCacheFallbackTests(unittest.TestCase):
                 headers={
                     "Authorization": "Bearer sk-test",
                     "Content-Type": "application/json",
-                    "X-Mem2-Stage": "extract",
-                    "X-Mem2-Cache-Profile": "exact-chat-v1",
+                    "X-MemEval-Stage": "extract",
+                    "X-MemEval-Cache-Profile": "exact-chat-v1",
                 },
                 payload={
                     "model": "DeepSeek-V4.1-Flash-1017",
@@ -188,8 +188,8 @@ class ExtractCacheFallbackTests(unittest.TestCase):
         headers = {
             "Authorization": "Bearer sk-test",
             "Content-Type": "application/json",
-            "X-Mem2-Stage": "answer",
-            "X-Mem2-Cache-Profile": "exact-chat-v1",
+            "X-MemEval-Stage": "answer",
+            "X-MemEval-Cache-Profile": "exact-chat-v1",
         }
         with mock.patch.dict(os.environ, {"MINI8_ALLOW_THINKING": "true"}, clear=False):
             upstream_seed = _CountingUpstream(
@@ -233,8 +233,8 @@ class ExtractCacheFallbackTests(unittest.TestCase):
         headers = {
             "Authorization": "Bearer sk-test",
             "Content-Type": "application/json",
-            "X-Mem2-Stage": "answer",
-            "X-Mem2-Cache-Profile": "exact-chat-v1",
+            "X-MemEval-Stage": "answer",
+            "X-MemEval-Cache-Profile": "exact-chat-v1",
         }
         payload = {
             "model": "DeepSeek-V4.1-Flash-1017",
@@ -276,9 +276,9 @@ class ExtractCacheFallbackTests(unittest.TestCase):
                 payload={"messages": [{"role": "user", "content": "hi"}]},
                 timeout=30.0,
             )
-        self.assertEqual(r1.header("X-Mem2-Cache-Status"), "miss")
-        self.assertEqual(r2.header("X-Mem2-Cache-Status"), "hit")
-        self.assertEqual(r3.header("X-Mem2-Cache-Status"), "miss")
+        self.assertEqual(r1.header("X-MemEval-Cache-Status"), "miss")
+        self.assertEqual(r2.header("X-MemEval-Cache-Status"), "hit")
+        self.assertEqual(r3.header("X-MemEval-Cache-Status"), "miss")
         self.assertEqual(upstream.calls, 2)
         self.assertEqual(r4.status_code, 400)
         self.assertEqual(r4.json()["error"]["code"], "invalid_cache_request")
@@ -307,7 +307,7 @@ class ExtractCacheFallbackTests(unittest.TestCase):
         headers = {
             "Authorization": "Bearer ollama",
             "Content-Type": "application/json",
-            "X-Mem2-Stage": "embedding",
+            "X-MemEval-Stage": "embedding",
         }
         payload = {"model": "bge-m3:567m", "input": ["alpha", "beta"]}
 

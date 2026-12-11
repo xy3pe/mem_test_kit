@@ -131,7 +131,7 @@ memory_api:
   globals:
     llm_model: glm-5.3
     llm_base_url: http://127.0.0.1:18959/v1
-    llm_api_key: mem2-extract
+    llm_api_key: mem-eval-extract
     llm_temperature: 0.01
     llm_max_tokens: 4096
     llm_token_limit_enabled: true

@@ -301,13 +301,13 @@ choices: {log_level: [DEBUG, INFO, WARNING, ERROR], metric_type: [IP, COSINE, L2
   schema_temporal_source_policy: [none, missing, missing_or_incomplete, always]}
 ports: {kv_store.default.params.url: REDIS_URL, fulltext_store.default.params.hosts: ES_HOSTS,
   fulltext_store.schema_entities.params.hosts: ES_HOSTS,
-  entity_store.default.params.hosts: ES_HOSTS, vector_store.default.params.uri: MEM2_MILVUS_URI,
-  vector_store.schema_entities.params.uri: MEM2_MILVUS_URI}
+  entity_store.default.params.hosts: ES_HOSTS, vector_store.default.params.uri: MEM_EVAL_MILVUS_URI,
+  vector_store.schema_entities.params.uri: MEM_EVAL_MILVUS_URI}
 names: {fulltext_store.default.params.index: ES_FULLTEXT_INDEX,
   fulltext_store.schema_entities.params.index: ES_FULLTEXT_INDEX_L0,
   entity_store.default.params.index: ES_FULLTEXT_INDEX_L1,
-  vector_store.default.params.collection: MEM2_MILVUS_COLLECTION,
-  vector_store.schema_entities.params.collection: MEM2_MILVUS_COLLECTION_L0}
+  vector_store.default.params.collection: MEM_EVAL_MILVUS_COLLECTION,
+  vector_store.schema_entities.params.collection: MEM_EVAL_MILVUS_COLLECTION_L0}
 named_instances: {llm: llm.default, embedder: embedder.default, reranker: reranker.default,
   kv_store: kv_store.default, fulltext_store: fulltext_store.default,
   vector_store: vector_store.default, graph_store: graph_store.default,

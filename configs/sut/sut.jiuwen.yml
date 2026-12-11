@@ -3,10 +3,10 @@ sut:
   kind: jiuwen
   repository: https://gitcode.com/openJiuwen/agent-memory.git
   commit: REPLACE_WITH_FORMAL_BASE_COMMIT
-  adapter_contract: mem2-sut-v1
+  adapter_contract: mem-eval-sut-v1
   semantic_config_sha256: REPLACE_WITH_EFFECTIVE_CONFIG_SHA256
 runtime:
   transport: http
   base_url: http://127.0.0.1:18950
-  token_env: MEM2_SUT_TOKEN
+  token_env: MEM_EVAL_SUT_TOKEN
   timeout_seconds: 300

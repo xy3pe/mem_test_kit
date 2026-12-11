@@ -226,7 +226,7 @@ def _ingest_http_events(
 def run_http_history_job(
     args: argparse.Namespace, ctx: HistoryJobContext, sut_config: SUTRuntimeConfig
 ) -> int:
-    """Build and seal one canonical history against an HTTP mem2-sut-v1 service."""
+    """Build and seal one canonical history against an HTTP mem-eval-sut-v1 service."""
     client = build_memory_sut(sut_config)
     sut_scope = _make_http_scope(args, ctx.history.history_id)
     history_started = perf_counter()

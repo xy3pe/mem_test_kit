@@ -1,4 +1,4 @@
-"""Unit tests for v2 paired question-level diff and regression gate."""
+"""Unit tests for paired question-level diff and regression gate."""
 
 from __future__ import annotations
 

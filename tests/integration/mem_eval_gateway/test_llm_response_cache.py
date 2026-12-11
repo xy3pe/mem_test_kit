@@ -122,7 +122,7 @@ class LLMResponseCacheIntegrationTests(unittest.TestCase):
         self.config_path.write_text(json.dumps(config), encoding="utf-8")
         self.runtime = LLMGatewayRuntime(
             GatewayRuntimeSettings(
-                local_tokens=["mem2-extract", "mem2-qa"],
+                local_tokens=["mem-eval-extract", "mem-eval-qa"],
                 config_path=self.config_path,
                 state_file=self.root / "runtime/llm-state.json",
                 audit_jsonl=self.root / "runtime/llm-audit.jsonl",
@@ -158,13 +158,13 @@ class LLMResponseCacheIntegrationTests(unittest.TestCase):
         cache_action: str | None = None,
     ) -> httpx.Response:
         headers = {
-            "Authorization": "Bearer mem2-extract",
-            "X-Mem2-Correlation-Id": "cache-test",
-            "X-Mem2-Cache-Profile": profile,
-            "X-Mem2-Request-Timeout-Ms": "5000",
+            "Authorization": "Bearer mem-eval-extract",
+            "X-MemEval-Correlation-Id": "cache-test",
+            "X-MemEval-Cache-Profile": profile,
+            "X-MemEval-Request-Timeout-Ms": "5000",
         }
         if cache_action is not None:
-            headers["X-Mem2-Cache-Action"] = cache_action
+            headers["X-MemEval-Cache-Action"] = cache_action
         return httpx.post(
             f"http://127.0.0.1:{self.server.server_port}/v1/chat/completions",
             json=payload_data,
@@ -194,7 +194,7 @@ class LLMResponseCacheIntegrationTests(unittest.TestCase):
 
         first = self.post(request_payload())
         self.assertEqual(first.status_code, 200)
-        self.assertEqual(first.headers["X-Mem2-Cache-Status"], "miss")
+        self.assertEqual(first.headers["X-MemEval-Cache-Status"], "miss")
         self.assertEqual(len(self.upstream.requests), 1)
         self.wait_cache_idle()
 
@@ -209,10 +209,10 @@ class LLMResponseCacheIntegrationTests(unittest.TestCase):
 
         second = self.post(request_payload())
         self.assertEqual(second.status_code, 200)
-        self.assertEqual(second.headers["X-Mem2-Cache-Status"], "hit")
-        self.assertEqual(second.headers["X-Mem2-Key-Id"], "")
-        self.assertEqual(second.headers["X-Mem2-Key-State"], "cache")
-        self.assertEqual(second.headers["X-Mem2-Scheduler-Reason"], "cache_hit")
+        self.assertEqual(second.headers["X-MemEval-Cache-Status"], "hit")
+        self.assertEqual(second.headers["X-MemEval-Key-Id"], "")
+        self.assertEqual(second.headers["X-MemEval-Key-State"], "cache")
+        self.assertEqual(second.headers["X-MemEval-Scheduler-Reason"], "cache_hit")
         self.assertEqual(second.content, expected)
         self.assertEqual(len(self.upstream.requests), 1)
         self.assertEqual(self.runtime.snapshot()["upstream_requests"], 1)
@@ -225,8 +225,8 @@ class LLMResponseCacheIntegrationTests(unittest.TestCase):
 
         first = self.post(request_payload())
         self.assertEqual(first.status_code, 200)
-        self.assertEqual(first.headers["X-Mem2-Cache-Status"], "miss")
-        first_key = first.headers["X-Mem2-Cache-Key-Sha256"]
+        self.assertEqual(first.headers["X-MemEval-Cache-Status"], "miss")
+        first_key = first.headers["X-MemEval-Cache-Key-Sha256"]
         self.wait_cache_idle()
         self.stop_runtime()
 
@@ -238,8 +238,8 @@ class LLMResponseCacheIntegrationTests(unittest.TestCase):
         self.start_runtime("read-only", primary_url=f"{alternate_upstream.url}/chat/completions")
         second = self.post(request_payload())
         self.assertEqual(second.status_code, 200)
-        self.assertEqual(second.headers["X-Mem2-Cache-Status"], "hit")
-        self.assertEqual(second.headers["X-Mem2-Cache-Key-Sha256"], first_key)
+        self.assertEqual(second.headers["X-MemEval-Cache-Status"], "hit")
+        self.assertEqual(second.headers["X-MemEval-Cache-Key-Sha256"], first_key)
         self.assertEqual(second.content, expected)
         self.assertEqual(alternate_upstream.requests, [])
 
@@ -258,7 +258,7 @@ class LLMResponseCacheIntegrationTests(unittest.TestCase):
 
         changed = self.post(request_payload(model="other-model"))
         self.assertEqual(changed.status_code, 200)
-        self.assertEqual(changed.headers["X-Mem2-Cache-Status"], "miss")
+        self.assertEqual(changed.headers["X-MemEval-Cache-Status"], "miss")
         self.assertEqual(len(self.upstream.requests), 2)
 
     def test_read_only_never_writes(self) -> None:
@@ -328,7 +328,7 @@ class LLMResponseCacheIntegrationTests(unittest.TestCase):
         self.start_runtime("read-only")
         response = self.post(request_payload())
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.headers["X-Mem2-Cache-Status"], "hit")
+        self.assertEqual(response.headers["X-MemEval-Cache-Status"], "hit")
         self.assertEqual(response.content, expected)
         self.assertEqual(len(self.upstream.requests), 1)
 
@@ -337,8 +337,8 @@ class LLMResponseCacheIntegrationTests(unittest.TestCase):
         self.upstream.reply(200, raw_body=response_body())
         first = self.post(request_payload(), profile="")
         second = self.post(request_payload(), profile="")
-        self.assertEqual(first.headers["X-Mem2-Cache-Status"], "bypass")
-        self.assertEqual(second.headers["X-Mem2-Cache-Status"], "bypass")
+        self.assertEqual(first.headers["X-MemEval-Cache-Status"], "bypass")
+        self.assertEqual(second.headers["X-MemEval-Cache-Status"], "bypass")
         self.assertEqual(len(self.upstream.requests), 2)
 
     def test_cache_configuration_is_immutable_after_startup(self) -> None:
@@ -371,14 +371,14 @@ class LLMResponseCacheIntegrationTests(unittest.TestCase):
 
         first = self.post(request_payload())
         self.assertEqual(first.status_code, 200)
-        self.assertEqual(first.headers["X-Mem2-Cache-Status"], "miss")
-        self.assertEqual(first.headers["X-Mem2-Cache-Action"], "default")
-        key_hex = first.headers["X-Mem2-Cache-Key-Sha256"]
+        self.assertEqual(first.headers["X-MemEval-Cache-Status"], "miss")
+        self.assertEqual(first.headers["X-MemEval-Cache-Action"], "default")
+        key_hex = first.headers["X-MemEval-Cache-Key-Sha256"]
         self.assertEqual(len(key_hex), 64)
         self.wait_cache_idle()
 
         second = self.post(request_payload())
-        self.assertEqual(second.headers["X-Mem2-Cache-Status"], "hit")
+        self.assertEqual(second.headers["X-MemEval-Cache-Status"], "hit")
         self.assertEqual(second.content, dirty_body)
         self.assertEqual(len(self.upstream.requests), 1)
 
@@ -389,9 +389,9 @@ class LLMResponseCacheIntegrationTests(unittest.TestCase):
         self.upstream.reply(200, raw_body=clean_body)
         refreshed = self.post(request_payload(), cache_action="refresh")
         self.assertEqual(refreshed.status_code, 200)
-        self.assertEqual(refreshed.headers["X-Mem2-Cache-Status"], "miss")
-        self.assertEqual(refreshed.headers["X-Mem2-Cache-Action"], "refresh")
-        self.assertEqual(refreshed.headers["X-Mem2-Cache-Key-Sha256"], key_hex)
+        self.assertEqual(refreshed.headers["X-MemEval-Cache-Status"], "miss")
+        self.assertEqual(refreshed.headers["X-MemEval-Cache-Action"], "refresh")
+        self.assertEqual(refreshed.headers["X-MemEval-Cache-Key-Sha256"], key_hex)
         self.assertEqual(refreshed.content, clean_body)
         self.assertEqual(len(self.upstream.requests), 2)
         cache_snap = self.wait_cache_idle()
@@ -400,7 +400,7 @@ class LLMResponseCacheIntegrationTests(unittest.TestCase):
         self.assertTrue(cache_snap["balanced"])
 
         fourth = self.post(request_payload())
-        self.assertEqual(fourth.headers["X-Mem2-Cache-Status"], "hit")
+        self.assertEqual(fourth.headers["X-MemEval-Cache-Status"], "hit")
         self.assertEqual(fourth.content, clean_body)
         self.assertEqual(len(self.upstream.requests), 2)
         audit_rows = self._read_audit_rows()
@@ -419,8 +419,8 @@ class LLMResponseCacheIntegrationTests(unittest.TestCase):
         bypass_body = response_body(content='[{"content":"bypassed"}]')
         self.upstream.reply(200, raw_body=bypass_body)
         bypassed = self.post(request_payload(), cache_action="bypass")
-        self.assertEqual(bypassed.headers["X-Mem2-Cache-Status"], "bypass")
-        self.assertEqual(bypassed.headers["X-Mem2-Cache-Action"], "bypass")
+        self.assertEqual(bypassed.headers["X-MemEval-Cache-Status"], "bypass")
+        self.assertEqual(bypassed.headers["X-MemEval-Cache-Action"], "bypass")
         self.assertEqual(bypassed.content, bypass_body)
         self.assertEqual(len(self.upstream.requests), 3)
 
@@ -431,11 +431,11 @@ class LLMResponseCacheIntegrationTests(unittest.TestCase):
         self.upstream.reply(200, raw_body=ro_fresh_body)
         ro_resp = self.post(request_payload(), cache_action="refresh")
         self.assertEqual(ro_resp.status_code, 200)
-        self.assertEqual(ro_resp.headers["X-Mem2-Cache-Status"], "bypass")
-        self.assertEqual(ro_resp.headers["X-Mem2-Cache-Action"], "refresh")
+        self.assertEqual(ro_resp.headers["X-MemEval-Cache-Status"], "bypass")
+        self.assertEqual(ro_resp.headers["X-MemEval-Cache-Action"], "refresh")
         self.assertEqual(ro_resp.content, ro_fresh_body)
         still_clean = self.post(request_payload())
-        self.assertEqual(still_clean.headers["X-Mem2-Cache-Status"], "hit")
+        self.assertEqual(still_clean.headers["X-MemEval-Cache-Status"], "hit")
         self.assertEqual(still_clean.content, clean_body)
         self.assertEqual(
             self.runtime.snapshot()["policy"]["unversioned_canonical_models"],

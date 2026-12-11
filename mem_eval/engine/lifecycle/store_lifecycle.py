@@ -51,10 +51,10 @@ _REQUIRED_ENV_VARS = (
     "ES_FULLTEXT_INDEX",
     "ES_FULLTEXT_INDEX_L0",
     "ES_FULLTEXT_INDEX_L1",
-    "MEM2_MILVUS_URI",
-    "MEM2_MILVUS_COLLECTION",
-    "MEM2_MILVUS_COLLECTION_L0",
-    "MEM2_MILVUS_COLLECTION_L1",
+    "MEM_EVAL_MILVUS_URI",
+    "MEM_EVAL_MILVUS_COLLECTION",
+    "MEM_EVAL_MILVUS_COLLECTION_L0",
+    "MEM_EVAL_MILVUS_COLLECTION_L1",
 )
 
 
@@ -193,11 +193,11 @@ def allocation_from_environment(spec: AllocationEnvironmentSpec) -> MemoryStoreA
             ),
         ),
         milvus=MilvusMemoryLocator(
-            uri_identity=sanitize_backend_url(os.environ["MEM2_MILVUS_URI"]),
+            uri_identity=sanitize_backend_url(os.environ["MEM_EVAL_MILVUS_URI"]),
             collections=(
-                os.environ["MEM2_MILVUS_COLLECTION_L0"],
-                os.environ["MEM2_MILVUS_COLLECTION_L1"],
-                os.environ["MEM2_MILVUS_COLLECTION"],
+                os.environ["MEM_EVAL_MILVUS_COLLECTION_L0"],
+                os.environ["MEM_EVAL_MILVUS_COLLECTION_L1"],
+                os.environ["MEM_EVAL_MILVUS_COLLECTION"],
             ),
         ),
     )
@@ -212,11 +212,11 @@ def apply_allocation_to_environment(allocation: MemoryStoreAllocation) -> None:
         os.environ["ES_FULLTEXT_INDEX_L1"],
         os.environ["ES_FULLTEXT_INDEX"],
     ) = allocation.elasticsearch.indexes
-    os.environ["MEM2_MILVUS_URI"] = allocation.milvus.uri_identity
+    os.environ["MEM_EVAL_MILVUS_URI"] = allocation.milvus.uri_identity
     (
-        os.environ["MEM2_MILVUS_COLLECTION_L0"],
-        os.environ["MEM2_MILVUS_COLLECTION_L1"],
-        os.environ["MEM2_MILVUS_COLLECTION"],
+        os.environ["MEM_EVAL_MILVUS_COLLECTION_L0"],
+        os.environ["MEM_EVAL_MILVUS_COLLECTION_L1"],
+        os.environ["MEM_EVAL_MILVUS_COLLECTION"],
     ) = allocation.milvus.collections
 
 

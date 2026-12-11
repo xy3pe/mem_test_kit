@@ -23,7 +23,7 @@ class QAAdapterFactoryTests(unittest.TestCase):
             "ANSWER_JUDGE_MODEL": "GLM-5.2",
             "JUDGE_MODEL": "",
             "JUDGE_BASE_URL": "http://127.0.0.1:18939/v1",
-            "JUDGE_API_KEY": "mem2-qa",
+            "JUDGE_API_KEY": "mem-eval-qa",
             "ANSWER_JUDGE_THINKING_ENABLED": "false",
             "ANSWER_JUDGE_REASONING_EFFORT": "",
             "ANSWER_MAX_TOKENS": "16384",
@@ -54,7 +54,7 @@ class QAAdapterFactoryTests(unittest.TestCase):
         for adapter in (answer, judge):
             self.assertEqual(adapter.config.model, "GLM-5.2")
             self.assertEqual(adapter.config.base_url, environment["JUDGE_BASE_URL"])
-            self.assertEqual(adapter.config.api_key, "mem2-qa")
+            self.assertEqual(adapter.config.api_key, "mem-eval-qa")
             self.assertFalse(adapter.config.thinking_enabled)
             self.assertIsNone(adapter.config.reasoning_effort)
             self.assertFalse(adapter.config.token_limit_enabled)
@@ -71,7 +71,7 @@ class QAAdapterFactoryTests(unittest.TestCase):
                 {
                     "ANSWER_JUDGE_MODEL": "GLM-5.2",
                     "JUDGE_BASE_URL": "http://127.0.0.1:18939/v1",
-                    "JUDGE_API_KEY": "mem2-qa",
+                    "JUDGE_API_KEY": "mem-eval-qa",
                     "ANSWER_JUDGE_THINKING_ENABLED": "false",
                     "ANSWER_JUDGE_REASONING_EFFORT": "high",
                 },

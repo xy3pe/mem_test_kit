@@ -35,7 +35,6 @@ import {
 } from "../../../../mem_eval_workbench/frontend/js/core/format.js";
 import {
   parseHashRoute,
-  redirectLegacyRoute,
   resolveNavSection,
 } from "../../../../mem_eval_workbench/frontend/js/core/router.js";
 
@@ -124,7 +123,7 @@ test("cache supports stale-while-revalidate persistence, prefix invalidation, an
   assert.equal(readViewCache("tasks", storage), null);
 });
 
-test("router parses hash routes, resolves nav sections, and retires legacy #/config routes", () => {
+test("router parses hash routes and resolves nav sections", () => {
   assert.deepEqual(parseHashRoute(""), { page: "tasks", id: "", query: "", routeKey: "tasks/" });
   assert.deepEqual(parseHashRoute("#/task/abc123?tab=logs#anchor"), {
     page: "task",
@@ -138,13 +137,6 @@ test("router parses hash routes, resolves nav sections, and retires legacy #/con
   assert.equal(resolveNavSection("storage"), "storage");
   assert.equal(resolveNavSection("daily"), "daily");
   assert.equal(resolveNavSection("launch"), "tasks");
-
-  assert.equal(redirectLegacyRoute("reports", "", ""), "#/tasks");
-  assert.equal(redirectLegacyRoute("config", "", ""), "#/configs");
-  assert.equal(redirectLegacyRoute("config", "prof-1", ""), "#/configs?profile=prof-1");
-  assert.equal(redirectLegacyRoute("copy", "", "subject=agent_memory"), "#/profile-new?subject=agent_memory");
-  assert.equal(redirectLegacyRoute("configs", "", ""), null);
-  assert.equal(redirectLegacyRoute("tasks", "", ""), null);
 });
 
 test("extractErrorMessage unwraps FastAPI error envelopes, string errors, details, and fallbacks without [object Object]", () => {
