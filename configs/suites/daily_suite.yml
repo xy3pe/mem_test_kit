@@ -7,7 +7,7 @@ suite_version: 2
 timezone: Asia/Shanghai
 
 defaults:
-  sampling_config: "${MINI8_SAMPLING_CONFIG:-../sampling/multi_dataset_sampling.daily.yml}"
+  sampling_config: "${MINI8_SAMPLING_CONFIG:-../sampling/multi_dataset_sampling.daily-1152.yml}"
   longmemeval_granularity: turn
   cutoffs: [50]
   primary_cutoff: 50

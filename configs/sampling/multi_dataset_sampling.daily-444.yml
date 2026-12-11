@@ -74,6 +74,17 @@ sampling:
       context_profile_id: full_persona
       options:
         evaluation_profile: perltqa-zh-reference-answer-v1
+        targeted_query_ids:
+          - perlt-zhangxiaohong-social_relationship-4_4-q1
+          - perlt-zhangxiaohong-events-4_0_0-q3
+          - perlt-zhangxiaohong-events-4_3_0-q2
+          - perlt-zhangxiaohong-dialogues-4_0_0#0-q3
+          - perlt-zhangxiaohong-dialogues-4_2_2#5-q2
+          - perlt-wangxiaoming-social_relationship-1_8-q1
+          - perlt-wangxiaoming-events-1_1_0-q2
+          - perlt-wangxiaoming-events-1_3_0-q5
+          - perlt-wangxiaoming-dialogues-1_2_0#6-q2
+          - perlt-wangxiaoming-dialogues-1_2_1#7-q4
         qa_prompt_profile: daily-zh-grounded-qa-v1
       family_query_quotas:
         multi_fact_synthesis: 4

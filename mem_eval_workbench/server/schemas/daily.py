@@ -38,7 +38,7 @@ class DailyScheduleSaveRequest(BaseModel):
     trigger_at: str = "00:00"
     deadline_at: str = ""
     targets: list[str] = Field(default_factory=list)
-    sampling_preset: str = "daily_422"
+    sampling_preset: str = "daily_1152"
     sut_mode: str = "branch"
     sut_repo: str = ""
     sut_ref: str = ""

@@ -54,7 +54,9 @@ export async function listPage(gen, query, defaultsP, opts = {}) {
 
   const availTargets = liveStatus?.available_targets || schedStatus?.available_targets || [];
   const samplingPresets = liveStatus?.sampling_presets || schedStatus?.sampling_presets || [
-    { id: "daily_422", label: "422 题正式日评" },
+    { id: "daily_1152", label: "1152 题正式日评" },
+    { id: "daily_862", label: "862 题旧版日评" },
+    { id: "daily_422", label: "422 题旧版日评" },
     { id: "smoke_8", label: "8 题快速冒烟" },
   ];
   const recentSources = liveStatus?.recent_sources || schedStatus?.recent_sources || [];
@@ -67,7 +69,7 @@ export async function listPage(gen, query, defaultsP, opts = {}) {
   const sched = schedStatus || {
     enabled: false, trigger_at: "00:00", deadline_at: defaultDeadline,
     targets: availTargets.filter((t) => t.enabled).map((t) => t.id),
-    sampling_preset: "daily_422", sut_mode: "branch", sut_repo: defaultRepo, sut_ref: defaultRef,
+    sampling_preset: "daily_1152", sut_mode: "branch", sut_repo: defaultRepo, sut_ref: defaultRef,
     update_kit: true, update_competitors: true,
   };
 

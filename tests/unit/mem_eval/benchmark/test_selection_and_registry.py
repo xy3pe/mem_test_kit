@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections import Counter
 from pathlib import Path
 
@@ -18,6 +19,7 @@ from mem_eval.benchmark.registry import (
     select_source_bundle,
 )
 from mem_eval.benchmark.selection import SelectionCapacityError, select_query_first
+from mem_eval.benchmark.sources.daily_v1_catalog import DailyV1CatalogSource
 from mem_eval.common.contracts.benchmark import (
     BenchmarkBundle,
     ContextProfile,
@@ -294,6 +296,52 @@ def test_parse_sampling_config_and_repo_templates() -> None:
         sum(sum(r.family_query_quotas.values()) for r in parse_sampling_config(cfg_444).values())
         == 444
     )
+
+
+@pytest.mark.parametrize(("previous", "expanded"), [(422, 862), (444, 884)])
+def test_daily_locomo_expansion_preserves_selection_keys(previous: int, expanded: int) -> None:
+    def read_preset(size: int) -> dict[str, SourceSelectionRequest]:
+        path = _CONFIGS_DIR / f"multi_dataset_sampling.daily-{size}.yml"
+        return parse_sampling_config(yaml.safe_load(path.read_text(encoding="utf-8")))
+
+    before, after = read_preset(previous), read_preset(expanded)
+    assert before.keys() == after.keys()
+    assert sum(sum(req.family_query_quotas.values()) for req in after.values()) == expanded
+    for source_id, request in after.items():
+        if source_id == "locomo_refined":
+            assert request.selection_key == "daily-v1-422:locomo_refined"
+            assert sum(request.family_query_quotas.values()) == 500
+        else:
+            assert request.family_query_quotas == before[source_id].family_query_quotas
+            if source_id in {"personamem", "beam", "longmemeval"}:
+                assert request.selection_key == before[source_id].selection_key
+
+
+def test_perltqa_daily_presets_retain_curated_questions() -> None:
+    source_id = "perltqa_zh"
+    catalog = Path("datasets/daily-v1")
+    source = DailyV1CatalogSource(source_id=source_id, catalog_root=catalog)
+    manifest = json.loads((catalog / "daily-v1-manifest.json").read_text(encoding="utf-8"))
+    original = {
+        key.partition(":")[2]
+        for key in manifest["selection"]["sampling_config"]["added_query_keys"]
+        if key.startswith(f"{source_id}:")
+    }
+    assert len(original) == 10
+    current_sets = []
+    for size in (422, 444, 862, 884, 1152, 1174):
+        path = _CONFIGS_DIR / f"multi_dataset_sampling.daily-{size}.yml"
+        requests = parse_sampling_config(yaml.safe_load(path.read_text(encoding="utf-8")))
+        assert sum(sum(req.family_query_quotas.values()) for req in requests.values()) == size
+        selected = source.materialize(requests[source_id])
+        query_ids = {q.query_id for q in selected.queries}
+        if size in (1152, 1174):
+            assert original < query_ids and len(query_ids) == 300
+            assert sorted(Counter(q.history_id for q in selected.queries).values()) == [150, 150]
+            current_sets.append(query_ids)
+        else:
+            assert query_ids == original
+    assert current_sets[0] == current_sets[1]
 
 
 def test_targeted_sampling_config_validation() -> None:

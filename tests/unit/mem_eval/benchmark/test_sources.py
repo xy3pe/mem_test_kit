@@ -142,7 +142,7 @@ def test_locomo_refined_source_materializes_and_validates_dates(tmp_path: Path) 
                 "question": "What does A like?",
                 "answer": ["tea"],
                 "category": "4",
-                "evidence": ["D1:1", "D1:1"],
+                "evidence": ["D1:1; D1:1", "D1:1 D1:1"],
                 "is_multi_modality": False,
             }
         )
@@ -168,6 +168,7 @@ def test_locomo_refined_source_materializes_and_validates_dates(tmp_path: Path) 
     assert bundle.histories[0].events[0].timestamp == "2023-05-08T13:56:00"
     assert bundle.queries[0].question_time == "May 08, 2023"
     assert bundle.queries[0].evidence_event_ids == ("D1:1",)
+    assert bundle.queries[0].metadata["evidence_message_count"] == 1
 
     conversations.write_text(
         conversations.read_text(encoding="utf-8").replace("1:56 pm on 8 May, 2023", "today"),

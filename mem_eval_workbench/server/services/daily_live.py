@@ -494,7 +494,7 @@ def get_daily_run_status(
         "remaining_seconds": remaining_seconds,
         "is_official_main": bool(state_dict.get("is_official_main", True)),
         "is_sweep": bool(state_dict.get("is_sweep", False)),
-        "sampling_preset": str(state_dict.get("sampling_preset") or "daily_422"),
+        "sampling_preset": str(state_dict.get("sampling_preset") or "daily_1152"),
         "sut_source": dict(state_dict.get("sut_source") or {}),
         "cache": aggregate_cache(targets),
         "targets": targets,

@@ -21,7 +21,7 @@ from mem_eval_workbench.reporting.theme import (
 def _selection_key_priority(sk: str, primary_keys: set[str]) -> tuple[int, int, str]:
     low = sk.lower()
     is_smoke_key = any(tok in low for tok in ("smoke", "mini", "console-one", "one-"))
-    if low == "daily-v1-422":
+    if low == "daily-v1-1152":
         tier = 0
     elif low.startswith("daily") and not is_smoke_key:
         tier = 1

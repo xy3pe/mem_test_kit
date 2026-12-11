@@ -1,6 +1,6 @@
 # 记忆评测集的离线接入
 
-下表统计两个数据集的完整发布版本。[daily-v1 题目总表](daily-v1/daily-v1-queries.csv)现有 444 道题，其中 GroupMemBench 和 HaluMem Medium 各 12 道，另有 30 道中文题。每日子集的查阅方法见[题目指南](daily-v1/README.md)。
+下表统计两个数据集的完整发布版本。[daily-v1 题目总表](daily-v1/daily-v1-queries.csv)现有 1,174 道题，其中 GroupMemBench 和 HaluMem Medium 各 12 道，另有 320 道中文题。每日子集的查阅方法见[题目指南](daily-v1/README.md)。
 
 | 数据集 | 历史规模 | 可生成的任务 |
 | --- | --- | --- |
@@ -61,7 +61,7 @@ HaluMem 的抽取 F1 使用目标记忆准确度与完整召回率的调和平�
 
 ## 已选入 daily-v1 的中文评测集
 
-每个来源各选 10 道。下表列出上游完整题库的规模；题目、历史和评分标注的关联方式见 [daily-v1 查阅指南](daily-v1/README.md)。
+TimlMemBench 和 LifeBench 各选 10 道，PerLTQA 中文选 300 道。下表列出上游完整题库的规模；题目、历史和评分标注的关联方式见 [daily-v1 查阅指南](daily-v1/README.md)。
 
 | 优先级 | 候选 | 可补的能力与可用标注 |
 | --- | --- | --- |

@@ -315,7 +315,7 @@ def start_daily_run(
     targets = list(payload.get("targets") or [])
     repo_url, ref, sut_mr = _extract_sut_fields(payload)
     _record_recent_source(root, repo_url, f"PR#{sut_mr}" if sut_mr else ref)
-    sampling_preset = str(payload.get("sampling_preset") or "daily_422")
+    sampling_preset = str(payload.get("sampling_preset") or "daily_1152")
     deadline_at = str(payload.get("deadline_at") or context.deadline_at or "").strip()
     is_official = (
         context.trigger_source != "profile_suite"

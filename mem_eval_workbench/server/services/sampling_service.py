@@ -24,8 +24,8 @@ PRESETS: dict[str, tuple[str, str]] = {
     "one": ("中文单题 · TimlMemBench", "configs/sampling/multi_dataset_sampling.console-one.yml"),
     "mini": ("四数据集 · Mini 8", "configs/sampling/sampling.yml"),
     "daily": ("每日标准集", "configs/sampling/multi_dataset_sampling.daily.yml"),
-    "extended": ("每日扩展集", "configs/sampling/multi_dataset_sampling.daily-422.yml"),
-    "full": ("完整题库", "configs/sampling/multi_dataset_sampling.daily-444.yml"),
+    "extended": ("每日扩展集", "configs/sampling/multi_dataset_sampling.daily-1152.yml"),
+    "full": ("完整题库", "configs/sampling/multi_dataset_sampling.daily-1174.yml"),
 }
 
 
@@ -174,12 +174,13 @@ def sampling_contract(
         if src not in quotas:
             continue
         ordered = {k: quotas[src][k] for k in entry["family_query_quotas"] if k in quotas[src]}
+        source_entry = dict(entry)
         pool = {
-            "selection_key": f"{full['selection_key']}:{src}",
+            "selection_key": source_entry.pop("selection_key", f"{full['selection_key']}:{src}"),
             "family_query_quotas": entry["family_query_quotas"],
         }
         sources[src] = {
-            **entry,
+            **source_entry,
             "family_query_quotas": ordered,
             "options": {**entry["options"], "selection_pool": pool},
         }

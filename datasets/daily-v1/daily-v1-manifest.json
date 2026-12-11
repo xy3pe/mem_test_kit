@@ -16,32 +16,32 @@
     "temporal_reasoning": "时间推理"
   },
   "counts": {
-    "events": 120612,
-    "histories": 112,
-    "queries": 444,
+    "events": 122386,
+    "histories": 115,
+    "queries": 1174,
     "queries_by_family": {
       "abstention": 34,
       "contradiction_resolution": 34,
       "forget_compliance": 31,
-      "inferential_reasoning": 37,
+      "inferential_reasoning": 55,
       "instruction_compliance": 32,
       "knowledge_update": 37,
-      "multi_fact_synthesis": 40,
-      "ownership_attribution": 35,
-      "preference_personalization": 33,
+      "multi_fact_synthesis": 242,
+      "ownership_attribution": 88,
+      "preference_personalization": 68,
       "sensitive_protection": 32,
-      "single_fact_recall": 34,
+      "single_fact_recall": 323,
       "summarization": 31,
-      "temporal_reasoning": 34
+      "temporal_reasoning": 167
     },
     "queries_by_source": {
       "beam": 160,
       "groupmembench": 12,
       "halumem": 12,
       "lifebench_zh": 10,
-      "locomo_refined": 60,
+      "locomo_refined": 500,
       "longmemeval": 70,
-      "perltqa_zh": 10,
+      "perltqa_zh": 300,
       "personamem": 100,
       "timlmembench_zh": 10
     }
@@ -87,23 +87,23 @@
   },
   "files": {
     "README.md": {
-      "bytes": 7946,
-      "sha256": "fd9097933c8091653a6dc2cb6c1a485d479708023f9636b7bace4a529ea27106"
+      "bytes": 8922,
+      "sha256": "93101c9ceaa39d5bacb1625e3992a049dbbd2ec360f3ba7c36bbd6e1dbded3bd"
     },
     "daily-v1-histories.csv": {
-      "bytes": 65373,
-      "rows": 112,
-      "sha256": "1f13252c1279edc8dfbdfecd2385376c4e76915b9cb9e52fecefe78c9c874227"
+      "bytes": 86800,
+      "rows": 115,
+      "sha256": "192a7d16169c33d1a2b6522ca4f7cdcc9431efc832c6afaa6ae1fe65c4e187b2"
     },
     "daily-v1-queries.csv": {
-      "bytes": 61353,
-      "rows": 444,
-      "sha256": "38481080bb87dffae3562fd68f7e2618167df2570cd21168872cc9e8158e8f75"
+      "bytes": 157721,
+      "rows": 1174,
+      "sha256": "9ffcb52ffc2c9a98a3f36efdf4129f147a07062124ebaaac4273b671d9356a78"
     },
     "daily-v1-query-details.jsonl": {
-      "bytes": 1006365,
-      "records": 444,
-      "sha256": "639f076d9ad95d92e0e463c3565fc5d791e3488b240fe306dfdacd89f35812bc"
+      "bytes": 1614303,
+      "records": 1174,
+      "sha256": "5dcf6e91b24a96c2ba2fd671153a70b1bc9c10395b04d153307721eb6f2619fd"
     },
     "histories/beam/beam-100k-1.json": {
       "bytes": 595426,
@@ -196,6 +196,18 @@
     "histories/lifebench_zh/life-yuxiaowen-2025.json": {
       "bytes": 4181999,
       "sha256": "0013dbf82ddc06b8c0a0b2039bc23dd5157d14392f3e58519107e30afc3940a2"
+    },
+    "histories/locomo_refined/conv-26.json": {
+      "bytes": 215988,
+      "sha256": "b566ca77428aca45258e56ec93f72ea2460e8a734351d8590ffe75aa3c9d144b"
+    },
+    "histories/locomo_refined/conv-43.json": {
+      "bytes": 334916,
+      "sha256": "7ae92531c761aa026477c9c2ed9f6957f28ff97195deeeedd80a3d2da655720c"
+    },
+    "histories/locomo_refined/conv-44.json": {
+      "bytes": 344103,
+      "sha256": "9eb0d9138fe24b38ebff3434f46a2a6cdb03cadefa55818f431f13feffacdcf1"
     },
     "histories/locomo_refined/conv-47.json": {
       "bytes": 323479,
@@ -575,7 +587,7 @@
     }
   },
   "selection": {
-    "query_manifest_sha256": "6db7c700318f65502b7e4c4e047db9c98d041a8c6e31145f20400f0a3d7497db",
+    "query_manifest_sha256": "d5fe1a6d2624f504a8441582834d6f71ec73935dd7b289ff1cd96f987851423e",
     "sampling_config": {
       "added_query_keys": [
         "timlmembench_zh:dialogue_smoke_20260421T0060Z__q004_private_video_revoke",
@@ -646,12 +658,44 @@
           ],
           "selection": "curated-six-native-types-v1",
           "source_id": "halumem"
+        },
+        {
+          "conversations_sha256": "abbe220013815b1761c07d9ab7d6147ee08fb089f1a8a083fd31188cdcd91444",
+          "family_query_quotas": {
+            "inferential_reasoning": 48,
+            "multi_fact_synthesis": 128,
+            "single_fact_recall": 190,
+            "temporal_reasoning": 134
+          },
+          "questions_sha256": "4dd84cf65a28ece0ed6b2a1b7b2700ea639f4e7b2c5e1afcc511e47e81732790",
+          "selection": "query-first-balanced-v2",
+          "selection_key": "daily-v1-422:locomo_refined",
+          "source_id": "locomo_refined"
+        },
+        {
+          "added_query_count": 290,
+          "added_query_ids_sha256": "09f36a6e9c5b20d68318bfb0f0cc0d2449f3f10cdd64e5a27097d9df624cb670",
+          "memories_sha256": "5869ee39e944cf835af5c163c5213723bd2d30c44eb6705271031a644ee0ab7b",
+          "queries_by_history": {
+            "perlt-wangxiaoming": 150,
+            "perlt-zhangxiaohong": 150
+          },
+          "queries_by_section": {
+            "dialogues": 130,
+            "events": 130,
+            "profile": 20,
+            "social_relationship": 20
+          },
+          "queries_sha256": "aa19a0623312b5ffe1153ee5d04e20e0d054ba27eccc4f35baa9710a6e8ca9bd",
+          "retained_query_count": 10,
+          "selection": "perltqa-zh-300-v1",
+          "source_id": "perltqa_zh"
         }
       ],
       "base_sampling_config_sha256": "725adcfe7cbb84f813f0add4dcdcf55ed236e4cb9cf28f9cbd6a58d5857786a8"
     },
-    "sampling_config_sha256": "eb78d8fda84c0b61a1f785e2f7641f1590d33485eab456abaa7613d141e7ae0a",
-    "selection_digest": "7164572fe0558efaf096c57e93cdabdff9db702dc21dbebcb38df042bbcc607f",
+    "sampling_config_sha256": "6b5265a7a0d67a5e467332e4293e87ac3ef8b1c50cea6ba37fbf0c91c2141e53",
+    "selection_digest": "0ffd169a375c9c3819387d906423be9d4ce873ff759b37a87c77fb40111f500a",
     "selection_key": "daily-v1",
     "source_summaries": {
       "beam": {
@@ -948,10 +992,10 @@
         "context_profile_id": "full",
         "diagnostics": {
           "actual_query_count_by_family": {
-            "inferential_reasoning": 30,
-            "multi_fact_synthesis": 10,
-            "single_fact_recall": 10,
-            "temporal_reasoning": 10
+            "inferential_reasoning": 48,
+            "multi_fact_synthesis": 128,
+            "single_fact_recall": 190,
+            "temporal_reasoning": 134
           },
           "candidate_history_count_by_family": {
             "inferential_reasoning": 9,
@@ -967,30 +1011,30 @@
             "single_fact_recall": 802,
             "temporal_reasoning": 299
           },
-          "history_reuse_count": 2,
+          "history_reuse_count": 5,
           "mapping_version": "memory-task-map-v1",
-          "random_tie_break_digest": "3b26a21906bcbda929f21bedff590456c0b9fc15c0bd7106e646736dcfacc5ff",
+          "random_tie_break_digest": "85b4c1bae99ee319de5e135764f14fcfe655e0770349f6e0e1e16df380fd034e",
           "requested_query_count_by_family": {
-            "inferential_reasoning": 30,
-            "multi_fact_synthesis": 10,
-            "single_fact_recall": 10,
-            "temporal_reasoning": 10
+            "inferential_reasoning": 48,
+            "multi_fact_synthesis": 128,
+            "single_fact_recall": 190,
+            "temporal_reasoning": 134
           },
           "sampling_algorithm_version": "query-first-balanced-v2",
-          "selected_history_count": 3,
+          "selected_history_count": 6,
           "selected_history_count_by_family": {
-            "inferential_reasoning": 3,
-            "multi_fact_synthesis": 1,
-            "single_fact_recall": 1,
-            "temporal_reasoning": 1
+            "inferential_reasoning": 5,
+            "multi_fact_synthesis": 6,
+            "single_fact_recall": 2,
+            "temporal_reasoning": 4
           }
         },
-        "history_count": 3,
+        "history_count": 6,
         "mapping_version": "memory-task-map-v1",
         "qa_prompt_profile_ids": [
           "aml-competition-v1"
         ],
-        "query_count": 60,
+        "query_count": 500,
         "scope_org": "locomo_refined",
         "source_version": "887091190789e8d6760e70b9edd696539923dc4f"
       },
@@ -1070,41 +1114,46 @@
         "context_profile_id": "full_persona",
         "diagnostics": {
           "actual_query_count_by_family": {
-            "multi_fact_synthesis": 4,
-            "ownership_attribution": 3,
-            "preference_personalization": 1,
-            "single_fact_recall": 2
+            "multi_fact_synthesis": 88,
+            "ownership_attribution": 56,
+            "preference_personalization": 36,
+            "single_fact_recall": 111,
+            "temporal_reasoning": 9
           },
           "candidate_history_count_by_family": {
             "multi_fact_synthesis": 2,
             "ownership_attribution": 2,
-            "preference_personalization": 1,
-            "single_fact_recall": 2
+            "preference_personalization": 2,
+            "single_fact_recall": 2,
+            "temporal_reasoning": 2
           },
           "capacity_failures": [],
           "context_profile_id": "full_persona",
           "eligible_query_count_by_family": {
-            "multi_fact_synthesis": 4,
-            "ownership_attribution": 3,
-            "preference_personalization": 1,
-            "single_fact_recall": 2
+            "multi_fact_synthesis": 88,
+            "ownership_attribution": 56,
+            "preference_personalization": 36,
+            "single_fact_recall": 111,
+            "temporal_reasoning": 9
           },
           "history_reuse_count": 2,
           "mapping_version": "daily-zh-family-map-v1",
-          "random_tie_break_digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "random_tie_break_digest": "09f36a6e9c5b20d68318bfb0f0cc0d2449f3f10cdd64e5a27097d9df624cb670",
           "requested_query_count_by_family": {
-            "multi_fact_synthesis": 4,
-            "ownership_attribution": 3,
-            "preference_personalization": 1,
-            "single_fact_recall": 2
+            "multi_fact_synthesis": 88,
+            "ownership_attribution": 56,
+            "preference_personalization": 36,
+            "single_fact_recall": 111,
+            "temporal_reasoning": 9
           },
-          "sampling_algorithm_version": "curated-zh-v1",
+          "sampling_algorithm_version": "perltqa-zh-300-v1",
           "selected_history_count": 2,
           "selected_history_count_by_family": {
             "multi_fact_synthesis": 2,
             "ownership_attribution": 2,
-            "preference_personalization": 1,
-            "single_fact_recall": 2
+            "preference_personalization": 2,
+            "single_fact_recall": 2,
+            "temporal_reasoning": 2
           }
         },
         "history_count": 2,
@@ -1112,7 +1161,7 @@
         "qa_prompt_profile_ids": [
           "daily-zh-grounded-qa-v1"
         ],
-        "query_count": 10,
+        "query_count": 300,
         "scope_org": "perltqa_zh",
         "source_version": "8d9e19868e239740ef701e603ec205cd581f221b"
       },
@@ -1255,5 +1304,6 @@
     "run_id": "local_daily-v1_jiuwen-st-rewrite_top100_20261129_r1",
     "sampling_config_sha256": "725adcfe7cbb84f813f0add4dcdcf55ed236e4cb9cf28f9cbd6a58d5857786a8",
     "selection_digest": "e6f36c1a20efbf96a61b5d4c52c7de8268e98bc9218492c2404c844bc3680cce"
-  }
+  },
+  "updated_at": "2026-12-11T02:53:20.706123+00:00"
 }

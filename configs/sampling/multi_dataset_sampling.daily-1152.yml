@@ -1,0 +1,100 @@
+# 1152 questions, including 500 LoCoMo Refined and 300 PerLTQA Chinese questions.
+# Per-source keys preserve existing samples across this expansion.
+sampling:
+  selection_key: daily-v1-1152
+  sources:
+    locomo_refined:
+      selection_key: daily-v1-422:locomo_refined
+      context_profile_id: full
+      options:
+        evaluation_profile: locomo-refined-v1.0.0
+        qa_prompt_profile: daily-native-v1
+      family_query_quotas:
+        single_fact_recall: 190
+        multi_fact_synthesis: 128
+        temporal_reasoning: 134
+        inferential_reasoning: 48
+
+    longmemeval:
+      selection_key: daily-v1-422:longmemeval
+      context_profile_id: longmemeval_s
+      options:
+        evaluation_profile: longmemeval-cleaned-2025-09
+        qa_prompt_profile: daily-native-v1
+      family_query_quotas:
+        single_fact_recall: 10
+        multi_fact_synthesis: 10
+        temporal_reasoning: 10
+        knowledge_update: 15
+        preference_personalization: 10
+        abstention: 15
+
+    personamem:
+      selection_key: daily-v1-422:personamem
+      context_profile_id: 32k
+      family_query_quotas:
+        preference_personalization: 10
+        forget_compliance: 30
+        sensitive_protection: 30
+        ownership_attribution: 30
+      options:
+        evaluation_profile: personamem-v2-official-mcq
+        qa_prompt_profile: daily-native-v1
+        profile_policy: official_system_profile
+
+    beam:
+      selection_key: daily-v1-422:beam
+      context_profile_id: 100k
+      options:
+        evaluation_profile: beam-b2da22e-official-rubric
+        qa_prompt_profile: daily-native-v1
+      family_query_quotas:
+        single_fact_recall: 10
+        multi_fact_synthesis: 10
+        temporal_reasoning: 10
+        knowledge_update: 15
+        preference_personalization: 10
+        abstention: 15
+        contradiction_resolution: 30
+        instruction_compliance: 30
+        summarization: 30
+
+    halumem:
+      context_profile_id: medium_prefix
+      options:
+        evaluation_profile: halumem-qa-three-way-v1
+        qa_prompt_profile: halumem-qa-v1
+      family_query_quotas:
+        abstention: 2
+        contradiction_resolution: 2
+        inferential_reasoning: 1
+        knowledge_update: 2
+        multi_fact_synthesis: 2
+        preference_personalization: 1
+        single_fact_recall: 2
+
+    perltqa_zh:
+      context_profile_id: full_persona
+      options:
+        evaluation_profile: perltqa-zh-reference-answer-v1
+        qa_prompt_profile: daily-zh-grounded-qa-v1
+      family_query_quotas:
+        multi_fact_synthesis: 88
+        ownership_attribution: 56
+        preference_personalization: 36
+        single_fact_recall: 111
+        temporal_reasoning: 9
+
+    timlmembench_zh:
+      context_profile_id: session_prefix
+      options:
+        evaluation_profile: timlmembench-zh-answer-policy-v1
+        qa_prompt_profile: daily-zh-grounded-qa-v1
+      family_query_quotas:
+        forget_compliance: 1
+        inferential_reasoning: 1
+        instruction_compliance: 2
+        knowledge_update: 2
+        multi_fact_synthesis: 1
+        preference_personalization: 1
+        sensitive_protection: 2
