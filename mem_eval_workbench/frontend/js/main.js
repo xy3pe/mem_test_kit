@@ -6,6 +6,26 @@ import { createRouter } from "./core/router.js";
 import { state } from "./core/state.js";
 import { listPage } from "./pages/tasks-list.js";
 
+// Lazy page modules: warm the browser module cache on idle so the first navigation skips the network.
+const PREFETCH_MODULES = [
+  "./pages/tasks-detail.js",
+  "./pages/suite-detail.js",
+  "./pages/tasks-create.js",
+  "./pages/inspector-page.js",
+  "./pages/daily-overview.js",
+  "./pages/profiles-workbench.js",
+  "./pages/environments-page.js",
+];
+
+function prefetchPageModules() {
+  for (const rel of PREFETCH_MODULES) {
+    const link = document.createElement("link");
+    link.rel = "modulepreload";
+    link.href = new URL(rel, import.meta.url).href;
+    document.head.appendChild(link);
+  }
+}
+
 function bootstrap() {
   state.main = document.querySelector("main");
   const hydrated = hydrateDefaultsFromSession();
@@ -71,6 +91,8 @@ function bootstrap() {
 
   const router = createRouter({ handlers, getDefaults });
   router.start();
+  const onIdle = window.requestIdleCallback || ((cb) => setTimeout(cb, 1500));
+  onIdle(prefetchPageModules);
 }
 
 bootstrap();

@@ -9,6 +9,14 @@ export function renderModeAndDiagnostics(ctx) {
   const { modePill, diagSlot } = dom;
   const cfg = st.backendConfig;
   if (!cfg) {
+    const entry = ctx.entryById?.get(dom.taskSel.value);
+    if (entry?.status === "running" || entry?.status === "queued") {
+      modePill.className = "mi-mode-pill is-live";
+      modePill.textContent = "● 运行中";
+      modePill.title = "任务运行中：对话样本完成历史构建后自动出现，题目答完后自动刷新（约 15 秒）";
+      diagSlot.innerHTML = `<span class="mi-diag-offline" title="选择已完成构建的对话样本后可查看在线 Redis / ES / Milvus">○ 等待历史构建</span>`;
+      return;
+    }
     modePill.className = "mi-mode-pill is-snapshot";
     modePill.textContent = "○ 离线快照";
     modePill.title = "仅可查看离线记忆快照、关联题目与执行日志";

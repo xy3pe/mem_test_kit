@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import subprocess
 import threading
@@ -58,6 +59,8 @@ from mem_eval.storage.artifact_store import ArtifactStore
 from mem_eval.storage.evaluation_jobs import EvaluationJob, EvaluationJobStore
 from mem_eval.storage.run_store import RunStore
 from mem_eval.sut.observer import snapshot_value
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -131,6 +134,8 @@ class CanonicalLauncher:
         self._load_lock = threading.Lock()
         self._loaded_reused_histories: set[str] = set()
         self._milvus_releaser = MilvusCollectionReleaser(cfg.milvus_client_factory)
+        self._progress_lock = threading.Lock()
+        self._progress: Counter[tuple[str, str]] = Counter()
 
     def prepare(self) -> CanonicalPreparation:
         """Register the run, freeze selection artifacts, and enqueue history/query DAG jobs."""
@@ -235,6 +240,24 @@ class CanonicalLauncher:
         return env
 
     def _execute_job(self, job: EvaluationJob) -> HistoryQueryWorkerOutcome:
+        outcome = self._run_job_process(job)
+        with self._progress_lock:
+            self._progress[(job.kind, outcome.status)] += 1
+            done = sum(n for (kind, _), n in self._progress.items() if kind == job.kind)
+            failed = self._progress[(job.kind, "failed")]
+        logger.info(
+            "%s %s history=%s query=%s (%s finished: %d, failed: %d)",
+            job.kind,
+            outcome.status,
+            job.history_id,
+            job.query_id or "-",
+            job.kind,
+            done,
+            failed,
+        )
+        return outcome
+
+    def _run_job_process(self, job: EvaluationJob) -> HistoryQueryWorkerOutcome:
         if self.artifacts is None:
             raise RuntimeError("canonical launcher is not prepared")
         job_file = self.experiment_root / "runtime/jobs" / f"{job.job_id}.json"

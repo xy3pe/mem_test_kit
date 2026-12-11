@@ -16,6 +16,12 @@ from mem_eval_workbench.server.services.explorer_builds import (
     read_build_metadata,
     read_build_summary,
 )
+from mem_eval_workbench.server.services.explorer_live import (
+    canonical_dir,
+    dir_signature,
+    live_question_rows,
+    task_primary_cutoff,
+)
 
 LOG_BYTES = 64 * 1024
 _PAGE_DEFAULT = 20
@@ -82,15 +88,15 @@ def _cached_report_questions(
     return tuple(all_rows), {k: tuple(v) for k, v in by_history.items()}
 
 
-def report_questions_data(
+def task_question_rows(
     folder: Path,
 ) -> tuple[tuple[dict[str, Any], ...], dict[str, tuple[dict[str, Any], ...]]]:
-    """Load report question rows and history-id index with stat-based caching."""
+    """Return question rows from the final report, or live query results while it is absent."""
     report_path = Path(folder) / "run" / "daily_eval_report.json"
     try:
         st = report_path.stat()
     except OSError:
-        return (), {}
+        return live_question_rows(folder, task_primary_cutoff(folder))
     try:
         return _cached_report_questions(str(report_path.resolve()), st.st_mtime_ns, st.st_size)
     except (OSError, ValueError):
@@ -155,7 +161,7 @@ def _build_store_entries(
 
 def store_catalog(folder: Path, *, history: str | None = None) -> dict[str, Any]:
     """List available history build stores and summary metrics for a task."""
-    _, by_history = report_questions_data(folder)
+    _, by_history = task_question_rows(folder)
     stores = _build_store_entries(folder, by_history, history_filter=history)
     return {
         "stores": stores,
@@ -229,11 +235,12 @@ def _cached_task_questions_catalog(
     folder_str: str,
     report_sig: tuple[int, int] | None,
     build_dir_sig: tuple[int, int] | None,
+    live_sig: tuple[int, int] | None,
     has_html: bool,
 ) -> dict[str, Any]:
     del report_sig, build_dir_sig
     folder = Path(folder_str)
-    all_rows, by_history = report_questions_data(folder)
+    all_rows, by_history = task_question_rows(folder)
     stores = _build_store_entries(folder, by_history)
     store_by_hid = {s["history_id"]: s for s in stores}
     items = [_compact_question_item(row, store_by_hid) for row in all_rows]
@@ -242,6 +249,7 @@ def _cached_task_questions_catalog(
     return {
         "has_report": has_report,
         "has_report_html": has_html,
+        "live": live_sig is not None,
         "total": len(items),
         "stores": stores,
         "items": items,
@@ -265,8 +273,9 @@ def task_questions_catalog(folder: Path) -> dict[str, Any]:
         build_sig: tuple[int, int] | None = (bst.st_mtime_ns, len(list(bdir.glob("*.json"))))
     except OSError:
         build_sig = None
+    live_sig = None if report_sig else dir_signature(canonical_dir(root, "query-results"))
     has_html = (root / "run" / "daily_eval_report.html").is_file()
-    return _cached_task_questions_catalog(str(root), report_sig, build_sig, has_html)
+    return _cached_task_questions_catalog(str(root), report_sig, build_sig, live_sig, has_html)
 
 
 def _unit_search_blob(unit: Mapping[str, Any]) -> str:
@@ -319,7 +328,7 @@ def questions_response(
     unit_count: int,
 ) -> dict[str, Any]:
     """Build per-history questions payload annotated with persisted unit availability."""
-    _, by_history = report_questions_data(folder)
+    _, by_history = task_question_rows(folder)
     rows = by_history.get(history_id, ())
     items: list[dict[str, Any]] = []
     failed_count = 0
@@ -442,7 +451,7 @@ __all__ = [
     "questions_response",
     "read_build_metadata",
     "record_list",
-    "report_questions_data",
     "store_catalog",
+    "task_question_rows",
     "task_questions_catalog",
 ]

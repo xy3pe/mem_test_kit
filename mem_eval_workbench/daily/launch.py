@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import sys
 import time
@@ -83,6 +84,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     evaluation_report.CANONICAL_CUTOFFS = cutoffs
 
     args = _parse_args(argv)
+    logging.basicConfig(
+        stream=sys.stdout,
+        level=logging.WARNING,
+        format="%(asctime)s %(levelname)s %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+        force=True,
+    )
+    logging.getLogger("mem_eval.engine.launcher").setLevel(logging.INFO)
     root = Path(args.exp).resolve()
     manifest_path = Path(args.selection_manifest)
     manifest = json.loads(manifest_path.read_bytes())

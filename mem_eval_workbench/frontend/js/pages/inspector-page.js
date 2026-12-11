@@ -9,7 +9,10 @@ import { filteredSampleQuestions, renderQuestionsListItems, renderQuestionsMiddl
 import { initTaskPicker, renderContextStrip, renderRail, renderRailDatasetOptions } from "./inspector-rail.js";
 import { loadRecords, renderRecordListItems, renderRecordsMiddleShell } from "./inspector-records.js";
 import { renderMissingSnapshotDetail, renderQuestionDiagnosisInto, renderUnitRecordInto } from "./inspector-render.js";
-import { inspectorShellHtml, loadTask, queryInspectorDom, selectStore } from "./inspector-shell.js";
+import { inspectorShellHtml, loadTask, queryInspectorDom, refreshLiveIndex, selectStore } from "./inspector-shell.js";
+
+const LIVE_POLL_MS = 15000;
+const isActiveTask = (entry) => entry?.status === "running" || entry?.status === "queued";
 
 export async function storagePage(gen, query) {
   const main = getMain();
@@ -242,7 +245,34 @@ export async function storagePage(gen, query) {
     focusQuestionInCurrentStore,
   });
 
-  const { setTaskPopoverOpen } = initTaskPicker({ dom, taskEntries, entryById, onSelectTask: () => loadTask(ctx, null, null, "", "", "") });
+  const { setTaskPopoverOpen, renderTaskTrigger } = initTaskPicker({ dom, taskEntries, entryById, onSelectTask: () => loadTask(ctx, null, null, "", "", "") });
+
+  // Running tasks: refresh catalog progress and the live question/sample index on a visible-only timer.
+  let liveTimer = null;
+  async function pollLive() {
+    liveTimer = null;
+    if (!isCurrent()) return;
+    const taskId = dom.taskSel.value;
+    const entry = entryById.get(taskId);
+    if (!document.hidden && isActiveTask(entry)) {
+      try {
+        const fresh = await api("/api/explorer");
+        if (!isCurrent()) return;
+        writeViewCache("explorer-catalog", fresh);
+        for (const next of buildTaskEntries(fresh)) {
+          const cur = entryById.get(next.id);
+          if (cur) Object.assign(cur, next);
+        }
+        renderTaskTrigger();
+        if (dom.taskSel.value === taskId) {
+          if (isActiveTask(entryById.get(taskId))) await refreshLiveIndex(ctx, taskId);
+          else await loadTask(ctx, st.activeStoreId, null, st.activeQueryId, "", st.activeTab === "logs" ? "logs" : "");
+        }
+      } catch { /* transient: retry on next tick */ }
+    }
+    if (isCurrent()) liveTimer = setTimeout(pollLive, LIVE_POLL_MS);
+  }
+  liveTimer = setTimeout(pollLive, cachedCat ? 1500 : LIVE_POLL_MS);
   const onDocumentClick = (ev) => {
     const menu = dom.diagSlot.querySelector("#mi-diag-menu");
     if (menu && menu.open && !menu.contains(ev.target)) menu.open = false;
@@ -301,6 +331,8 @@ export async function storagePage(gen, query) {
   };
 
   state.activeInspectorCleanup = () => {
+    clearTimeout(liveTimer);
+    liveTimer = null;
     resetTaskState();
     dom.mcpHost.replaceChildren();
     document.removeEventListener("click", onDocumentClick);

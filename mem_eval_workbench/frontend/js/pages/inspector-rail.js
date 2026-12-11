@@ -112,7 +112,7 @@ export function initTaskPicker({ dom, taskEntries, entryById, onSelectTask }) {
       onSelectTask();
     }
   };
-  return { setTaskPopoverOpen };
+  return { setTaskPopoverOpen, renderTaskTrigger };
 }
 
 export function renderContextStrip(ctx, missingQuestion = null) {
@@ -238,7 +238,10 @@ export function renderRail(ctx) {
       });
 
   if (!items.length) {
-    dom.railList.innerHTML = `<div class="mi-empty-rail">${(isQ ? st.allQuestionsIndex.length : st.allStores.length) ? "当前筛选条件下无匹配项，可清空关键词或关闭「仅错题」。" : "该任务尚无已落盘的记忆快照。"}</div>`;
+    const runningEntry = ctx.entryById?.get(dom.taskSel.value);
+    const isRunning = runningEntry?.status === "running" || runningEntry?.status === "queued";
+    const emptyText = isRunning ? "任务运行中，对话样本完成历史构建后会自动出现。" : "该任务尚无已落盘的记忆快照。";
+    dom.railList.innerHTML = `<div class="mi-empty-rail">${(isQ ? st.allQuestionsIndex.length : st.allStores.length) ? "当前筛选条件下无匹配项，可清空关键词或关闭「仅错题」。" : emptyText}</div>`;
     dom.railPager.hidden = true;
     return;
   }

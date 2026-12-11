@@ -6,7 +6,9 @@ import json
 import os
 import re
 from collections.abc import Mapping
+from copy import deepcopy
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -41,8 +43,29 @@ def _batch_suite_meta(date_dir: Path) -> dict[str, Any]:
 
 def _extract_trend_row(root: Path, date_dir: Path, run_dir: Path) -> dict[str, Any] | None:
     json_path = run_dir / REPORT_FILENAMES[0]
-    if not json_path.is_file():
+    try:
+        st = json_path.stat()
+    except OSError:
         return None
+    cached = _parse_trend_row(str(root), str(date_dir), str(run_dir), st.st_mtime_ns, st.st_size)
+    if cached is None:
+        return None
+    row = deepcopy(cached)
+    md_path, html_path = run_dir / REPORT_FILENAMES[1], run_dir / REPORT_FILENAMES[2]
+    row["report_md"] = os.path.relpath(md_path, root) if md_path.is_file() else None
+    row["report_html"] = os.path.relpath(html_path, root) if html_path.is_file() else None
+    row["has_summary"] = (date_dir / "daily-summary.html").is_file()
+    return row
+
+
+@lru_cache(maxsize=1024)
+def _parse_trend_row(
+    root_str: str, date_str: str, run_str: str, mtime_ns: int, size: int
+) -> dict[str, Any] | None:
+    """Parse one immutable report JSON into a trend row; keyed by file stat so edits invalidate."""
+    del size
+    root, date_dir, run_dir = Path(root_str), Path(date_str), Path(run_str)
+    json_path = run_dir / REPORT_FILENAMES[0]
     try:
         raw = json.loads(json_path.read_text(encoding="utf-8"))
         if not isinstance(raw, dict):
@@ -82,9 +105,7 @@ def _extract_trend_row(root: Path, date_dir: Path, run_dir: Path) -> dict[str, A
     sort_ts = str(
         s1.get("started_at")
         or report.get("generated_at")
-        or datetime.fromtimestamp(json_path.stat().st_mtime, tz=SHANGHAI_TZ).isoformat(
-            timespec="seconds"
-        )
+        or datetime.fromtimestamp(mtime_ns / 1e9, tz=SHANGHAI_TZ).isoformat(timespec="seconds")
     )
     all_llm = tot.get("all_llm") if isinstance(tot.get("all_llm"), dict) else {}
     all_emb = tot.get("all_embedding") if isinstance(tot.get("all_embedding"), dict) else {}
@@ -105,7 +126,6 @@ def _extract_trend_row(root: Path, date_dir: Path, run_dir: Path) -> dict[str, A
     lr_net = lr.get("net_ms") if isinstance(lr.get("net_ms"), dict) else {}
     lr_loc = lr.get("local_engine_ms") if isinstance(lr.get("local_engine_ms"), dict) else {}
     le_net = le.get("net_seconds") if isinstance(le.get("net_seconds"), dict) else {}
-    md_path, html_path = run_dir / REPORT_FILENAMES[1], run_dir / REPORT_FILENAMES[2]
     is_official = is_report_official_main(s1)
     pm_s2 = s2.get("profile_metadata") if isinstance(s2.get("profile_metadata"), dict) else {}
     llm_s2 = s2.get("llm") if isinstance(s2.get("llm"), dict) else {}
@@ -158,9 +178,6 @@ def _extract_trend_row(root: Path, date_dir: Path, run_dir: Path) -> dict[str, A
         "llm_cache_hit_rate_percent": llm_cache.get("hit_rate_percent"),
         "embedding_cache_hit_rate_percent": emb_cache.get("item_hit_rate_percent"),
         "report_json": os.path.relpath(json_path, root),
-        "report_md": os.path.relpath(md_path, root) if md_path.is_file() else None,
-        "report_html": os.path.relpath(html_path, root) if html_path.is_file() else None,
-        "has_summary": (date_dir / "daily-summary.html").is_file(),
     }
 
 
