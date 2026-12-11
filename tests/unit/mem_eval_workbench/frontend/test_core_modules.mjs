@@ -74,6 +74,10 @@ test("dom helpers escape XSS payloads and build unified diff URLs", () => {
   );
   assert.equal(opt(`a"b`, `<x>`, `a"b`), `<option value="a&quot;b" selected>&lt;x&gt;</option>`);
   assert.match(badge({ status: "running" }), /class="badge running"/);
+  assert.match(badge({ status: "completed" }), />已完成</);
+  assert.match(badge({ status: "partial" }), />部分完成</);
+  assert.match(badge({ status: "time_boxed" }), />达到时间上限</);
+  assert.match(badge({ status: "incomplete" }), />未完成</);
   assert.match(header("<Title>", "<Sub>"), /&lt;Title&gt;.*&lt;Sub&gt;/);
 
   assert.equal(buildUnifiedDiffUrl("task:t1", "task:t2"), "/diffs/t1/t2");

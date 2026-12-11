@@ -9,6 +9,7 @@ import sqlite3
 import time
 from collections.abc import Mapping
 from datetime import datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -67,14 +68,12 @@ def compute_remaining_seconds(
     return max(0, int(candidate.timestamp() - now_ts))
 
 
-def read_job_progress(run_dir: Path) -> dict[str, dict[str, int]]:
-    """Inspect SQLite ``evaluation_jobs`` progress counters under ``runtime/run_store.sqlite3``."""
-    db_path = Path(run_dir) / "runtime" / "run_store.sqlite3"
-    if not db_path.is_file():
-        return {}
+@lru_cache(maxsize=512)
+def _cached_job_progress(db_str: str, mtime_ns: int, size: int) -> dict[str, dict[str, int]]:
+    del mtime_ns, size
     counts: dict[str, dict[str, int]] = {}
     try:
-        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=0.5)
+        conn = sqlite3.connect(f"file:{db_str}?mode=ro", uri=True, timeout=0.5)
         try:
             cur = conn.execute(
                 "SELECT kind, status, COUNT(*) FROM evaluation_jobs GROUP BY kind, status"
@@ -89,6 +88,19 @@ def read_job_progress(run_dir: Path) -> dict[str, dict[str, int]]:
     except sqlite3.Error:
         return {}
     return counts
+
+
+def read_job_progress(run_dir: Path) -> dict[str, dict[str, int]]:
+    """Inspect SQLite ``evaluation_jobs`` progress counters under ``runtime/run_store.sqlite3``."""
+    db_path = Path(run_dir) / "runtime" / "run_store.sqlite3"
+    try:
+        st = db_path.stat()
+    except OSError:
+        return {}
+    return {
+        k: dict(v)
+        for k, v in _cached_job_progress(str(db_path.resolve()), st.st_mtime_ns, st.st_size).items()
+    }
 
 
 def normalize_cache_section(sec6: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -247,31 +259,57 @@ def _extract_report_fields(
     }
 
 
+@lru_cache(maxsize=512)
+def _cached_report_extracted(
+    report_str: str,
+    mtime_ns: int,
+    size: int,
+    tdir_name: str,
+) -> dict[str, Any] | None:
+    del mtime_ns, size
+    report = _read_json_safe(Path(report_str))
+    if not isinstance(report, Mapping):
+        return None
+    return _extract_report_fields(report, {}, tdir_name)
+
+
 def _resolve_target_state(
     tdir: Path,
     *,
     has_report: bool,
     suite_active: bool,
     status_doc: Mapping[str, Any],
+    context: Mapping[str, Any] | None = None,
 ) -> tuple[bool, str, str]:
+    ctx = context or {}
     locked = task_store.is_file_locked_ro(tdir / ".daily-run.lock")
     raw_state = str(status_doc.get("state") or status_doc.get("completion_reason") or "").strip()
     is_running = bool(
         locked or (suite_active and not has_report and raw_state in {"", "running", "preflight"})
     )
-    if has_report and not is_running:
-        status = "succeeded"
-        state = "completed"
-    elif is_running:
-        status = "running"
-        state = "running"
-    elif raw_state == "failed":
-        status = "failed"
-        state = "failed"
-    else:
-        status = "queued" if suite_active else "incomplete"
-        state = raw_state or ("pending" if suite_active else "incomplete")
-    return is_running, status, state
+    idx_status = str(ctx.get("index_status") or "").strip().lower()
+    planned = ctx.get("planned")
+    succeeded = ctx.get("succeeded")
+    zero_succeeded_report = (
+        has_report
+        and isinstance(planned, int)
+        and planned > 0
+        and isinstance(succeeded, int)
+        and succeeded == 0
+    )
+    if is_running:
+        return True, "running", "running"
+    if idx_status in {"failed", "time_boxed", "skipped_time_boxed", "stopped", "interrupted"}:
+        return False, idx_status, idx_status
+    if zero_succeeded_report:
+        return False, "failed", "failed"
+    if has_report or idx_status == "succeeded":
+        return False, "succeeded", "completed"
+    if raw_state in {"failed", "time_boxed", "skipped_time_boxed", "stopped", "interrupted"}:
+        return False, raw_state, raw_state
+    status = "queued" if suite_active else "incomplete"
+    state = raw_state or ("pending" if suite_active else "incomplete")
+    return False, status, state
 
 
 def inspect_target_dir(
@@ -279,10 +317,11 @@ def inspect_target_dir(
     *,
     suite_active: bool = False,
     batch_id: str = "",
+    index_entry: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Summarize one target subdirectory inside a daily batch directory."""
     tdir = Path(target_dir)
-    report = _read_json_safe(tdir / "daily_eval_report.json")
+    report_path = tdir / "daily_eval_report.json"
     spec_doc = _read_json_safe(tdir / "run-spec.json")
     status_doc = _read_json_safe(tdir / "run-status.json")
     timing_doc = _read_json_safe(tdir / "timing.json")
@@ -290,17 +329,42 @@ def inspect_target_dir(
     status_map = status_doc if isinstance(status_doc, Mapping) else {}
     timing_map = timing_doc if isinstance(timing_doc, Mapping) else {}
 
-    has_report = isinstance(report, Mapping)
+    cached_fields: dict[str, Any] | None = None
+    try:
+        rst = report_path.stat()
+    except OSError:
+        rst = None
+    if rst is not None:
+        cached_fields = _cached_report_extracted(
+            str(report_path.resolve()), rst.st_mtime_ns, rst.st_size, tdir.name
+        )
+    has_report = cached_fields is not None
     has_html = (tdir / "daily_eval_report.html").is_file()
     has_md = (tdir / "daily_eval_report.md").is_file()
-    progress = read_job_progress(tdir)
-    fields = _extract_report_fields(report if has_report else None, spec_map, tdir.name)
+    fields = (
+        dict(cached_fields)
+        if cached_fields is not None
+        else _extract_report_fields(None, spec_map, tdir.name)
+    )
+    if index_entry:
+        if fields["planned"] is None and index_entry.get("planned_questions") is not None:
+            fields["planned"] = index_entry.get("planned_questions")
+        if fields["succeeded"] is None and index_entry.get("succeeded_questions") is not None:
+            fields["succeeded"] = index_entry.get("succeeded_questions")
+        if fields["score"] is None and index_entry.get("overall_mean_score_percent") is not None:
+            fields["score"] = index_entry.get("overall_mean_score_percent")
     is_running, status, state = _resolve_target_state(
         tdir,
         has_report=has_report,
         suite_active=suite_active,
         status_doc=status_map,
+        context={
+            "index_status": (index_entry or {}).get("status"),
+            "planned": fields["planned"],
+            "succeeded": fields["succeeded"],
+        },
     )
+    progress = read_job_progress(tdir)
     started_at = str(
         timing_map.get("started_at")
         or status_map.get("started_at")
@@ -319,6 +383,8 @@ def inspect_target_dir(
     )
     url_base = f"/daily-reports/{batch_id}/{tdir.name}" if batch_id else ""
     cache_stats = fields["cache"]
+    elapsed_raw = (index_entry or {}).get("elapsed_seconds")
+    target_elapsed = float(elapsed_raw) if isinstance(elapsed_raw, (int, float)) else None
     return {
         "id": tdir.name,
         "name": fields["subject_name"],
@@ -345,6 +411,7 @@ def inspect_target_dir(
         "is_running": is_running,
         "started_at": started_at,
         "finished_at": finished_at,
+        "elapsed_seconds": target_elapsed,
         "has_report": has_report,
         "has_html": has_html,
         "has_md": has_md,
@@ -476,6 +543,8 @@ def resolve_batch_timing(
     suite_meta: Mapping[str, Any],
     targets: list[dict[str, Any]],
     active_status: Mapping[str, Any] | None,
+    *,
+    suite_index: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Resolve ``started_at``, ``ended_at``, ``elapsed_seconds``, and deadline fields."""
     live_map = active_status if (is_active and isinstance(active_status, Mapping)) else {}
@@ -486,13 +555,22 @@ def resolve_batch_timing(
         or suite_meta.get("started_at")
         or (started_list[0] if started_list else "")
     )
-    ended_at = "" if is_active else (finished_list[-1] if finished_list else "")
+    index_ended = str((suite_index or {}).get("generated_at") or "")
+    ended_at = "" if is_active else (finished_list[-1] if finished_list else index_ended)
     elapsed_seconds = live_map.get("elapsed_seconds") if is_active else None
     if elapsed_seconds is None and started_at and ended_at:
         s_ep = parse_iso_epoch(started_at)
         e_ep = parse_iso_epoch(ended_at)
-        if s_ep is not None and e_ep is not None:
+        if s_ep is not None and e_ep is not None and e_ep >= s_ep:
             elapsed_seconds = max(0, int(e_ep - s_ep))
+    if elapsed_seconds is None and not is_active:
+        dur_vals = [
+            float(t["elapsed_seconds"])
+            for t in targets
+            if isinstance(t.get("elapsed_seconds"), (int, float))
+        ]
+        if dur_vals:
+            elapsed_seconds = max(0, int(round(sum(dur_vals))))
     deadline_at = str(live_map.get("deadline_at") or suite_meta.get("deadline_at") or "")
     remaining_seconds = live_map.get("remaining_seconds") if is_active else None
     return {

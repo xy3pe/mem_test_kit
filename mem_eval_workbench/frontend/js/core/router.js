@@ -77,6 +77,7 @@ export function createRouter({ handlers, getDefaults }) {
       (page === "tasks" && state.settings && readViewCache("tasks")) ||
       ((page === "configs" || page === "profiles") && state.settings && readViewCache("profiles")) ||
       (page === "daily" && readViewCache("daily-reports")) ||
+      (page === "storage" && readViewCache("explorer-catalog")) ||
       (page === "suite" && id && state.settings && readViewCache(`suite:${decodeURIComponent(id)}`)) ||
       (page === "task" && id && state.settings && Boolean(peekTaskCache(id)));
 

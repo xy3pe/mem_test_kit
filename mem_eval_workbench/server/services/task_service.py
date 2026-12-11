@@ -10,6 +10,7 @@ import sys
 from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -167,21 +168,47 @@ def save_task(
         return task
 
 
+@lru_cache(maxsize=512)
+def _cached_report_summary(
+    report_str: str,
+    mtime_ns: int,
+    size: int,
+) -> tuple[Any, Any, Any] | None:
+    del mtime_ns, size
+    try:
+        report = store.read_json(Path(report_str))
+    except (OSError, ValueError):
+        return None
+    sec3 = report.get("3_question_results_and_accuracy") or {}
+    acc = sec3.get("overall_accuracy") if isinstance(sec3, Mapping) else {}
+    if not isinstance(acc, Mapping):
+        return None
+    return (
+        acc.get("overall_mean_score_percent"),
+        acc.get("planned_questions"),
+        acc.get("succeeded_questions"),
+    )
+
+
 def inspect_task(folder: Path, *, reports_root: Path | None = None) -> dict[str, Any]:
     """Read and reconcile live task status, progress, and report score."""
     del reports_root
     task = store.read_task(folder)
     report_path = Path(folder) / "run" / "daily_eval_report.json"
-    if report_path.is_file():
+    try:
+        st = report_path.stat()
+    except OSError:
+        st = None
+    if st is not None:
         task["has_report"] = True
-        with contextlib.suppress(OSError, ValueError):
-            report = store.read_json(report_path)
-            sec3 = report.get("3_question_results_and_accuracy") or {}
-            acc = sec3.get("overall_accuracy") if isinstance(sec3, Mapping) else {}
-            if isinstance(acc, Mapping):
-                task["score"] = acc.get("overall_mean_score_percent")
-                task["planned"] = acc.get("planned_questions", task.get("planned"))
-                task["completed"] = acc.get("succeeded_questions", task.get("completed"))
+        summary = _cached_report_summary(str(report_path.resolve()), st.st_mtime_ns, st.st_size)
+        if summary is not None:
+            score, planned, completed = summary
+            task["score"] = score
+            if planned is not None:
+                task["planned"] = planned
+            if completed is not None:
+                task["completed"] = completed
     if task.get("status") in {"running", "queued"}:
         lock_file = Path(folder) / "task.lock"
         alive = store.pid_alive(task.get("pid")) or store.is_file_locked_ro(lock_file)

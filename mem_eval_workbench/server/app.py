@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import logging
 import mimetypes
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request, Response
+from fastapi.middleware.gzip import GZipMiddleware
 
 from mem_eval.sut.explorer_backends import local_url
 from mem_eval_workbench.server.config import WorkbenchConfig
@@ -56,14 +58,32 @@ def _mime_for_path(path: Path) -> str:
     return guessed or "application/octet-stream"
 
 
+_ASSET_HREF_RE = re.compile(r'((?:href|src)="/static/(?:styles|js)/[^"?]+)(")')
+
+
+def _frontend_asset_version(frontend_dir: Path) -> str:
+    latest = 0
+    for path in frontend_dir.rglob("*"):
+        if path.is_file() and path.suffix in {".js", ".mjs", ".css", ".html"}:
+            try:
+                mtime = path.stat().st_mtime_ns
+            except OSError:
+                continue
+            latest = max(latest, mtime)
+    return f"{latest:x}"[-12:] if latest else "0"
+
+
 def _serve_static_file(request: Request, root: Path, rel_path: str) -> Response:
     target = safe_resolve_subpath(root, rel_path)
     if not target.is_file():
         raise FileNotFoundError("静态资源不存在")
     etag = file_etag(target.stat())
-    cache_ctrl = (
-        "private, max-age=86400, immutable" if "v" in request.query_params else "private, no-cache"
-    )
+    if target.suffix.lower() == ".html":
+        cache_ctrl = "private, no-cache"
+    elif "v" in request.query_params:
+        cache_ctrl = "private, max-age=86400, immutable"
+    else:
+        cache_ctrl = "private, max-age=3600, stale-while-revalidate=86400"
     return etag_response(
         request,
         target.read_bytes(),
@@ -73,11 +93,23 @@ def _serve_static_file(request: Request, root: Path, rel_path: str) -> Response:
     )
 
 
-def _register_frontend_routes(app: FastAPI) -> None:
+def _register_frontend_routes(app: FastAPI, asset_version: str) -> None:
     @app.get("/", include_in_schema=False)
     def serve_index(request: Request) -> Response:
         wb = get_workbench(request)
-        return _serve_static_file(request, wb.frontend_dir, "index.html")
+        target = safe_resolve_subpath(wb.frontend_dir, "index.html")
+        if not target.is_file():
+            raise FileNotFoundError("静态资源不存在")
+        raw_html = target.read_text(encoding="utf-8")
+        stamped = _ASSET_HREF_RE.sub(rf"\1?v={asset_version}\2", raw_html).encode("utf-8")
+        etag = file_etag(target.stat(), suffix=asset_version)
+        return etag_response(
+            request,
+            stamped,
+            "text/html; charset=utf-8",
+            etag=etag,
+            cache_control="private, no-cache",
+        )
 
     @app.get("/static/{asset_path:path}", include_in_schema=False)
     def serve_static(request: Request, asset_path: str) -> Response:
@@ -164,6 +196,7 @@ def create_app(config: WorkbenchConfig) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.workbench = state
+    app.add_middleware(GZipMiddleware, minimum_size=500)
     app.add_middleware(SecurityMiddleware, config=config)
     register_exception_handlers(app)
 
@@ -174,5 +207,5 @@ def create_app(config: WorkbenchConfig) -> FastAPI:
     app.include_router(storage.router)
     app.include_router(tasks.router)
     app.include_router(daily.router)
-    _register_frontend_routes(app)
+    _register_frontend_routes(app, _frontend_asset_version(state.frontend_dir))
     return app

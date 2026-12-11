@@ -108,7 +108,14 @@ def test_explorer_catalog_stores_questions_records_and_logs(tmp_path: Path) -> N
 
     qs = explorer_service.task_questions_catalog(folder)
     assert qs["total"] == 1
+    assert qs["has_report"] is True
+    assert qs["items"][0]["store_id"] == shash
+    assert qs["items"][0]["has_snapshot"] is True
     assert qs["questions"][0]["store_id"] == shash
+    assert len(qs["stores"]) == 1
+    assert qs["stores"][0]["id"] == shash
+    assert qs["stores"][0]["name"] == "hist-1"
+    assert len(qs["datasets"]) == 1
 
     scope = stores["stores"][0]["scope"]
     listed = explorer_service.task_read(
@@ -116,11 +123,16 @@ def test_explorer_catalog_stores_questions_records_and_logs(tmp_path: Path) -> N
     )
     assert listed["total"] == 1
     assert listed["items"][0]["id"] == "u-1"
+    assert listed["tier_counts"]["episodic"] == 1
+    assert listed["tier_counts"]["semantic"] == 1
 
     unit = explorer_service.task_read(folder, shash, "get", {"scope": scope, "unit_id": "u-2"})
     assert unit["content"] == "Bob plays chess"
 
     q_resp = explorer_service.task_read(folder, shash, "questions", {"scope": scope})
+    assert q_resp["count"] == 1
+    assert q_resp["failed_count"] == 1
+    assert q_resp["snapshot_unit_count"] == 2
     assert q_resp["items"][0]["present_unit_ids"] == ["u-1"]
 
     log_data = explorer_queries.log_page(folder, {})

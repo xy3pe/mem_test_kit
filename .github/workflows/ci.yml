@@ -34,39 +34,12 @@ jobs:
       - name: Sync locked environment
         run: uv sync --frozen --python 3.11
 
-      - name: Shell syntax & shellcheck
+      - name: ShellCheck static analysis (CI-only)
         run: |
           set -euo pipefail
-          while IFS= read -r -d '' sh_file; do
-            bash -n "$sh_file"
-          done < <(find . -maxdepth 4 -type f -name '*.sh' -not -path './.git/*' -not -path './.venv/*' -print0)
-          [[ -f ./.githooks/pre-commit ]] && bash -n ./.githooks/pre-commit
           if command -v shellcheck >/dev/null 2>&1; then
             shellcheck scripts/check.sh deploy/release.sh .githooks/pre-commit
           fi
 
-      - name: Frontend & reporting JS syntax + ES Module unit tests
-        run: |
-          set -euo pipefail
-          for js_root in mem_eval_workbench/frontend mem_eval_workbench/reporting/assets tests; do
-            if [[ -d "$js_root" ]]; then
-              while IFS= read -r -d '' js_file; do
-                node --check "$js_file"
-              done < <(find "$js_root" -type f \( -name '*.js' -o -name '*.cjs' -o -name '*.mjs' \) -print0)
-            fi
-          done
-          node --test tests/unit/mem_eval_workbench/frontend/test_*.mjs
-
-      - name: Ruff lint & format check (whole repo)
-        run: |
-          uv run --frozen ruff check mem_eval mem_eval_gateway mem_eval_workbench mem-eval-run-health scripts tests
-          uv run --frozen ruff format --check mem_eval mem_eval_gateway mem_eval_workbench mem-eval-run-health scripts tests
-
-      - name: Static type check (mypy core packages)
-        run: uv run --frozen mypy mem_eval/common mem_eval/benchmark mem_eval/metrics mem_eval/storage
-
-      - name: Architecture guard tests (zero baselines)
-        run: uv run --frozen pytest tests/architecture -v
-
-      - name: Offline unit & integration tests
-        run: uv run --frozen pytest tests/unit tests/integration -q
+      - name: Full offline quality gates (scripts/check.sh --full)
+        run: bash scripts/check.sh --full

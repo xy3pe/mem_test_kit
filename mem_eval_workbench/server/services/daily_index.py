@@ -311,21 +311,58 @@ def resolve_diff_cutoff(
     return common[0] if common else None
 
 
+def _load_suite_meta(day_dir: Path) -> dict[str, Any]:
+    suite_meta_path = day_dir / ".console-suite" / "suite.json"
+    if not suite_meta_path.is_file():
+        return {}
+    try:
+        loaded = json.loads(suite_meta_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return loaded if isinstance(loaded, dict) else {}
+
+
+def _load_suite_index(day_dir: Path) -> tuple[dict[str, Any], dict[str, Mapping[str, Any]]]:
+    suite_index_path = day_dir / "daily-suite-index.json"
+    if not suite_index_path.is_file():
+        return {}, {}
+    try:
+        loaded = json.loads(suite_index_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}, {}
+    if not isinstance(loaded, dict):
+        return {}, {}
+    by_dir: dict[str, Mapping[str, Any]] = {}
+    for row in loaded.get("reports") or ():
+        if isinstance(row, Mapping):
+            out_dir = str(row.get("output_dir") or row.get("target_id") or "").strip()
+            if out_dir:
+                by_dir[out_dir] = row
+    return loaded, by_dir
+
+
+def _resolve_batch_status(is_active: bool, targets: list[dict[str, Any]], completed: int) -> str:
+    if is_active:
+        return "running"
+    if targets and completed == len(targets):
+        return "succeeded"
+    if any(t.get("status") == "failed" for t in targets):
+        return "failed"
+    if any(t.get("status") in {"time_boxed", "skipped_time_boxed"} for t in targets):
+        return "time_boxed"
+    if completed > 0:
+        return "partial"
+    return "failed" if targets else "incomplete"
+
+
 def _build_batch_summary(
     day_dir: Path,
     *,
     active_batch_id: str,
     active_status: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    suite_meta_path = day_dir / ".console-suite" / "suite.json"
-    suite_meta: dict[str, Any] = {}
-    if suite_meta_path.is_file():
-        try:
-            loaded = json.loads(suite_meta_path.read_text(encoding="utf-8"))
-            if isinstance(loaded, dict):
-                suite_meta = loaded
-        except (OSError, ValueError):
-            pass
+    suite_meta = _load_suite_meta(day_dir)
+    suite_index, index_by_dir = _load_suite_index(day_dir)
     is_active = day_dir.name == active_batch_id
     targets: list[dict[str, Any]] = []
     for sub in sorted(day_dir.iterdir(), key=lambda p: p.name):
@@ -335,6 +372,7 @@ def _build_batch_summary(
             sub,
             suite_active=is_active,
             batch_id=day_dir.name,
+            index_entry=index_by_dir.get(sub.name),
         )
         targets.append(info)
 
@@ -358,13 +396,7 @@ def _build_batch_summary(
     is_formal_daily = bool(is_official_main and not is_smoke and trigger_source != "profile_suite")
     completed_targets = sum(1 for t in targets if t.get("status") == "succeeded")
     report_count = sum(1 for t in targets if t.get("has_report"))
-    all_ok = bool(targets) and completed_targets == len(targets)
-    any_fail = any(t.get("status") == "failed" for t in targets)
-    status = (
-        "running"
-        if is_active
-        else ("succeeded" if all_ok else ("failed" if any_fail else "completed"))
-    )
+    status = _resolve_batch_status(is_active, targets, completed_targets)
 
     def _is_primary_baseline(item: Mapping[str, Any]) -> bool:
         return (
@@ -378,7 +410,13 @@ def _build_batch_summary(
         next((t for t in targets if t.get("score") is not None), None),
     )
     has_summary = (day_dir / "daily-summary.html").is_file()
-    timing = daily_live.resolve_batch_timing(is_active, suite_meta, targets, active_status)
+    timing = daily_live.resolve_batch_timing(
+        is_active,
+        suite_meta,
+        targets,
+        active_status,
+        suite_index=suite_index or None,
+    )
     live_map = active_status if (is_active and isinstance(active_status, Mapping)) else {}
     cache_stats = (
         dict(live_map.get("cache") or {}) if is_active else daily_live.aggregate_cache(targets)

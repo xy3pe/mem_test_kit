@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -254,6 +255,24 @@ class HygieneAndSecretsTest(unittest.TestCase):
         ]
         filtered = filter_ruff_findings(findings, changed)
         self.assertEqual([f["code"] for f in filtered], ["F401", "B904"])
+
+    def test_check_sh_full_fails_closed_when_required_tools_missing(self) -> None:
+        if shutil.which("bash") is None:
+            self.skipTest("bash not available in PATH")
+        env = dict(os.environ)
+        env["NODE_BIN"] = "/nonexistent/node"
+        env["MYPY_BIN"] = "/nonexistent/mypy"
+        proc = subprocess.run(
+            ["bash", str(REPO_ROOT / "scripts" / "check.sh"), "--full"],
+            capture_output=True,
+            text=True,
+            check=False,
+            env=env,
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("node", proc.stderr)
+        self.assertIn("/nonexistent/mypy", proc.stderr)
+        self.assertNotIn("All checks passed", proc.stdout)
 
 
 if __name__ == "__main__":
