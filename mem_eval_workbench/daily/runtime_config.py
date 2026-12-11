@@ -19,6 +19,7 @@ from mem_eval.common.errors import ConfigError
 from mem_eval_workbench.daily.suite_config import REPO_ROOT
 
 SAMPLING_PRESET_FILES: dict[str, str] = {
+    "locomo_refined_full": "configs/sampling/locomo-refined-full.yml",
     "daily_422": "configs/sampling/multi_dataset_sampling.daily-422.yml",
     "daily_862": "configs/sampling/multi_dataset_sampling.daily-862.yml",
     "daily_1152": "configs/sampling/multi_dataset_sampling.daily-1152.yml",

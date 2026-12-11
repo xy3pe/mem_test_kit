@@ -89,8 +89,8 @@ export async function listPage(gen, query, defaultsP, opts = {}) {
     defaultRepo, defaultRef, defaultDeadline, liveStatus, openInitially,
   });
   const schedBtnLabel = sched.enabled
-    ? `<i class="sched-dot on" aria-hidden="true"></i>每日定时 · ${escapeHTML(sched.trigger_at || "00:00")}`
-    : `<i class="sched-dot" aria-hidden="true"></i>每日定时 · 未开启`;
+    ? `<i class="sched-dot on" aria-hidden="true"></i>例行调度 · ${escapeHTML(sched.trigger_at || "00:00")}`
+    : `<i class="sched-dot" aria-hidden="true"></i>例行调度 · 未开启`;
 
   const routineCount = dailyRuns.filter((b) => b.trigger_source !== "profile_suite").length;
   const comparisonCount = dailyRuns.filter((b) => b.trigger_source === "profile_suite").length;

@@ -189,6 +189,12 @@ test("tasks list helpers filter orphan batch mirrors, paginate, format concise t
   assert.equal(routineInfo.title, "12-11 每日例行");
   assert.equal(routineInfo.fullTitle, "2026-12-11 00:00:16 每日例行");
 
+  const weeklyInfo = batchKindInfo({
+    batch_id: "2026-12-12_00-00-08", trigger_source: "weekly_schedule",
+  });
+  assert.equal(weeklyInfo.title, "12-12 LoCoMo 周例行");
+  assert.equal(weeklyInfo.fullTitle, "2026-12-12 00:00:08 LoCoMo 周例行");
+
   const prSuiteInfo = batchKindInfo({
     batch_id: "2026-12-10_11-42-51",
     kind: "custom_suite",

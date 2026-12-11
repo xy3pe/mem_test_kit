@@ -22,6 +22,11 @@ SCHEDULE_FILENAME = ".daily-schedule.json"
 SCHEDULE_LOCK = ".daily-schedule.lock"
 TIME_HHMM_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
 
+WEEKDAYS = range(5)
+SATURDAY = (5,)
+WEEKLY_TRIGGER_AT = "00:00"
+WEEKLY_PRESET = "locomo_refined_full"
+
 SAMPLING_PRESETS: tuple[dict[str, str], ...] = (
     {"id": "daily_1152", "label": "1152 题正式日评"},
     {"id": "daily_862", "label": "862 题旧版日评"},
@@ -96,6 +101,7 @@ def compute_next_trigger(
     cfg: Mapping[str, Any],
     *,
     now_dt: datetime | None = None,
+    weekdays: range | tuple[int, ...] = WEEKDAYS,
 ) -> str | None:
     """Compute the next Asia/Shanghai ISO trigger timestamp if enabled."""
     if not cfg.get("enabled"):
@@ -110,6 +116,8 @@ def compute_next_trigger(
     already_fired = _last_triggered_date(cfg) == today_str
     if candidate <= now or already_fired:
         candidate = candidate + timedelta(days=1)
+    while candidate.weekday() not in weekdays:
+        candidate += timedelta(days=1)
     return candidate.isoformat(timespec="seconds")
 
 
@@ -130,6 +138,15 @@ def _load_schedule_merged(
     return base
 
 
+def _weekly_schedule(cfg: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        **cfg.get("weekly_history", {}),
+        "enabled": cfg["enabled"],
+        "trigger_at": WEEKLY_TRIGGER_AT,
+        "sampling_preset": WEEKLY_PRESET,
+    }
+
+
 def get_daily_schedule(
     reports_root: Path,
     *,
@@ -139,6 +156,9 @@ def get_daily_schedule(
     """Read schedule configuration enriched with computed next_trigger_at & metadata."""
     cfg = _load_schedule_merged(reports_root, available_targets=available_targets)
     cfg["next_trigger_at"] = compute_next_trigger(cfg)
+    weekly = _weekly_schedule(cfg)
+    weekly["next_trigger_at"] = compute_next_trigger(weekly, weekdays=SATURDAY)
+    cfg["weekly"] = weekly
     cfg["host_cron_detected"] = detect_host_daily_cron()
     cfg["available_targets"] = available_targets or []
     cfg["sampling_presets"] = list(SAMPLING_PRESETS)
@@ -247,13 +267,17 @@ def check_and_run_scheduled_daily(
     *,
     trigger_fn: Callable[[Mapping[str, Any]], Mapping[str, Any]],
     now_dt: datetime | None = None,
+    weekly: bool = False,
 ) -> dict[str, Any] | None:
     """Check if the daily schedule is due and invoke ``trigger_fn`` at most once per day."""
     root = Path(reports_root)
     now = now_dt.astimezone(SHANGHAI_TZ) if now_dt else datetime.now(SHANGHAI_TZ)
+    if now.weekday() not in (SATURDAY if weekly else WEEKDAYS):
+        return None
     today_str = now.strftime("%Y-%m-%d")
     with file_lock(root / SCHEDULE_LOCK):
-        cfg = _load_schedule_merged(root)
+        saved = _load_schedule_merged(root)
+        cfg = _weekly_schedule(saved) if weekly else saved
         if not cfg.get("enabled") or _last_triggered_date(cfg) == today_str:
             return None
         raw_time = str(cfg.get("trigger_at") or "00:00")
@@ -261,20 +285,29 @@ def check_and_run_scheduled_daily(
             return None
         hour, minute = (int(part) for part in raw_time.split(":"))
         due = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-        if now < due or now > due + timedelta(minutes=_grace_minutes(cfg)):
+        if now < due or now > due + timedelta(minutes=_grace_minutes(saved)):
             return None
         cfg["last_trigger_date"] = today_str
         cfg["last_triggered_date"] = today_str
         cfg["last_triggered_at"] = now.isoformat(timespec="seconds")
         try:
-            started = trigger_fn(cfg)
+            payload = {**saved, **cfg}
+            payload["trigger_source"] = "weekly_schedule" if weekly else "daily_schedule"
+            if weekly:
+                payload["deadline_at"] = ""
+                payload["is_official_main"] = False
+            started = trigger_fn(payload)
             cfg["last_status"] = "started"
             cfg["last_batch_id"] = str(started.get("batch_id") or "")
         except Exception as exc:
             logger.warning("Scheduled daily trigger skipped or failed: %s", exc)
             cfg["last_status"] = "skipped_busy" if "运行" in str(exc) else "error"
             started = {"status": cfg["last_status"], "error": str(exc)}
-        atomic_write_json(root / SCHEDULE_FILENAME, cfg)
+        if weekly:
+            saved["weekly_history"] = {
+                key: value for key, value in cfg.items() if key.startswith("last_")
+            }
+        atomic_write_json(root / SCHEDULE_FILENAME, saved)
         return dict(started)
 
 
@@ -311,6 +344,9 @@ class DailyScheduler:
     def _loop(self) -> None:
         while not self._stop_event.wait(self._poll_seconds):
             try:
-                check_and_run_scheduled_daily(self._reports_root, trigger_fn=self._trigger_fn)
+                for weekly in (False, True):
+                    check_and_run_scheduled_daily(
+                        self._reports_root, trigger_fn=self._trigger_fn, weekly=weekly
+                    )
             except Exception as exc:
                 logger.warning("DailyScheduler tick failed: %s", exc)

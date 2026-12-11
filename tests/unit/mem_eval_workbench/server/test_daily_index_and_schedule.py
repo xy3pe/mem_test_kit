@@ -239,15 +239,15 @@ def test_daily_schedule_crud_next_trigger_and_once_per_day_tick(tmp_path: Path) 
     assert saved["next_trigger_at"] is not None
 
     tz = ZoneInfo("Asia/Shanghai")
-    before = datetime(2026, 4, 12, 1, 0, tzinfo=tz)
+    before = datetime(2026, 4, 9, 1, 0, tzinfo=tz)
     nxt = daily_schedule.compute_next_trigger(saved, now_dt=before)
-    assert nxt == "2026-04-12T02:30:00+08:00"
+    assert nxt == "2026-04-09T02:30:00+08:00"
 
     fired: list[dict] = []
 
     def fake_trigger(cfg: dict) -> dict:
         fired.append(dict(cfg))
-        return {"batch_id": "2026-04-12"}
+        return {"batch_id": "2026-04-09"}
 
     assert (
         daily_schedule.check_and_run_scheduled_daily(
@@ -256,7 +256,7 @@ def test_daily_schedule_crud_next_trigger_and_once_per_day_tick(tmp_path: Path) 
         is None
     )
     # Past misfire_grace_minutes (15m) must NOT fire hours later on server restart.
-    too_late = datetime(2026, 4, 12, 10, 19, tzinfo=tz)
+    too_late = datetime(2026, 4, 9, 10, 19, tzinfo=tz)
     assert (
         daily_schedule.check_and_run_scheduled_daily(
             reports, trigger_fn=fake_trigger, now_dt=too_late
@@ -265,11 +265,11 @@ def test_daily_schedule_crud_next_trigger_and_once_per_day_tick(tmp_path: Path) 
     )
     assert len(fired) == 0
 
-    within_grace = datetime(2026, 4, 12, 2, 35, tzinfo=tz)
+    within_grace = datetime(2026, 4, 9, 2, 35, tzinfo=tz)
     first = daily_schedule.check_and_run_scheduled_daily(
         reports, trigger_fn=fake_trigger, now_dt=within_grace
     )
-    assert first == {"batch_id": "2026-04-12"}
+    assert first == {"batch_id": "2026-04-09"}
     assert len(fired) == 1
     # Second tick same day must not re-fire.
     assert (
@@ -283,9 +283,9 @@ def test_daily_schedule_crud_next_trigger_and_once_per_day_tick(tmp_path: Path) 
     sched_path = reports / daily_schedule.SCHEDULE_FILENAME
     raw_sched = json.loads(sched_path.read_text(encoding="utf-8"))
     raw_sched["last_trigger_date"] = ""
-    raw_sched["last_triggered_date"] = "2026-04-13"
+    raw_sched["last_triggered_date"] = "2026-04-10"
     sched_path.write_text(json.dumps(raw_sched), encoding="utf-8")
-    next_day = datetime(2026, 4, 13, 2, 35, tzinfo=tz)
+    next_day = datetime(2026, 4, 10, 2, 35, tzinfo=tz)
     assert (
         daily_schedule.check_and_run_scheduled_daily(
             reports, trigger_fn=fake_trigger, now_dt=next_day
@@ -405,3 +405,53 @@ def test_daily_index_marks_mixed_succeeded_and_failed_targets_as_partial(tmp_pat
     assert detail["status"] == "partial"
     assert detail["completed_targets"] == 1
     assert detail["total_targets"] == 2
+
+
+def test_weekday_and_saturday_schedules_share_targets_and_keep_separate_history(
+    tmp_path: Path,
+) -> None:
+    tz = ZoneInfo("Asia/Shanghai")
+    friday = datetime(2026, 12, 11, tzinfo=tz)
+    saturday = datetime(2026, 12, 12, tzinfo=tz)
+    sunday = datetime(2026, 12, 13, tzinfo=tz)
+    cfg = {"enabled": True, "targets": ["baseline"], "trigger_at": "00:00", "deadline_at": "08:00"}
+    (tmp_path / daily_schedule.SCHEDULE_FILENAME).write_text(json.dumps(cfg))
+    calls = []
+
+    def launch(payload):
+        calls.append(payload)
+        return {"batch_id": str(len(calls))}
+
+    def tick(at, weekly=False):
+        return daily_schedule.check_and_run_scheduled_daily(
+            tmp_path, trigger_fn=launch, now_dt=at, weekly=weekly
+        )
+
+    assert tick(friday) == {"batch_id": "1"}
+    assert tick(friday.replace(hour=20), weekly=True) is None
+    friday_night = friday.replace(hour=23, minute=59)
+    assert tick(friday_night, weekly=True) is None
+    weekly = daily_schedule.get_daily_schedule(tmp_path)["weekly"]
+    assert daily_schedule.compute_next_trigger(
+        weekly, now_dt=friday_night, weekdays=daily_schedule.SATURDAY
+    ) == saturday.isoformat(timespec="seconds")
+    assert tick(saturday) is None
+    assert tick(saturday, weekly=True) == {"batch_id": "2"}
+    assert tick(saturday, weekly=True) is None
+    assert tick(sunday) is None
+    assert tick(sunday, weekly=True) is None
+    assert [c["trigger_source"] for c in calls] == ["daily_schedule", "weekly_schedule"]
+    assert calls[1]["sampling_preset"] == "locomo_refined_full"
+    assert calls[1]["targets"] == ["baseline"]
+    assert calls[1]["is_official_main"] is False
+    assert calls[1]["deadline_at"] == ""
+    saved = daily_schedule.get_daily_schedule(tmp_path)
+    assert saved["last_batch_id"] == "1"
+    assert saved["weekly"]["last_batch_id"] == "2"
+    assert daily_schedule.compute_next_trigger(saved, now_dt=friday) == "2026-12-14T00:00:00+08:00"
+    assert (
+        daily_schedule.compute_next_trigger(
+            saved["weekly"], now_dt=saturday, weekdays=daily_schedule.SATURDAY
+        )
+        == "2026-12-19T00:00:00+08:00"
+    )
