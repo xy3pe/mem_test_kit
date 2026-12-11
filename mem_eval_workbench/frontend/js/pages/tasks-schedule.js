@@ -30,11 +30,11 @@ export function renderSchedulePanel({
       <div class="schedule-status-strip">
         <label>
           <span class="memory-switch"><input type="checkbox" role="switch" name="sched_enabled"${sched.enabled ? " checked" : ""}><span aria-hidden="true"></span></span>
-          启用工作日日评和周五 LoCoMo 周评（上海时间）
+          启用工作日日评和周六 LoCoMo 周评（上海时间）
         </label>
         <div class="schedule-meta">
           <span>下次日评 <strong id="sched-next-text">${sched.next_trigger_at ? escapeHTML(time(sched.next_trigger_at)) : "未开启"}</strong></span>
-          <span>周五 20:00 · LoCoMo Refined 全量（1,382 题）</span>
+          <span>周六 00:00 · LoCoMo Refined 全量（1,382 题）</span>
           <span>下次周评 <strong id="sched-weekly-next">${sched.weekly?.next_trigger_at ? escapeHTML(time(sched.weekly.next_trigger_at)) : "未开启"}</strong></span>
           <span>上次周评 <strong>${sched.weekly?.last_triggered_at ? escapeHTML(time(sched.weekly.last_triggered_at) + " · " + (SCHED_STATUS_MAP[sched.weekly.last_status] || "已记录")) : "尚未触发过"}</strong></span>
           <span>上次日评 <strong id="sched-last-text">${escapeHTML(schedLastText)}</strong></span>
@@ -266,7 +266,7 @@ export function wireSchedulePanel(main, { sched, availTargets, defaultRepo, defa
       schedToggle.innerHTML = saved.enabled
         ? `<i class="sched-dot on" aria-hidden="true"></i>例行调度 · ${escapeHTML(saved.trigger_at || "00:00")}`
         : `<i class="sched-dot" aria-hidden="true"></i>例行调度 · 未开启`;
-      notify(saved.enabled ? `例行调度已开启（工作日 ${saved.trigger_at} 日评，周五 20:00 周评）` : "例行调度已暂停");
+      notify(saved.enabled ? `例行调度已开启（工作日 ${saved.trigger_at} 日评，周六 00:00 周评）` : "例行调度已暂停");
     } catch (err) {
       schedErr.textContent = err.message;
     } finally {

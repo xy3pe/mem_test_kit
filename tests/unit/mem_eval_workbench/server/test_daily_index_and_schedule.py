@@ -370,11 +370,13 @@ def test_daily_index_reads_suite_index_failed_status_and_elapsed_timing(tmp_path
     assert all(t["status"] == "failed" for t in batch["targets"])
 
 
-def test_weekday_and_friday_schedules_share_targets_and_keep_separate_history(
+def test_weekday_and_saturday_schedules_share_targets_and_keep_separate_history(
     tmp_path: Path,
 ) -> None:
     tz = ZoneInfo("Asia/Shanghai")
     friday = datetime(2026, 12, 11, tzinfo=tz)
+    saturday = datetime(2026, 12, 12, tzinfo=tz)
+    sunday = datetime(2026, 12, 13, tzinfo=tz)
     cfg = {"enabled": True, "targets": ["baseline"], "trigger_at": "00:00", "deadline_at": "08:00"}
     (tmp_path / daily_schedule.SCHEDULE_FILENAME).write_text(json.dumps(cfg))
     calls = []
@@ -389,12 +391,18 @@ def test_weekday_and_friday_schedules_share_targets_and_keep_separate_history(
         )
 
     assert tick(friday) == {"batch_id": "1"}
-    assert tick(friday.replace(hour=19, minute=59), weekly=True) is None
-    assert tick(friday.replace(hour=20), weekly=True) == {"batch_id": "2"}
     assert tick(friday.replace(hour=20), weekly=True) is None
-    for day in (12, 13):
-        assert tick(friday.replace(day=day)) is None
-        assert tick(friday.replace(day=day, hour=20), weekly=True) is None
+    friday_night = friday.replace(hour=23, minute=59)
+    assert tick(friday_night, weekly=True) is None
+    weekly = daily_schedule.get_daily_schedule(tmp_path)["weekly"]
+    assert daily_schedule.compute_next_trigger(
+        weekly, now_dt=friday_night, weekdays=daily_schedule.SATURDAY
+    ) == saturday.isoformat(timespec="seconds")
+    assert tick(saturday) is None
+    assert tick(saturday, weekly=True) == {"batch_id": "2"}
+    assert tick(saturday, weekly=True) is None
+    assert tick(sunday) is None
+    assert tick(sunday, weekly=True) is None
     assert [c["trigger_source"] for c in calls] == ["daily_schedule", "weekly_schedule"]
     assert calls[1]["sampling_preset"] == "locomo_refined_full"
     assert calls[1]["targets"] == ["baseline"]
@@ -406,7 +414,7 @@ def test_weekday_and_friday_schedules_share_targets_and_keep_separate_history(
     assert daily_schedule.compute_next_trigger(saved, now_dt=friday) == "2026-12-14T00:00:00+08:00"
     assert (
         daily_schedule.compute_next_trigger(
-            saved["weekly"], now_dt=friday, weekdays=daily_schedule.FRIDAY
+            saved["weekly"], now_dt=saturday, weekdays=daily_schedule.SATURDAY
         )
-        == "2026-12-18T20:00:00+08:00"
+        == "2026-12-19T00:00:00+08:00"
     )

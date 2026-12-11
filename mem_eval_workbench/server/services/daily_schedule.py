@@ -23,8 +23,8 @@ SCHEDULE_LOCK = ".daily-schedule.lock"
 TIME_HHMM_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
 
 WEEKDAYS = range(5)
-FRIDAY = (4,)
-WEEKLY_TRIGGER_AT = "20:00"
+SATURDAY = (5,)
+WEEKLY_TRIGGER_AT = "00:00"
 WEEKLY_PRESET = "locomo_refined_full"
 
 SAMPLING_PRESETS: tuple[dict[str, str], ...] = (
@@ -157,7 +157,7 @@ def get_daily_schedule(
     cfg = _load_schedule_merged(reports_root, available_targets=available_targets)
     cfg["next_trigger_at"] = compute_next_trigger(cfg)
     weekly = _weekly_schedule(cfg)
-    weekly["next_trigger_at"] = compute_next_trigger(weekly, weekdays=FRIDAY)
+    weekly["next_trigger_at"] = compute_next_trigger(weekly, weekdays=SATURDAY)
     cfg["weekly"] = weekly
     cfg["host_cron_detected"] = detect_host_daily_cron()
     cfg["available_targets"] = available_targets or []
@@ -272,7 +272,7 @@ def check_and_run_scheduled_daily(
     """Check if the daily schedule is due and invoke ``trigger_fn`` at most once per day."""
     root = Path(reports_root)
     now = now_dt.astimezone(SHANGHAI_TZ) if now_dt else datetime.now(SHANGHAI_TZ)
-    if now.weekday() not in (FRIDAY if weekly else WEEKDAYS):
+    if now.weekday() not in (SATURDAY if weekly else WEEKDAYS):
         return None
     today_str = now.strftime("%Y-%m-%d")
     with file_lock(root / SCHEDULE_LOCK):

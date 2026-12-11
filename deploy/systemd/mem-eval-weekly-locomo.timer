@@ -2,7 +2,7 @@
 Description=Trigger Mem Eval Weekly LoCoMo Evaluation
 
 [Timer]
-OnCalendar=Fri *-*-* 20:00:00 Asia/Shanghai
+OnCalendar=Sat *-*-* 00:00:00 Asia/Shanghai
 Persistent=false
 
 [Install]

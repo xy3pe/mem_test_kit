@@ -92,7 +92,7 @@ export function sourceTag(t) {
 }
 
 export function sourceLabel(t) {
-  if (t.trigger_source === "weekly_schedule") return "周五 LoCoMo 全量评测";
+  if (t.trigger_source === "weekly_schedule") return "周六 LoCoMo 全量评测";
   if (isScheduledTask(t)) return "每日定时自动触发";
   if (t.trigger_source === "profile_suite") {
     return t.daily_is_sweep ? "控制台发起参数扫描" : "控制台发起对比实验";
@@ -184,7 +184,7 @@ export function batchKindInfo(b) {
     return {
       isProfileSuite: false, isSweep: false, isRoutine: false, tagLabel: "周例行",
       tagClass: "scheduled", title: `${fmtBatchTime(b.batch_id)} LoCoMo 周例行`,
-      subtitle: "LoCoMo Refined 全量评测", triggerText: "周五定时自动触发",
+      subtitle: "LoCoMo Refined 全量评测", triggerText: "周六定时自动触发",
     };
   }
   const src = b.sut_source || {};
