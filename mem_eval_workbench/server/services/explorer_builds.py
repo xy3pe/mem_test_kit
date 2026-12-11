@@ -15,6 +15,7 @@ from mem_eval.engine.lifecycle.store_lifecycle import allocation_from_mapping
 HASH_RE = re.compile(r"^[a-f0-9]{64}$")
 _FAST_PREFIX_THRESHOLD_BYTES = 128 * 1024
 _PREFIX_READ_BYTES = 16 * 1024
+_TAIL_READ_BYTES = 64 * 1024
 _HISTORY_ID_RE = re.compile(rb'"history_id"\s*:\s*"((?:\\.|[^"\\])*)"')
 _SOURCE_ID_RE = re.compile(rb'"source_id"\s*:\s*"((?:\\.|[^"\\])*)"')
 _SAMPLE_ID_RE = re.compile(rb'"sample_id"\s*:\s*(\d+)')
@@ -39,9 +40,11 @@ def read_build_metadata(path: Path) -> tuple[str, dict[str, Any], Any]:
     return history_id, doc, allocation
 
 
-def _extract_json_object_field(buf: bytes, field_name: bytes) -> dict[str, Any] | None:
+def _extract_json_object_field(
+    buf: bytes, field_name: bytes, *, last: bool = False
+) -> dict[str, Any] | None:
     token = b'"' + field_name + b'"'
-    idx = buf.find(token)
+    idx = buf.rfind(token) if last else buf.find(token)
     if idx < 0:
         return None
     brace = buf.find(b"{", idx + len(token))
@@ -111,8 +114,8 @@ def _parse_large_build_summary(path: Path, size: int) -> dict[str, Any] | None:
         head = handle.read(_PREFIX_READ_BYTES)
         tail = b""
         if size > _PREFIX_READ_BYTES:
-            handle.seek(max(0, size - 4096))
-            tail = handle.read(4096)
+            handle.seek(max(0, size - _TAIL_READ_BYTES))
+            tail = handle.read(_TAIL_READ_BYTES)
     hid_m = _HISTORY_ID_RE.search(head) or _HISTORY_ID_RE.search(tail)
     if not hid_m:
         return None
@@ -129,8 +132,11 @@ def _parse_large_build_summary(path: Path, size: int) -> dict[str, Any] | None:
             source_id = ""
     sample_m = _SAMPLE_ID_RE.search(tail) or _SAMPLE_ID_RE.search(head)
     sample_id = int(sample_m.group(1)) if sample_m else None
-    alloc_raw = _extract_json_object_field(head, b"allocation") or _extract_json_object_field(
-        head, b"memory_store_allocation"
+    alloc_raw = (
+        _extract_json_object_field(head, b"allocation")
+        or _extract_json_object_field(head, b"memory_store_allocation")
+        or _extract_json_object_field(tail, b"allocation", last=True)
+        or _extract_json_object_field(tail, b"memory_store_allocation", last=True)
     )
     allocation = allocation_from_mapping(alloc_raw) if isinstance(alloc_raw, Mapping) else None
     unit_count = _fast_count_units(path, head, tail)

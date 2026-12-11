@@ -203,3 +203,25 @@ test("tasks-create.js declares selectedProfiles before mountSampleEditor to avoi
     "selectedProfiles must be initialized before mountSampleEditor synchronously invokes onChange/updateSummaryBar",
   );
 });
+
+test("main.js idle prefetch covers every lazily imported page module and only existing files", () => {
+  const source = fs.readFileSync(path.join(FRONTEND_ROOT, "js/main.js"), "utf8");
+  const block = source.match(/PREFETCH_MODULES = \[([\s\S]*?)\]/);
+  assert.ok(block, "main.js must declare PREFETCH_MODULES");
+  const prefetched = new Set([...block[1].matchAll(/["']([^"']+)["']/g)].map((m) => m[1]));
+  const lazyPages = new Set([...source.matchAll(/import\(\s*["'](\.\/pages\/[^"']+)["']\s*\)/g)].map((m) => m[1]));
+  for (const rel of prefetched) {
+    assert.ok(fs.existsSync(path.join(FRONTEND_ROOT, "js", rel)), `prefetch target missing: ${rel}`);
+  }
+  for (const rel of lazyPages) {
+    assert.ok(prefetched.has(rel), `lazy page ${rel} is not prefetched on idle`);
+  }
+});
+
+test("memory inspector polls running tasks and stops the timer on route cleanup", () => {
+  const page = fs.readFileSync(path.join(FRONTEND_ROOT, "js/pages/inspector-page.js"), "utf8");
+  assert.ok(page.includes("refreshLiveIndex(ctx, taskId)"), "running tasks must refresh the live index");
+  assert.ok(page.includes("document.hidden"), "live polling must pause while the tab is hidden");
+  const cleanupIdx = page.indexOf("state.activeInspectorCleanup");
+  assert.ok(cleanupIdx >= 0 && page.indexOf("clearTimeout(liveTimer)", cleanupIdx) > cleanupIdx, "cleanup must clear the live timer");
+});

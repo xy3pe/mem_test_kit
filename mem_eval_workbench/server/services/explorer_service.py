@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from mem_eval.sut.explorer_backends import BackendError, BackendViews
+from mem_eval_workbench.server.services import daily_live
 from mem_eval_workbench.server.services import explorer_queries as eq
 
 TASK_ID_RE = re.compile(r"^[0-9a-f]{32}$")
@@ -35,6 +36,14 @@ def _tcp_listening(uri: str) -> bool:
             return True
     except OSError:
         return False
+
+
+def _live_completed(task: Mapping[str, Any], folder: Path) -> Any:
+    """Return succeeded query count from the run store for active tasks, else the saved value."""
+    if task.get("status") not in {"running", "queued", "stopping"}:
+        return task.get("completed")
+    query_eval = daily_live.read_job_progress(folder / "run").get("query_eval") or {}
+    return int(query_eval.get("succeeded") or 0) if query_eval else task.get("completed")
 
 
 def task_catalog(root: Path) -> list[dict[str, Any]]:
@@ -70,7 +79,7 @@ def task_catalog(root: Path) -> list[dict[str, Any]]:
                 "daily_is_sweep": bool(task.get("daily_is_sweep", False)),
                 "cutoff": cfg.get("cutoff"),
                 "planned": task.get("planned"),
-                "completed": task.get("completed"),
+                "completed": _live_completed(task, path.parent),
                 "commit": str(resolved_src.get("short_commit") or task.get("sut_revision") or "")[
                     :12
                 ],

@@ -22,4 +22,6 @@
 - 严格单向静态 ESM 依赖：`main.js -> pages/ -> components/ -> core/`，禁止断链与循环依赖。
 - 严格遵守 `default-src 'self'` CSP（零内联 `<script>` 与内联事件属性）；所有动态文本必须通过 `escapeHTML` 或 `textContent` 安全渲染。
 - 禁止硬编码真实生产主机 IP 或明文 API Key；默认模型端点从 `/api/defaults` 或 `/api/model-profiles` 读取。
+- `main.js` 中新增懒加载页面（`import("./pages/...")`）必须同步加入 `PREFETCH_MODULES`，空闲时以 `modulepreload` 预取。
+- 运行中任务的轮询必须在 `document.hidden` 时暂停，并在路由 cleanup（`state.activeInspectorCleanup` 等）中清除定时器。
 - 改动后必须执行 `node --check`（覆盖全部 `.js`/`.mjs`）与 `node --test tests/unit/mem_eval_workbench/frontend/test_*.mjs`。

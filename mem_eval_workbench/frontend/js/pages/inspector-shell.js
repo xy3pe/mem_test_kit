@@ -216,18 +216,7 @@ export async function loadTask(ctx, wantedStore, wantedHistory, wantedQuery, wan
     const data = cached ? cached.value : await api(`/api/explorer/${encodeURIComponent(source)}/questions`);
     if (!isCurrent() || dom.taskSel.value !== source) return;
     if (!cached && !isRunning) writeViewCache(qCacheKey, data);
-    if (data.has_report_html || data.has_report) {
-      dom.reportLink.href = `/reports/${encodeURIComponent(source)}/daily_eval_report.html`;
-      dom.reportLink.hidden = false;
-    }
-    st.allStores = (data.stores || []).slice().sort((a, b) => (a.report_indices?.[0] ?? 999999) - (b.report_indices?.[0] ?? 999999) || (a.sample ?? 0) - (b.sample ?? 0));
-    st.allQuestionsIndex = data.items || [];
-    st.storeQuestionsBlob = new Map();
-    for (const item of st.allQuestionsIndex) {
-      if (!item.store_id) continue;
-      st.storeQuestionsBlob.set(item.store_id, `${st.storeQuestionsBlob.get(item.store_id) || ""} #${item.index} ${item.query_id} ${item.question} ${item.diagnosis_label}`);
-    }
-    st.allDatasets = data.datasets || [];
+    applyQuestionsCatalog(ctx, source, data);
     st.railMode = st.allQuestionsIndex.length > 0 ? "questions" : "stores";
     renderRailDatasetOptions(ctx);
     let targetStore = "";
@@ -255,5 +244,37 @@ export async function loadTask(ctx, wantedStore, wantedHistory, wantedQuery, wan
       dom.railList.innerHTML = `<div class="mi-empty-rail">${escapeHTML(err.message)}</div>`;
       dom.listCol.replaceChildren(el("div", err.message, "mi-empty-col is-error"));
     }
+  }
+}
+
+function applyQuestionsCatalog(ctx, source, data) {
+  const { dom, st } = ctx;
+  if (data.has_report_html || data.has_report) {
+    dom.reportLink.href = `/reports/${encodeURIComponent(source)}/daily_eval_report.html`;
+    dom.reportLink.hidden = false;
+  }
+  st.allStores = (data.stores || []).slice().sort((a, b) => (a.report_indices?.[0] ?? 999999) - (b.report_indices?.[0] ?? 999999) || (a.sample ?? 0) - (b.sample ?? 0));
+  st.allQuestionsIndex = data.items || [];
+  st.storeQuestionsBlob = new Map();
+  for (const item of st.allQuestionsIndex) {
+    if (!item.store_id) continue;
+    st.storeQuestionsBlob.set(item.store_id, `${st.storeQuestionsBlob.get(item.store_id) || ""} #${item.index} ${item.query_id} ${item.question} ${item.diagnosis_label}`);
+  }
+  st.allDatasets = data.datasets || [];
+}
+
+// Running tasks: merge newly built samples and answered questions without resetting the current selection.
+export async function refreshLiveIndex(ctx, source) {
+  const { dom, st, isCurrent } = ctx;
+  const data = await api(`/api/explorer/${encodeURIComponent(source)}/questions`);
+  if (!isCurrent() || dom.taskSel.value !== source) return;
+  const hadQuestions = st.allQuestionsIndex.length > 0;
+  applyQuestionsCatalog(ctx, source, data);
+  if (!hadQuestions && st.allQuestionsIndex.length > 0 && !st.activeStoreId) st.railMode = "questions";
+  renderRailDatasetOptions(ctx);
+  renderRail(ctx);
+  if (!st.activeStoreId && st.allStores.length) {
+    const pick = st.allQuestionsIndex.find((x) => x.has_snapshot);
+    await selectStore(ctx, pick?.store_id || st.allStores[0].id, { wantedQuery: pick?.query_id || "" });
   }
 }

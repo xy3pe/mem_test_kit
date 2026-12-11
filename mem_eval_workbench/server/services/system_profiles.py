@@ -6,6 +6,7 @@ import contextlib
 from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -365,6 +366,15 @@ def _load_native_config_for_record(path: Path, record: Mapping[str, Any], sha: s
 
 
 def _load_profile_record(path: Path) -> dict[str, Any]:
+    st = path.stat()
+    return deepcopy(_cached_profile_record(str(path.resolve()), st.st_mtime_ns, st.st_size))
+
+
+@lru_cache(maxsize=256)
+def _cached_profile_record(path_str: str, mtime_ns: int, size: int) -> dict[str, Any]:
+    """Hydrate one profile JSON; native YAML is content-addressed so (mtime, size) is a safe key."""
+    del mtime_ns, size
+    path = Path(path_str)
     record = read_json_file(path)
     sha = str(record.get("native_config_sha256") or record.get("native_sha256") or "").strip()
     if sha:

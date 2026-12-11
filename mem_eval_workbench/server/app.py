@@ -124,7 +124,7 @@ def _serve_static_file(
     if target.suffix.lower() == ".html":
         cache_ctrl = "private, no-cache"
     elif versioned or "v" in request.query_params:
-        cache_ctrl = "private, max-age=86400, immutable"
+        cache_ctrl = "private, max-age=31536000, immutable"
     else:
         cache_ctrl = "private, no-cache"
     return etag_response(
@@ -162,7 +162,7 @@ def _register_frontend_routes(app: FastAPI, snapshot: _FrontendAssetSnapshot) ->
             cache_ctrl = (
                 "private, no-cache"
                 if target.suffix.lower() == ".html"
-                else "private, max-age=86400, immutable"
+                else "private, max-age=31536000, immutable"
             )
             return etag_response(
                 request,
