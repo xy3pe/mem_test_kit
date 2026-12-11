@@ -389,4 +389,85 @@ def test_daily_runs_forwards_flags_alerts_and_launch_suite_synthesizes_yaml(
         assert env["API_KEY"] == "sk-suite-1"
         assert env["MINI8_PROVIDER_KEY"] == "sk-suite-1"
         assert env["EMBED_API_KEY"] == "sk-emb-1"
+        assert env["MINI8_DISABLE_KEY_POOL"] == "1"
         assert not any(k.startswith("MINI8_SVC_") for k in env)
+
+
+def test_launch_preserves_provider_key_pool_unless_explicit_api_key_override(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    from mem_eval_workbench.server.services import task_executor
+
+    bench, sut, root = tmp_path / "bench", tmp_path / "sut", tmp_path / "tasks"
+    reports = bench / "reports"
+    reports.mkdir(parents=True)
+    sut.mkdir(parents=True)
+    keys_file = tmp_path / "pool_keys.txt"
+    keys_file.write_text("sk-k1\nsk-k2\nsk-k3\n", encoding="utf-8")
+    (bench / "local.env").write_text(
+        f'export MINI8_PROVIDER_KEYS_FILE="{keys_file}"\nexport API_KEY="sk-default"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("MINI8_PROVIDER_KEYS_FILE", raising=False)
+    monkeypatch.delenv("MINI8_PROVIDER_KEYS", raising=False)
+    monkeypatch.delenv("MINI8_DISABLE_KEY_POOL", raising=False)
+
+    cfg = WorkbenchConfig(
+        bench=bench, sut=sut, root=root, daily_reports=reports, credential="sk-fallback"
+    )
+    client = TestClient(create_app(cfg))
+    profiles = client.get("/api/system-profiles").json()["profiles"]
+    p1_id, p2_id = profiles[0]["id"], profiles[1]["id"]
+
+    # 1. Default single launch keeps key pool enabled and forwards local.env key pool file
+    with patch("mem_eval_workbench.server.services.task_service.subprocess.Popen") as task_popen:
+        task_popen.return_value = SimpleNamespace(pid=999999)
+        res = client.post(
+            "/api/launch",
+            json={"profile_ids": [p1_id], "sample": "one"},
+            headers=SAME_ORIGIN,
+        )
+        assert res.status_code == 201
+        spawn_env = task_popen.call_args.kwargs["env"]
+        assert "MINI8_DISABLE_KEY_POOL" not in spawn_env
+
+        exec_env = task_executor._build_execution_env(  # pylint: disable=protected-access
+            res.json()["task"]["config"],
+            res.json()["task"],
+            {"kit": cfg.resolved_kit_root(), "bench": bench, "sut": sut, "folder": root / "t1"},
+            use_ephemeral=True,
+        )
+        assert exec_env["MINI8_PROVIDER_KEYS_FILE"] == str(keys_file)
+
+    # 2. Explicit temporary api_key disables key pool
+    with patch("mem_eval_workbench.server.services.task_service.subprocess.Popen") as task_popen2:
+        task_popen2.return_value = SimpleNamespace(pid=999999)
+        res2 = client.post(
+            "/api/launch",
+            json={
+                "profile_ids": [p1_id],
+                "sample": "one",
+                "service_keys": {"api_key": "sk-temp-single"},
+            },
+            headers=SAME_ORIGIN,
+        )
+        assert res2.status_code == 201
+        spawn_env2 = task_popen2.call_args.kwargs["env"]
+        assert spawn_env2["MINI8_DISABLE_KEY_POOL"] == "1"
+        assert "MINI8_PROVIDER_KEYS_FILE" not in spawn_env2
+
+    # 3. Default multi-profile suite preserves local.env MINI8_PROVIDER_KEYS_FILE
+    with patch(
+        "mem_eval_workbench.server.services.daily_trigger_service.subprocess.Popen"
+    ) as suite_popen:
+        suite_popen.return_value = SimpleNamespace(pid=999999)
+        res3 = client.post(
+            "/api/launch",
+            json={"profile_ids": [p1_id, p2_id], "sample": "one"},
+            headers=SAME_ORIGIN,
+        )
+        assert res3.status_code == 202
+        suite_env = suite_popen.call_args.kwargs["env"]
+        assert suite_env["MINI8_PROVIDER_KEYS_FILE"] == str(keys_file)
+        assert "MINI8_DISABLE_KEY_POOL" not in suite_env

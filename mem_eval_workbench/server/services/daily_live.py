@@ -69,8 +69,10 @@ def compute_remaining_seconds(
 
 
 @lru_cache(maxsize=512)
-def _cached_job_progress(db_str: str, mtime_ns: int, size: int) -> dict[str, dict[str, int]]:
-    del mtime_ns, size
+def _cached_job_progress(
+    db_str: str, mtime_ns: int, size: int, wal_mtime_ns: int, wal_size: int
+) -> dict[str, dict[str, int]]:
+    del mtime_ns, size, wal_mtime_ns, wal_size
     counts: dict[str, dict[str, int]] = {}
     try:
         conn = sqlite3.connect(f"file:{db_str}?mode=ro", uri=True, timeout=0.5)
@@ -97,10 +99,15 @@ def read_job_progress(run_dir: Path) -> dict[str, dict[str, int]]:
         st = db_path.stat()
     except OSError:
         return {}
-    return {
-        k: dict(v)
-        for k, v in _cached_job_progress(str(db_path.resolve()), st.st_mtime_ns, st.st_size).items()
-    }
+    try:
+        wst = db_path.with_name(f"{db_path.name}-wal").stat()
+        wal_sig = (wst.st_mtime_ns, wst.st_size)
+    except OSError:
+        wal_sig = (0, 0)
+    cached = _cached_job_progress(
+        str(db_path.resolve()), st.st_mtime_ns, st.st_size, wal_sig[0], wal_sig[1]
+    )
+    return {k: dict(v) for k, v in cached.items()}
 
 
 def normalize_cache_section(sec6: Mapping[str, Any] | None) -> dict[str, Any]:

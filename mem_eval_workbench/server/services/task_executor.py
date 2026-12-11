@@ -161,6 +161,10 @@ def _build_execution_env(
             MILVUS_HIGH=f"http://127.0.0.1:{milvus_port}",
         )
     local_vals = load_local_env_values(kit=kit_root, bench=bench_root, base_env=os.environ)
+    if os.environ.get("MINI8_DISABLE_KEY_POOL") != "1":
+        for key_var in ("MINI8_PROVIDER_KEYS_FILE", "MINI8_PROVIDER_KEYS"):
+            if not os.environ.get(key_var) and local_vals.get(key_var):
+                env[key_var] = local_vals[key_var]
     for k, fallback in (
         ("EMBED_BASE_URL", DEFAULT_EMBED_ENDPOINT),
         ("EMBED_MODEL_NAME", DEFAULT_EMBED_MODEL),
