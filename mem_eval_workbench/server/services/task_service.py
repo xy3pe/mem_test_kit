@@ -17,6 +17,7 @@ from uuid import uuid4
 
 from mem_eval_workbench.server.config import default_kit_root
 from mem_eval_workbench.server.errors import ConflictError
+from mem_eval_workbench.server.services import daily_live
 from mem_eval_workbench.server.services import environment_service as environments
 from mem_eval_workbench.server.services import model_profiles as mp_svc
 from mem_eval_workbench.server.services import sampling_service as sampling
@@ -56,6 +57,23 @@ class TaskStartOptions:
     max_concurrent: int = 0
     kit: Path | None = None
     allow_local_sut: bool = False
+    explicit_api_key_override: bool = False
+
+
+_DEFAULT_PROVIDER_KEY_ENVS = frozenset({"", "API_KEY", "MINI8_PROVIDER_KEY"})
+
+
+def _uses_custom_api_key_env(model_profile: Mapping[str, Any] | None) -> bool:
+    if not isinstance(model_profile, Mapping):
+        return False
+    roles = model_profile.get("roles")
+    if not isinstance(roles, Mapping):
+        return False
+    main = roles.get("memory_llm") or roles.get("construction_llm")
+    if not isinstance(main, Mapping):
+        return False
+    env_name = str(main.get("api_key_env") or "").strip()
+    return env_name not in _DEFAULT_PROVIDER_KEY_ENVS
 
 
 def service_key_env_overrides(
@@ -209,6 +227,13 @@ def inspect_task(folder: Path, *, reports_root: Path | None = None) -> dict[str,
                 task["planned"] = planned
             if completed is not None:
                 task["completed"] = completed
+    if task.get("status") in {"running", "queued", "stopping"}:
+        jobs = daily_live.read_job_progress(Path(folder) / "run")
+        if jobs:
+            task["jobs"] = jobs
+            qe = jobs.get("query_eval")
+            if isinstance(qe, Mapping) and qe.get("succeeded") is not None:
+                task["completed"] = int(qe["succeeded"])
     if task.get("status") in {"running", "queued"}:
         lock_file = Path(folder) / "task.lock"
         alive = store.pid_alive(task.get("pid")) or store.is_file_locked_ro(lock_file)
@@ -257,9 +282,12 @@ def start_task(folder: Path, options: TaskStartOptions) -> dict[str, Any]:
         store.write_json(Path(folder) / "task.json", task)
     env = dict(os.environ)
     key_overrides = service_key_env_overrides(options.key, options.service_keys)
-    if key_overrides.get("API_KEY"):
+    if options.explicit_api_key_override and key_overrides.get("API_KEY"):
         env.pop("MINI8_PROVIDER_KEYS", None)
         env.pop("MINI8_PROVIDER_KEYS_FILE", None)
+        env["MINI8_DISABLE_KEY_POOL"] = "1"
+    else:
+        env.pop("MINI8_DISABLE_KEY_POOL", None)
     env.update(key_overrides)
     if options.allow_local_sut:
         env["MINI8_ALLOW_LOCAL_SUT"] = "1"
@@ -328,6 +356,9 @@ def launch_from_profile(root: Path, options: ProfileLaunchOptions) -> dict[str, 
         fallback_credential=options.credential,
         service_keys=options.service_keys,
     )
+    explicit_override = bool(
+        str((options.service_keys or {}).get("api_key") or "").strip()
+    ) or _uses_custom_api_key_env(options.model_profile)
     return start_task(
         folder,
         TaskStartOptions(
@@ -340,6 +371,7 @@ def launch_from_profile(root: Path, options: ProfileLaunchOptions) -> dict[str, 
             max_concurrent=options.max_concurrent,
             kit=options.kit,
             allow_local_sut=options.allow_local_sut,
+            explicit_api_key_override=explicit_override,
         ),
     )
 

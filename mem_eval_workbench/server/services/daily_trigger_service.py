@@ -34,7 +34,10 @@ from mem_eval_workbench.server.services.daily_suite_builder import (
     ProfileSuiteLaunchSpec,
     synthesize_profile_suite,
 )
-from mem_eval_workbench.server.services.profile_store import locate_daily_suite_path
+from mem_eval_workbench.server.services.profile_store import (
+    load_local_env_values,
+    locate_daily_suite_path,
+)
 
 RECENT_SOURCES_FILE = ".daily-recent-sources.json"
 
@@ -287,11 +290,18 @@ def _build_daily_spawn_env(
         env.setdefault("API_KEY", context.credential)
         env.setdefault("MINI8_PROVIDER_KEY", context.credential)
         env.setdefault("JUDGE_API_KEY", context.credential)
+    disable_pool = bool((context.extra_env or {}).get("MINI8_DISABLE_KEY_POOL") == "1")
     if context.extra_env:
-        if context.extra_env.get("API_KEY"):
+        if disable_pool and context.extra_env.get("API_KEY"):
             env.pop("MINI8_PROVIDER_KEYS", None)
             env.pop("MINI8_PROVIDER_KEYS_FILE", None)
         env.update(context.extra_env)
+    if not disable_pool:
+        env.pop("MINI8_DISABLE_KEY_POOL", None)
+        local_vals = load_local_env_values(kit=context.kit, bench=context.bench, base_env=env)
+        for key_var in ("MINI8_PROVIDER_KEYS_FILE", "MINI8_PROVIDER_KEYS"):
+            if not env.get(key_var) and local_vals.get(key_var):
+                env[key_var] = local_vals[key_var]
     if context.allow_local_sut:
         env["MINI8_ALLOW_LOCAL_SUT"] = "1"
     return env

@@ -372,6 +372,23 @@ def _build_runtime_env_overrides(
     else:
         extra_env = {"MINI8_TARGET_MODEL_KEYS": json.dumps(model_envs)}
 
+    explicit_key_override = bool(
+        str((spec.service_keys or {}).get("api_key") or "").strip()
+    ) or any(
+        str(
+            (
+                (m.get("roles") or {}).get("memory_llm")
+                or (m.get("roles") or {}).get("construction_llm")
+                or {}
+            ).get("api_key_env")
+            or ""
+        ).strip()
+        not in {"", "API_KEY", "MINI8_PROVIDER_KEY"}
+        for m in used_models.values()
+    )
+    if explicit_key_override:
+        extra_env["MINI8_DISABLE_KEY_POOL"] = "1"
+
     runtime = spec.runtime or {}
     backend_mode = str(runtime.get("backend_mode") or "").strip()
     if backend_mode:
