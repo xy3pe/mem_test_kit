@@ -43,11 +43,38 @@ def test_load_daily_runtime_config_precedence_and_env_overlay(tmp_path: Path) ->
 
     updates, unset = cfg.to_env_overlay(base_env=env)
     assert updates["MINI8_KIT"] == str(kit.resolve())
-    assert "MINI8_DATA" not in updates  # already set in base_env
+    assert updates["MINI8_DATA"] == str((tmp_path / "custom-data").resolve())
+    assert updates["MINI8_WORK"] == str((bench / "env").resolve())
     assert updates["MINI8_CACHE_DIR"] == str((bench / "cache").resolve())
     assert updates["DAILY_AUTO_UPDATE"] == "false"
     assert updates["MINI8_SAMPLING_CONFIG"].endswith("configs/sampling/sampling.yml")
     assert unset == ()
+
+
+def test_to_env_overlay_resolves_relative_data_work_cache_paths_and_restores(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DAILY_BENCH_ROOT", "./bench")
+    monkeypatch.setenv("MINI8_DATA", "./rel-data")
+    monkeypatch.setenv("MINI8_WORK", "./rel-work")
+    monkeypatch.setenv("MINI8_CACHE_DIR", "./rel-cache")
+
+    cfg = load_daily_runtime_config()
+    updates, unset = cfg.to_env_overlay()
+    assert updates["MINI8_DATA"] == str((tmp_path / "rel-data").resolve())
+    assert updates["MINI8_WORK"] == str((tmp_path / "rel-work").resolve())
+    assert updates["MINI8_CACHE_DIR"] == str((tmp_path / "rel-cache").resolve())
+    assert unset == ()
+
+    with scoped_daily_env(updates, unset=unset):
+        assert Path(os.environ["MINI8_DATA"]).is_absolute()
+        assert Path(os.environ["MINI8_WORK"]).is_absolute()
+        assert Path(os.environ["MINI8_CACHE_DIR"]).is_absolute()
+
+    assert os.environ["MINI8_DATA"] == "./rel-data"
+    assert os.environ["MINI8_WORK"] == "./rel-work"
+    assert os.environ["MINI8_CACHE_DIR"] == "./rel-cache"
 
 
 def test_load_daily_runtime_config_validates_inputs(tmp_path: Path) -> None:

@@ -86,20 +86,16 @@ class DailyRuntimeConfig:
         extra_updates: Mapping[str, str] | None = None,
     ) -> tuple[dict[str, str], tuple[str, ...]]:
         """Convert explicit parameters into ``(updates, unset_keys)`` for scoped execution."""
-        active = base_env if base_env is not None else os.environ
+        del base_env
         updates: dict[str, str] = {
             "MINI8_KIT": str(self.kit_root),
             "DAILY_BENCH_ROOT": str(self.bench_root),
             "MINI8_SUT": str(self.sut_root),
             "MINI8_REPORTS_ROOT": str(self.reports_root),
+            "MINI8_DATA": str(self.data_dir),
+            "MINI8_WORK": str(self.work_dir),
+            "MINI8_CACHE_DIR": str(self.cache_dir),
         }
-        for key, path_val in (
-            ("MINI8_DATA", self.data_dir),
-            ("MINI8_WORK", self.work_dir),
-            ("MINI8_CACHE_DIR", self.cache_dir),
-        ):
-            if not active.get(key):
-                updates[key] = str(path_val)
         if self.auto_update is False:
             updates["DAILY_AUTO_UPDATE"] = "false"
         unset: list[str] = []

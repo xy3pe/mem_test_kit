@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -59,8 +61,9 @@ def test_healthz_readyz_and_static_frontend_csp_etag(tmp_path: Path) -> None:
     idx = client.get("/")
     assert idx.status_code == 200
     assert "text/html" in idx.headers["content-type"]
-    assert "/static/v/" in idx.text
-    assert "/js/main.js" in idx.text
+    ver_match = re.search(r"/static/v/([A-Za-z0-9._-]+)/js/main\.js", idx.text)
+    assert ver_match is not None
+    asset_ver = ver_match.group(1)
     etag = idx.headers["ETag"]
     assert client.get("/", headers={"If-None-Match": etag}).status_code == 304
 
@@ -69,10 +72,11 @@ def test_healthz_readyz_and_static_frontend_csp_etag(tmp_path: Path) -> None:
     assert "javascript" in js.headers["content-type"]
     assert js.headers["Cache-Control"] == "private, no-cache"
 
-    ver_js = client.get("/static/v/abc123def456/js/pages/tasks-list.js")
+    ver_js = client.get(f"/static/v/{asset_ver}/js/pages/tasks-list.js")
     assert ver_js.status_code == 200
     assert "immutable" in ver_js.headers["Cache-Control"]
-    assert client.get("/static/v/abc123def456/..%2F..%2Fpyproject.toml").status_code in (400, 404)
+    assert client.get("/static/v/staleversion0/js/pages/tasks-list.js").status_code == 404
+    assert client.get(f"/static/v/{asset_ver}/..%2F..%2Fpyproject.toml").status_code in (400, 404)
 
     exp = client.get("/explorer/")
     assert exp.status_code == 200
@@ -109,6 +113,41 @@ def test_same_origin_csrf_host_and_path_traversal_guards(tmp_path: Path) -> None
     assert trav.status_code in (400, 404)
     trav2 = client.get("/daily-reports/..%2F..%2Fpyproject.toml/daily-suite-index.md")
     assert trav2.status_code in (400, 404)
+
+
+def test_frontend_snapshot_hashes_content_and_rejects_stale_versions(tmp_path: Path) -> None:
+    bench, sut, root = tmp_path / "bench", tmp_path / "sut", tmp_path / "tasks"
+    reports, fe = bench / "reports", tmp_path / "frontend"
+    (fe / "js").mkdir(parents=True)
+    reports.mkdir(parents=True)
+    sut.mkdir(parents=True)
+    (fe / "index.html").write_text(
+        '<!doctype html><script type="module" src="/static/js/main.js"></script>',
+        encoding="utf-8",
+    )
+    main_js = fe / "js" / "main.js"
+    main_js.write_text('console.log("aaaa");\n', encoding="utf-8")
+
+    cfg = WorkbenchConfig(bench=bench, sut=sut, root=root, daily_reports=reports, frontend_dir=fe)
+    c1 = TestClient(create_app(cfg))
+    v1 = re.search(r"/static/v/([^/]+)/js/main\.js", c1.get("/").text).group(1)
+
+    # Touching mtime only must NOT change content-based version
+    st = main_js.stat()
+    os.utime(main_js, ns=(st.st_atime_ns + 1_000_000, st.st_mtime_ns + 1_000_000))
+    c1_touch = TestClient(create_app(cfg))
+    v1_touch = re.search(r"/static/v/([^/]+)/js/main\.js", c1_touch.get("/").text).group(1)
+    assert v1_touch == v1
+
+    # Equal-length content change MUST change version, while c1 still serves frozen snapshot
+    main_js.write_text('console.log("bbbb");\n', encoding="utf-8")
+    assert c1.get(f"/static/v/{v1}/js/main.js").text == 'console.log("aaaa");\n'
+
+    c2 = TestClient(create_app(cfg))
+    v2 = re.search(r"/static/v/([^/]+)/js/main\.js", c2.get("/").text).group(1)
+    assert v2 != v1
+    assert c2.get(f"/static/v/{v2}/js/main.js").text == 'console.log("bbbb");\n'
+    assert c2.get(f"/static/v/{v1}/js/main.js").status_code == 404
 
 
 def test_defaults_ops_eval_sets_and_profiles_api(tmp_path: Path) -> None:

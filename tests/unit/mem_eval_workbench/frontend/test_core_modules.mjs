@@ -259,10 +259,12 @@ test("tasks list helpers filter orphan batch mirrors, paginate, format concise t
     assert.equal(cleanRow.includes("progress-bar"), false);
 
     assert.match(renderProgressCell(5, 10, "running"), /progress-bar/);
-    assert.match(
-      renderProgressCell(0, 1152, "running", { history_build: { total: 111, succeeded: 3, running: 32 } }),
-      /构建历史 3\/111/,
-    );
+    const hbRunning = renderProgressCell(0, 1152, "running", {
+      history_build: { total: 111, succeeded: 3, running: 32 },
+    });
+    assert.match(hbRunning, /构建历史 3\/111/);
+    assert.match(hbRunning, /32 并发 · 待答 1152 题/);
+    assert.equal(hbRunning.includes("progress-bar"), false);
     assert.equal(renderProgressCell(10, 10, "succeeded").includes("progress-bar"), false);
 
     const compareRow = renderStandaloneRow(taskFixture, { compareMode: true });
