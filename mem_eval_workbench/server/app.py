@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import mimetypes
 import re
@@ -58,32 +59,42 @@ def _mime_for_path(path: Path) -> str:
     return guessed or "application/octet-stream"
 
 
-_ASSET_HREF_RE = re.compile(r'((?:href|src)="/static/(?:styles|js)/[^"?]+)(")')
+_ASSET_HREF_RE = re.compile(r'((?:href|src)=")/static/((?:styles|js)/[^"?]+)(")')
+_ASSET_VER_RE = re.compile(r"^[A-Za-z0-9._-]{1,32}$")
 
 
 def _frontend_asset_version(frontend_dir: Path) -> str:
-    latest = 0
-    for path in frontend_dir.rglob("*"):
+    digest = hashlib.sha256()
+    count = 0
+    for path in sorted(frontend_dir.rglob("*")):
         if path.is_file() and path.suffix in {".js", ".mjs", ".css", ".html"}:
             try:
-                mtime = path.stat().st_mtime_ns
+                st = path.stat()
             except OSError:
                 continue
-            latest = max(latest, mtime)
-    return f"{latest:x}"[-12:] if latest else "0"
+            rel = path.relative_to(frontend_dir).as_posix()
+            digest.update(f"{rel}:{st.st_size}:{st.st_mtime_ns}\n".encode())
+            count += 1
+    return digest.hexdigest()[:12] if count else "0"
 
 
-def _serve_static_file(request: Request, root: Path, rel_path: str) -> Response:
+def _serve_static_file(
+    request: Request,
+    root: Path,
+    rel_path: str,
+    *,
+    versioned: bool = False,
+) -> Response:
     target = safe_resolve_subpath(root, rel_path)
     if not target.is_file():
         raise FileNotFoundError("静态资源不存在")
     etag = file_etag(target.stat())
     if target.suffix.lower() == ".html":
         cache_ctrl = "private, no-cache"
-    elif "v" in request.query_params:
+    elif versioned or "v" in request.query_params:
         cache_ctrl = "private, max-age=86400, immutable"
     else:
-        cache_ctrl = "private, max-age=3600, stale-while-revalidate=86400"
+        cache_ctrl = "private, no-cache"
     return etag_response(
         request,
         target.read_bytes(),
@@ -101,7 +112,10 @@ def _register_frontend_routes(app: FastAPI, asset_version: str) -> None:
         if not target.is_file():
             raise FileNotFoundError("静态资源不存在")
         raw_html = target.read_text(encoding="utf-8")
-        stamped = _ASSET_HREF_RE.sub(rf"\1?v={asset_version}\2", raw_html).encode("utf-8")
+        stamped = _ASSET_HREF_RE.sub(
+            rf"\1/static/v/{asset_version}/\2\3",
+            raw_html,
+        ).encode("utf-8")
         etag = file_etag(target.stat(), suffix=asset_version)
         return etag_response(
             request,
@@ -110,6 +124,13 @@ def _register_frontend_routes(app: FastAPI, asset_version: str) -> None:
             etag=etag,
             cache_control="private, no-cache",
         )
+
+    @app.get("/static/v/{asset_ver}/{asset_path:path}", include_in_schema=False)
+    def serve_versioned_static(request: Request, asset_ver: str, asset_path: str) -> Response:
+        if not _ASSET_VER_RE.fullmatch(asset_ver):
+            raise FileNotFoundError("静态资源不存在")
+        wb = get_workbench(request)
+        return _serve_static_file(request, wb.frontend_dir, asset_path, versioned=True)
 
     @app.get("/static/{asset_path:path}", include_in_schema=False)
     def serve_static(request: Request, asset_path: str) -> Response:

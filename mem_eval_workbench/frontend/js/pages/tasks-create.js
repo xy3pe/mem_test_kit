@@ -176,9 +176,11 @@ export async function launchPage(gen, query, defaultsP) {
   syncRuntimeSummary();
 
   const selectedIds = new Set(preselectedIds);
+  const selectedProfiles = () => sysProfiles.filter((p) => selectedIds.has(p.id));
+  const selectedProfileIds = () => selectedProfiles().map((p) => p.id);
   let sweepCtl = null;
   let submitting = false;
-  let selection;
+  let selection = null;
   let targetedRevision = 0;
 
   const targetedPicker = mountTargetedPicker(document.getElementById("launch-targeted-picker"), state.settings, initialQueryIds, () => {
@@ -193,9 +195,6 @@ export async function launchPage(gen, query, defaultsP) {
     presetKeys: Object.keys(sampleCatalog).filter((k) => k !== "full"),
     onChange(st) { selection = st; updateSummaryBar(); },
   });
-
-  const selectedProfiles = () => sysProfiles.filter((p) => selectedIds.has(p.id));
-  const selectedProfileIds = () => selectedProfiles().map((p) => p.id);
 
   function renderSelectedChips() {
     const picked = selectedProfiles();
@@ -255,6 +254,7 @@ export async function launchPage(gen, query, defaultsP) {
   }
 
   function updateSummaryBar() {
+    if (!selection) return;
     const picked = selectedProfiles();
     const ids = picked.map((p) => p.id);
     sweepCtl?.syncSelection?.(picked);

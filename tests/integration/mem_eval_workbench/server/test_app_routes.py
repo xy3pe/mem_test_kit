@@ -59,12 +59,20 @@ def test_healthz_readyz_and_static_frontend_csp_etag(tmp_path: Path) -> None:
     idx = client.get("/")
     assert idx.status_code == 200
     assert "text/html" in idx.headers["content-type"]
+    assert "/static/v/" in idx.text
+    assert "/js/main.js" in idx.text
     etag = idx.headers["ETag"]
     assert client.get("/", headers={"If-None-Match": etag}).status_code == 304
 
     js = client.get("/static/js/main.js")
     assert js.status_code == 200
     assert "javascript" in js.headers["content-type"]
+    assert js.headers["Cache-Control"] == "private, no-cache"
+
+    ver_js = client.get("/static/v/abc123def456/js/pages/tasks-list.js")
+    assert ver_js.status_code == 200
+    assert "immutable" in ver_js.headers["Cache-Control"]
+    assert client.get("/static/v/abc123def456/..%2F..%2Fpyproject.toml").status_code in (400, 404)
 
     exp = client.get("/explorer/")
     assert exp.status_code == 200

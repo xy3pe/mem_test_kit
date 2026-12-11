@@ -192,3 +192,14 @@ test("all 5 frontend fetch wrappers unwrap structured FastAPI error envelopes vi
     assert.ok(source.includes("extractErrorMessage("), `${rel} must unwrap error payloads via extractErrorMessage`);
   }
 });
+
+test("tasks-create.js declares selectedProfiles before mountSampleEditor to avoid TDZ ReferenceError", () => {
+  const source = fs.readFileSync(path.join(FRONTEND_ROOT, "js/pages/tasks-create.js"), "utf8");
+  const declIdx = source.indexOf("const selectedProfiles");
+  const mountIdx = source.indexOf("mountSampleEditor(");
+  assert.ok(declIdx >= 0 && mountIdx >= 0, "tasks-create.js must define selectedProfiles and call mountSampleEditor");
+  assert.ok(
+    declIdx < mountIdx,
+    "selectedProfiles must be initialized before mountSampleEditor synchronously invokes onChange/updateSummaryBar",
+  );
+});
