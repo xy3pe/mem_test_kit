@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 
 from mem_eval_workbench.server.config import DEFAULT_LLM_ENDPOINT
 from mem_eval_workbench.server.services import model_profiles as mp
+from mem_eval_workbench.server.services import native_profiles as native
 from mem_eval_workbench.server.services import system_profiles as sp
 
 
@@ -189,3 +191,63 @@ def test_system_profile_1d_sweep_and_4d_assembly(tmp_path: Path) -> None:
     meta = sp.profile_metadata_for_target(base, model_prof)
     assert meta["system_profile_id"] == "sweep-base"
     assert meta["model_profile_id"] == "m"
+
+
+def test_load_profile_hydrates_method_from_per_profile_native_sha256_yaml(tmp_path: Path) -> None:
+    sdir = tmp_path / "system-profiles"
+    sdir.mkdir(parents=True)
+
+    am_doc = native.from_method({"engine": "in_memory", "infer": True, "classifier": "llm"})
+    am_sha = native.store(sdir / "agent_memory__baseline_top50", am_doc)
+    (sdir / "agent_memory__baseline_top50.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "id": "agent_memory__baseline_top50",
+                "name": "Agent Memory · baseline_top50",
+                "subject_id": "agent_memory",
+                "cutoff": 50,
+                "cutoffs": [50],
+                "daily_routine": True,
+                "native_sha256": am_sha,
+                "access_mode": "sdk",
+                "created": "2026-12-05T02:13:24+00:00",
+                "updated": "2026-12-05T07:29:32+00:00",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    comp_doc = {"batch_size": 32, "chunk_overlap": 200, "chunk_size": 1200}
+    comp_sha = native.store(sdir / "mnemotree__default_top50", comp_doc)
+    (sdir / "mnemotree__default_top50.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "id": "mnemotree__default_top50",
+                "name": "mnemotree · mnemotree_default_top50",
+                "subject_id": "mnemotree",
+                "cutoff": 50,
+                "cutoffs": [50],
+                "daily_routine": True,
+                "native_sha256": comp_sha,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    loaded_am = sp.get_system_profile(tmp_path, "agent_memory__baseline_top50")
+    assert loaded_am["method"]["engine"] == "in_memory"
+    assert loaded_am["native_config"] == am_doc
+    assert loaded_am["native_config_sha256"] == am_sha
+    assert loaded_am["source_method"] == loaded_am["method"]
+
+    model_prof = mp.validate_model_profile(_sample_model_payload("M"), profile_id="m")
+    assembled_am = sp.assemble_task_config(loaded_am, model_prof, "mini")
+    assert assembled_am["subject_id"] == "agent_memory"
+    assert assembled_am["cutoff"] == 50
+
+    loaded_comp = sp.get_system_profile(tmp_path, "mnemotree__default_top50")
+    assert loaded_comp["method"] == {"system_params": comp_doc}
+    assembled_comp = sp.assemble_task_config(loaded_comp, model_prof, "mini")
+    assert assembled_comp["system_params"] == comp_doc
