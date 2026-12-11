@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from datetime import UTC, datetime
 from pathlib import Path
@@ -213,6 +214,42 @@ class DeepseekWorkerAndQueryTests(unittest.TestCase):
                 competitor_score._build_memory_payload(  # pylint: disable=protected-access
                     mock.MagicMock(), None
                 )
+
+    def test_query_job_imports_disclosure_level_from_retrieval_types(self) -> None:
+        """query_job must import DisclosureLevel from retrieval.types, not common.type_def."""
+        fake_pkg = types.ModuleType("jiuwen_memory")
+        fake_common = types.ModuleType("jiuwen_memory.common")
+        fake_type_def = types.ModuleType("jiuwen_memory.common.type_def")
+        fake_retrieval = types.ModuleType("jiuwen_memory.retrieval")
+        fake_retrieval_types = types.ModuleType("jiuwen_memory.retrieval.types")
+
+        class _FakeContext:
+            def __init__(self, **kwargs: object) -> None:
+                self.kwargs = kwargs
+
+        class _FakeDisclosureLevel:
+            L0 = "L0"
+            L2 = "L2"
+
+        fake_type_def.Context = _FakeContext  # type: ignore[attr-defined]
+        fake_retrieval_types.DisclosureLevel = _FakeDisclosureLevel  # type: ignore[attr-defined]
+        fake_modules = {
+            "jiuwen_memory": fake_pkg,
+            "jiuwen_memory.common": fake_common,
+            "jiuwen_memory.common.type_def": fake_type_def,
+            "jiuwen_memory.retrieval": fake_retrieval,
+            "jiuwen_memory.retrieval.types": fake_retrieval_types,
+        }
+
+        class _SentinelError(RuntimeError):
+            pass
+
+        with (
+            mock.patch.dict(sys.modules, fake_modules, clear=False),
+            mock.patch.object(daily_query, "configured_cutoffs", side_effect=_SentinelError("ok")),
+            self.assertRaises(_SentinelError),
+        ):
+            daily_query.query_job(mock.MagicMock())
 
 
 if __name__ == "__main__":

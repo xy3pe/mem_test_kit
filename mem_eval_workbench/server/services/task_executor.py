@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import logging
 import os
+import subprocess
+import sys
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager, nullcontext
 from datetime import datetime
@@ -11,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from mem_eval.common.timefmt import SHANGHAI_TZ
+from mem_eval_workbench.daily.runtime_config import prepend_sut_pythonpath, with_sut_pythonpath
 from mem_eval_workbench.server.config import (
     DEFAULT_EMBED_ENDPOINT,
     DEFAULT_EMBED_MODEL,
@@ -129,6 +132,7 @@ def _build_execution_env(
     env: dict[str, str] = {
         "MINI8_KIT": str(kit_root),
         "MINI8_SUT": str(effective_sut),
+        "PYTHONPATH": prepend_sut_pythonpath(effective_sut, os.environ.get("PYTHONPATH", "")),
         "MINI8_DATA": str(bench_root / "datasets"),
         "MINI8_WORK": str(bench_root / "env"),
         "MINI8_CACHE_DIR": str(cache_dir),
@@ -236,20 +240,25 @@ def _run_target_via_daily(
     sut: Path,
 ) -> int:
     _ = sut
-    from mem_eval_workbench.daily.run_target import run_target
     from mem_eval_workbench.daily.suite_config import load_suite_config
 
     suite_cfg = load_suite_config(suite_path)
     target = next((t for t in suite_cfg.targets if t.enabled), suite_cfg.targets[0])
     if target.subject_type != "agent_memory":
         return _run_competitor_via_daily(suite_path, target, folder, bench)
-    return int(
-        run_target(
-            Path(folder) / "run",
-            suite_config=suite_path,
-            target_id=target.id,
-        )
-    )
+    cmd = [
+        sys.executable,
+        "-B",
+        "-m",
+        "mem_eval_workbench.daily.run_target",
+        "run",
+        str(Path(folder) / "run"),
+        "--suite-config",
+        str(suite_path),
+        "--target",
+        target.id,
+    ]
+    return int(subprocess.run(cmd, env=with_sut_pythonpath(os.environ), check=False).returncode)
 
 
 def execute_task(

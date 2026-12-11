@@ -36,6 +36,33 @@ _TRUTHY = frozenset({"1", "true", "yes", "on"})
 _FALSY = frozenset({"0", "false", "no", "off"})
 
 
+def prepend_sut_pythonpath(sut_root: Path | str, existing: str = "") -> str:
+    """Return a ``PYTHONPATH`` string with ``sut_root`` (and ``sut_root/src`` if present) first."""
+    resolved = Path(sut_root).resolve()
+    prefixes: list[str] = [str(resolved)]
+    src_dir = resolved / "src"
+    if src_dir.is_dir():
+        prefixes.append(str(src_dir))
+    seen = set(prefixes)
+    tail: list[str] = []
+    for entry in existing.split(os.pathsep):
+        item = entry.strip()
+        if not item or item in seen:
+            continue
+        seen.add(item)
+        tail.append(item)
+    return os.pathsep.join([*prefixes, *tail])
+
+
+def with_sut_pythonpath(env: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Return a copy of ``env`` with ``MINI8_SUT`` prepended to ``PYTHONPATH`` when set."""
+    child = dict(os.environ if env is None else env)
+    sut_raw = child.get("MINI8_SUT", "").strip()
+    if sut_raw:
+        child["PYTHONPATH"] = prepend_sut_pythonpath(sut_raw, child.get("PYTHONPATH", ""))
+    return child
+
+
 def _parse_bool_env(raw: str | None, *, default: bool, key: str) -> bool:
     if raw is None or not str(raw).strip():
         return default
@@ -86,7 +113,7 @@ class DailyRuntimeConfig:
         extra_updates: Mapping[str, str] | None = None,
     ) -> tuple[dict[str, str], tuple[str, ...]]:
         """Convert explicit parameters into ``(updates, unset_keys)`` for scoped execution."""
-        del base_env
+        active = os.environ if base_env is None else base_env
         updates: dict[str, str] = {
             "MINI8_KIT": str(self.kit_root),
             "DAILY_BENCH_ROOT": str(self.bench_root),
@@ -105,6 +132,11 @@ class DailyRuntimeConfig:
             unset.append("MINI8_SAMPLING_CONFIG")
         if extra_updates:
             updates.update(extra_updates)
+        effective_sut = updates.get("MINI8_SUT") or str(self.sut_root)
+        existing_pp = updates.get("PYTHONPATH")
+        if existing_pp is None:
+            existing_pp = active.get("PYTHONPATH", "")
+        updates["PYTHONPATH"] = prepend_sut_pythonpath(effective_sut, existing_pp)
         return updates, tuple(unset)
 
 
@@ -219,5 +251,7 @@ __all__ = [
     "DailyRuntimeConfig",
     "DailyRuntimeOverrides",
     "load_daily_runtime_config",
+    "prepend_sut_pythonpath",
     "scoped_daily_env",
+    "with_sut_pythonpath",
 ]
