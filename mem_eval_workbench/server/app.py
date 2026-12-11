@@ -8,6 +8,7 @@ import mimetypes
 import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 from fastapi import FastAPI, Request, Response
@@ -60,22 +61,53 @@ def _mime_for_path(path: Path) -> str:
 
 
 _ASSET_HREF_RE = re.compile(r'((?:href|src)=")/static/((?:styles|js)/[^"?]+)(")')
-_ASSET_VER_RE = re.compile(r"^[A-Za-z0-9._-]{1,32}$")
+_SNAPSHOT_SUFFIXES = frozenset({".js", ".mjs", ".css", ".html", ".svg", ".json"})
 
 
-def _frontend_asset_version(frontend_dir: Path) -> str:
-    digest = hashlib.sha256()
-    count = 0
-    for path in sorted(frontend_dir.rglob("*")):
-        if path.is_file() and path.suffix in {".js", ".mjs", ".css", ".html"}:
+@dataclass(frozen=True)
+class _FrontendAssetSnapshot:
+    version: str
+    index_html: bytes
+    index_etag: str
+    files: dict[str, tuple[bytes, str, str]]
+
+
+def _build_frontend_snapshot(frontend_dir: Path) -> _FrontendAssetSnapshot:
+    root = frontend_dir.resolve()
+    version_hash = hashlib.sha256()
+    files: dict[str, tuple[bytes, str, str]] = {}
+    hashed_count = 0
+    if root.is_dir():
+        for path in sorted(root.rglob("*")):
+            if not path.is_file() or path.suffix.lower() not in _SNAPSHOT_SUFFIXES:
+                continue
             try:
-                st = path.stat()
+                data = path.read_bytes()
             except OSError:
                 continue
-            rel = path.relative_to(frontend_dir).as_posix()
-            digest.update(f"{rel}:{st.st_size}:{st.st_mtime_ns}\n".encode())
-            count += 1
-    return digest.hexdigest()[:12] if count else "0"
+            rel = path.relative_to(root).as_posix()
+            content_sha = hashlib.sha256(data).hexdigest()
+            files[rel] = (data, _mime_for_path(path), f'W/"{content_sha[:16]}"')
+            if path.suffix.lower() in {".js", ".mjs", ".css", ".html"}:
+                version_hash.update(f"{rel}:{content_sha}\n".encode())
+                hashed_count += 1
+    version = version_hash.hexdigest()[:12] if hashed_count else "0"
+    raw_index = files.get("index.html", (b"", "", ""))[0]
+    if raw_index:
+        stamped = _ASSET_HREF_RE.sub(
+            rf"\1/static/v/{version}/\2\3",
+            raw_index.decode("utf-8"),
+        ).encode("utf-8")
+        index_etag = f'W/"{hashlib.sha256(stamped).hexdigest()[:16]}"'
+    else:
+        stamped = b""
+        index_etag = ""
+    return _FrontendAssetSnapshot(
+        version=version,
+        index_html=stamped,
+        index_etag=index_etag,
+        files=files,
+    )
 
 
 def _serve_static_file(
@@ -104,32 +136,41 @@ def _serve_static_file(
     )
 
 
-def _register_frontend_routes(app: FastAPI, asset_version: str) -> None:
+def _register_frontend_routes(app: FastAPI, snapshot: _FrontendAssetSnapshot) -> None:
     @app.get("/", include_in_schema=False)
     def serve_index(request: Request) -> Response:
-        wb = get_workbench(request)
-        target = safe_resolve_subpath(wb.frontend_dir, "index.html")
-        if not target.is_file():
+        if not snapshot.index_html:
             raise FileNotFoundError("静态资源不存在")
-        raw_html = target.read_text(encoding="utf-8")
-        stamped = _ASSET_HREF_RE.sub(
-            rf"\1/static/v/{asset_version}/\2\3",
-            raw_html,
-        ).encode("utf-8")
-        etag = file_etag(target.stat(), suffix=asset_version)
         return etag_response(
             request,
-            stamped,
+            snapshot.index_html,
             "text/html; charset=utf-8",
-            etag=etag,
+            etag=snapshot.index_etag,
             cache_control="private, no-cache",
         )
 
     @app.get("/static/v/{asset_ver}/{asset_path:path}", include_in_schema=False)
     def serve_versioned_static(request: Request, asset_ver: str, asset_path: str) -> Response:
-        if not _ASSET_VER_RE.fullmatch(asset_ver):
-            raise FileNotFoundError("静态资源不存在")
+        if asset_ver != snapshot.version:
+            raise FileNotFoundError("静态资源版本已过期")
         wb = get_workbench(request)
+        target = safe_resolve_subpath(wb.frontend_dir, asset_path)
+        rel = target.relative_to(wb.frontend_dir.resolve()).as_posix()
+        entry = snapshot.files.get(rel)
+        if entry is not None:
+            data, media_type, etag = entry
+            cache_ctrl = (
+                "private, no-cache"
+                if target.suffix.lower() == ".html"
+                else "private, max-age=86400, immutable"
+            )
+            return etag_response(
+                request,
+                data,
+                media_type,
+                etag=etag,
+                cache_control=cache_ctrl,
+            )
         return _serve_static_file(request, wb.frontend_dir, asset_path, versioned=True)
 
     @app.get("/static/{asset_path:path}", include_in_schema=False)
@@ -228,5 +269,5 @@ def create_app(config: WorkbenchConfig) -> FastAPI:
     app.include_router(storage.router)
     app.include_router(tasks.router)
     app.include_router(daily.router)
-    _register_frontend_routes(app, _frontend_asset_version(state.frontend_dir))
+    _register_frontend_routes(app, _build_frontend_snapshot(state.frontend_dir))
     return app

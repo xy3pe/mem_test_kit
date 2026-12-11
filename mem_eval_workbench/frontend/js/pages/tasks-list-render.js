@@ -59,17 +59,17 @@ export function renderProgressCell(done, planned, status, jobs = null) {
   if (status === "running" || status === "stopping") {
     const hb = jobs?.history_build;
     if (hb?.total > 0 && (!done || done === 0)) {
-      const rate = (100 * (hb.succeeded || 0)) / hb.total;
-      const pctWidth = Math.max(0, Math.min(100, rate));
-      const runNote = hb.running ? ` · ${hb.running} 并发` : "";
-      return `<div class="progress-cell"><div class="progress-head"><strong>构建历史 ${hb.succeeded || 0}/${hb.total}</strong><small>${planned ? `${planned} 题待答` : ""}${runNote}</small></div><div class="progress-bar" aria-hidden="true"><span class="progress-fill ${escapeHTML(status)}" data-progress-pct="${pctWidth.toFixed(2)}"></span></div></div>`;
+      const subParts = [];
+      if (hb.running) subParts.push(`${hb.running} 并发`);
+      if (planned) subParts.push(`待答 ${planned} 题`);
+      return `<div class="suite-summary-cell"><strong>构建历史 ${hb.succeeded || 0}/${hb.total}</strong><small>${escapeHTML(subParts.join(" · ") || "处理中")}</small></div>`;
     }
     if (done == null || !planned) {
       return `<div class="suite-summary-cell"><strong>准备中</strong><small>— / ${planned ?? "—"} 题</small></div>`;
     }
     const rate = (100 * done) / planned;
     const pctWidth = Math.max(0, Math.min(100, rate));
-    return `<div class="progress-cell"><div class="progress-head"><strong>${percent(rate)}</strong><small>${done} / ${planned} 题</small></div><div class="progress-bar" aria-hidden="true"><span class="progress-fill ${escapeHTML(status)}" data-progress-pct="${pctWidth.toFixed(2)}"></span></div></div>`;
+    return `<div class="progress-cell"><div class="progress-head"><strong>${percent(rate)}</strong><small>${done}/${planned} 题</small></div><div class="progress-bar" aria-hidden="true"><span class="progress-fill ${escapeHTML(status)}" data-progress-pct="${pctWidth.toFixed(2)}"></span></div></div>`;
   }
   if (done == null || !planned) {
     return `<div class="suite-summary-cell"><strong>—</strong><small>— / ${planned ?? "—"} 题</small></div>`;
