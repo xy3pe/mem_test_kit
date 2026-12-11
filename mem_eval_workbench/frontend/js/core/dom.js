@@ -92,6 +92,82 @@ export function openUnifiedDiff(baseKey, headKey) {
   if (url) window.open(url, "_blank", "noopener,noreferrer");
 }
 
+export function confirmModal({
+  title = "确认操作",
+  message = "",
+  note = "",
+  confirmText = "确认",
+  cancelText = "取消",
+  danger = false,
+  requireText = "",
+  requireLabel = "请输入以下标识以确认操作",
+} = {}) {
+  if (typeof document === "undefined") return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const dlg = document.createElement("dialog");
+    dlg.className = "confirm-dialog";
+    const needInput = Boolean(requireText);
+    const bodyHtml = [
+      `<div class="confirm-dialog-head"><h3>${escapeHTML(title)}</h3><button type="button" class="confirm-close" data-cancel aria-label="关闭">×</button></div>`,
+      message ? `<p class="confirm-dialog-msg">${escapeHTML(message)}</p>` : "",
+      note ? `<p class="confirm-dialog-note">${escapeHTML(note)}</p>` : "",
+      needInput
+        ? `<div class="confirm-require-box">
+            <span class="confirm-require-label">${escapeHTML(requireLabel)}</span>
+            <div class="confirm-code-row">
+              <code>${escapeHTML(requireText)}</code>
+              <button type="button" class="btn-sm" data-copy-req>复制</button>
+            </div>
+            <input type="text" class="confirm-require-input" data-req-input autocomplete="off" spellcheck="false" placeholder="输入 ${escapeHTML(requireText)}" />
+          </div>`
+        : "",
+      `<div class="confirm-dialog-actions">
+        <button type="button" data-cancel>${escapeHTML(cancelText)}</button>
+        <button type="button" class="${danger ? "danger-btn" : "primary"}" data-confirm ${needInput ? "disabled" : ""}>${escapeHTML(confirmText)}</button>
+      </div>`,
+    ].join("");
+    dlg.innerHTML = `<form method="dialog" class="confirm-dialog-form">${bodyHtml}</form>`;
+    document.body.append(dlg);
+
+    const confirmBtn = dlg.querySelector("[data-confirm]");
+    const input = dlg.querySelector("[data-req-input]");
+    const copyBtn = dlg.querySelector("[data-copy-req]");
+    let settled = false;
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      if (dlg.open) dlg.close();
+      dlg.remove();
+      resolve(ok);
+    };
+
+    if (input) {
+      input.addEventListener("input", () => {
+        confirmBtn.disabled = input.value.trim() !== requireText;
+      });
+      input.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          if (!confirmBtn.disabled) finish(true);
+        }
+      });
+    }
+    if (copyBtn) {
+      copyBtn.addEventListener("click", () => {
+        copyText(requireText, "批次 ID");
+        input?.focus();
+      });
+    }
+    dlg.querySelectorAll("[data-cancel]").forEach((b) => b.addEventListener("click", () => finish(false)));
+    confirmBtn.addEventListener("click", () => finish(true));
+    dlg.addEventListener("cancel", (ev) => { ev.preventDefault(); finish(false); });
+    dlg.addEventListener("click", (ev) => { if (ev.target === dlg) finish(false); });
+    dlg.showModal();
+    if (input) input.focus();
+    else confirmBtn.focus();
+  });
+}
+
 export async function copyText(text, label) {
   try {
     if (navigator.clipboard?.writeText) {

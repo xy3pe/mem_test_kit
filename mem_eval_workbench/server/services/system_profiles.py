@@ -353,12 +353,43 @@ def _seed_from_daily_suite_unlocked(root: Path, kit: Path | None = None) -> None
     atomic_write_json(marker, {"seeded_at": now_iso(), "profiles": seeded})
 
 
+def _load_native_config_for_record(path: Path, record: Mapping[str, Any], sha: str) -> Any:
+    candidates = [
+        _native_files_dir(path.parents[1]),
+        path.parent / str(record.get("id") or path.stem),
+    ]
+    for folder in candidates:
+        with contextlib.suppress(OSError, ValueError):
+            return native.load(folder, sha)
+    return None
+
+
 def _load_profile_record(path: Path) -> dict[str, Any]:
     record = read_json_file(path)
-    sha = record.get("native_config_sha256")
-    if sha and not record.get("native_config"):
-        with contextlib.suppress(OSError, ValueError):
-            record["native_config"] = native.load(_native_files_dir(path.parents[1]), sha)
+    sha = str(record.get("native_config_sha256") or record.get("native_sha256") or "").strip()
+    if sha:
+        record.setdefault("native_config_sha256", sha)
+        if not record.get("native_config"):
+            loaded_doc = _load_native_config_for_record(path, record, sha)
+            if isinstance(loaded_doc, dict) and loaded_doc:
+                record["native_config"] = loaded_doc
+    native_doc = record.get("native_config")
+    if not record.get("method") and isinstance(native_doc, Mapping) and native_doc:
+        subject = str(record.get("subject_id") or "agent_memory")
+        if subject == "agent_memory":
+            with contextlib.suppress(ValueError):
+                record["method"] = native.canvas_method(
+                    native_doc,
+                    access_mode=str(record.get("access_mode") or "sdk"),
+                )
+        else:
+            record["method"] = {"system_params": dict(native_doc)}
+    if isinstance(record.get("method"), Mapping) and not record.get("source_method"):
+        record["source_method"] = deepcopy(dict(record["method"]))
+    if "created_at" not in record and record.get("created"):
+        record["created_at"] = record["created"]
+    if "updated_at" not in record and record.get("updated"):
+        record["updated_at"] = record["updated"]
     return record
 
 

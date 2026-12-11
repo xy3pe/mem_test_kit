@@ -57,11 +57,14 @@ export function parseBatchOrIsoMs(val) {
 
 export function renderProgressCell(done, planned, status) {
   if (done == null || !planned) {
-    return `<span class="muted">—</span><small>— / ${planned ?? "—"} 题</small>`;
+    return `<div class="suite-summary-cell"><strong>—</strong><small>— / ${planned ?? "—"} 题</small></div>`;
   }
   const rate = (100 * done) / planned;
-  const pctWidth = Math.max(0, Math.min(100, rate));
-  return `<div class="progress-cell"><div class="progress-head"><strong>${percent(rate)}</strong><small>${done} / ${planned} 题</small></div><div class="progress-bar" aria-hidden="true"><span class="progress-fill ${escapeHTML(status)}" data-progress-pct="${pctWidth.toFixed(2)}"></span></div></div>`;
+  if (status === "running" || status === "stopping") {
+    const pctWidth = Math.max(0, Math.min(100, rate));
+    return `<div class="progress-cell"><div class="progress-head"><strong>${percent(rate)}</strong><small>${done} / ${planned} 题</small></div><div class="progress-bar" aria-hidden="true"><span class="progress-fill ${escapeHTML(status)}" data-progress-pct="${pctWidth.toFixed(2)}"></span></div></div>`;
+  }
+  return `<div class="suite-summary-cell"><strong>${done}/${planned} 题</strong><small>完成率 ${percent(rate)}</small></div>`;
 }
 
 export function renderChildRow(sub, availTargets, isArchived = false, opts = {}) {
@@ -209,7 +212,11 @@ export function renderStandaloneRow(t, opts = {}) {
   if (t.cache_stats?.llm) metaParts.push(`LLM缓存 ${t.cache_stats.llm.hit_rate_percent}%`);
   if (t.cache_stats?.embedding) metaParts.push(`Emb ${t.cache_stats.embedding.hit_rate_percent}%`);
   if (t.created_by) metaParts.push(`创建人 ${t.created_by}`);
-  const liveStartAttr = t.status === "running" && t.started && Number.isFinite(Date.parse(t.started)) ? ` data-live-since="${Date.parse(t.started)}"` : "";
+  const startMs = t.started ? Date.parse(t.started) : Number.NaN;
+  const endMs = t.ended ? Date.parse(t.ended) : t.status === "running" ? Date.now() : Number.NaN;
+  const durSecs = Number.isFinite(startMs) && Number.isFinite(endMs) && endMs >= startMs ? (endMs - startMs) / 1000 : null;
+  const durText = durSecs != null ? escapeHTML(formatClockDuration(durSecs)) : duration(t);
+  const liveStartAttr = t.status === "running" && Number.isFinite(startMs) ? ` data-live-since="${startMs}" data-live-fmt="clock"` : "";
   const leadingHtml = compareMode
     ? `<span class="row-leading-slot"><label class="compare-choice"><input type="checkbox" data-compare="${escapeHTML(diffKey)}" aria-label="选择任务 ${escapeHTML(t.id)}"></label></span>`
     : '<span class="row-leading-slot" aria-hidden="true"><span class="row-leading-dot"></span></span>';
@@ -223,7 +230,7 @@ export function renderStandaloneRow(t, opts = {}) {
     </div></td>
     <td class="col-fit">${badge(t)}</td>
     <td class="col-fit mono">${time(t.started)}</td>
-    <td class="col-fit num"${liveStartAttr}>${duration(t)}</td>
+    <td class="col-fit num"${liveStartAttr}>${durText}</td>
     <td class="col-fit">${renderProgressCell(t.completed, t.planned, t.status)}</td>
     <td class="col-fit col-center">${percent(t.score)}</td>
     <td class="col-fit col-actions"><div class="task-links">${actions.join("")}</div></td>

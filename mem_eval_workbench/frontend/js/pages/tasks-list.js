@@ -1,7 +1,7 @@
 // Tasks & Daily Suites management page (#/tasks).
 import { api, getDefaults } from "../core/api.js";
 import { readViewCache, writeViewCache } from "../core/cache.js";
-import { applyProgressWidths, btn, empty, header, metric, notify, openUnifiedDiff } from "../core/dom.js";
+import { applyProgressWidths, btn, confirmModal, empty, header, metric, notify, openUnifiedDiff } from "../core/dom.js";
 import { escapeHTML, opt } from "../core/format.js";
 import {
   clearScheduledPoll, getMain, scheduleVisiblePoll,
@@ -255,7 +255,13 @@ export async function listPage(gen, query, defaultsP, opts = {}) {
     if (archBtn) { const bid = archBtn.dataset.toggleArchived; if (state.expandedArchived.has(bid)) state.expandedArchived.delete(bid); else state.expandedArchived.add(bid); renderRows(); return; }
     const stopBtn = ev.target.closest("[data-stop-suite]");
     if (stopBtn) {
-      if (!window.confirm(`确认优雅停止当前运行中的${stopBtn.dataset.suiteKind || "评测批次"}？停止后将产出阶段报告并回收临时容器。`)) return;
+      const ok = await confirmModal({
+        title: `优雅停止${stopBtn.dataset.suiteKind || "评测批次"}`,
+        message: "停止后将产出阶段报告并回收临时容器，不会影响共享缓存。",
+        confirmText: "确认停止",
+        danger: true,
+      });
+      if (!ok) return;
       stopBtn.disabled = true;
       try { await api("/api/daily/runs/stop", {}); notify("已发送优雅停止信号，正在生成阶段报告并清理临时容器"); triggerRoute(); }
       catch (err) { notify(`停止失败：${err.message}`); stopBtn.disabled = false; }
@@ -265,18 +271,24 @@ export async function listPage(gen, query, defaultsP, opts = {}) {
     if (delSuiteBtn) {
       const bid = delSuiteBtn.dataset.deleteSuite;
       const isProtected = delSuiteBtn.dataset.protectedFormal === "1";
-      if (isProtected) {
-        const comp = delSuiteBtn.dataset.completedTargets || "0";
-        const tot = delSuiteBtn.dataset.totalTargets || "0";
-        const typed = window.prompt(
-          `该批次已产出 ${comp}/${tot} 份正式每日例行报告，删除后会从日评趋势中移除并重建趋势图。\n\n如确认删除，请输入完整批次 ID：\n${bid}`,
-          "",
-        );
-        if (typed === null) return;
-        if (typed.trim() !== bid) { notify("输入的批次 ID 不匹配，已取消删除"); return; }
-      } else if (!window.confirm(`确认删除批次「${delSuiteBtn.dataset.suiteLabel || bid}」及其报告目录？不会影响共享缓存和记忆方案。`)) {
-        return;
-      }
+      const ok = isProtected
+        ? await confirmModal({
+            title: "删除正式每日例行批次",
+            message: `该批次已产出 ${delSuiteBtn.dataset.completedTargets || "0"}/${delSuiteBtn.dataset.totalTargets || "0"} 份正式每日例行报告，删除后会从日评趋势中移除并重建趋势图。`,
+            note: "仅清理本批次报告目录，不会影响共享模型缓存和记忆方案配置。",
+            confirmText: "确认删除",
+            danger: true,
+            requireText: bid,
+            requireLabel: "为防误删，请输入或复制下方完整批次 ID：",
+          })
+        : await confirmModal({
+            title: "删除评测批次",
+            message: `确认删除批次「${delSuiteBtn.dataset.suiteLabel || bid}」及其报告目录？`,
+            note: "不会影响共享缓存和记忆方案配置。",
+            confirmText: "确认删除",
+            danger: true,
+          });
+      if (!ok) return;
       delSuiteBtn.disabled = true;
       try {
         await api(`/api/daily/runs/${encodeURIComponent(bid)}/delete`, { confirm_batch_id: bid });
@@ -289,7 +301,14 @@ export async function listPage(gen, query, defaultsP, opts = {}) {
     const delTaskBtn = ev.target.closest("[data-delete-task]");
     if (delTaskBtn) {
       const tid = delTaskBtn.dataset.deleteTask; const tname = delTaskBtn.dataset.taskName || tid;
-      if (!window.confirm(`确认删除任务「${tname}」及其报告与执行日志？不会影响共享缓存和记忆方案。`)) return;
+      const ok = await confirmModal({
+        title: "删除单任务记录",
+        message: `确认删除任务「${tname}」及其报告与执行日志？`,
+        note: "不会影响共享缓存和记忆方案配置。",
+        confirmText: "确认删除",
+        danger: true,
+      });
+      if (!ok) return;
       delTaskBtn.disabled = true;
       try {
         await api(`/api/tasks/${encodeURIComponent(tid)}/delete`, {});

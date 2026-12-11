@@ -1,7 +1,7 @@
 // Daily / comparison / sweep batch detail page (#/suite/:batchId).
 import { api, getDefaults } from "../core/api.js";
 import { readViewCache, writeViewCache } from "../core/cache.js";
-import { applyProgressWidths, badge, btn, empty, header, metric, notify, storageLink } from "../core/dom.js";
+import { applyProgressWidths, badge, btn, confirmModal, empty, header, metric, notify, storageLink } from "../core/dom.js";
 import {
   batchKindInfo, batchPresetLabel, escapeHTML, fmtMs, fmtSec,
   formatClockDuration, percent, statusLabels, time,
@@ -130,7 +130,13 @@ export async function suiteDetailPage(batchId, gen, defaultsP, opts = {}) {
   const stopBtn = main.querySelector("#suite-stop");
   if (stopBtn) {
     stopBtn.onclick = async () => {
-      if (!window.confirm(`确认优雅停止当前运行中的${info.tagLabel}？停止后将产出阶段报告并回收临时容器。`)) return;
+      const ok = await confirmModal({
+        title: `优雅停止${info.tagLabel}`,
+        message: "停止后将产出阶段报告并回收临时容器，不会影响共享缓存。",
+        confirmText: "确认停止",
+        danger: true,
+      });
+      if (!ok) return;
       stopBtn.disabled = true;
       try { await api("/api/daily/runs/stop", {}); notify("已发送优雅停止信号，正在生成阶段报告并清理临时容器"); triggerRoute(); }
       catch (err) { notify(`停止失败：${err.message}`); stopBtn.disabled = false; }
@@ -140,11 +146,24 @@ export async function suiteDetailPage(batchId, gen, defaultsP, opts = {}) {
   if (suiteDelBtn) {
     suiteDelBtn.onclick = async () => {
       const payload = { confirm_batch_id: batchId };
-      if (isProtectedFormal) {
-        const typed = window.prompt(`该批次已产出 ${b.completed_targets}/${b.total_targets} 份正式每日例行报告，删除后会从日评趋势中移除并重建趋势图。\n\n如确认删除，请输入完整批次 ID：\n${batchId}`, "");
-        if (typed === null) return;
-        if (typed.trim() !== batchId) { notify("输入的批次 ID 不匹配，已取消删除"); return; }
-      } else if (!window.confirm(`确认删除批次「${info.fullTitle || info.title}」及其报告目录？不会影响共享缓存和记忆方案。`)) return;
+      const ok = isProtectedFormal
+        ? await confirmModal({
+            title: "删除正式每日例行批次",
+            message: `该批次已产出 ${b.completed_targets}/${b.total_targets} 份正式每日例行报告，删除后会从日评趋势中移除并重建趋势图。`,
+            note: "仅清理本批次报告目录，不会影响共享模型缓存和记忆方案配置。",
+            confirmText: "确认删除",
+            danger: true,
+            requireText: batchId,
+            requireLabel: "为防误删，请输入或复制下方完整批次 ID：",
+          })
+        : await confirmModal({
+            title: "删除评测批次",
+            message: `确认删除批次「${info.fullTitle || info.title}」及其报告目录？`,
+            note: "不会影响共享缓存和记忆方案配置。",
+            confirmText: "确认删除",
+            danger: true,
+          });
+      if (!ok) return;
       suiteDelBtn.disabled = true;
       try {
         await api(`/api/daily/runs/${encodeURIComponent(batchId)}/delete`, payload);

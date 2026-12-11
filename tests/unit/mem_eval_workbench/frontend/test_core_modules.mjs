@@ -44,6 +44,7 @@ import {
   filterStandaloneTasks,
   paginateItems,
   renderPaginationBar,
+  renderProgressCell,
   renderStandaloneRow,
   renderSuiteRows,
 } from "../../../../mem_eval_workbench/frontend/js/pages/tasks-list-render.js";
@@ -253,6 +254,12 @@ test("tasks list helpers filter orphan batch mirrors, paginate, format concise t
     const cleanRow = renderStandaloneRow(taskFixture, { compareMode: false });
     assert.equal(cleanRow.includes("data-compare="), false);
     assert.match(cleanRow, /row-leading-dot/);
+    assert.match(cleanRow, /1m 00s/);
+    assert.match(cleanRow, /1\/1 题/);
+    assert.equal(cleanRow.includes("progress-bar"), false);
+
+    assert.match(renderProgressCell(5, 10, "running"), /progress-bar/);
+    assert.equal(renderProgressCell(10, 10, "succeeded").includes("progress-bar"), false);
 
     const compareRow = renderStandaloneRow(taskFixture, { compareMode: true });
     assert.match(compareRow, /data-compare="task:1170f2c5abcdef"/);
