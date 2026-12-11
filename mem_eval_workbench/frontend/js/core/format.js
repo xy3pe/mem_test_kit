@@ -176,6 +176,12 @@ export function batchPresetLabel(b, detailed = false) {
   return count ? `${count} 题${label}` : label;
 }
 
+export function fmtShortBatchDate(batchId) {
+  const s = String(batchId || "").trim();
+  const m = /^\d{4}-(\d{2}-\d{2})(?:_\d{2}-\d{2}-\d{2})?$/.exec(s);
+  return m ? m[1] : s;
+}
+
 export function batchKindInfo(b) {
   const src = b.sut_source || {};
   const isProfileSuite = b.trigger_source === "profile_suite";
@@ -189,17 +195,31 @@ export function batchKindInfo(b) {
         ? "对比实验"
         : "手动例行";
   const tagClass = isRoutine ? "scheduled" : "suite";
-  const hasCustomSut = Boolean(
-    src.repo_label &&
-      (src.repo_label !== "openJiuwen/agent-memory" || (src.ref && src.ref !== "mem2.0")),
-  );
+  const isDefaultRepo = !src.repo_label || src.repo_label === "openJiuwen/agent-memory";
+  const hasCustomRef = Boolean(src.ref && src.ref !== "mem2.0");
+  const hasCustomSut = !isDefaultRepo || hasCustomRef;
+  const shortDate = fmtShortBatchDate(b.batch_id);
+  const fullTime = fmtBatchTime(b.batch_id);
   const title = isRoutine
-    ? `${fmtBatchTime(b.batch_id)} 每日例行`
+    ? `${shortDate} 每日例行`
+    : isProfileSuite
+      ? !isDefaultRepo
+        ? `${src.repo_label}${src.ref ? ` @ ${src.ref}` : ""}`
+        : hasCustomRef
+          ? `${src.ref} · ${tagLabel}`
+          : `mem2.0 · ${tagLabel}`
+      : !isDefaultRepo
+        ? `${src.repo_label}${src.ref ? ` @ ${src.ref}` : ""}`
+        : hasCustomRef
+          ? `${src.ref} · ${tagLabel}`
+          : `${shortDate} ${tagLabel}`;
+  const fullTitle = isRoutine
+    ? `${fullTime} 每日例行`
     : isProfileSuite
       ? hasCustomSut
-        ? `${src.repo_label}${src.ref ? ` @ ${src.ref}` : ""} · ${fmtBatchTime(b.batch_id)}`
-        : `${tagLabel} · ${fmtBatchTime(b.batch_id)}`
-      : `${src.repo_label || "手动例行"}${src.ref ? ` @ ${src.ref}` : ""} · ${fmtBatchTime(b.batch_id)}`;
+        ? `${src.repo_label || "openJiuwen/agent-memory"}${src.ref ? ` @ ${src.ref}` : ""} · ${fullTime}`
+        : `${tagLabel} · ${fullTime}`
+      : `${src.repo_label || "手动例行"}${src.ref ? ` @ ${src.ref}` : ""} · ${fullTime}`;
   const subtitle = isRoutine
     ? "官方 mem2.0 正式每日例行"
     : isSweep
@@ -217,7 +237,17 @@ export function batchKindInfo(b) {
           : b.trigger_source === "daily_manual"
             ? "控制台手动触发"
             : "命令行 / 外部触发";
-  return { isProfileSuite, isSweep, isRoutine, tagLabel, tagClass, title, subtitle, triggerText };
+  return {
+    isProfileSuite,
+    isSweep,
+    isRoutine,
+    tagLabel,
+    tagClass,
+    title,
+    fullTitle,
+    subtitle,
+    triggerText,
+  };
 }
 
 export const fmtMs = (v) => (v == null ? "—" : `${Number(v).toFixed(1)} ms`);

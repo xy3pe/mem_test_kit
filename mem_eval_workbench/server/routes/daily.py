@@ -144,6 +144,7 @@ def delete_daily_run(
         wb.daily_reports,
         batch_id,
         confirm_batch_id=confirm,
+        task_root=wb.root,
         on_trend_invalidate=_refresh_trend,
     )
 
