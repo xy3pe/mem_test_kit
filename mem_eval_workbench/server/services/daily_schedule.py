@@ -52,7 +52,20 @@ def default_daily_schedule(
         "last_status": "",
         "last_batch_id": "",
         "last_trigger_date": "",
+        "last_triggered_date": "",
+        "misfire_grace_minutes": 15,
     }
+
+
+def _last_triggered_date(cfg: Mapping[str, Any]) -> str:
+    return str(cfg.get("last_triggered_date") or cfg.get("last_trigger_date") or "").strip()
+
+
+def _grace_minutes(cfg: Mapping[str, Any]) -> int:
+    raw = cfg.get("misfire_grace_minutes", 15)
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return 15
+    return max(1, min(int(raw), 120))
 
 
 def detect_host_daily_cron() -> bool:
@@ -92,7 +105,7 @@ def compute_next_trigger(
     now = now_dt.astimezone(SHANGHAI_TZ) if now_dt else datetime.now(SHANGHAI_TZ)
     candidate = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
     today_str = now.strftime("%Y-%m-%d")
-    already_fired = str(cfg.get("last_trigger_date") or "") == today_str
+    already_fired = _last_triggered_date(cfg) == today_str
     if candidate <= now or already_fired:
         candidate = candidate + timedelta(days=1)
     return candidate.isoformat(timespec="seconds")
@@ -239,16 +252,17 @@ def check_and_run_scheduled_daily(
     today_str = now.strftime("%Y-%m-%d")
     with file_lock(root / SCHEDULE_LOCK):
         cfg = _load_schedule_merged(root)
-        if not cfg.get("enabled") or str(cfg.get("last_trigger_date") or "") == today_str:
+        if not cfg.get("enabled") or _last_triggered_date(cfg) == today_str:
             return None
         raw_time = str(cfg.get("trigger_at") or "00:00")
         if not TIME_HHMM_RE.fullmatch(raw_time):
             return None
         hour, minute = (int(part) for part in raw_time.split(":"))
         due = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-        if now < due:
+        if now < due or now > due + timedelta(minutes=_grace_minutes(cfg)):
             return None
         cfg["last_trigger_date"] = today_str
+        cfg["last_triggered_date"] = today_str
         cfg["last_triggered_at"] = now.isoformat(timespec="seconds")
         try:
             started = trigger_fn(cfg)

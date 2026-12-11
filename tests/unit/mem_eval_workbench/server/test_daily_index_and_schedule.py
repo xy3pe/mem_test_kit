@@ -255,15 +255,41 @@ def test_daily_schedule_crud_next_trigger_and_once_per_day_tick(tmp_path: Path) 
         )
         is None
     )
-    after = datetime(2026, 4, 12, 3, 0, tzinfo=tz)
+    # Past misfire_grace_minutes (15m) must NOT fire hours later on server restart.
+    too_late = datetime(2026, 4, 12, 10, 19, tzinfo=tz)
+    assert (
+        daily_schedule.check_and_run_scheduled_daily(
+            reports, trigger_fn=fake_trigger, now_dt=too_late
+        )
+        is None
+    )
+    assert len(fired) == 0
+
+    within_grace = datetime(2026, 4, 12, 2, 35, tzinfo=tz)
     first = daily_schedule.check_and_run_scheduled_daily(
-        reports, trigger_fn=fake_trigger, now_dt=after
+        reports, trigger_fn=fake_trigger, now_dt=within_grace
     )
     assert first == {"batch_id": "2026-04-12"}
     assert len(fired) == 1
     # Second tick same day must not re-fire.
     assert (
-        daily_schedule.check_and_run_scheduled_daily(reports, trigger_fn=fake_trigger, now_dt=after)
+        daily_schedule.check_and_run_scheduled_daily(
+            reports, trigger_fn=fake_trigger, now_dt=within_grace
+        )
+        is None
+    )
+
+    # Also verify pre-existing last_triggered_date prevents re-triggering on next day restart.
+    sched_path = reports / daily_schedule.SCHEDULE_FILENAME
+    raw_sched = json.loads(sched_path.read_text(encoding="utf-8"))
+    raw_sched["last_trigger_date"] = ""
+    raw_sched["last_triggered_date"] = "2026-04-13"
+    sched_path.write_text(json.dumps(raw_sched), encoding="utf-8")
+    next_day = datetime(2026, 4, 13, 2, 35, tzinfo=tz)
+    assert (
+        daily_schedule.check_and_run_scheduled_daily(
+            reports, trigger_fn=fake_trigger, now_dt=next_day
+        )
         is None
     )
 
