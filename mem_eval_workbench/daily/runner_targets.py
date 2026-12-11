@@ -23,6 +23,7 @@ from mem_eval.engine.lifecycle import (
 from mem_eval_workbench.daily.backend_container import ephemeral_backend
 from mem_eval_workbench.daily.runner_deadlines import ExecutorFn, default_subprocess_exec
 from mem_eval_workbench.daily.runner_index import validate_frozen_dir, validate_run_tag
+from mem_eval_workbench.daily.runtime_config import with_sut_pythonpath
 from mem_eval_workbench.daily.suite_config import REPO_ROOT, SuiteConfig, TargetConfig
 
 
@@ -307,6 +308,7 @@ def execute_agent_memory_target(
             "rerun without --retry-failed into a new append-only directory"
         )
     out_dir.mkdir(parents=True, exist_ok=True)
+    target_env = with_sut_pythonpath(target_env)
     backend_mode = target_env.get("MINI8_BACKEND_MODE", "").strip().lower()
     keep_override = ctx["keep_backend_data"]
     effective_keep = (

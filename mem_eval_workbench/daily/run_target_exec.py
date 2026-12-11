@@ -26,6 +26,7 @@ from mem_eval_workbench.daily.run_target_bootstrap import (
     ensure_storage_ready,
     write_immutable,
 )
+from mem_eval_workbench.daily.runtime_config import with_sut_pythonpath
 from mem_eval_workbench.daily.suite_config import TargetConfig
 from mem_eval_workbench.reporting.daily_report import generate_report_for_run
 
@@ -91,7 +92,12 @@ def run_launcher_with_timebox(
     on_interrupt: Callable[[], None] | None = None,
 ) -> tuple[int, bool]:
     """Run launcher in its own process group so interrupts and time-boxes leave zero orphans."""
-    proc = subprocess.Popen(cmd, cwd=cwd, start_new_session=True)
+    proc = subprocess.Popen(
+        cmd,
+        cwd=cwd,
+        env=with_sut_pythonpath(os.environ),
+        start_new_session=True,
+    )
     prev_sigterm = None
 
     def _on_sigterm(_signum: int, _frame: object) -> None:

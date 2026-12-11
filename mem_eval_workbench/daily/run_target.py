@@ -45,6 +45,7 @@ from mem_eval_workbench.daily.run_target_bootstrap import (
     write_immutable,
 )
 from mem_eval_workbench.daily.run_target_exec import build_source_paths, run_with_report
+from mem_eval_workbench.daily.runtime_config import with_sut_pythonpath
 from mem_eval_workbench.daily.suite_config import (
     DEFAULT_SUITE_CONFIG,
     REPO_ROOT,
@@ -469,7 +470,12 @@ def prepare_target(
     ctx = _prepare_target_context("prepare", out_dir, opts)
     cmd, run_spec_base = _build_identity_and_cmd(ctx, opts)
     commit_run_spec(ctx["out"] / "run-spec.json", run_spec_base)
-    subprocess.run([*cmd, "--prepare-only"], cwd=ctx["out"], check=True)
+    subprocess.run(
+        [*cmd, "--prepare-only"],
+        cwd=ctx["out"],
+        env=with_sut_pythonpath(os.environ),
+        check=True,
+    )
     return 0
 
 

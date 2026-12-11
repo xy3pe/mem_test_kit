@@ -439,6 +439,7 @@ def test_launch_preserves_provider_key_pool_unless_explicit_api_key_override(
             use_ephemeral=True,
         )
         assert exec_env["MINI8_PROVIDER_KEYS_FILE"] == str(keys_file)
+        assert exec_env["PYTHONPATH"].split(os.pathsep)[0] == str(sut.resolve())
 
     # 2. Explicit temporary api_key disables key pool
     with patch("mem_eval_workbench.server.services.task_service.subprocess.Popen") as task_popen2:

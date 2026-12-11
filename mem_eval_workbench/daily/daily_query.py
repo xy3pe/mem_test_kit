@@ -192,7 +192,8 @@ def _evaluate_cutoff(
 
 def query_job(args: Any, *, harness_factory: Callable[..., Any] = EvalHarness) -> int:
     """Execute one canonical query_eval job across all configured cutoffs."""
-    from jiuwen_memory.common.type_def import Context, DisclosureLevel
+    from jiuwen_memory.common.type_def import Context
+    from jiuwen_memory.retrieval.types import DisclosureLevel
 
     cutoffs = configured_cutoffs()
     history_payload = read_json(args.history_artifact)

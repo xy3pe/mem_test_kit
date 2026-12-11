@@ -11,7 +11,9 @@ from mem_eval.common.errors import ConfigError
 from mem_eval_workbench.daily.runtime_config import (
     DailyRuntimeOverrides,
     load_daily_runtime_config,
+    prepend_sut_pythonpath,
     scoped_daily_env,
+    with_sut_pythonpath,
 )
 
 
@@ -116,3 +118,55 @@ def test_scoped_daily_env_restores_on_exit_and_exception(monkeypatch) -> None:
         raise RuntimeError("boom")
 
     assert "MINI8_KIT" not in os.environ
+
+
+def test_sut_pythonpath_prepends_sut_and_respects_extra_override(tmp_path: Path) -> None:
+    bench = tmp_path / "bench"
+    sut = bench / "env" / "sut"
+    pr_sut = bench / "env" / "sut-checkouts" / "898adb5c435b"
+    (pr_sut / "src").mkdir(parents=True)
+    sut.mkdir(parents=True)
+
+    joined = prepend_sut_pythonpath(pr_sut, f"/opt/extra{os.pathsep}{pr_sut.resolve()}")
+    parts = joined.split(os.pathsep)
+    assert parts == [str(pr_sut.resolve()), str((pr_sut / "src").resolve()), "/opt/extra"]
+
+    cfg = load_daily_runtime_config(DailyRuntimeOverrides(bench=bench), env={})
+    updates, _ = cfg.to_env_overlay(
+        base_env={"PYTHONPATH": "/opt/base"},
+        extra_updates={"MINI8_SUT": str(pr_sut)},
+    )
+    assert updates["PYTHONPATH"].split(os.pathsep)[:2] == [
+        str(pr_sut.resolve()),
+        str((pr_sut / "src").resolve()),
+    ]
+    assert updates["PYTHONPATH"].split(os.pathsep)[-1] == "/opt/base"
+
+    child_env = with_sut_pythonpath({"MINI8_SUT": str(sut), "PYTHONPATH": "/opt/other"})
+    assert child_env["PYTHONPATH"].split(os.pathsep) == [str(sut.resolve()), "/opt/other"]
+
+
+def test_run_launcher_with_timebox_propagates_sut_pythonpath(tmp_path: Path, monkeypatch) -> None:
+    import sys
+
+    from mem_eval_workbench.daily.run_target_exec import run_launcher_with_timebox
+
+    sut = tmp_path / "sut-pr576"
+    sut.mkdir()
+    out_file = tmp_path / "pythonpath.txt"
+    monkeypatch.setenv("MINI8_SUT", str(sut))
+    monkeypatch.delenv("PYTHONPATH", raising=False)
+    rc, time_boxed = run_launcher_with_timebox(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import os, pathlib; "
+                f"pathlib.Path({str(out_file)!r}).write_text(os.environ.get('PYTHONPATH', ''))"
+            ),
+        ],
+        tmp_path,
+    )
+    assert rc == 0
+    assert time_boxed is False
+    assert out_file.read_text(encoding="utf-8").split(os.pathsep)[0] == str(sut.resolve())
