@@ -110,7 +110,7 @@ export async function suiteDetailPage(batchId, gen, defaultsP, opts = {}) {
     : "";
 
   main.innerHTML =
-    header(info.title, subText, actionsHtml, `批次 ${b.batch_id}`) +
+    header(info.fullTitle || info.title, subText, actionsHtml, `批次 ${b.batch_id}`) +
     `<div class="metrics">${metric("批次状态", statusLabels[b.status] || b.status)}${metric("目标进度", `${b.completed_targets} / ${b.total_targets}`)}${metric("主基线均分", percent(b.primary_score))}${elapsedMetric}</div>
      <section class="panel"><div class="rowhead"><h2>批次信息</h2>${badge(b)}</div><dl class="meta">
        <dt>批次 ID</dt><dd><code>${escapeHTML(b.batch_id)}</code></dd>
@@ -139,13 +139,12 @@ export async function suiteDetailPage(batchId, gen, defaultsP, opts = {}) {
   const suiteDelBtn = main.querySelector("#suite-delete");
   if (suiteDelBtn) {
     suiteDelBtn.onclick = async () => {
-      const payload = {};
+      const payload = { confirm_batch_id: batchId };
       if (isProtectedFormal) {
         const typed = window.prompt(`该批次已产出 ${b.completed_targets}/${b.total_targets} 份正式每日例行报告，删除后会从日评趋势中移除并重建趋势图。\n\n如确认删除，请输入完整批次 ID：\n${batchId}`, "");
         if (typed === null) return;
         if (typed.trim() !== batchId) { notify("输入的批次 ID 不匹配，已取消删除"); return; }
-        payload.confirm_batch_id = batchId;
-      } else if (!window.confirm(`确认删除批次「${info.title}」及其报告目录？不会影响共享缓存和记忆方案。`)) return;
+      } else if (!window.confirm(`确认删除批次「${info.fullTitle || info.title}」及其报告目录？不会影响共享缓存和记忆方案。`)) return;
       suiteDelBtn.disabled = true;
       try {
         await api(`/api/daily/runs/${encodeURIComponent(batchId)}/delete`, payload);

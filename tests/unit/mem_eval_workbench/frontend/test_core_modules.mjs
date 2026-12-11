@@ -25,8 +25,10 @@ import {
   opt,
 } from "../../../../mem_eval_workbench/frontend/js/core/dom.js";
 import {
+  batchKindInfo,
   countRate,
   duration,
+  fmtShortBatchDate,
   formatClockDuration,
   formatElapsedSeconds,
   percent,
@@ -37,6 +39,14 @@ import {
   parseHashRoute,
   resolveNavSection,
 } from "../../../../mem_eval_workbench/frontend/js/core/router.js";
+import { state } from "../../../../mem_eval_workbench/frontend/js/core/state.js";
+import {
+  filterStandaloneTasks,
+  paginateItems,
+  renderPaginationBar,
+  renderStandaloneRow,
+  renderSuiteRows,
+} from "../../../../mem_eval_workbench/frontend/js/pages/tasks-list-render.js";
 
 function createMockStorage() {
   const store = new Map();
@@ -163,5 +173,90 @@ test("extractErrorMessage unwraps FastAPI error envelopes, string errors, detail
       assert.equal(actual, expected);
       assert.equal(actual.includes("[object Object]"), false);
     }
+  }
+});
+
+test("tasks list helpers filter orphan batch mirrors, paginate, format concise titles, and gate compare checkboxes", () => {
+  assert.equal(fmtShortBatchDate("2026-12-11_00-00-16"), "12-11");
+  assert.equal(fmtShortBatchDate("2026-12-11"), "12-11");
+
+  const routineInfo = batchKindInfo({
+    batch_id: "2026-12-11_00-00-16",
+    kind: "daily_routine",
+    trigger_source: "daily_schedule",
+    sut_source: { repo_label: "openJiuwen/agent-memory", ref: "mem2.0" },
+  });
+  assert.equal(routineInfo.title, "12-11 每日例行");
+  assert.equal(routineInfo.fullTitle, "2026-12-11 00:00:16 每日例行");
+
+  const weeklyInfo = batchKindInfo({
+    batch_id: "2026-12-12_00-00-08", trigger_source: "weekly_schedule",
+  });
+  assert.equal(weeklyInfo.title, "12-12 LoCoMo 周例行");
+  assert.equal(weeklyInfo.fullTitle, "2026-12-12 00:00:08 LoCoMo 周例行");
+
+  const prSuiteInfo = batchKindInfo({
+    batch_id: "2026-12-10_11-42-51",
+    kind: "custom_suite",
+    trigger_source: "profile_suite",
+    sut_source: { repo_label: "openJiuwen/agent-memory", ref: "PR#576" },
+  });
+  assert.equal(prSuiteInfo.title, "PR#576 · 对比实验");
+
+  const standalone = filterStandaloneTasks([
+    { id: "orphan1", daily_batch_id: "2026-12-10_14-48-18", daily_routine: false },
+    { id: "routine1", daily_batch_id: null, daily_routine: true },
+    { id: "real1", daily_batch_id: null, daily_routine: false },
+  ]);
+  assert.deepEqual(standalone.map((t) => t.id), ["real1"]);
+
+  const items = Array.from({ length: 23 }, (_, idx) => idx + 1);
+  const p1 = paginateItems(items, 1, 10);
+  assert.deepEqual([p1.page, p1.totalPages, p1.start, p1.end, p1.slice.length], [1, 3, 1, 10, 10]);
+  const pClamped = paginateItems(items, 99, 10);
+  assert.deepEqual([pClamped.page, pClamped.start, pClamped.end, pClamped.slice.length], [3, 21, 23, 3]);
+  assert.match(renderPaginationBar(p1), /共 <strong>23<\/strong> 条/);
+
+  state.settings = { samples: [] };
+  const prevExpanded = new Set(state.expandedSuites);
+  state.expandedSuites.clear();
+  try {
+    const partialFormalHtml = renderSuiteRows({
+      batch_id: "2026-12-05_00-00-13",
+      kind: "daily_routine",
+      trigger_source: "daily",
+      is_formal_daily: true,
+      is_official_main: true,
+      active: false,
+      status: "partial",
+      completed_targets: 3,
+      total_targets: 4,
+      report_count: 4,
+      primary_score: 56.07,
+      targets: [],
+    }, [], { compareMode: false });
+    assert.match(partialFormalHtml, /data-delete-suite="2026-12-05_00-00-13"/);
+    assert.match(partialFormalHtml, /data-protected-formal="1"/);
+    assert.match(partialFormalHtml, />部分完成</);
+
+    const taskFixture = {
+      id: "1170f2c5abcdef",
+      status: "succeeded",
+      has_report: true,
+      completed: 1,
+      planned: 1,
+      score: 100,
+      started: "2026-12-09T01:52:34+00:00",
+      ended: "2026-12-09T01:53:34+00:00",
+      config: { name: "Agent Memory · baseline_top50", subject_id: "agent_memory", cutoff: 50, sample: "one" },
+    };
+    const cleanRow = renderStandaloneRow(taskFixture, { compareMode: false });
+    assert.equal(cleanRow.includes("data-compare="), false);
+    assert.match(cleanRow, /row-leading-dot/);
+
+    const compareRow = renderStandaloneRow(taskFixture, { compareMode: true });
+    assert.match(compareRow, /data-compare="task:1170f2c5abcdef"/);
+  } finally {
+    state.expandedSuites = prevExpanded;
   }
 });

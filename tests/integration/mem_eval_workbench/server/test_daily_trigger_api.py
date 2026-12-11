@@ -273,6 +273,50 @@ def test_delete_official_daily_batch_requires_confirm_batch_id(tmp_path: Path) -
     assert not (reports / batch_id).exists()
 
 
+def test_delete_daily_batch_cascades_linked_mirror_tasks(tmp_path: Path) -> None:
+    client, root, reports = _setup_client(tmp_path)
+    batch_id = "2026-12-10_14-48-18"
+    (reports / batch_id / "agent_memory__baseline_top50").mkdir(parents=True)
+    (reports / batch_id / ".console-suite").mkdir(parents=True)
+    (reports / batch_id / ".console-suite" / "suite.json").write_text(
+        json.dumps({"trigger_source": "profile_suite", "is_official_main": False}),
+        encoding="utf-8",
+    )
+
+    mirror_id = "a" * 32
+    other_batch_id = "b" * 32
+    standalone_id = "c" * 32
+    for tid, bid in (
+        (mirror_id, batch_id),
+        (other_batch_id, "2026-12-11_00-00-16"),
+        (standalone_id, None),
+    ):
+        tdir = root / tid
+        tdir.mkdir(parents=True, exist_ok=True)
+        doc = {
+            "id": tid,
+            "created": "2026-12-10T14:50:00+08:00",
+            "status": "succeeded",
+            "daily_batch_id": bid,
+            "config": {"name": f"Task-{tid[:4]}", "subject_id": "agent_memory", "cutoff": 50},
+        }
+        (tdir / "task.json").write_text(json.dumps(doc), encoding="utf-8")
+
+    resp = client.post(
+        f"/api/daily/runs/{batch_id}/delete",
+        json={"confirm_batch_id": batch_id},
+        headers=SAME_ORIGIN,
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["deleted"] is True
+    assert body["deleted_mirror_tasks"] == [mirror_id]
+    assert not (reports / batch_id).exists()
+    assert not (root / mirror_id).exists()
+    assert (root / other_batch_id).is_dir()
+    assert (root / standalone_id).is_dir()
+
+
 def test_daily_runs_forwards_flags_alerts_and_launch_suite_synthesizes_yaml(
     tmp_path: Path,
 ) -> None:

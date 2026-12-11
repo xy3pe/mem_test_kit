@@ -370,6 +370,43 @@ def test_daily_index_reads_suite_index_failed_status_and_elapsed_timing(tmp_path
     assert all(t["status"] == "failed" for t in batch["targets"])
 
 
+def test_daily_index_marks_mixed_succeeded_and_failed_targets_as_partial(tmp_path: Path) -> None:
+    reports = tmp_path / "reports"
+    day = reports / "2026-12-05_00-00-13"
+    _write_report(day / "agent_memory__baseline_top50", {"score": 56.07, "succeeded": 422})
+    _write_report(
+        day / "mnemotree__mnemotree_default_top50",
+        {"subject_id": "mnemotree", "score": 68.4, "succeeded": 421},
+    )
+    (day / "daily-suite-index.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "run_date": "2026-12-05_00-00-13",
+                "reports": [
+                    {
+                        "target_id": "agent_memory__baseline_top50",
+                        "output_dir": "agent_memory__baseline_top50",
+                        "status": "succeeded",
+                        "elapsed_seconds": 120.0,
+                    },
+                    {
+                        "target_id": "mnemotree__default_top50",
+                        "output_dir": "mnemotree__mnemotree_default_top50",
+                        "status": "failed",
+                        "elapsed_seconds": 110.0,
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    detail = daily_index.get_daily_run_detail(reports, "2026-12-05_00-00-13")
+    assert detail["status"] == "partial"
+    assert detail["completed_targets"] == 1
+    assert detail["total_targets"] == 2
+
+
 def test_weekday_and_saturday_schedules_share_targets_and_keep_separate_history(
     tmp_path: Path,
 ) -> None:

@@ -1,4 +1,4 @@
-// Table row HTML renderers for Tasks & Daily Suites management page.
+// Table row HTML renderers and pure list helpers for Tasks & Daily Suites (#/tasks).
 import { badge, reportLink, storageLink } from "../core/dom.js";
 import {
   batchKindInfo,
@@ -12,6 +12,35 @@ import {
 } from "../core/format.js";
 import { hasStorage, state } from "../core/state.js";
 import { sampleLabel } from "../components/sample-editor.js";
+
+export const PAGE_SIZE_OPTIONS = [10, 20, 50];
+
+export const TASK_STATUS_FILTER_OPTIONS = [
+  ["running", "运行中"],
+  ["succeeded", "已完成"],
+  ["partial", "部分完成"],
+  ["failed", "失败"],
+  ["time_boxed", "达到时间上限"],
+  ["stopped", "已停止"],
+  ["interrupted", "已中断"],
+];
+
+export function filterStandaloneTasks(items) {
+  return (items || []).filter((t) => !t?.daily_batch_id && !t?.daily_routine);
+}
+
+export function paginateItems(items, rawPage, rawPageSize) {
+  const list = items || [];
+  const pageSize = PAGE_SIZE_OPTIONS.includes(Number(rawPageSize)) ? Number(rawPageSize) : 10;
+  const totalItems = list.length;
+  const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+  const page = Math.min(Math.max(1, Number(rawPage) || 1), totalPages);
+  const startIdx = (page - 1) * pageSize;
+  const slice = list.slice(startIdx, startIdx + pageSize);
+  const start = totalItems === 0 ? 0 : startIdx + 1;
+  const end = Math.min(startIdx + pageSize, totalItems);
+  return { slice, page, pageSize, totalItems, totalPages, start, end };
+}
 
 export function parseBatchOrIsoMs(val) {
   if (!val) return 0;
@@ -35,7 +64,8 @@ export function renderProgressCell(done, planned, status) {
   return `<div class="progress-cell"><div class="progress-head"><strong>${percent(rate)}</strong><small>${done} / ${planned} 题</small></div><div class="progress-bar" aria-hidden="true"><span class="progress-fill ${escapeHTML(status)}" data-progress-pct="${pctWidth.toFixed(2)}"></span></div></div>`;
 }
 
-export function renderChildRow(sub, availTargets, isArchived = false) {
+export function renderChildRow(sub, availTargets, isArchived = false, opts = {}) {
+  const compareMode = Boolean(opts.compareMode);
   const diffKey = `daily:${sub.run_dir}`;
   const actions = [];
   if (sub.has_html) actions.push(`<a href="${escapeHTML(sub.html_url)}" target="_blank" rel="noopener noreferrer">报告 ↗</a>`);
@@ -65,9 +95,12 @@ export function renderChildRow(sub, availTargets, isArchived = false) {
   } else if (sub.is_running && sub.started_at && Number.isFinite(Date.parse(sub.started_at))) {
     subDurHtml = `<span data-live-since="${Date.parse(sub.started_at)}" data-live-fmt="clock">${escapeHTML(formatClockDuration((Date.now() - Date.parse(sub.started_at)) / 1000))}</span>`;
   }
+  const leadingHtml = compareMode
+    ? `<label class="compare-choice"><input type="checkbox" data-compare="${escapeHTML(diffKey)}" aria-label="选择报告 ${escapeHTML(titleLabel)}"></label>`
+    : '<span class="tree-leaf-dot" aria-hidden="true"></span>';
   return `<tr class="tree-child-row${isArchived ? " is-archived" : ""}">
     <td><div class="tree-child-entry">
-      <label class="compare-choice"><input type="checkbox" data-compare="${escapeHTML(diffKey)}" aria-label="选择报告 ${escapeHTML(titleLabel)}"></label>
+      ${leadingHtml}
       <div>
         ${titleHref ? `<a href="${titleHref}">${escapeHTML(titleLabel)}</a>` : sub.has_html ? `<a href="${escapeHTML(sub.html_url)}" target="_blank" rel="noopener noreferrer">${escapeHTML(titleLabel)}</a>` : `<strong>${escapeHTML(titleLabel)}</strong>`}
         ${subMeta.length ? `<small class="mono">${escapeHTML(subMeta.join(" · "))}</small>` : ""}
@@ -82,13 +115,15 @@ export function renderChildRow(sub, availTargets, isArchived = false) {
   </tr>`;
 }
 
-export function renderSuiteRows(b, availTargets) {
+export function renderSuiteRows(b, availTargets, opts = {}) {
+  const compareMode = Boolean(opts.compareMode);
   const isExpanded = state.expandedSuites.has(b.batch_id);
   const info = batchKindInfo(b);
   const src = b.sut_source || {};
-  const srcLabel = b.is_official_main
-    ? `mem2.0${src.short_commit ? ` · ${src.short_commit}` : ""}`
-    : `${src.repo_label || "自定义"}${src.ref ? ` @ ${src.ref}` : ""}${src.short_commit ? ` · ${src.short_commit}` : ""}`;
+  const isDefaultRepo = !src.repo_label || src.repo_label === "openJiuwen/agent-memory";
+  const srcLabel = b.is_official_main || isDefaultRepo
+    ? `${src.ref || "mem2.0"}${src.short_commit ? ` · ${src.short_commit}` : ""}`
+    : `${src.repo_label}${src.ref ? ` @ ${src.ref}` : ""}${src.short_commit ? ` · ${src.short_commit}` : ""}`;
   const subParts = [srcLabel, batchPresetLabel(b, false)];
   if (b.triggered_by) subParts.push(`触发 ${b.triggered_by}`);
   const nowMs = Date.now();
@@ -98,12 +133,16 @@ export function renderSuiteRows(b, availTargets) {
   const suiteSummaryHtml = b.active
     ? `<div class="suite-summary-cell"><strong>${b.completed_targets}/${b.total_targets} 目标完成</strong><small>${b.report_count} 份已出报告</small></div>`
     : `<div class="suite-summary-cell"><strong>${b.completed_targets}/${b.total_targets} 目标</strong><small>${b.report_count} 份报告</small></div>`;
+  const isProtectedFormal = Boolean(b.is_formal_daily && Number(b.completed_targets || 0) > 0);
   const suiteActions = [];
   if (b.has_summary) suiteActions.push(`<a href="${escapeHTML(b.summary_url)}" target="_blank" rel="noopener noreferrer">汇总对比 ↗</a>`);
   suiteActions.push(`<a href="#/suite/${encodeURIComponent(b.batch_id)}">详情</a>`);
-  if (b.active && b.can_stop) suiteActions.push(`<button type="button" class="btn-sm danger-btn" data-stop-suite="${escapeHTML(b.batch_id)}" data-suite-kind="${escapeHTML(info.tagLabel)}">优雅停止</button>`);
-  else if (!b.active && !(b.is_formal_daily && Number(b.completed_targets || 0) > 0)) {
-    suiteActions.push(`<button type="button" class="link-btn danger-link" data-delete-suite="${escapeHTML(b.batch_id)}" data-suite-label="${escapeHTML(info.title)}">删除</button>`);
+  if (b.active && b.can_stop) {
+    suiteActions.push(`<button type="button" class="btn-sm danger-btn" data-stop-suite="${escapeHTML(b.batch_id)}" data-suite-kind="${escapeHTML(info.tagLabel)}">优雅停止</button>`);
+  } else if (!b.active) {
+    suiteActions.push(
+      `<button type="button" class="link-btn danger-link" data-delete-suite="${escapeHTML(b.batch_id)}" data-suite-label="${escapeHTML(info.fullTitle || info.title)}" data-protected-formal="${isProtectedFormal ? "1" : "0"}" data-completed-targets="${Number(b.completed_targets || 0)}" data-total-targets="${Number(b.total_targets || 0)}">删除</button>`,
+    );
   }
   let html = `<tr class="tree-suite-row">
     <td><div class="tree-suite-entry">
@@ -133,18 +172,19 @@ export function renderSuiteRows(b, availTargets) {
     if (liveParts.length) html += `<tr class="tree-live-row"><td colspan="7"><div class="tree-live-bar"><i class="live-dot" aria-hidden="true"></i>${liveParts.join(" · ")}</div></td></tr>`;
   }
   if (isExpanded) {
-    for (const sub of b.targets || []) html += renderChildRow(sub, availTargets, false);
+    for (const sub of b.targets || []) html += renderChildRow(sub, availTargets, false, { compareMode });
     const archived = b.archived_runs || [];
     if (archived.length) {
       const archOpen = state.expandedArchived.has(b.batch_id);
       html += `<tr class="tree-archived-row"><td colspan="7"><button type="button" class="tree-archived-btn" data-toggle-archived="${escapeHTML(b.batch_id)}">${archOpen ? "▾ 收起" : "▸ 展开"}同日历史重跑记录（${archived.length} 条）</button></td></tr>`;
-      if (archOpen) for (const sub of archived) html += renderChildRow(sub, availTargets, true);
+      if (archOpen) for (const sub of archived) html += renderChildRow(sub, availTargets, true, { compareMode });
     }
   }
   return html;
 }
 
-export function renderStandaloneRow(t) {
+export function renderStandaloneRow(t, opts = {}) {
+  const compareMode = Boolean(opts.compareMode);
   const diffKey = `task:${t.id}`;
   const actions = [];
   if (t.has_report) actions.push(reportLink(t.id));
@@ -158,15 +198,24 @@ export function renderStandaloneRow(t) {
     actions.push(`<button type="button" class="link-btn danger-link" data-delete-task="${escapeHTML(t.id)}" data-task-name="${escapeHTML(t.config.name)}">删除</button>`);
   }
   const metaParts = [sampleLabel(t.config.sample, state.settings.samples), `Top ${t.config.cutoff}`];
-  if (t.sut_source_resolved?.repo_label) metaParts.push(`${t.sut_source_resolved.repo_label}${t.sut_source_resolved.ref ? `@${t.sut_source_resolved.ref}` : ""}`);
-  else if (t.config.sut_source?.ref) metaParts.push(t.config.sut_source.ref);
+  if (t.sut_source_resolved?.repo_label) {
+    const repo = t.sut_source_resolved.repo_label === "openJiuwen/agent-memory" ? "" : t.sut_source_resolved.repo_label;
+    const ref = t.sut_source_resolved.ref || "";
+    const label = repo && ref ? `${repo}@${ref}` : repo || ref;
+    if (label) metaParts.push(label);
+  } else if (t.config.sut_source?.ref) {
+    metaParts.push(t.config.sut_source.ref);
+  }
   if (t.cache_stats?.llm) metaParts.push(`LLM缓存 ${t.cache_stats.llm.hit_rate_percent}%`);
   if (t.cache_stats?.embedding) metaParts.push(`Emb ${t.cache_stats.embedding.hit_rate_percent}%`);
   if (t.created_by) metaParts.push(`创建人 ${t.created_by}`);
   const liveStartAttr = t.status === "running" && t.started && Number.isFinite(Date.parse(t.started)) ? ` data-live-since="${Date.parse(t.started)}"` : "";
+  const leadingHtml = compareMode
+    ? `<span class="row-leading-slot"><label class="compare-choice"><input type="checkbox" data-compare="${escapeHTML(diffKey)}" aria-label="选择任务 ${escapeHTML(t.id)}"></label></span>`
+    : '<span class="row-leading-slot" aria-hidden="true"><span class="row-leading-dot"></span></span>';
   return `<tr>
     <td><div class="task-entry">
-      <label class="compare-choice"><input type="checkbox" data-compare="${escapeHTML(diffKey)}" aria-label="选择任务 ${escapeHTML(t.id)}"></label>
+      ${leadingHtml}
       <div>
         <a href="#/task/${encodeURIComponent(t.id)}">${escapeHTML(t.config.name)}</a><span class="source-tag routine">单任务</span>
         <small title="任务 ID：${escapeHTML(t.id)}">${escapeHTML(metaParts.join(" · "))} · <span class="mono">#${escapeHTML(String(t.id || "").slice(0, 8))}</span></small>
@@ -179,4 +228,30 @@ export function renderStandaloneRow(t) {
     <td class="col-fit col-center">${percent(t.score)}</td>
     <td class="col-fit col-actions"><div class="task-links">${actions.join("")}</div></td>
   </tr>`;
+}
+
+export function renderPaginationBar({ page, totalPages, totalItems, pageSize, start, end }) {
+  if (totalItems === 0) return "";
+  const pages = [];
+  for (let p = 1; p <= totalPages; p += 1) {
+    if (p === 1 || p === totalPages || Math.abs(p - page) <= 1) pages.push(p);
+    else if (pages[pages.length - 1] !== "…") pages.push("…");
+  }
+  const pageButtons = pages
+    .map((p) =>
+      p === "…"
+        ? '<span class="page-ellipsis" aria-hidden="true">…</span>'
+        : `<button type="button" class="btn-sm page-num" data-page="${p}" aria-current="${p === page ? "page" : "false"}">${p}</button>`,
+    )
+    .join("");
+  const sizeOpts = PAGE_SIZE_OPTIONS.map(
+    (n) => `<option value="${n}"${n === pageSize ? " selected" : ""}>${n} 条/页</option>`,
+  ).join("");
+  return `<div class="tasks-pagination" aria-label="分页导航">
+    <span class="pagination-info">共 <strong>${totalItems}</strong> 条 · 显示第 ${start}–${end} 条</span>
+    <div class="pagination-controls">
+      <select id="tasks-page-size" aria-label="每页显示条数">${sizeOpts}</select>
+      ${totalPages > 1 ? `<button type="button" class="btn-sm" data-page="${page - 1}" ${page <= 1 ? "disabled" : ""}>上一页</button>${pageButtons}<button type="button" class="btn-sm" data-page="${page + 1}" ${page >= totalPages ? "disabled" : ""}>下一页</button>` : ""}
+    </div>
+  </div>`;
 }
