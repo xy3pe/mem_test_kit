@@ -412,6 +412,40 @@ class CanonicalMethodProfileTests(unittest.TestCase):
         self.assertNotIn("write_infer", migrated["feature_packs"])
         self.assertEqual(migrated["overrides"]["fuser.default.params.fusion_rrf_k"], 35)
 
+    def test_compile_backfills_store_bindings_for_hydrated_schema_entity_targets(self) -> None:
+        base = yaml.safe_load(BASE_SUITE_CONFIG.read_text(encoding="utf-8"))["memory_api"]
+        method = {
+            "schema_version": 2,
+            "engine": "in_memory",
+            "access_mode": "sdk",
+            "base_preset": "baseline_top50",
+            "feature_packs": ["write_infer", "hybrid_recall"],
+            "overrides": {
+                "entity_store.default.target": "elasticsearch",
+                "fulltext_store.schema_entities.target": "elasticsearch",
+                "vector_store.schema_entities.target": "milvus",
+            },
+        }
+        compiled = cmp_mod.compile_canonical_to_memory_api(
+            base,
+            method,
+            embedding_dimensions=1024,
+        )["memory_api"]
+        vec_se = compiled["vector_store"]["schema_entities"]["params"]
+        self.assertEqual(vec_se["uri"], "${MEM_EVAL_MILVUS_URI}")
+        self.assertEqual(vec_se["collection"], "${MEM_EVAL_MILVUS_COLLECTION_L0}")
+        self.assertEqual(vec_se["dim"], 1024)
+        self.assertEqual(vec_se["metric_type"], "IP")
+        self.assertEqual(vec_se["consistency_level"], "Session")
+
+        ft_se = compiled["fulltext_store"]["schema_entities"]["params"]
+        self.assertEqual(ft_se["hosts"], "${ES_HOSTS}")
+        self.assertEqual(ft_se["index"], "${ES_FULLTEXT_INDEX_L0}")
+
+        es_def = compiled["entity_store"]["default"]["params"]
+        self.assertEqual(es_def["hosts"], "${ES_HOSTS}")
+        self.assertEqual(es_def["index"], "${ES_FULLTEXT_INDEX_L1}")
+
 
 if __name__ == "__main__":
     unittest.main()

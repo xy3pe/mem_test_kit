@@ -433,6 +433,39 @@ def to_console_fields(canonical_doc: Mapping[str, Any]) -> dict[str, Any]:
     return fields
 
 
+_STORE_TARGET_BY_NS: dict[str, str] = {
+    "kv_store": "redis",
+    "fulltext_store": "elasticsearch",
+    "entity_store": "elasticsearch",
+    "vector_store": "milvus",
+}
+
+
+def _ensure_store_bindings(memory: dict[str, Any]) -> None:
+    """Backfill required port/index/collection env bindings on standard store instances."""
+    for mapping in (_c.PORTS, _c.NAMES):
+        for path, env_var in mapping.items():
+            parts = path.split(".")
+            if len(parts) != 4 or parts[2] != "params":
+                continue
+            ns, inst_name, _, param = parts
+            expected_target = _STORE_TARGET_BY_NS.get(ns)
+            inst = memory.get(ns, {}).get(inst_name)
+            if not isinstance(inst, dict) or inst.get("target") != expected_target:
+                continue
+            params = inst.setdefault("params", {})
+            if isinstance(params, dict) and not params.get(param):
+                params[param] = f"${{{env_var}}}"
+    vec_default = (memory.get("vector_store", {}).get("default") or {}).get("params") or {}
+    for inst in (memory.get("vector_store") or {}).values():
+        if not isinstance(inst, dict) or inst.get("target") != "milvus":
+            continue
+        params = inst.setdefault("params", {})
+        if isinstance(params, dict):
+            params.setdefault("metric_type", vec_default.get("metric_type", "IP"))
+            params.setdefault("consistency_level", vec_default.get("consistency_level", "Session"))
+
+
 def compile_canonical_to_memory_api(
     base_memory_api: Mapping[str, Any],
     canonical_doc: Mapping[str, Any],
@@ -448,6 +481,7 @@ def compile_canonical_to_memory_api(
     for path, val in _p.flatten_leaf_map(resolved).items():
         if not _c.is_forbidden_override_key(path):
             _p.set_dotted(memory, path, val)
+    _ensure_store_bindings(memory)
     base_embed = base_memory_api.get("embedder", {}).get("default", {}).get("target")
     if (
         memory.get("embedder", {}).get("default", {}).get("target") == "openai"
