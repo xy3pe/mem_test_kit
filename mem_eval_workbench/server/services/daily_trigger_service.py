@@ -466,11 +466,36 @@ def stop_daily_run(reports_root: Path) -> dict[str, Any]:
     return {"stopping": True, "batch_id": live.get("batch_id", "")}
 
 
+def _cleanup_batch_mirror_tasks(task_root: Path | None, batch_id: str) -> list[str]:
+    """Delete console-tasks mirror directories belonging to a deleted daily batch."""
+    if task_root is None:
+        return []
+    root = Path(task_root).resolve()
+    if not root.is_dir():
+        return []
+    removed: list[str] = []
+    for tfile in sorted(root.glob("*/task.json")):
+        try:
+            doc = json.loads(tfile.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(doc, dict):
+            continue
+        if str(doc.get("daily_batch_id") or "").strip() != batch_id:
+            continue
+        folder = tfile.parent.resolve()
+        if folder.is_relative_to(root) and folder != root:
+            shutil.rmtree(folder, ignore_errors=True)
+            removed.append(folder.name)
+    return removed
+
+
 def delete_daily_batch(
     reports_root: Path,
     batch_id: str,
     *,
     confirm_batch_id: str = "",
+    task_root: Path | None = None,
     on_trend_invalidate: Callable[[Path], Any] | None = None,
 ) -> dict[str, Any]:
     """Delete a completed daily batch directory with official-batch confirmation guard."""
@@ -488,9 +513,14 @@ def delete_daily_batch(
         raise ValueError("删除确认批次 ID 不匹配")
     with file_lock(root / daily_live.LOCK_FILENAME):
         shutil.rmtree(target)
+    deleted_mirror_tasks = _cleanup_batch_mirror_tasks(task_root, batch_id)
     if on_trend_invalidate is not None:
         on_trend_invalidate(root)
-    return {"deleted": True, "batch_id": batch_id}
+    return {
+        "deleted": True,
+        "batch_id": batch_id,
+        "deleted_mirror_tasks": deleted_mirror_tasks,
+    }
 
 
 __all__ = [

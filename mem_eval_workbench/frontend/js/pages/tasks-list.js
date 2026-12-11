@@ -2,12 +2,20 @@
 import { api, getDefaults } from "../core/api.js";
 import { readViewCache, writeViewCache } from "../core/cache.js";
 import { applyProgressWidths, btn, empty, header, metric, notify, openUnifiedDiff } from "../core/dom.js";
-import { escapeHTML, opt, statusLabels } from "../core/format.js";
+import { escapeHTML, opt } from "../core/format.js";
 import {
   clearScheduledPoll, getMain, scheduleVisiblePoll,
   startLiveClockTicker, state, stopLiveClockTicker, triggerRoute,
 } from "../core/state.js";
-import { parseBatchOrIsoMs, renderStandaloneRow, renderSuiteRows } from "./tasks-list-render.js";
+import {
+  filterStandaloneTasks,
+  paginateItems,
+  parseBatchOrIsoMs,
+  renderPaginationBar,
+  renderStandaloneRow,
+  renderSuiteRows,
+  TASK_STATUS_FILTER_OPTIONS,
+} from "./tasks-list-render.js";
 import { renderSchedulePanel, wireSchedulePanel } from "./tasks-schedule.js";
 
 export async function listPage(gen, query, defaultsP, opts = {}) {
@@ -42,8 +50,7 @@ export async function listPage(gen, query, defaultsP, opts = {}) {
   if (gen !== state.generation) return;
   const dailyRuns = dailyRunsResp?.runs || [];
   const liveStatus = dailyRunsResp?.active || null;
-  const batchIdSet = new Set(dailyRuns.map((r) => r.batch_id));
-  const standaloneTasks = items.filter((t) => !(t.daily_batch_id && batchIdSet.has(t.daily_batch_id)) && !t.daily_routine);
+  const standaloneTasks = filterStandaloneTasks(items);
 
   const availableDiffKeys = new Set();
   for (const t of standaloneTasks) if (t.has_report) availableDiffKeys.add(`task:${t.id}`);
@@ -51,6 +58,10 @@ export async function listPage(gen, query, defaultsP, opts = {}) {
     for (const sub of [...(b.targets || []), ...(b.archived_runs || [])]) if (sub.has_report) availableDiffKeys.add(`daily:${sub.run_dir}`);
   }
   for (const key of state.selectedReports) if (!availableDiffKeys.has(key)) state.selectedReports.delete(key);
+  if (availableDiffKeys.size < 2 && state.compareMode) {
+    state.compareMode = false;
+    state.selectedReports.clear();
+  }
 
   const availTargets = liveStatus?.available_targets || schedStatus?.available_targets || [];
   const samplingPresets = liveStatus?.sampling_presets || schedStatus?.sampling_presets || [
@@ -79,13 +90,20 @@ export async function listPage(gen, query, defaultsP, opts = {}) {
     ? `<i class="sched-dot on" aria-hidden="true"></i>每日定时 · ${escapeHTML(sched.trigger_at || "00:00")}`
     : `<i class="sched-dot" aria-hidden="true"></i>每日定时 · 未开启`;
 
-  const totalExecCount = dailyRuns.length + standaloneTasks.length;
+  const routineCount = dailyRuns.filter((b) => b.trigger_source !== "profile_suite").length;
+  const comparisonCount = dailyRuns.filter((b) => b.trigger_source === "profile_suite").length;
+  const singleCount = standaloneTasks.length;
+  const totalExecCount = dailyRuns.length + singleCount;
   const runningExecCount =
     dailyRuns.filter((b) => b.active || b.status === "running").length +
     standaloneTasks.filter((t) => t.status === "running" || t.status === "queued").length;
   const completedExecCount =
     dailyRuns.filter((b) => b.status === "succeeded").length +
     standaloneTasks.filter((t) => t.status === "succeeded").length;
+
+  const statusOpts = TASK_STATUS_FILTER_OPTIONS
+    .map(([k, v]) => opt(k, v, state.taskFilter.s))
+    .join("");
 
   main.innerHTML =
     header(
@@ -97,26 +115,35 @@ export async function listPage(gen, query, defaultsP, opts = {}) {
     `<div class="metrics">${metric("执行记录", totalExecCount)}${metric("运行中", runningExecCount)}${metric("已完成", completedExecCount)}${metric("可对比报告", availableDiffKeys.size)}</div>
      <section class="panel"><div class="tasks-panel-head">
        <div class="kind-pills" role="group" aria-label="按类型筛选">
-         <button type="button" data-kind="all" aria-pressed="${state.taskFilter.kind === "all"}">全部</button>
-         <button type="button" data-kind="daily_routine" aria-pressed="${state.taskFilter.kind === "daily_routine"}">每日例行</button>
-         <button type="button" data-kind="comparison" aria-pressed="${state.taskFilter.kind === "comparison"}">对比实验</button>
-         <button type="button" data-kind="single" aria-pressed="${state.taskFilter.kind === "single"}">单任务</button>
+         <button type="button" data-kind="all" aria-pressed="${state.taskFilter.kind === "all"}">全部<span class="pill-count">${totalExecCount}</span></button>
+         <button type="button" data-kind="daily_routine" aria-pressed="${state.taskFilter.kind === "daily_routine"}">每日例行<span class="pill-count">${routineCount}</span></button>
+         <button type="button" data-kind="comparison" aria-pressed="${state.taskFilter.kind === "comparison"}">对比实验<span class="pill-count">${comparisonCount}</span></button>
+         <button type="button" data-kind="single" aria-pressed="${state.taskFilter.kind === "single"}">单任务<span class="pill-count">${singleCount}</span></button>
        </div>
        <div class="toolbar">
          <input type="search" aria-label="搜索任务或批次" placeholder="搜索批次、名称、分支或模型" value="${escapeHTML(state.taskFilter.q)}">
-         <select id="filter-status" aria-label="筛选状态">${opt("", "全部状态", state.taskFilter.s)}${Object.entries(statusLabels).map(([k, v]) => opt(k, v, state.taskFilter.s)).join("")}</select>
-         <div class="compare-bar" id="compare-bar" hidden>
-           <span class="compare-count" aria-live="polite"></span>
-           <button type="button" id="compare-clear" class="btn-sm">清空</button>
-           <button type="button" id="compare-diff" class="primary" disabled title="勾选任意 2 份报告（单任务或批次子报告）发起同题配对 Diff">配对 Diff ↗</button>
-         </div>
+         <select id="filter-status" aria-label="筛选状态">${opt("", "全部状态", state.taskFilter.s)}${statusOpts}</select>
+         <button type="button" id="toggle-hide-failed" class="tasks-filter-chip" aria-pressed="${Boolean(state.taskFilter.hideFailed)}">隐藏失败</button>
+         <button type="button" id="compare-mode-toggle" class="tasks-filter-chip" aria-pressed="${Boolean(state.compareMode)}" ${availableDiffKeys.size < 2 ? "disabled" : ""} title="进入报告对比模式，勾选任意 2 份报告发起同题配对 Diff">配对 Diff</button>
        </div>
-     </div><div id="rows"></div></section>`;
+     </div>
+     <div class="compare-mode-banner" id="compare-bar" ${state.compareMode ? "" : "hidden"}>
+       <span class="compare-count" aria-live="polite"></span>
+       <div class="compare-banner-actions">
+         <button type="button" id="compare-clear" class="btn-sm">清空已选</button>
+         <button type="button" id="compare-diff" class="btn-sm primary" disabled>发起配对 Diff ↗</button>
+         <button type="button" id="compare-exit" class="btn-sm">退出对比</button>
+       </div>
+     </div>
+     <div id="rows"></div></section>`;
 
   const rows = main.querySelector("#rows");
   const compareBar = main.querySelector("#compare-bar");
   const compareClear = main.querySelector("#compare-clear");
   const compareDiff = main.querySelector("#compare-diff");
+  const compareExit = main.querySelector("#compare-exit");
+  const compareToggle = main.querySelector("#compare-mode-toggle");
+  const hideFailedBtn = main.querySelector("#toggle-hide-failed");
   const search = main.querySelector('input[type="search"]');
   const statusSel = main.querySelector("#filter-status");
   const { schedPanel } = wireSchedulePanel(main, { sched, availTargets, defaultRepo, defaultRef });
@@ -132,20 +159,28 @@ export async function listPage(gen, query, defaultsP, opts = {}) {
         ? "该项尚无报告"
         : "勾选任意 2 份报告发起同题配对 Diff（先选为基线）";
     }
-    compareBar.hidden = keys.length === 0;
+    compareToggle.setAttribute("aria-pressed", String(Boolean(state.compareMode)));
+    compareBar.hidden = !state.compareMode;
     compareDiff.disabled = keys.length !== 2;
-    main.querySelector(".compare-count").textContent =
-      keys.length === 1 ? "已选 1/2（先选为基线，再选 1 份）" : `已选 ${keys.length}/2 · 可发起对比`;
+    compareClear.disabled = keys.length === 0;
+    const msg = keys.length === 0
+      ? "对比模式：勾选任意 2 份有报告的单任务或展开批次后的子报告（先选为基线）"
+      : keys.length === 1
+        ? "已选 1/2（已设为基线，请再选 1 份报告）"
+        : "已选 2/2 · 可发起同题配对 Diff";
+    main.querySelector(".compare-count").textContent = msg;
   }
 
   function renderRows() {
     const q = state.taskFilter.q.trim().toLowerCase();
+    const hideFailed = Boolean(state.taskFilter.hideFailed);
     const combined = [];
     for (const b of dailyRuns) {
       if (state.taskFilter.kind === "single") continue;
       if (state.taskFilter.kind === "daily_routine" && b.trigger_source === "profile_suite") continue;
       if (state.taskFilter.kind === "comparison" && b.trigger_source !== "profile_suite") continue;
       if (state.taskFilter.s && b.status !== state.taskFilter.s) continue;
+      if (hideFailed && b.status === "failed") continue;
       if (q) {
         const hay = [b.batch_id, b.sut_source?.repo_label, b.sut_source?.ref, b.sut_source?.commit, ...(b.targets || []).map((t) => `${t.subject_name} ${t.config_group} ${t.commit}`)].filter(Boolean).join(" ").toLowerCase();
         if (!hay.includes(q)) continue;
@@ -155,13 +190,22 @@ export async function listPage(gen, query, defaultsP, opts = {}) {
     for (const t of standaloneTasks) {
       if (state.taskFilter.kind === "daily_routine" || state.taskFilter.kind === "comparison") continue;
       if (state.taskFilter.s && t.status !== state.taskFilter.s) continue;
+      if (hideFailed && t.status === "failed") continue;
       if (q && !`${t.id} ${t.config.name} ${t.config.model} ${t.config.sut_source?.ref || ""}`.toLowerCase().includes(q)) continue;
       combined.push({ type: "single", sortMs: t.status === "running" ? Number.MAX_SAFE_INTEGER - 1 : parseBatchOrIsoMs(t.started || t.created), data: t });
     }
     combined.sort((a, b) => b.sortMs - a.sortMs);
-    const bodyHtml = combined.map((entry) => (entry.type === "suite" ? renderSuiteRows(entry.data, availTargets) : renderStandaloneRow(entry.data))).join("");
+
+    const paged = paginateItems(combined, state.taskFilter.page, state.taskFilter.pageSize);
+    state.taskFilter.page = paged.page;
+    state.taskFilter.pageSize = paged.pageSize;
+
+    const renderOpts = { compareMode: Boolean(state.compareMode) };
+    const bodyHtml = paged.slice
+      .map((entry) => (entry.type === "suite" ? renderSuiteRows(entry.data, availTargets, renderOpts) : renderStandaloneRow(entry.data, renderOpts)))
+      .join("");
     rows.innerHTML = bodyHtml
-      ? `<div class="tablewrap"><table class="task-table"><thead><tr><th>任务 / 批次</th><th class="col-fit">状态</th><th class="col-fit">开始时间（上海）</th><th class="col-fit num">执行耗时</th><th class="col-fit">执行进度</th><th class="col-fit col-center">评测均分</th><th class="col-fit col-actions">操作</th></tr></thead><tbody>${bodyHtml}</tbody></table></div>`
+      ? `<div class="tablewrap"><table class="task-table"><thead><tr><th>任务 / 批次</th><th class="col-fit">状态</th><th class="col-fit">开始时间（上海）</th><th class="col-fit num">执行耗时</th><th class="col-fit">执行进度</th><th class="col-fit col-center">评测均分</th><th class="col-fit col-actions">操作</th></tr></thead><tbody>${bodyHtml}</tbody></table></div>${renderPaginationBar(paged)}`
       : totalExecCount ? empty("没有匹配的任务或批次", "调整类型、状态或搜索条件后即可查看。") : empty("还没有评测记录", btn("#/launch", "+ 发起评测", true));
     applyProgressWidths(rows);
     syncSelection();
@@ -171,11 +215,38 @@ export async function listPage(gen, query, defaultsP, opts = {}) {
   main.querySelectorAll("[data-kind]").forEach((btnEl) => {
     btnEl.onclick = () => {
       state.taskFilter.kind = btnEl.dataset.kind;
+      state.taskFilter.page = 1;
       main.querySelectorAll("[data-kind]").forEach((b) => b.setAttribute("aria-pressed", String(b === btnEl)));
       renderRows();
     };
   });
+  hideFailedBtn.onclick = () => {
+    state.taskFilter.hideFailed = !state.taskFilter.hideFailed;
+    if (state.taskFilter.hideFailed && state.taskFilter.s === "failed") {
+      state.taskFilter.s = "";
+      statusSel.value = "";
+    }
+    state.taskFilter.page = 1;
+    hideFailedBtn.setAttribute("aria-pressed", String(state.taskFilter.hideFailed));
+    renderRows();
+  };
+  compareToggle.onclick = () => {
+    state.compareMode = !state.compareMode;
+    if (!state.compareMode) state.selectedReports.clear();
+    renderRows();
+  };
+  compareExit.onclick = () => {
+    state.compareMode = false;
+    state.selectedReports.clear();
+    renderRows();
+  };
   rows.onclick = async (ev) => {
+    const pageBtn = ev.target.closest("[data-page]");
+    if (pageBtn && !pageBtn.disabled) {
+      state.taskFilter.page = Number(pageBtn.dataset.page) || 1;
+      renderRows();
+      return;
+    }
     const toggleBtn = ev.target.closest("[data-toggle-suite]");
     if (toggleBtn) { const bid = toggleBtn.dataset.toggleSuite; if (state.expandedSuites.has(bid)) state.expandedSuites.delete(bid); else state.expandedSuites.add(bid); renderRows(); return; }
     const archBtn = ev.target.closest("[data-toggle-archived]");
@@ -191,13 +262,25 @@ export async function listPage(gen, query, defaultsP, opts = {}) {
     const delSuiteBtn = ev.target.closest("[data-delete-suite]");
     if (delSuiteBtn) {
       const bid = delSuiteBtn.dataset.deleteSuite;
-      if (!window.confirm(`确认删除批次「${delSuiteBtn.dataset.suiteLabel || bid}」及其报告目录？不会影响共享缓存和记忆方案。`)) return;
+      const isProtected = delSuiteBtn.dataset.protectedFormal === "1";
+      if (isProtected) {
+        const comp = delSuiteBtn.dataset.completedTargets || "0";
+        const tot = delSuiteBtn.dataset.totalTargets || "0";
+        const typed = window.prompt(
+          `该批次已产出 ${comp}/${tot} 份正式每日例行报告，删除后会从日评趋势中移除并重建趋势图。\n\n如确认删除，请输入完整批次 ID：\n${bid}`,
+          "",
+        );
+        if (typed === null) return;
+        if (typed.trim() !== bid) { notify("输入的批次 ID 不匹配，已取消删除"); return; }
+      } else if (!window.confirm(`确认删除批次「${delSuiteBtn.dataset.suiteLabel || bid}」及其报告目录？不会影响共享缓存和记忆方案。`)) {
+        return;
+      }
       delSuiteBtn.disabled = true;
       try {
-        await api(`/api/daily/runs/${encodeURIComponent(bid)}/delete`, {});
+        await api(`/api/daily/runs/${encodeURIComponent(bid)}/delete`, { confirm_batch_id: bid });
         state.expandedSuites.delete(bid); state.expandedArchived.delete(bid);
         for (const k of [...state.selectedReports]) if (k.startsWith(`daily:${bid}/`)) state.selectedReports.delete(k);
-        notify(`已删除批次 ${bid}`); triggerRoute({ preserveScroll: window.scrollY });
+        notify(`已删除批次 ${bid}`); triggerRoute({ preserveScroll: window.scrollY, fresh: true });
       } catch (err) { notify(`删除失败：${err.message}`); delSuiteBtn.disabled = false; }
       return;
     }
@@ -208,11 +291,17 @@ export async function listPage(gen, query, defaultsP, opts = {}) {
       delTaskBtn.disabled = true;
       try {
         await api(`/api/tasks/${encodeURIComponent(tid)}/delete`, {});
-        state.selectedReports.delete(`task:${tid}`); notify(`已删除任务「${tname}」`); triggerRoute({ preserveScroll: window.scrollY });
+        state.selectedReports.delete(`task:${tid}`); notify(`已删除任务「${tname}」`); triggerRoute({ preserveScroll: window.scrollY, fresh: true });
       } catch (err) { notify(`删除失败：${err.message}`); delTaskBtn.disabled = false; }
     }
   };
   rows.onchange = ({ target }) => {
+    if (target.id === "tasks-page-size") {
+      state.taskFilter.pageSize = Number(target.value) || 10;
+      state.taskFilter.page = 1;
+      renderRows();
+      return;
+    }
     if (!target.matches("[data-compare]")) return;
     const key = target.dataset.compare;
     if (target.checked && state.selectedReports.size < 2) state.selectedReports.add(key);
@@ -221,8 +310,16 @@ export async function listPage(gen, query, defaultsP, opts = {}) {
   };
   compareClear.onclick = () => { state.selectedReports.clear(); syncSelection(); };
   compareDiff.onclick = () => { const keys = [...state.selectedReports]; if (keys.length === 2) openUnifiedDiff(keys[0], keys[1]); };
-  search.oninput = () => { state.taskFilter.q = search.value; renderRows(); };
-  statusSel.onchange = () => { state.taskFilter.s = statusSel.value; renderRows(); };
+  search.oninput = () => { state.taskFilter.q = search.value; state.taskFilter.page = 1; renderRows(); };
+  statusSel.onchange = () => {
+    state.taskFilter.s = statusSel.value;
+    if (state.taskFilter.s === "failed" && state.taskFilter.hideFailed) {
+      state.taskFilter.hideFailed = false;
+      hideFailedBtn.setAttribute("aria-pressed", "false");
+    }
+    state.taskFilter.page = 1;
+    renderRows();
+  };
   renderRows();
 
   if (usedCacheSig !== null) {
