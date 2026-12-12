@@ -386,5 +386,39 @@ class AnswerJudgeAdapterBindingTests(unittest.TestCase):
         self.assertNotIn("thinking", transport.calls[0]["payload"])
 
 
+class AdHocRunnerMetricSelectionTests(unittest.TestCase):
+    @staticmethod
+    def _metric_names(concurrency: int) -> list[str]:
+        captured: dict[str, Any] = {}
+
+        class _Runner:
+            def __init__(self, metrics: Sequence[Any]) -> None:
+                captured["metrics"] = list(metrics)
+
+            @staticmethod
+            def run(dataset: Any, **kwargs: Any) -> Any:
+                del dataset, kwargs
+                return SimpleNamespace()
+
+        args = SimpleNamespace(run_store=None, concurrency=concurrency, artifact_dir=None)
+        sentinels = {
+            "ir_metrics": lambda **_: "ir",
+            "perf_metrics": lambda: "perf",
+            "qa_accuracy": lambda **_: "qa",
+        }
+        with (
+            patch.object(e2e_runner, "Runner", _Runner),
+            patch.multiple(e2e_runner, **sentinels),
+        ):
+            e2e_runner._execute_evaluation(  # pylint: disable=protected-access
+                args, SimpleNamespace(), None, None, ({}, (10,), None, None)
+            )
+        return captured["metrics"]
+
+    def test_perf_metrics_only_for_sequential_ad_hoc_runs(self) -> None:
+        self.assertEqual(self._metric_names(1), ["ir", "perf", "qa"])
+        self.assertEqual(self._metric_names(4), ["ir", "qa"])
+
+
 if __name__ == "__main__":
     unittest.main()
