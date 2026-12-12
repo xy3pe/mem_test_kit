@@ -16,12 +16,15 @@ from urllib.error import URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
+from mem_eval_workbench.daily.routine_origin import PLAN_WEEKLY, batch_origin, is_scheduled_routine
+
 logger = logging.getLogger(__name__)
 
 _COMMIT_RE = re.compile(r"^[0-9a-fA-F]{7,64}$")
 _FEISHU_HOOK_RE = re.compile(r"^https://open\.feishu\.cn/open-apis/bot/v2/hook/[A-Za-z0-9-]+$")
 _BATCH_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}(?:_[0-9]{2}-[0-9]{2}-[0-9]{2})?$")
-_SCHEDULED_SOURCES = frozenset({"daily_schedule", "daily_scheduled"})
+_PLAN_TITLES: dict[str, str] = {PLAN_WEEKLY: "agent memory LoCoMo 周评"}
+_DEFAULT_TITLE = "agent memory评测日报"
 _STATUS_LABELS: dict[str, str] = {
     "succeeded": "成功",
     "failed": "失败",
@@ -102,11 +105,13 @@ class ReportWebhook:
         self.console = _validate_console_url(console)
         self.webhooks = _parse_feishu_webhooks(webhook)
 
-    def _build_post_body(self, batch: str, status_label: str, directory: Path) -> bytes:
+    def _build_post_body(
+        self, batch: str, status_label: str, directory: Path, *, title: str = _DEFAULT_TITLE
+    ) -> bytes:
         link = f"{self.console}/daily-reports/{batch}/daily-summary.html"
         commit, accuracy = baseline_fields(directory)
         post = {
-            "title": f"agent memory评测日报 · {batch[:10]}",
+            "title": f"{title} · {batch[:10]}",
             "content": [
                 [{"tag": "text", "text": f"commitid：{commit}"}],
                 [{"tag": "text", "text": f"任务状态：{status_label}"}],
@@ -128,8 +133,8 @@ class ReportWebhook:
         suite = directory / ".console-suite" / "suite.json"
         if not suite.is_file():
             return
-        trigger_source = json.loads(suite.read_text(encoding="utf-8")).get("trigger_source")
-        if trigger_source not in _SCHEDULED_SOURCES:
+        suite_meta = json.loads(suite.read_text(encoding="utf-8"))
+        if not is_scheduled_routine(suite_meta):
             return
         if not (directory / "daily-summary.html").is_file():
             raise FileNotFoundError("Scheduled summary unavailable")
@@ -137,7 +142,12 @@ class ReportWebhook:
         if status_label is None:
             raise ValueError("Unknown suite status")
 
-        body = self._build_post_body(batch, status_label, directory)
+        body = self._build_post_body(
+            batch,
+            status_label,
+            directory,
+            title=_PLAN_TITLES.get(batch_origin(suite_meta)[0], _DEFAULT_TITLE),
+        )
         failures: list[str] = []
         with ThreadPoolExecutor() as pool:
             futures = [pool.submit(self._send, url, body) for url in self.webhooks]

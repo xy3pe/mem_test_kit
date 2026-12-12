@@ -1,9 +1,0 @@
-[Unit]
-Description=Trigger Mem Eval Weekly LoCoMo Evaluation
-
-[Timer]
-OnCalendar=Sat *-*-* 00:00:00 Asia/Shanghai
-Persistent=false
-
-[Install]
-WantedBy=timers.target

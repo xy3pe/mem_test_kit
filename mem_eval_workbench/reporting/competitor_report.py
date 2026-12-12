@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from mem_eval.common.atomic_io import atomic_write_text
+from mem_eval.common.atomic_io import atomic_write_text, ensure_readable_dir
 from mem_eval.common.timefmt import SHANGHAI_TZ
 from mem_eval.metrics.latency_stats import compute_distribution as distribution
 from mem_eval_workbench.reporting.competitor_report_html import (
@@ -354,7 +354,7 @@ def write_competitor_comparison(
 ) -> dict[str, str]:
     """Write competitor comparison JSON and HTML atomically with 0o644 permissions."""
     root = Path(out_dir).resolve()
-    root.mkdir(parents=True, exist_ok=True)
+    ensure_readable_dir(root)
     json_path = root / "competition-metrics.json"
     html_path = root / "competition-report.html"
     atomic_write_text(

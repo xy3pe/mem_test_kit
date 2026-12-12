@@ -152,7 +152,9 @@ def test_render_and_write_competitor_comparison_html_escapes_xss(tmp_path: Path)
     assert "<style>" in html
 
     out_dir = tmp_path / "out"
+    out_dir.mkdir(mode=0o700)
     written = write_competitor_comparison(payload, out_dir)
+    assert stat.S_IMODE(out_dir.stat().st_mode) == 0o755
     for key in ("json_path", "html_path"):
         out_file = Path(written[key])
         assert out_file.is_file()

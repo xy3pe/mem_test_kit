@@ -56,7 +56,7 @@ export async function dailyPage(gen, query, opts = {}) {
          <small title="日评归档目录：${escapeHTML(catalog.reports_dir)}">${escapeHTML(subTitle)}</small>
        </div>
        <div class="actions">
-         <a class="btn" href="#/tasks?schedule=1">每日定时设置</a>
+         <a class="btn" href="#/tasks?schedule=1">例行计划设置</a>
          <div class="daily-tabs" role="tablist" aria-label="日评视图">
            <button type="button" role="tab" data-daily-tab="trend" aria-selected="${initialTab === "trend"}">跨天趋势</button>
            <button type="button" role="tab" data-daily-tab="archive" aria-selected="${initialTab === "archive"}">正式日评基线 <span class="tab-count">${totalRuns}</span></button>
@@ -67,7 +67,7 @@ export async function dailyPage(gen, query, opts = {}) {
        ${
          catalog.has_trend && days.length
            ? '<iframe id="daily-trend-frame" class="daily-trend-frame" title="官方主干跨天趋势看板" src="/daily-reports/daily-trend.html?embed=1"></iframe>'
-           : empty("尚未生成官方主干跨天趋势看板", btn("#/tasks?schedule=1", "前往任务管理设置每日定时"))
+           : empty("尚未生成官方主干跨天趋势看板", btn("#/tasks?schedule=1", "前往任务管理设置例行计划"))
        }
      </div>
      <div id="daily-pane-archive"${initialTab === "archive" ? "" : " hidden"}>
@@ -130,7 +130,7 @@ export async function dailyPage(gen, query, opts = {}) {
 
   function renderBatches() {
     if (!days.length) {
-      batchesEl.innerHTML = empty("尚无官方主干正式日评", btn("#/tasks?schedule=1", "前往任务管理设置每日定时"));
+      batchesEl.innerHTML = empty("尚无官方主干正式日评", btn("#/tasks?schedule=1", "前往任务管理设置例行计划"));
       syncDailyDiff();
       return;
     }

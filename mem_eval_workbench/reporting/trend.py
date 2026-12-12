@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from mem_eval.common.atomic_io import atomic_write_text
+from mem_eval.common.atomic_io import atomic_write_text, ensure_readable_dir
 from mem_eval_workbench.reporting.migrations import DAILY_TREND_SCHEMA_VERSION
 from mem_eval_workbench.reporting.theme import sanitize_json_value
 from mem_eval_workbench.reporting.trend_builder import (
@@ -25,7 +25,7 @@ def write_daily_trend(
 ) -> dict[str, str]:
     """Write trend JSON, Markdown, and HTML atomically with 0o644 permissions."""
     root = Path(out_dir).resolve()
-    root.mkdir(parents=True, exist_ok=True)
+    ensure_readable_dir(root)
     json_path = root / f"{stem}.json"
     md_path = root / f"{stem}.md"
     html_path = root / f"{stem}.html"

@@ -1,0 +1,43 @@
+/* Routine plans share the task list's controls and editor. */
+.routine-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 12px;
+}
+.routine-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.routine-card-head, .routine-state, #routine-panel-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.routine-card-head { justify-content: space-between; }
+.routine-state, .routine-busy { color: var(--muted); font-size: 0.83rem; }
+.routine-card-meta {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 16px;
+  margin: 0;
+  font-size: 0.86rem;
+  font-variant-numeric: tabular-nums;
+}
+.routine-card-meta dt { color: var(--muted); }
+.routine-card-meta dd { margin: 0; overflow-wrap: anywhere; }
+.routine-card .actions { margin-top: auto; }
+.routine-editor {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.routine-editor .actions { flex-wrap: wrap; }
+@media (max-width: 760px) {
+  .routine-cards { grid-template-columns: minmax(0, 1fr); }
+  #routine-panel-toggle { white-space: normal; }
+}

@@ -39,10 +39,10 @@ from mem_eval_workbench.server.schemas.tasks import (
 )
 from mem_eval_workbench.server.services import (
     daily_index,
-    daily_schedule,
     daily_trigger_service,
     explorer_service,
     model_profiles,
+    routine_plans,
     sdk_profile_service,
     system_profiles,
     task_service,
@@ -133,7 +133,7 @@ def post_create_task(request: Request, body: TaskCreateRequest) -> dict[str, Any
         ),
     )
     if created.get("daily_routine") and created.get("routine_target_id"):
-        daily_schedule.sync_schedule_routine_targets(
+        routine_plans.sync_routine_targets(
             wb.daily_reports,
             added_target_id=created["routine_target_id"],
         )
@@ -196,7 +196,7 @@ def post_task_routine(request: Request, task_id: str, body: TaskRoutineRequest) 
     prev = task_store.read_task(folder)
     prev_tid = str(prev.get("routine_target_id") or "")
     updated = task_store.set_daily_routine(folder, body.enabled)
-    daily_schedule.sync_schedule_routine_targets(
+    routine_plans.sync_routine_targets(
         wb.daily_reports,
         added_target_id=updated.get("routine_target_id") if body.enabled else None,
         removed_target_id=prev_tid if not body.enabled else None,
@@ -262,7 +262,7 @@ def delete_task_route(request: Request, task_id: str) -> dict[str, Any]:
     prev_tid = str(prev.get("routine_target_id") or "") if prev.get("daily_routine") else ""
     removed = task_store.delete_task(folder)
     if prev_tid:
-        daily_schedule.sync_schedule_routine_targets(wb.daily_reports, removed_target_id=prev_tid)
+        routine_plans.sync_routine_targets(wb.daily_reports, removed_target_id=prev_tid)
     return removed
 
 

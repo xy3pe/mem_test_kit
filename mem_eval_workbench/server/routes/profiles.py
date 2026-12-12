@@ -18,10 +18,10 @@ from mem_eval_workbench.server.schemas.profiles import (
 )
 from mem_eval_workbench.server.services import (
     canvas_service,
-    daily_schedule,
     environment_service,
     model_profiles,
     native_profiles,
+    routine_plans,
     sdk_profile_service,
     system_profiles,
     task_service,
@@ -227,7 +227,7 @@ def post_create_system_profile(request: Request, body: SystemProfileSaveRequest)
         ),
     )
     if saved.get("daily_routine"):
-        daily_schedule.sync_schedule_routine_targets(
+        routine_plans.sync_routine_targets(
             wb.daily_reports,
             added_target_id=saved.get("routine_target_id"),
         )
@@ -252,7 +252,8 @@ def post_update_system_profile(
     prev_tid = ""
     try:
         prev = system_profiles.get_system_profile(wb.root, profile_id, kit=wb.kit_root)
-        prev_tid = str(prev.get("routine_target_id") or "")
+        if prev.get("daily_routine"):
+            prev_tid = str(prev.get("routine_target_id") or "")
     except FileNotFoundError:
         prev_tid = ""
     extra_specs = canvas_service.load_sut_schema(wb.sut).get("parameters")
@@ -267,15 +268,10 @@ def post_update_system_profile(
             extra_specs=extra_specs,
         ),
     )
-    if saved.get("daily_routine"):
-        daily_schedule.sync_schedule_routine_targets(
-            wb.daily_reports,
-            added_target_id=saved.get("routine_target_id"),
-        )
-    elif prev_tid:
-        daily_schedule.sync_schedule_routine_targets(
-            wb.daily_reports,
-            removed_target_id=prev_tid,
+    new_tid = str(saved.get("routine_target_id") or "") if saved.get("daily_routine") else ""
+    if new_tid != prev_tid:
+        routine_plans.sync_routine_targets(
+            wb.daily_reports, added_target_id=new_tid, removed_target_id=prev_tid
         )
     return saved
 
@@ -291,7 +287,7 @@ def delete_system_profile(request: Request, profile_id: str) -> dict[str, Any]:
     for leg in task_store.list_routine_configs(wb.root):
         if leg.get("routine_target_id") == removed_tid:
             task_store.set_daily_routine(task_store.task_dir(wb.root, leg["id"]), False)
-    daily_schedule.sync_schedule_routine_targets(wb.daily_reports, removed_target_id=removed_tid)
+    routine_plans.sync_routine_targets(wb.daily_reports, removed_target_id=removed_tid)
     return res
 
 

@@ -34,7 +34,7 @@ def test_daily_trigger_start_conflict_stop_schedule_and_delete(tmp_path: Path) -
     assert td.json()["default_ref"] == "mem2.0"
 
     sched = client.post(
-        "/api/daily/schedule",
+        "/api/routine-plans/daily",
         json={
             "enabled": True,
             "trigger_at": "01:30",
@@ -522,7 +522,8 @@ def test_weekly_daily_trigger_inherits_ephemeral_backend_clears_deadline_and_set
                     kit=default_kit_root(),
                     sut=sut,
                     triggered_by="scheduler",
-                    trigger_source="weekly_schedule",
+                    routine_plan="weekly_locomo",
+                    trigger="schedule",
                     batch_id="2026-12-12",
                 ),
             )
@@ -543,3 +544,72 @@ def test_weekly_daily_trigger_inherits_ephemeral_backend_clears_deadline_and_set
     assert stat.S_IMODE(batch_dir.stat().st_mode) == 0o755
     assert stat.S_IMODE(suite_dir.stat().st_mode) == 0o755
     assert stat.S_IMODE(suite_json.stat().st_mode) == 0o644
+
+
+def test_weekly_plan_manual_rerun_keeps_schedule_and_origin(tmp_path: Path) -> None:
+    client, _, reports = _setup_client(tmp_path)
+    with patch(
+        "mem_eval_workbench.server.services.routine_plans.detect_host_daily_cron",
+        return_value=False,
+    ):
+        data = client.get("/api/routine-plans").json()
+    assert [p["id"] for p in data["plans"]] == ["daily", "weekly_locomo"]
+    targets = [t["id"] for t in data["available_targets"]][:2]
+    assert len(targets) == 2
+    url = "/api/routine-plans/weekly_locomo"
+
+    def post(path, payload):
+        return client.post(path, headers=SAME_ORIGIN, json=payload)
+
+    assert post(url, {"sampling_preset": "daily_1152", "targets": targets}).status_code == 400
+    assert post(url, {"enabled": True, "targets": targets}).status_code == 200
+    saved = (reports / ".routine-plans.json").read_bytes()
+    with patch(
+        "mem_eval_workbench.server.services.daily_trigger_service.subprocess.Popen"
+    ) as spawn:
+        spawn.return_value = SimpleNamespace(pid=os.getpid())
+        payload = {"routine_plan": "weekly_locomo", "targets": targets[1:]}
+        for extra in (
+            {"targets": []},
+            {"targets": ["unknown"]},
+            {"sampling_preset": "daily_1152"},
+            {"suite_config": "elsewhere"},
+        ):
+            assert post("/api/daily/runs", payload | extra).status_code in (400, 422)
+        spawn.assert_not_called()
+        res = post("/api/daily/runs", payload | {"is_official_main": True})
+        assert res.status_code == 202
+        batch = res.json()["batch_id"]
+        cmd = spawn.call_args.args[0]
+        assert cmd[cmd.index("--targets") + 1] == targets[1]
+        assert cmd[cmd.index("--sampling-preset") + 1] == "locomo_refined_full"
+        assert "--deadline-at" not in cmd
+        assert spawn.call_args.kwargs["env"]["DAILY_DEADLINE_AT"] == ""
+        assert post(url + "/run", {}).status_code == 409
+        detail = client.get(f"/api/daily/runs/{batch}").json()
+        assert detail["kind"] == "weekly_routine"
+        assert detail["is_formal_daily"] is False
+        for doc in (
+            res.json(),
+            client.get("/api/daily/runs/active").json(),
+            detail,
+            json.loads((reports / batch / ".console-suite/suite.json").read_text()),
+            json.loads((reports / ".daily-trigger-state.json").read_text()),
+        ):
+            assert doc["routine_plan"] == "weekly_locomo"
+            assert doc["trigger"] == "manual"
+            assert doc["is_official_main"] is False
+    assert (reports / ".routine-plans.json").read_bytes() == saved
+
+
+def test_run_saved_weekly_without_enabling_schedule(tmp_path: Path) -> None:
+    client, _, _ = _setup_client(tmp_path)
+    with patch(
+        "mem_eval_workbench.server.services.daily_trigger_service.subprocess.Popen"
+    ) as spawn:
+        spawn.return_value = SimpleNamespace(pid=os.getpid())
+        res = client.post("/api/routine-plans/weekly_locomo/run", headers=SAME_ORIGIN, json={})
+        assert res.status_code == 202
+        assert res.json()["trigger"] == "manual"
+        assert res.json()["routine_plan"] == "weekly_locomo"
+        assert res.json()["sampling_preset"] == "locomo_refined_full"

@@ -73,31 +73,57 @@ export const cacheHelp = {
   embedding: "复用已计算的文本向量。",
 };
 
-export const isScheduledTask = (t) =>
-  t.trigger_source === "weekly_schedule" ||
-  t.trigger_source === "daily_schedule" ||
-  t.created_by === "daily" ||
-  t.created_by === "daily-schedule";
+const LEGACY_ROUTINE_SOURCES = {
+  daily: ["daily", "schedule"],
+  daily_schedule: ["daily", "schedule"],
+  daily_scheduled: ["daily", "schedule"],
+  weekly_schedule: ["weekly_locomo", "schedule"],
+};
+
+// Mirrors mem_eval_workbench/daily/routine_origin.py: new fields first, legacy trigger_source fallback.
+export function routineInfo(x) {
+  if (x?.routine_plan || x?.trigger) {
+    const plan = Object.hasOwn(ROUTINE_PLAN_LABELS, x.routine_plan) ? x.routine_plan : "";
+    return { plan, trigger: x.trigger === "schedule" ? "schedule" : "manual" };
+  }
+  const [plan, trigger] = Object.hasOwn(LEGACY_ROUTINE_SOURCES, x?.trigger_source)
+    ? LEGACY_ROUTINE_SOURCES[x.trigger_source] : ["", "manual"];
+  return { plan, trigger };
+}
+
+export const ROUTINE_PLAN_LABELS = { daily: "每日例行", weekly_locomo: "周例行" };
+
+export const isScheduledTask = (t) => {
+  const r = routineInfo(t);
+  if (r.plan || t.trigger || t.trigger_source) return Boolean(r.plan) && r.trigger === "schedule";
+  return t.created_by === "daily" || t.created_by === "daily-schedule";
+};
 
 export function sourceTag(t) {
-  if (t.trigger_source === "weekly_schedule") return '<span class="source-tag scheduled">周例行</span>';
+  const r = routineInfo(t);
+  if (r.plan) {
+    const manual = r.trigger === "manual" ? "（手动）" : "";
+    return `<span class="source-tag scheduled">${ROUTINE_PLAN_LABELS[r.plan]}${manual}</span>`;
+  }
   if (isScheduledTask(t)) return '<span class="source-tag scheduled">每日定时</span>';
   if (t.trigger_source === "profile_suite") {
     return t.daily_is_sweep
       ? '<span class="source-tag suite">参数扫描</span>'
       : '<span class="source-tag suite">对比实验</span>';
   }
-  if (t.trigger_source === "daily_manual") return '<span class="source-tag routine">例行</span>';
+  if (t.trigger_source === "daily_manual" || t.trigger_source === "manual") return '<span class="source-tag routine">例行</span>';
   return "";
 }
 
 export function sourceLabel(t) {
-  if (t.trigger_source === "weekly_schedule") return "周六 LoCoMo 全量评测";
+  const r = routineInfo(t);
+  if (r.plan === "weekly_locomo") return r.trigger === "schedule" ? "周六 LoCoMo 全量评测" : "控制台按周评计划手动触发";
+  if (r.plan === "daily") return r.trigger === "schedule" ? "每日定时自动触发" : "控制台按日评计划手动触发";
   if (isScheduledTask(t)) return "每日定时自动触发";
   if (t.trigger_source === "profile_suite") {
     return t.daily_is_sweep ? "控制台发起参数扫描" : "控制台发起对比实验";
   }
-  if (t.trigger_source === "daily_manual") return "网页手动触发例行";
+  if (t.trigger_source === "daily_manual" || t.trigger_source === "manual") return "网页手动触发例行";
   return "手动创建任务";
 }
 
@@ -172,6 +198,7 @@ export function batchPresetLabel(b, detailed = false) {
   if (b.is_smoke || b.sampling_preset === "smoke_8") {
     return detailed ? "8 题快速冒烟" : "8 题冒烟";
   }
+  if (b.sampling_preset === "locomo_refined_full") return "LoCoMo Refined 全量（1,382 题）";
   if (b.sampling_preset === "targeted") return "定向复测";
   if (b.sampling_preset === "custom") return "自选样本";
   const count = /^daily_(\d+)$/.exec(b.sampling_preset || "")?.[1];
@@ -186,20 +213,23 @@ export function fmtShortBatchDate(batchId) {
 }
 
 export function batchKindInfo(b) {
-  if (b.trigger_source === "weekly_schedule") {
+  const routine = routineInfo(b);
+  const manualSuffix = routine.trigger === "manual" ? "（手动）" : "";
+  if (routine.plan === "weekly_locomo") {
     return {
-      isProfileSuite: false, isSweep: false, isRoutine: false, tagLabel: "周例行",
+      isProfileSuite: false, isSweep: false, isRoutine: true, tagLabel: `周例行${manualSuffix}`,
       tagClass: "scheduled", title: `${fmtShortBatchDate(b.batch_id)} LoCoMo 周例行`,
       fullTitle: `${fmtBatchTime(b.batch_id)} LoCoMo 周例行`,
-      subtitle: "LoCoMo Refined 全量评测", triggerText: "周六定时自动触发",
+      subtitle: "LoCoMo Refined 全量评测",
+      triggerText: routine.trigger === "schedule" ? "周六定时自动触发" : "控制台按周评计划手动触发",
     };
   }
   const src = b.sut_source || {};
   const isProfileSuite = b.trigger_source === "profile_suite";
   const isSweep = isProfileSuite && Boolean(b.is_sweep);
-  const isRoutine = !isProfileSuite && b.kind === "daily_routine";
+  const isRoutine = !isProfileSuite && (b.kind === "daily_routine" || routine.plan === "daily");
   const tagLabel = isRoutine
-    ? "每日例行"
+    ? `每日例行${manualSuffix}`
     : isSweep
       ? "参数扫描"
       : isProfileSuite
@@ -232,20 +262,20 @@ export function batchKindInfo(b) {
         : `${tagLabel} · ${fullTime}`
       : `${src.repo_label || "手动例行"}${src.ref ? ` @ ${src.ref}` : ""} · ${fullTime}`;
   const subtitle = isRoutine
-    ? "官方 mem2.0 正式每日例行"
+    ? b.is_official_main === false ? "每日例行（自定义代码来源 / 采样）" : "官方 mem2.0 正式每日例行"
     : isSweep
       ? "1D 参数扫描批次"
       : isProfileSuite
         ? "多方案对比实验批次"
         : "手动例行 / 冒烟运行";
   const triggerText =
-    b.trigger_source === "daily_schedule"
-      ? "每日定时自动触发"
+    routine.plan === "daily"
+      ? routine.trigger === "schedule" ? "每日定时自动触发" : "控制台按日评计划手动触发"
       : isSweep
         ? "控制台发起参数扫描"
         : isProfileSuite
           ? "控制台发起对比实验"
-          : b.trigger_source === "daily_manual"
+          : b.trigger_source === "daily_manual" || b.trigger_source === "manual"
             ? "控制台手动触发"
             : "命令行 / 外部触发";
   return {

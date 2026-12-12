@@ -1,6 +1,6 @@
 # `mem_eval_workbench.server` — FastAPI Web Workbench Server
 
-基于 FastAPI + Pydantic + Uvicorn 的评测工作台服务端，提供任务管理、每日例行调度与触发、方案/模型配置、定向采样、存储记忆检视及运维接口，并同源托管 `mem_eval_workbench/frontend/` 静态前端资产。
+基于 FastAPI + Pydantic + Uvicorn 的评测工作台服务端，提供任务管理、工作日日评与周六 LoCoMo 周评的独立调度和补跑、方案/模型配置、定向采样、存储记忆检视及运维接口，并同源托管 `mem_eval_workbench/frontend/` 静态前端资产。
 
 ## 目录结构
 
@@ -11,10 +11,13 @@
 | `middleware.py` | `X-Request-ID`、严格 CSP/安全头、同源 `Origin`/`Host` 校验、ETag 与路径穿越防护 |
 | `app.py` | `create_app(config)` 应用工厂、生命周期管理、路由挂载与静态资源服务 |
 | `schemas/` | Pydantic 请求与响应模型 |
-| `routes/` | 按领域拆分的 FastAPI `APIRouter`（`health`/`tasks`/`daily`/`profiles`/`eval_sets`/`storage`/`ops`） |
+| `routes/` | 按领域拆分的 FastAPI `APIRouter`（`health`/`tasks`/`daily`/`routines`/`profiles`/`eval_sets`/`storage`/`ops`） |
 | `services/` | 无 Web 框架耦合的领域服务层（单文件 `<= 550` 行） |
 
 ## 行为铁律
+
+- `services/routine_plans.py` 管理两套计划和各自的定时历史。手动执行不得修改定时历史。批次的 `routine_plan` 表示计划归属，`trigger` 表示实际触发方式，历史来源由 `daily/routine_origin.py` 只读解析。
+- 计划、手动批次和对比实验共用启动锁。周评必须使用 `locomo_refined_full` 且 `is_official_main=false`。
 
 - 禁止硬编码真实生产主机 IP 或明文 API Key；默认模型端点为 `https://llm.example.invalid/v1` 或来自 `API_BASE`。
 - 禁止使用 `sys.path.insert` / `spec_from_file_location` 或全局 `ContextVar` 注入后端工厂。

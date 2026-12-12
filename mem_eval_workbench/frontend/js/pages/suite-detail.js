@@ -45,7 +45,7 @@ export async function suiteDetailPage(batchId, gen, defaultsP, opts = {}) {
   const isProtectedFormal = Boolean(b.is_formal_daily && Number(b.completed_targets || 0) > 0);
   const actionsHtml =
     (b.has_summary ? `<a class="btn primary" href="${escapeHTML(b.summary_url)}" target="_blank" rel="noopener noreferrer">${b.is_formal_daily ? "当日汇总对比 ↗" : "批次汇总对比 ↗"}</a>` : "") +
-    (!info.isProfileSuite ? btn("#/tasks?schedule=1", "每日定时设置") : "") +
+    (!info.isProfileSuite ? btn("#/tasks?schedule=1", "例行计划设置") : "") +
     (b.active && b.can_stop ? '<button type="button" id="suite-stop" class="danger-btn">优雅停止</button>' : "") +
     (!b.active ? `<button type="button" id="suite-delete" class="danger-btn">${isProtectedFormal ? "删除正式基线" : "删除批次"}</button>` : "");
 

@@ -12,6 +12,17 @@ from tempfile import NamedTemporaryFile
 from typing import Any
 
 
+def ensure_readable_dir(path: str | Path) -> Path:
+    """Create ``path`` if needed and force ``0o755`` so readers survive strict service umasks."""
+    target = Path(path)
+    if not target.parent.exists():
+        ensure_readable_dir(target.parent)
+    target.mkdir(exist_ok=True)
+    if target.stat().st_mode & 0o777 != 0o755:
+        target.chmod(0o755)
+    return target
+
+
 @contextmanager
 def file_lock(path: str | Path, *, non_blocking: bool = False) -> Iterator[None]:
     """Acquire an exclusive advisory lock on ``path`` using ``fcntl.flock``."""

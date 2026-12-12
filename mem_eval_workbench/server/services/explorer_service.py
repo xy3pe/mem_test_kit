@@ -76,6 +76,8 @@ def task_catalog(root: Path) -> list[dict[str, Any]]:
                 "status": task.get("status", ""),
                 "daily_batch_id": str(task.get("daily_batch_id") or ""),
                 "trigger_source": str(task.get("trigger_source") or ""),
+                "routine_plan": str(task.get("routine_plan") or ""),
+                "trigger": str(task.get("trigger") or ""),
                 "daily_is_sweep": bool(task.get("daily_is_sweep", False)),
                 "cutoff": cfg.get("cutoff"),
                 "planned": task.get("planned"),

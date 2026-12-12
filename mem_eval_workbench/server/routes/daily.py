@@ -1,4 +1,4 @@
-"""Daily evaluation suite routes: runs, live status, schedule, trend, summary, and reports."""
+"""Daily evaluation suite routes: runs, live status, trend, summary, and reports."""
 
 from __future__ import annotations
 
@@ -38,15 +38,15 @@ from mem_eval_workbench.server.routes.deps import (
 from mem_eval_workbench.server.schemas.daily import (
     DailyRunDeleteRequest,
     DailyRunStartRequest,
-    DailyScheduleSaveRequest,
     ResolveRefRequest,
 )
 from mem_eval_workbench.server.services import (
     daily_index,
     daily_live,
-    daily_schedule,
+    daily_suite_builder,
     daily_trigger_service,
     explorer_service,
+    routine_plans,
     task_store,
 )
 
@@ -101,17 +101,27 @@ def get_daily_runs(request: Request) -> dict[str, Any]:
 
 @router.post("/api/daily/runs", status_code=status.HTTP_202_ACCEPTED)
 def post_daily_runs_start(request: Request, body: DailyRunStartRequest) -> dict[str, Any]:
-    """Trigger a manual daily evaluation suite run."""
+    """Launch a manual run, optionally using a plan's defaults and one-off overrides."""
     wb = get_workbench(request)
+    payload = body.model_dump(exclude_none=True, exclude={"routine_plan"})
+    if body.routine_plan:
+        payload = routine_plans.manual_run_payload(
+            wb.daily_reports,
+            body.routine_plan,
+            available_targets=daily_suite_builder.available_daily_targets(
+                wb.kit_root, task_root=wb.root
+            ),
+            overrides=payload,
+        )
     return daily_trigger_service.start_daily_run(
         wb.daily_reports,
-        body.model_dump(exclude_none=True),
+        payload,
         daily_trigger_service.DailyRunLaunchContext(
             bench=wb.bench,
             kit=wb.kit_root,
             sut=wb.sut,
             triggered_by=remote_user(request) or "console",
-            trigger_source="daily_manual",
+            routine_plan=body.routine_plan,
             credential=wb.credential,
         ),
     )
@@ -168,39 +178,6 @@ def post_daily_resolve_ref(request: Request, body: ResolveRefRequest) -> dict[st
         wb.bench,
         body.model_dump(exclude_none=True),
         allow_local=wb.config.allow_local_sut,
-    )
-
-
-@router.get("/api/daily/schedule")
-def get_daily_schedule(request: Request) -> dict[str, Any]:
-    """Read recurring daily evaluation schedule."""
-    wb = get_workbench(request)
-    defaults = daily_trigger_service.get_trigger_defaults(
-        wb.daily_reports,
-        wb.kit_root,
-        task_root=wb.root,
-    )
-    return daily_schedule.get_daily_schedule(
-        wb.daily_reports,
-        available_targets=defaults["available_targets"],
-        recent_sources=defaults["recent_sources"],
-    )
-
-
-@router.post("/api/daily/schedule")
-def post_daily_schedule(request: Request, body: DailyScheduleSaveRequest) -> dict[str, Any]:
-    """Update recurring daily evaluation schedule."""
-    wb = get_workbench(request)
-    defaults = daily_trigger_service.get_trigger_defaults(
-        wb.daily_reports,
-        wb.kit_root,
-        task_root=wb.root,
-    )
-    return daily_schedule.save_daily_schedule(
-        wb.daily_reports,
-        body.model_dump(),
-        available_targets=defaults["available_targets"],
-        recent_sources=defaults["recent_sources"],
     )
 
 
