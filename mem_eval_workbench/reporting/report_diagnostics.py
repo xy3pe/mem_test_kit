@@ -153,10 +153,8 @@ def accumulate_token_bucket(bucket: dict[str, int], event: Mapping[str, Any]) ->
     bucket["requests"] += 1
     upstream = int(event.get("upstream", 0) or 0)
     bucket["upstream_requests"] += upstream
-    usage = event.get("usage") if isinstance(event.get("usage"), Mapping) else {}
-    cached_usage = (
-        event.get("cached_usage") if isinstance(event.get("cached_usage"), Mapping) else {}
-    )
+    usage = event["usage"] if isinstance(event.get("usage"), Mapping) else {}
+    cached_usage = event["cached_usage"] if isinstance(event.get("cached_usage"), Mapping) else {}
     if stage == "embedding":
         if upstream:
             bucket["embedding_tokens"] += int(
@@ -193,7 +191,7 @@ def accumulate_llm_cache(bucket: dict[str, int], event: Mapping[str, Any]) -> No
     bucket["saved_requests"] += hits
     if hits > 0:
         cached_usage = (
-            event.get("cached_usage") if isinstance(event.get("cached_usage"), Mapping) else {}
+            event["cached_usage"] if isinstance(event.get("cached_usage"), Mapping) else {}
         )
         _, _, saved_t = _usage_triple(cached_usage)
         bucket["saved_tokens"] += saved_t
@@ -224,7 +222,7 @@ def accumulate_embed_cache(bucket: dict[str, int], event: Mapping[str, Any]) -> 
     bucket["upstream_requests"] += upstream
     bucket["upstream_items"] += upstream_items
     bucket["saved_items"] += hits
-    usage = event.get("usage") if isinstance(event.get("usage"), Mapping) else {}
+    usage = event["usage"] if isinstance(event.get("usage"), Mapping) else {}
     if upstream:
         bucket["embedding_tokens"] += int(
             usage.get("total_tokens", 0) or usage.get("prompt_tokens", 0) or 0
@@ -293,7 +291,9 @@ def accuracy_summary_for_outcomes(
     overall_planned = (sum(scored_vals) / planned_count) if planned_count > 0 else None
     binary_acc = (binary_correct / len(binary)) if binary else None
     cont_mean = (
-        sum(float(item.score) for item in continuous) / len(continuous) if continuous else None
+        sum(float(item.score) for item in continuous if item.score is not None) / len(continuous)
+        if continuous
+        else None
     )
 
     by_source: dict[str, list[CutoffOutcome]] = defaultdict(list)
@@ -336,7 +336,9 @@ def _dataset_accuracy_row(src: str, rows: Sequence[CutoffOutcome]) -> dict[str, 
     metrics = sorted({r.metric_name for r in valid if r.metric_name})
     src_binary = [r for r in valid if r.passed is not None]
     src_pass = sum(1 for r in src_binary if r.passed) if src_binary else None
-    mean_v = (sum(float(r.score) for r in valid) / len(valid)) if valid else None
+    mean_v = (
+        (sum(float(r.score) for r in valid if r.score is not None) / len(valid)) if valid else None
+    )
     return {
         "source_id": src,
         "dataset_name": DATASET_LABELS.get(src, src),

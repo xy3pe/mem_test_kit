@@ -93,8 +93,8 @@ def record_history_build_job(
             ack_ms.extend(ev_ms)
             wall_sec = wall_sec if wall_sec is not None else sum(ev_ms) / 1000.0
     claimed_dt, ended_dt = dt_pair
-    has_wall_window = claimed_dt is not None and ended_dt is not None
-    if not reused and wall_sec is None and has_wall_window:
+    infer_wall = not reused and wall_sec is None
+    if infer_wall and claimed_dt is not None and ended_dt is not None:
         wall_sec = max(0.0, (ended_dt - claimed_dt).total_seconds())
 
     cand_prio = 3 if (status == "succeeded" and not reused) else (2 if status == "succeeded" else 1)

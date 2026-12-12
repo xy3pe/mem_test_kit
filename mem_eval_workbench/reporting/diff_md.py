@@ -28,7 +28,7 @@ def fmt_latency_gate_basis_note(lat_cmp: Mapping[str, Any]) -> str:
     ret_basis = str(lat_cmp.get("retrieval_gate_basis") or "").strip()
     if ret_basis:
         parts.append(f"检索门禁口径：{_RET_GATE_BASIS_LABELS.get(ret_basis, ret_basis)}")
-    lw = lat_cmp.get("write") if isinstance(lat_cmp.get("write"), Mapping) else {}
+    lw = lat_cmp["write"] if isinstance(lat_cmp.get("write"), Mapping) else {}
     w_basis = str(lw.get("gate_basis") or "").strip()
     if w_basis:
         parts.append(f"写入门禁口径：{_WRITE_GATE_BASIS_LABELS.get(w_basis, w_basis)}")

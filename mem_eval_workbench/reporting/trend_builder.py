@@ -83,7 +83,7 @@ def _parse_trend_row(
         return None
 
     diag_sum = (
-        s3.get("failure_diagnosis_summary")
+        s3["failure_diagnosis_summary"]
         if isinstance(s3.get("failure_diagnosis_summary"), dict)
         else {}
     )
@@ -92,7 +92,7 @@ def _parse_trend_row(
         for item in (diag_sum.get("by_category") or ())
         if isinstance(item, dict) and item.get("code")
     }
-    selection = s1.get("selection") if isinstance(s1.get("selection"), dict) else {}
+    selection = s1["selection"] if isinstance(s1.get("selection"), dict) else {}
     raw_sel_key = selection.get("selection_key")
     selection_key = str(raw_sel_key).strip() if raw_sel_key not in (None, "") else ""
     planned, succeeded = acc.get("planned_questions"), acc.get("succeeded_questions")
@@ -107,29 +107,27 @@ def _parse_trend_row(
         or report.get("generated_at")
         or datetime.fromtimestamp(mtime_ns / 1e9, tz=SHANGHAI_TZ).isoformat(timespec="seconds")
     )
-    all_llm = tot.get("all_llm") if isinstance(tot.get("all_llm"), dict) else {}
-    all_emb = tot.get("all_embedding") if isinstance(tot.get("all_embedding"), dict) else {}
-    llm_cache = cache.get("llm_cache") if isinstance(cache.get("llm_cache"), dict) else {}
-    emb_cache = (
-        cache.get("embedding_cache") if isinstance(cache.get("embedding_cache"), dict) else {}
-    )
+    all_llm = tot["all_llm"] if isinstance(tot.get("all_llm"), dict) else {}
+    all_emb = tot["all_embedding"] if isinstance(tot.get("all_embedding"), dict) else {}
+    llm_cache = cache["llm_cache"] if isinstance(cache.get("llm_cache"), dict) else {}
+    emb_cache = cache["embedding_cache"] if isinstance(cache.get("embedding_cache"), dict) else {}
     s5 = (
-        report.get("5_question_duration_by_stage")
+        report["5_question_duration_by_stage"]
         if isinstance(report.get("5_question_duration_by_stage"), dict)
         else {}
     )
-    lp = s5.get("latency_profile") if isinstance(s5.get("latency_profile"), dict) else {}
-    lw = lp.get("write") if isinstance(lp.get("write"), dict) else {}
-    lr = lp.get("retrieval") if isinstance(lp.get("retrieval"), dict) else {}
-    le = lp.get("user_e2e") if isinstance(lp.get("user_e2e"), dict) else {}
-    lw_ack = lw.get("add_ack_ms") if isinstance(lw.get("add_ack_ms"), dict) else {}
-    lr_net = lr.get("net_ms") if isinstance(lr.get("net_ms"), dict) else {}
-    lr_loc = lr.get("local_engine_ms") if isinstance(lr.get("local_engine_ms"), dict) else {}
-    le_net = le.get("net_seconds") if isinstance(le.get("net_seconds"), dict) else {}
+    lp = s5["latency_profile"] if isinstance(s5.get("latency_profile"), dict) else {}
+    lw = lp["write"] if isinstance(lp.get("write"), dict) else {}
+    lr = lp["retrieval"] if isinstance(lp.get("retrieval"), dict) else {}
+    le = lp["user_e2e"] if isinstance(lp.get("user_e2e"), dict) else {}
+    lw_ack = lw["add_ack_ms"] if isinstance(lw.get("add_ack_ms"), dict) else {}
+    lr_net = lr["net_ms"] if isinstance(lr.get("net_ms"), dict) else {}
+    lr_loc = lr["local_engine_ms"] if isinstance(lr.get("local_engine_ms"), dict) else {}
+    le_net = le["net_seconds"] if isinstance(le.get("net_seconds"), dict) else {}
     is_official = is_report_official_main(s1)
-    pm_s2 = s2.get("profile_metadata") if isinstance(s2.get("profile_metadata"), dict) else {}
-    llm_s2 = s2.get("llm") if isinstance(s2.get("llm"), dict) else {}
-    judge_s2 = s2.get("judge_llm") if isinstance(s2.get("judge_llm"), dict) else {}
+    pm_s2 = s2["profile_metadata"] if isinstance(s2.get("profile_metadata"), dict) else {}
+    llm_s2 = s2["llm"] if isinstance(s2.get("llm"), dict) else {}
+    judge_s2 = s2["judge_llm"] if isinstance(s2.get("judge_llm"), dict) else {}
     sut_model = str(llm_s2.get("model") or "")
     return {
         "run_date": str(s1.get("run_date") or date_dir.name)[:10],

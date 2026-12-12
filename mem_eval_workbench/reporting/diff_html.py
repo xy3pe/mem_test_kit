@@ -20,6 +20,7 @@ from mem_eval_workbench.reporting.theme import (
     REPORT_THEME_CSS,
     THEME_INIT_SCRIPT,
     THEME_TOGGLE_SCRIPT,
+    encode_table_rows,
     render_delta_bar_html,
     render_score_bar_html,
     render_stacked_bar_html,
@@ -158,10 +159,25 @@ def render_daily_diff_html(
         if opts.console_tasks and len(opts.console_tasks) >= 2
         else ("", "")
     )
-    q_rows_html = "".join(
-        render_html_question_row(i, q, (base["label"], head["label"]), mem_ids)
-        for i, q in enumerate(diff_doc["questions"], start=1)
-    )
+    rows = []
+    deferred = []
+    for i, q in enumerate(diff_doc["questions"], start=1):
+        markup = render_html_question_row(i, q, (base["label"], head["label"]), mem_ids)
+        if i <= 25:
+            rows.append(markup)
+        else:
+            search = f"{q['query_id']} {q['dataset_name']} {q['family_label']} {q['question']}"
+            deferred.append(
+                {
+                    "html": markup,
+                    "qid": q["query_id"],
+                    "change": q["change"],
+                    "ds": q["source_id"],
+                    "search": search.lower(),
+                }
+            )
+    q_rows_html = "".join(rows)
+    extra_rows = encode_table_rows(deferred)
     task_links, footer_extra, breadcrumbs = _render_nav_extras(opts)
     topbar = render_topbar_html(
         breadcrumbs=breadcrumbs,
@@ -205,7 +221,13 @@ def render_daily_diff_html(
         f"{escape(str(r['dataset_name']))} ({r['paired_count']})</option>"
         for r in diff_doc["by_dataset"]
     )
-    diff_js = load_report_asset("daily_diff.js")
+    diff_js = (
+        load_report_asset("table_rows.js")
+        + "\n"
+        + load_report_asset("comparison_rows.js")
+        + "\n"
+        + load_report_asset("daily_diff.js")
+    )
     banner_cls = "banner pass" if gate["passed"] else "banner fail"
     banner_ttl = "回归门禁通过（PASS）" if gate["passed"] else "检测到指标退化（REGRESSION ALERT）"
     lat_nav = '<a href="#sec-lat">时延门禁对比</a>' if lat_html else ""
@@ -287,6 +309,7 @@ def render_daily_diff_html(
         '<th class="col-nowrap">数据集</th><th class="col-nowrap">题型</th>'
         '<th class="col-nowrap">Base 结果与根因</th><th class="col-nowrap">Head 结果与根因</th>'
         f'<th class="num">分差</th></tr></thead><tbody>{q_rows_html}</tbody></table></div>\n'
+        f'<script type="application/json" id="diff-table-index">{extra_rows}</script>'
         '    <div class="q-pager" id="diff-pager"><span id="diff-pager-info"></span>'
         '<div class="q-pager-controls"><label for="diff-page-size">每页</label>'
         '<select id="diff-page-size" class="filter-select" aria-label="每页显示条数">'

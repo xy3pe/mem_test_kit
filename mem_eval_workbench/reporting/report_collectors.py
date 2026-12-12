@@ -232,7 +232,7 @@ def _fill_missing_outcome_from_job(
     raw_err = str(out_doc.get("error", "")) or None
     if raw_st == "succeeded":
         eff_st = "failed"
-        eff_err = (
+        eff_err: str | None = (
             raw_err
             or "missing_or_corrupt_query_result: outcome.json reported succeeded "
             "without valid query-results artifact"

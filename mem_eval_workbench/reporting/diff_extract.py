@@ -69,12 +69,12 @@ def extract_run_meta(json_path: Path, doc: Mapping[str, Any]) -> dict[str, Any]:
     s3 = doc["3_question_results_and_accuracy"]
     acc = s3.get("overall_accuracy") or {}
     tot = doc["4_question_token_usage_by_stage"].get("totals_by_stage") or {}
-    all_llm = tot.get("all_llm") if isinstance(tot.get("all_llm"), Mapping) else {}
-    all_emb = tot.get("all_embedding") if isinstance(tot.get("all_embedding"), Mapping) else {}
+    all_llm = tot["all_llm"] if isinstance(tot.get("all_llm"), Mapping) else {}
+    all_emb = tot["all_embedding"] if isinstance(tot.get("all_embedding"), Mapping) else {}
     s6 = doc["6_cache_hit_rate_stats"]
-    lc = s6.get("llm_cache") if isinstance(s6.get("llm_cache"), Mapping) else {}
-    ec = s6.get("embedding_cache") if isinstance(s6.get("embedding_cache"), Mapping) else {}
-    sel = s1.get("selection") if isinstance(s1.get("selection"), Mapping) else {}
+    lc = s6["llm_cache"] if isinstance(s6.get("llm_cache"), Mapping) else {}
+    ec = s6["embedding_cache"] if isinstance(s6.get("embedding_cache"), Mapping) else {}
+    sel = s1["selection"] if isinstance(s1.get("selection"), Mapping) else {}
     planned, succeeded = acc.get("planned_questions"), acc.get("succeeded_questions")
     is_complete = (
         isinstance(planned, int)
@@ -116,13 +116,13 @@ def extract_run_meta(json_path: Path, doc: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _semantic_config_snapshot(doc: Mapping[str, Any]) -> dict[str, Any]:
-    s2 = doc.get("2_config_group") if isinstance(doc.get("2_config_group"), Mapping) else {}
-    llm = s2.get("llm") if isinstance(s2.get("llm"), Mapping) else {}
-    qa_llm = s2.get("qa_llm") if isinstance(s2.get("qa_llm"), Mapping) else {}
-    judge_llm = s2.get("judge_llm") if isinstance(s2.get("judge_llm"), Mapping) else {}
-    emb = s2.get("embedding") if isinstance(s2.get("embedding"), Mapping) else {}
-    pm = s2.get("profile_metadata") if isinstance(s2.get("profile_metadata"), Mapping) else {}
-    raw_sp = s2.get("system_params") if isinstance(s2.get("system_params"), Mapping) else {}
+    s2 = doc["2_config_group"] if isinstance(doc.get("2_config_group"), Mapping) else {}
+    llm = s2["llm"] if isinstance(s2.get("llm"), Mapping) else {}
+    qa_llm = s2["qa_llm"] if isinstance(s2.get("qa_llm"), Mapping) else {}
+    judge_llm = s2["judge_llm"] if isinstance(s2.get("judge_llm"), Mapping) else {}
+    emb = s2["embedding"] if isinstance(s2.get("embedding"), Mapping) else {}
+    pm = s2["profile_metadata"] if isinstance(s2.get("profile_metadata"), Mapping) else {}
+    raw_sp = s2["system_params"] if isinstance(s2.get("system_params"), Mapping) else {}
     skip = {
         "sdk_profile_digest",
         "sdk_profile_file",
@@ -256,7 +256,7 @@ def extract_row_retrieval_ms(
     if not is_finite_number(net_ms):
         net_ms = row.get("retrieval_ms")
     if not is_finite_number(net_ms):
-        stages = row.get("stages_seconds") if isinstance(row.get("stages_seconds"), Mapping) else {}
+        stages = row["stages_seconds"] if isinstance(row.get("stages_seconds"), Mapping) else {}
         if is_finite_number(stages.get("retrieval")):
             net_ms = float(stages["retrieval"]) * 1000.0
     local_ms = row.get("retrieval_local_ms")
@@ -276,7 +276,7 @@ def extract_row_user_e2e_s(row: Mapping[str, Any] | None) -> float | None:
     if not is_finite_number(val):
         val = row.get("user_e2e_seconds")
     if not is_finite_number(val):
-        stages = row.get("stages_seconds") if isinstance(row.get("stages_seconds"), Mapping) else {}
+        stages = row["stages_seconds"] if isinstance(row.get("stages_seconds"), Mapping) else {}
         if is_finite_number(stages.get("retrieval")) and is_finite_number(stages.get("answer")):
             val = float(stages["retrieval"]) + float(stages["answer"])
     return float(val) if is_finite_number(val) else None
@@ -334,14 +334,14 @@ def question_side_summary(
             "user_e2e_seconds": None,
             "error": "missing",
         }
-    diag = row.get("diagnosis") if isinstance(row.get("diagnosis"), Mapping) else {}
+    diag = row["diagnosis"] if isinstance(row.get("diagnosis"), Mapping) else {}
     code = str(diag.get("code") or ("passed" if row.get("passed") is True else ""))
     ret_ms, _loc_ms, _st = extract_row_retrieval_ms(dur_row)
     e2e_s = extract_row_user_e2e_s(dur_row)
     return {
         "status": str(row.get("status") or "unknown"),
         "score": float(row["score"]) if is_finite_number(row.get("score")) else None,
-        "passed": row.get("passed") if isinstance(row.get("passed"), bool) else None,
+        "passed": row["passed"] if isinstance(row.get("passed"), bool) else None,
         "result_label": str(row.get("result_label") or "—"),
         "diag_code": code or "unknown",
         "diag_label": str(diag.get("label") or (failure_label(code) if code else "—")),

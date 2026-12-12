@@ -20,6 +20,7 @@ from mem_eval_workbench.reporting.formatters import (
     subject_th_html,
 )
 from mem_eval_workbench.reporting.summary_md import diff_category_label
+from mem_eval_workbench.reporting.theme import encode_table_rows
 
 
 def _cls_attr(col_classes: Sequence[str] | None, index: int) -> str:
@@ -475,6 +476,7 @@ def render_group_diffs_html(
         "根因判定与关键召回对照。</p>"
     )
     rows: list[str] = []
+    deferred = []
     col_count = 2 + len(labels)
     for q_idx, q in enumerate(diffs["questions"], start=1):
         cat = str(q["category"])
@@ -504,7 +506,11 @@ def render_group_diffs_html(
             f'<tr id="{row_id}" class="diag-row" hidden>'
             f'<td colspan="{col_count}">{detail}</td></tr>'
         )
+        if q_idx > 25:
+            deferred.append({"html": rows.pop(), "cat": cat, "search": search})
+    extra_rows = encode_table_rows(deferred)
     return (
+        f'<script type="application/json" id="diff-table-{g_idx}-index">{extra_rows}</script>'
         f'{toolbar}<div class="scroll"><table id="diff-table-{g_idx}" class="diff-table">'
         f"<thead><tr>{diff_thead}</tr></thead><tbody>{''.join(rows)}</tbody></table></div>"
     )

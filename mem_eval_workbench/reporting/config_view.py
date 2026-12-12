@@ -89,9 +89,7 @@ def _reconstruct_partial_doc(
 
 
 def _collect_roles(group: Mapping[str, Any], meta: Mapping[str, Any]) -> dict[str, Any]:
-    details = (
-        meta.get("profile_details") if isinstance(meta.get("profile_details"), Mapping) else {}
-    )
+    details = meta["profile_details"] if isinstance(meta.get("profile_details"), Mapping) else {}
     role_sources = (
         ("construction_llm", "llm"),
         ("qa_llm", "qa_llm"),
@@ -163,7 +161,7 @@ def build_config_snapshot(
     meta = group.get("profile_metadata") or {}
     details = meta.get("profile_details") or {}
     params = group.get("system_params") or {}
-    ref = meta.get("config_snapshot") if isinstance(meta.get("config_snapshot"), Mapping) else None
+    ref = meta["config_snapshot"] if isinstance(meta.get("config_snapshot"), Mapping) else None
     title = str(meta.get("system_profile_name") or group["config_group"])
     stamp = str(target.get("started_at") or target.get("run_date") or "")
     canonical = params.get("canonical_profile") or {}

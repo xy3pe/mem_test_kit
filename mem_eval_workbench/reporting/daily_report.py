@@ -31,6 +31,7 @@ from mem_eval_workbench.reporting.report_diagnostics import (
     SubjectRunData,
     TelemetryEvent,
 )
+from mem_eval_workbench.reporting.report_io import safe_read_json
 from mem_eval_workbench.reporting.theme import (
     DATASET_LABELS,
     TASK_FAMILY_LABELS,
@@ -83,7 +84,12 @@ def generate_report_for_run(
         data = collect_competitor_run(root, frozen_dir=frozen_dir)
     else:
         data = collect_agent_memory_run(root, include=include)
-    report = build_daily_report(data)
+    suite_path = root.parent / ".console-suite" / "suite.json"
+    origin = {}
+    metadata = safe_read_json(suite_path)
+    if isinstance(metadata, dict):
+        origin = {k: str(metadata[k]) for k in ("routine_plan", "trigger_source") if k in metadata}
+    report = build_daily_report(data, origin=origin)
     paths = write_daily_report(report, root)
     return report, paths
 

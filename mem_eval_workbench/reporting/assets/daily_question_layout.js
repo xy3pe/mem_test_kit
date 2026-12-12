@@ -15,6 +15,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     table.classList.toggle('q-fields', grouped);
   }
+  table.addEventListener("questionsrendered", () => { labelled = false; fitQuestions(); });
   new MutationObserver(fitQuestions).observe(table, {attributes:true, attributeFilter:['data-view']});
   new ResizeObserver(fitQuestions).observe(panel);
   fitQuestions();

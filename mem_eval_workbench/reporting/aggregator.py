@@ -284,6 +284,7 @@ def build_daily_report(
     data: SubjectRunData,
     *,
     generated_at: str | None = None,
+    origin: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Build the canonical 6-section daily evaluation report for one subject run."""
     now_iso = generated_at or datetime.now(SHANGHAI_TZ).isoformat(timespec="seconds")
@@ -371,6 +372,10 @@ def build_daily_report(
         "5_question_duration_by_stage": sec5,
         "6_cache_hit_rate_stats": sec6,
     }
+    if origin:
+        report["1_test_subject"].update(
+            {k: origin[k] for k in ("routine_plan", "trigger_source") if k in origin}
+        )
     report["report_content_sha256"] = canonical_sha256(report)
     return report
 
