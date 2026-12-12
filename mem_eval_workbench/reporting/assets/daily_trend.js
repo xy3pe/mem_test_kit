@@ -154,12 +154,13 @@
             cardActs.push('<a href="' + esc(diffHref) + '" target="_blank" rel="noopener noreferrer" title="与上期 ' + esc(prev.run_date || prevDate) + ' 逐题对比">对比上期 Diff ↗</a>');
           }
         }
-        return '<div class="card"><div class="label">' + trendChart.icon(keyStyle) + esc(keyStyle.label) + '</div>'
-          + '<div class="val val-accent">' + esc(fmtPct(pct)) + '</div>'
-          + '<div class="sub">' + esc(r.run_date) + (r.delta_mean_score_percent == null ? '' : ' · 较上期 ' + deltaBadge(r.delta_mean_score_percent)) + '</div>'
+        return '<div class="card trend-result"><div class="result-meta">'
+          + '<div class="label">' + trendChart.icon(keyStyle) + '<span>' + esc(keyStyle.label) + '</span></div>'
           + '<div class="sub config-id">' + esc(r.config_group) + '</div>'
-          + (cardActs.length ? '<div class="card-actions">' + cardActs.join('<span class="muted">·</span>') + '</div>' : '')
-          + '</div>';
+          + '<time class="sub">' + esc(r.run_date) + '</time></div>'
+          + '<div class="result-score"><div class="val">' + esc(fmtPct(pct)) + '</div>'
+          + (r.delta_mean_score_percent == null ? '' : '<div class="sub result-change">较上期 ' + deltaBadge(r.delta_mean_score_percent) + '</div>')
+          + '</div>' + (cardActs.length ? '<div class="card-actions">' + cardActs.join('') + '</div>' : '') + '</div>';
       }).join('') || '<div class="card"><div class="label">当前样本集暂无完整记录</div><div class="val">—</div></div>';
 
     var svg = document.getElementById('trend-svg');
@@ -333,6 +334,12 @@
     }
 
     trendChart.changes(changes, esc);
+    if (!document.documentElement.classList.contains('is-embed')) renderDetails(prim, arch);
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(notifyEmbedHeight);
+    else notifyEmbedHeight();
+  }
+
+  function renderDetails(prim, arch) {
     document.getElementById('primary-tbody').innerHTML =
       prim.map(function (r) {
         var retPair = typeof r.retrieval_p50_ms === 'number' || typeof r.retrieval_p95_ms === 'number'
@@ -374,8 +381,6 @@
           + '<td class="num">' + esc(fmtNum(r.llm_total_tokens)) + '</td>'
           + '<td class="col-nowrap col-sticky-r">' + reportLinks(r) + '</td></tr>';
       }).join('') || '<tr><td colspan="8" class="meta">暂无归档记录。</td></tr>';
-    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(notifyEmbedHeight);
-    else notifyEmbedHeight();
   }
 
   selEl.addEventListener('change', render);

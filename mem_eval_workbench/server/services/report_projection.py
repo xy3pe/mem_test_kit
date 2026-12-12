@@ -5,7 +5,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
+from threading import Lock
 from typing import Any
+
+from pydantic import TypeAdapter, ValidationError
+from typing_extensions import TypedDict
 
 from mem_eval.common.repo_url import short_repo_label
 from mem_eval_workbench.reporting.migrations import is_report_official_main, is_smoke_run
@@ -133,19 +137,69 @@ def extract_report_fields(
     }
 
 
+class _Accuracy(TypedDict, total=False):
+    primary_cutoff: Any
+    overall_accuracy: Any
+    failure_diagnosis_summary: Any
+
+
+class _Usage(TypedDict, total=False):
+    accounting_note: Any
+    totals_by_stage: Any
+
+
+class _Duration(TypedDict, total=False):
+    accounting_note: Any
+    summary: Any
+    latency_profile: Any
+
+
+# Skip the three large question arrays during JSON parsing, before creating Python objects.
+_ReportSummary = TypedDict(
+    "_ReportSummary",
+    {
+        "schema_version": Any,
+        "1_test_subject": Any,
+        "2_config_group": Any,
+        "3_question_results_and_accuracy": _Accuracy,
+        "4_question_token_usage_by_stage": _Usage,
+        "5_question_duration_by_stage": _Duration,
+        "6_cache_hit_rate_stats": Any,
+        "6_cache_and_transport_summary": Any,
+    },
+    total=False,
+)
+_SUMMARY = TypeAdapter(_ReportSummary)
+_REPORT_LOCKS = tuple(Lock() for _ in range(32))
+
+
+def _read_summary(path: Path, size: int) -> Any:
+    if size > 128 * 1024:
+        try:
+            return _SUMMARY.validate_json(path.read_bytes())
+        except OSError:
+            return None
+        except ValidationError:
+            # Older reports can use null or non-object sections.
+            return safe_read_json(path)
+    return safe_read_json(path)
+
+
 def read_daily_report_summary(path: Path) -> dict[str, Any] | None:
     """Return shared read-only metadata, invalidated even on same-size atomic replacement."""
     try:
         stat = path.stat()
     except OSError:
         return None
-    return _compact_report(path.absolute(), stat.st_ino, stat.st_mtime_ns, stat.st_size)
+    # The chart and archive may miss the same cache entry concurrently.
+    with _REPORT_LOCKS[stat.st_ino % len(_REPORT_LOCKS)]:
+        return _compact_report(path.absolute(), stat.st_ino, stat.st_mtime_ns, stat.st_size)
 
 
 @lru_cache(maxsize=512)
 def _compact_report(path: Path, inode: int, mtime_ns: int, size: int) -> dict[str, Any] | None:
-    del inode, mtime_ns, size
-    report = safe_read_json(path)
+    del inode, mtime_ns
+    report = _read_summary(path, size)
     if not isinstance(report, dict):
         return None
     summary = {"schema_version": report.get("schema_version")}

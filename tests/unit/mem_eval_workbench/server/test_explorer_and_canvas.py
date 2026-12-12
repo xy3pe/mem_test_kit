@@ -141,6 +141,40 @@ def test_explorer_catalog_stores_questions_records_and_logs(tmp_path: Path) -> N
         explorer_queries.log_page(folder, {"before": "10", "after": "5"})
 
 
+def test_large_build_index_reads_only_metadata_prefix(tmp_path: Path) -> None:
+    from unittest.mock import patch
+
+    from pydantic import TypeAdapter
+
+    store = "d" * 64
+    folder = _setup_explorer_task(tmp_path, "b" * 32, store)
+    path = explorer_queries.build_dir(folder) / f"{store}.json"
+    doc = json.loads(path.read_bytes())
+    units = doc.pop("persisted_units")
+    doc["allocation"] = doc.pop("memory_store_allocation")
+    doc.update(persisted_unit_count=len(units), key2ids={"event": ["x" * 200000]})
+    doc["persisted_units"] = units
+    path.write_text(json.dumps(doc, separators=(",", ":")), encoding="utf-8")
+    with patch.object(TypeAdapter, "validate_json") as full_read:
+        catalog = explorer_service.task_questions_catalog(folder)
+        full_read.assert_not_called()
+    assert catalog["stores"][0]["unit_count"] == 2
+    assert catalog["stores"][0]["scope"]["user"] == "u1"
+
+
+def test_large_build_counts_only_top_level_units(tmp_path: Path) -> None:
+    store = "c" * 64
+    folder = _setup_explorer_task(tmp_path, "a" * 32, store)
+    path = explorer_queries.build_dir(folder) / f"{store}.json"
+    doc = json.loads(path.read_bytes())
+    doc["persisted_units"][0]["metadata"] = {"persisted_unit_count": 55}
+    doc["persisted_units"][1]["content"] = '中文 ] " } {' * 20000
+    path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    catalog = explorer_service.task_questions_catalog(folder)
+    assert catalog["stores"][0]["unit_count"] == 2
+    assert catalog["stores"][0]["scope"]["user"] == "u1"
+
+
 def test_memory_overrides_validation_and_apply() -> None:
     valid = memory_overrides.validate_overrides(
         {

@@ -32,3 +32,4 @@
 - 上层 `mem_eval_workbench` 通过 `mem_eval.engine` 公开门面（`CanonicalLauncher`, `identity`, `method_profile`, `lifecycle`, `comparison`, `replay`, `workers.canonical_worker`, `workers.evalctl_ops`, `workers.evalctl_commands` 等）调用评测内核能力。
 - `engine` 和 `workers` 的公开门面按需导入。新增导出名时同步类型声明和运行时映射。
 - 同一进程内空闲 worker 共享一次队列探测，任务完成即唤醒。跨进程仍靠持久化租约和定时探测，调度错误必须传回启动方。
+- Jiuwen 新建的历史快照按紧凑 JSON 写入。身份、样本编号、`persisted_unit_count` 与 `allocation` 放在 `key2ids` 前，供检视索引限量读取。条数取自同次写入的 `persisted_units`。
