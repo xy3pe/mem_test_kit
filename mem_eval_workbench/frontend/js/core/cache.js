@@ -17,6 +17,7 @@ function getStorage(storageOverride) {
 export function shouldPersistCacheKey(key) {
   return (
     SESSION_PERSIST_KEYS.has(key) ||
+    key.startsWith("daily-reports:") ||
     key.startsWith("suite:") ||
     key.startsWith("task:")
   );

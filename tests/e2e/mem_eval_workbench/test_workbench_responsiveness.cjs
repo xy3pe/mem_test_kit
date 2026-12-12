@@ -98,6 +98,26 @@ for (const expanded of [false, true]) {
   });
 }
 
+test("task dashboard fills wide screens with balanced gutters", async t => {
+  const {page} = await workbench(t, 2541, "tasks");
+  await page.locator(".task-table").waitFor();
+  for (const width of [2541, 1920, 1440, 1280, 1024, 768, 390]) {
+    await page.setViewportSize({width, height: 1208});
+    const panel = await page.locator(".tasks-panel-head").evaluate(el => {
+      const rect = el.closest(".panel").getBoundingClientRect();
+      const root = document.documentElement;
+      return {
+        left: rect.left,
+        right: root.clientWidth - rect.right,
+        overflow: root.scrollWidth - root.clientWidth,
+      };
+    });
+    assert.ok(panel.left > 0 && panel.left <= 40, `task panel left gutter is ${panel.left}px at ${width}px`);
+    assert.ok(Math.abs(panel.left - panel.right) <= 1, "task panel should stay centered");
+    assert.ok(panel.overflow <= 1, "task dashboard should not scroll horizontally");
+  }
+});
+
 test("mobile task search has room for a meaningful query", async t => {
   const {page} = await workbench(t, 390, "tasks");
   const search = page.getByRole("searchbox", {name: "搜索任务或批次"});
@@ -192,4 +212,76 @@ with TemporaryDirectory() as tmp:
     await rows.first().click();
     assert.ok(await grid.locator("tr.detail-row, tr.diag-row").first().isVisible());
   }
+});
+
+test("trend labels distinguish close scores and keep weekly navigation separate", async t => {
+  const {page} = await workbench(t, 1920, "tasks");
+  const [trend, weeklyTrend] = JSON.parse(python(`
+import json
+from mem_eval_workbench.reporting.trend_html import render_daily_trend_html
+rows = [
+    dict(run_date=f"2026-12-{day:02d}", subject_id=name, subject_name=name,
+         config_group=group, overall_mean_score_percent=score, retrieval_p95_ms=score,
+         selection_key="shared", is_complete=True, commit=f"version{day}", config_fingerprint=f"config{day}")
+    for name, group, score in [
+        ("Agent Memory", "baseline_top50", 65.10),
+        ("Agent Memory", "infer_false_keyword_top50", 65.11),
+        ("Resurface", "resurface_default_top50", 65.12),
+        ("mnemotree", "mnemotree_default_top50", 65.13),
+    ] for day in [5, 12]
+]
+weekly = [dict(row, week="2026-W50") for row in rows if row["run_date"] == "2026-12-12"]
+print(json.dumps([
+    render_daily_trend_html({"primary_rows": rows, "archived_rows": []}),
+    render_daily_trend_html({"period": "weekly", "primary_rows": weekly, "archived_rows": []}),
+]))
+`));
+  const periods = [];
+  await page.route("**/api/daily-reports?*", route => route.fulfill({json: {
+    has_trend: true, days: [{date: "2026-12-12", runs: []}],
+  }}));
+  await page.route("**/daily-reports/daily-trend.html?*", route => {
+    const period = new URL(route.request().url()).searchParams.get("period");
+    periods.push(period);
+    return route.fulfill({contentType: "text/html", body: period === "weekly" ? weeklyTrend : trend});
+  });
+  await page.goto(origin + "/#/daily");
+  const frame = page.frameLocator("#daily-trend-frame");
+  const labels = frame.locator(".trend-end-label");
+  await frame.locator("#trend-svg circle").first().waitFor();
+  assert.equal(await labels.count(), 4);
+  assert.doesNotMatch(await frame.locator("#trend-svg").textContent(), /version|config12/);
+  await frame.locator("#trend-changes summary").click();
+  assert.match(await frame.locator("#trend-changes ul").textContent(), /version/);
+  await frame.locator("#trend-changes summary").click();
+  const bounds = await labels.locator("text").evaluateAll(nodes => nodes.map(el => el.getBoundingClientRect().y).sort((a,b) => a-b));
+  assert.ok(bounds.slice(1).every((y, i) => y - bounds[i] >= 16), "close scores must have separate labels");
+  assert.match((await labels.allTextContents()).join(" "), /65\.10%/);
+  assert.ok(await frame.locator("#trend-svg").evaluate(el => el.getBoundingClientRect().width > 1500));
+  await frame.locator("#trend-svg circle").last().hover();
+  assert.match(await frame.locator("#chart-popover").textContent(), /同期其他配置/);
+  await frame.locator(".legend-item").first().hover();
+  assert.equal(await frame.locator(".trend-series.is-muted:not(.trend-end-label)").count(), 3);
+  await frame.locator(".legend-item").first().click();
+  assert.equal(await labels.count(), 3);
+  await frame.locator('[data-metric="retrieval_p95"]').click();
+  assert.match(await labels.first().textContent(), /ms/);
+  await page.getByRole("link", {name: "周评", exact: true}).click();
+  await page.waitForURL("**/#/daily?period=weekly");
+  const bars = frame.locator(".trend-bar");
+  await bars.nth(3).waitFor();
+  assert.equal(await labels.count(), 0);
+  assert.match(await frame.locator("#chart-heading").textContent(), /对比.*2026-W50/);
+  assert.match(await bars.first().textContent(), /65\.10%/);
+  await bars.first().hover();
+  assert.match(await frame.locator("#chart-popover").textContent(), /同期其他配置/);
+  assert.deepEqual(periods, ["daily", "weekly"]);
+  await page.setViewportSize({width: 390, height: 844});
+  assert.equal(await frame.locator("#chart-legend").isVisible(), false);
+  await frame.locator("#trend-svg").evaluate(el => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.ok(await frame.locator("body").evaluate(el => el.scrollWidth <= innerWidth + 1));
+  assert.ok(await bars.evaluateAll(nodes => nodes.every(el => {
+    const [name, value] = el.querySelectorAll("text");
+    return name.getBoundingClientRect().right < value.getBoundingClientRect().left;
+  })));
 });

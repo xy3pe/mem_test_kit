@@ -17,7 +17,7 @@ const NAV_TITLES = {
   config: "配置管理",
   environments: "环境管理",
   storage: "记忆检视",
-  daily: "日评趋势",
+  daily: "评测趋势",
 };
 
 export function parseHashRoute(rawHash) {
@@ -76,7 +76,7 @@ export function createRouter({ handlers, getDefaults }) {
     const hasWarmCache =
       (page === "tasks" && state.settings && readViewCache("tasks")) ||
       ((page === "configs" || page === "profiles") && state.settings && readViewCache("profiles")) ||
-      (page === "daily" && readViewCache("daily-reports")) ||
+      (page === "daily" && readViewCache("daily-reports:" + (new URLSearchParams(query).get("period") === "weekly" ? "weekly" : "daily"))) ||
       (page === "storage" && readViewCache("explorer-catalog")) ||
       (page === "suite" && id && state.settings && readViewCache(`suite:${decodeURIComponent(id)}`)) ||
       (page === "task" && id && state.settings && Boolean(peekTaskCache(id)));

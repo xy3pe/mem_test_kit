@@ -41,35 +41,46 @@ def _batch_suite_meta(date_dir: Path) -> dict[str, Any]:
     return doc if isinstance(doc, dict) else {}
 
 
-def _extract_trend_row(root: Path, date_dir: Path, run_dir: Path) -> dict[str, Any] | None:
+def _extract_trend_row(root: Path, run_dir: Path) -> dict[str, Any] | None:
     json_path = run_dir / REPORT_FILENAMES[0]
     try:
         st = json_path.stat()
     except OSError:
         return None
-    cached = _parse_trend_row(str(root), str(date_dir), str(run_dir), st.st_mtime_ns, st.st_size)
+    cached = _parse_trend_row(str(root), str(run_dir), st.st_mtime_ns, st.st_size)
     if cached is None:
         return None
-    row = deepcopy(cached)
+    return _with_links(root, run_dir, deepcopy(cached))
+
+
+def _with_links(root: Path, run_dir: Path, row: dict[str, Any]) -> dict[str, Any]:
     md_path, html_path = run_dir / REPORT_FILENAMES[1], run_dir / REPORT_FILENAMES[2]
     row["report_md"] = os.path.relpath(md_path, root) if md_path.is_file() else None
     row["report_html"] = os.path.relpath(html_path, root) if html_path.is_file() else None
-    row["has_summary"] = (date_dir / "daily-summary.html").is_file()
+    row["has_summary"] = (run_dir.parent / "daily-summary.html").is_file()
     return row
 
 
 @lru_cache(maxsize=1024)
 def _parse_trend_row(
-    root_str: str, date_str: str, run_str: str, mtime_ns: int, size: int
+    root_str: str, run_str: str, mtime_ns: int, size: int
 ) -> dict[str, Any] | None:
     """Parse one immutable report JSON into a trend row; keyed by file stat so edits invalidate."""
     del size
-    root, date_dir, run_dir = Path(root_str), Path(date_str), Path(run_str)
-    json_path = run_dir / REPORT_FILENAMES[0]
+    root, run_dir = Path(root_str), Path(run_str)
     try:
-        raw = json.loads(json_path.read_text(encoding="utf-8"))
-        if not isinstance(raw, dict):
-            return None
+        raw = json.loads((run_dir / REPORT_FILENAMES[0]).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return _trend_row(root, run_dir, raw, mtime_ns)
+
+
+def _trend_row(root: Path, run_dir: Path, raw: Any, mtime_ns: int) -> dict[str, Any] | None:
+    date_dir = run_dir.parent
+    json_path = run_dir / REPORT_FILENAMES[0]
+    if not isinstance(raw, dict):
+        return None
+    try:
         report = normalize_daily_report(raw)
         s1 = report["1_test_subject"]
         s2 = report["2_config_group"]
@@ -182,12 +193,18 @@ def _parse_trend_row(
 def _collect_batch_rows(root: Path, date_dir: Path) -> list[dict[str, Any]]:
     suite_meta = _batch_suite_meta(date_dir)
     is_profile_suite = str(suite_meta.get("trigger_source") or "").strip() == "profile_suite"
-    suite_non_official = is_profile_suite or (suite_meta.get("is_official_main") is False)
+    is_weekly = (
+        suite_meta.get("routine_plan") == "weekly_locomo"
+        or suite_meta.get("trigger_source") == "weekly_schedule"
+    )
+    suite_non_official = (
+        is_profile_suite or is_weekly or suite_meta.get("is_official_main") is False
+    )
     batch_rows: list[dict[str, Any]] = []
     for run_dir in sorted(date_dir.iterdir()):
         if not run_dir.is_dir() or run_dir.name.startswith((".", "_")):
             continue
-        row = _extract_trend_row(root, date_dir, run_dir)
+        row = _extract_trend_row(root, run_dir)
         if row is not None:
             batch_rows.append(row)
     agent_rows = [item for item in batch_rows if item.get("subject_id") == "agent_memory"]
@@ -224,6 +241,33 @@ def build_daily_trend(reports_root: str | Path) -> dict[str, Any]:
             if date_dir.is_dir() and _DATE_DIR_RE.match(date_dir.name):
                 rows.extend(_collect_batch_rows(root, date_dir))
 
+    return _summarize(root, rows, weekly=False)
+
+
+def build_period_trend(
+    root: Path, reports: Mapping[Path, Mapping[str, Any]], *, weekly: bool
+) -> dict[str, Any]:
+    """Aggregate prefiltered catalog metadata without reading large question arrays again."""
+    rows: list[dict[str, Any]] = []
+    for run_dir, report in reports.items():
+        day = run_dir.parent
+        row = _trend_row(root, run_dir, report, 0)
+        if row is None:
+            continue
+        row["run_date"] = day.name[:10]
+        row["_sort_ts"] = day.name
+        if weekly:
+            try:
+                week = datetime.fromisoformat(row["run_date"]).isocalendar()
+            except ValueError:
+                continue
+            row["week"] = f"{week.year}-W{week.week:02}"
+            row["is_official_main"] = False
+        rows.append(_with_links(root, run_dir, row))
+    return _summarize(root, rows, weekly=weekly)
+
+
+def _summarize(root: Path, rows: list[dict[str, Any]], *, weekly: bool) -> dict[str, Any]:
     rows.sort(
         key=lambda item: (
             item["run_date"],
@@ -242,9 +286,10 @@ def build_daily_trend(reports_root: str | Path) -> dict[str, Any]:
             run_dir_name=str(row.get("run_dir") or ""),
             planned_questions=row.get("planned_questions"),
         )
-        if row["is_complete"] and not row.get("is_custom_branch") and not row["is_smoke"]:
+        eligible = weekly or not row.get("is_custom_branch")
+        if row["is_complete"] and eligible and not row["is_smoke"]:
             day_key = (
-                row["run_date"],
+                row.get("week", row["run_date"]),
                 row["subject_id"],
                 row["config_group"],
                 row["selection_key"],
@@ -267,19 +312,25 @@ def build_daily_trend(reports_root: str | Path) -> dict[str, Any]:
                 prev_score[group] = float(score)
             else:
                 row["delta_mean_score_percent"] = None
-            row["is_primary_daily_run"] = True
+            row["is_primary_daily_run"] = not weekly
             primary_rows.append(row)
         else:
             row["delta_mean_score_percent"] = None
             row["is_primary_daily_run"] = False
-            row["archive_reason"] = _archive_reason(row)
+            if weekly:
+                row["archive_reason"] = (
+                    "已被同周更新运行替代" if row["is_complete"] else "未完成/失败"
+                )
+            else:
+                row["archive_reason"] = _archive_reason(row)
             archived_rows.append(row)
 
     return {
         "schema_version": DAILY_TREND_SCHEMA_VERSION,
         "generated_at": datetime.now(SHANGHAI_TZ).isoformat(timespec="seconds"),
         "reports_root": str(root),
-        "date_count": len({r["run_date"] for r in rows}),
+        "date_count": len({r.get("week", r["run_date"]) for r in rows}),
+        "period": "weekly" if weekly else "daily",
         "report_count": len(rows),
         "primary_report_count": len(primary_rows),
         "archived_report_count": len(archived_rows),
@@ -354,18 +405,20 @@ def render_daily_trend_markdown(trend: Mapping[str, Any]) -> str:
     norm = normalize_daily_trend(trend)
     primary_rows = norm.get("primary_rows") or []
     archived_rows = norm.get("archived_rows") or []
+    weekly = norm.get("period") == "weekly"
+    unit = "周" if weekly else "天"
     sep_row = "|" + " --- |" * 15
     tail_cols = (
         "检索 P50/P95 (ms) | 写入 P50 (ms/turn) | LLM Token | 总耗时（秒） | "
         "LLM 缓存 | Embedding 缓存 | 详细报告 |"
     )
     lines = [
-        "# 每日评测历史趋势报告",
+        "# LoCoMo 周评历史趋势报告" if weekly else "# 每日评测历史趋势报告",
         "",
         (
-            f"> 更新时间：{norm['generated_at']} | 累计留存 {norm['date_count']} 天 / "
-            f"{norm['report_count']} 份评测报告（主表展示每日最新完整运行共 "
-            f"{len(primary_rows)} 条；另归档同日历史与未完成记录 {len(archived_rows)} 条）"
+            f"> 更新时间：{norm['generated_at']} | 累计留存 {norm['date_count']} {unit} / "
+            f"{norm['report_count']} 份评测报告（主表展示每期最新完整运行共 "
+            f"{len(primary_rows)} 条；另归档重复与未完成记录 {len(archived_rows)} 条）"
         ),
         "",
     ]

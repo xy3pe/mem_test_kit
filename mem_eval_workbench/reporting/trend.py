@@ -12,6 +12,7 @@ from mem_eval_workbench.reporting.migrations import DAILY_TREND_SCHEMA_VERSION
 from mem_eval_workbench.reporting.theme import sanitize_json_value
 from mem_eval_workbench.reporting.trend_builder import (
     build_daily_trend,
+    build_period_trend,
     render_daily_trend_markdown,
 )
 from mem_eval_workbench.reporting.trend_html import render_daily_trend_html
@@ -43,6 +44,7 @@ def write_daily_trend(
 __all__ = [
     "DAILY_TREND_SCHEMA_VERSION",
     "build_daily_trend",
+    "build_period_trend",
     "render_daily_trend_html",
     "render_daily_trend_markdown",
     "write_daily_trend",

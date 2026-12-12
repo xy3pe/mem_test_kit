@@ -1,6 +1,6 @@
 # `mem_eval_workbench/frontend` — Web 工作台前端（原生 ES Modules）
 
-零 Node 构建链、零打包器、零外部 CDN 的原生 ES Modules 前端，服务任务管理（`#/tasks`、`#/launch`、`#/suite/:batchId`、`#/task/:id`）、统一配置管理（`#/configs` / `#/profiles`、`#/profile-new`、`#/profile-copy/:id`、`#/profile-edit/:id`、`#/profile-diff`）、环境与运维（`#/environments`）、记忆检视（`#/storage`）与日评趋势（`#/daily`）。
+零 Node 构建链、零打包器、零外部 CDN 的原生 ES Modules 前端，服务任务管理（`#/tasks`、`#/launch`、`#/suite/:batchId`、`#/task/:id`）、统一配置管理（`#/configs` / `#/profiles`、`#/profile-new`、`#/profile-copy/:id`、`#/profile-edit/:id`、`#/profile-diff`）、环境与运维（`#/environments`）、记忆检视（`#/storage`）与评测趋势（日评 `#/daily`、周评 `#/daily?period=weekly`）。
 
 > 统一 `SystemProfile + ModelProfile` 工作台为唯一权威配置入口（`#/configs` 与 `#/launch`）。
 
@@ -13,7 +13,7 @@
 | `js/main.js` | 应用启动、主题切换初始化与 Hash 路由装配 |
 | `js/core/` | 无副作用基础设施：`format`、`dom`、`refresh`、`cache`、`state`、`api`、`router` |
 | `js/components/` | 可复用组件：定时配置与单次补跑表单、画布布局/渲染/交互、原生配置图、样本选择器、记忆方案编辑器、1D 扫描控件 |
-| `js/pages/` | 顶层视图：任务列表/定时评测与单次补跑（`#/launch?plan=daily` 或 `#/launch?plan=weekly_locomo`）/详情/批次详情/发起评测、配置工作台、日评趋势、环境与运维、三栏记忆检视器 |
+| `js/pages/` | 顶层视图：任务列表/定时评测与单次补跑（`#/launch?plan=daily` 或 `#/launch?plan=weekly_locomo`）/详情/批次详情/发起评测、配置工作台、评测趋势、环境与运维、三栏记忆检视器 |
 | `explorer/` | 独立同源记忆检视子视图（MCP 实时模式与只读快照兼容），遵守 Apache 2.0 许可 |
 
 ## 工程红线

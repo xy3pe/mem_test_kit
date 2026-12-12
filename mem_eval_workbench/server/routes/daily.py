@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Query, Request, Response, status
 from fastapi.responses import RedirectResponse
@@ -58,12 +58,14 @@ router = APIRouter(tags=["daily"])
 def get_daily_reports_catalog(
     request: Request,
     official_only: bool = Query(default=False),
+    period: Literal["daily", "weekly"] | None = None,
 ) -> dict[str, Any]:
     """Return catalog of daily report days and runs."""
     wb = get_workbench(request)
     return daily_index.daily_reports_catalog(
         wb.daily_reports,
-        official_only=official_only,
+        official_only=official_only or period == "daily",
+        weekly_only=period == "weekly",
         task_root=wb.root,
     )
 
@@ -185,9 +187,14 @@ def post_daily_resolve_ref(request: Request, body: ResolveRefRequest) -> dict[st
 
 
 @router.get("/api/daily/trend")
-def get_daily_trend_json(request: Request) -> dict[str, Any]:
+def get_daily_trend_json(
+    request: Request, period: Literal["daily", "weekly"] | None = None
+) -> dict[str, Any]:
     """Build and return cross-day trend JSON."""
     wb = get_workbench(request)
+    if period:
+        trend = daily_index.period_trend(wb.daily_reports, wb.root, weekly=period == "weekly")
+        return sanitize_json_value(trend)
     return sanitize_json_value(build_daily_trend(wb.daily_reports))
 
 
@@ -234,13 +241,15 @@ def redirect_daily_reports() -> RedirectResponse:
 
 
 @router.get("/daily-reports/daily-trend.{ext}")
-def get_daily_trend_file(request: Request, ext: str) -> Response:
+def get_daily_trend_file(
+    request: Request, ext: str, period: Literal["daily", "weekly"] | None = None
+) -> Response:
     """Serve daily-trend.{html,json,md}, building on demand when missing."""
     if ext not in REPORT_EXT_MIME:
         raise FileNotFoundError("趋势报告格式不支持")
     wb = get_workbench(request)
     target = safe_resolve_under(wb.daily_reports, f"daily-trend.{ext}")
-    if target.is_file():
+    if not period and target.is_file():
         data = target.read_bytes()
         if ext == "html":
             data = inject_console_report_meta(data, route="trend")
@@ -251,9 +260,12 @@ def get_daily_trend_file(request: Request, ext: str) -> Response:
             etag=file_etag(target.stat(), "trend"),
             cache_control="private, max-age=15, must-revalidate",
         )
-    if not daily_index.daily_reports_catalog(wb.daily_reports)["days"]:
-        raise FileNotFoundError("跨天趋势看板尚未生成")
-    trend_doc = build_daily_trend(wb.daily_reports)
+    if period:
+        trend_doc = daily_index.period_trend(wb.daily_reports, wb.root, weekly=period == "weekly")
+    else:
+        if not daily_index.daily_reports_catalog(wb.daily_reports)["days"]:
+            raise FileNotFoundError("跨天趋势看板尚未生成")
+        trend_doc = build_daily_trend(wb.daily_reports)
     if ext == "json":
         raw = json.dumps(
             sanitize_json_value(trend_doc), ensure_ascii=False, indent=2, allow_nan=False
@@ -394,7 +406,7 @@ def get_daily_diff_view(request: Request, ext: str = "html") -> Response:
                 },
             ],
             back_href="/#/daily",
-            back_label="日评趋势",
+            back_label="评测趋势",
             export_base_href=f"/daily-diffs/{d_a}/{r_a}/{d_b}/{r_b}",
         ),
     )
