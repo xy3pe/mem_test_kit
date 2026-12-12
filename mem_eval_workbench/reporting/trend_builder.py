@@ -22,6 +22,7 @@ from mem_eval_workbench.reporting.migrations import (
     normalize_daily_trend,
 )
 from mem_eval_workbench.reporting.report_diagnostics import REPORT_FILENAMES
+from mem_eval_workbench.reporting.trend_order import display_rows
 
 _DATE_DIR_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:[T_-].*)?$")
 
@@ -430,7 +431,7 @@ def render_daily_trend_markdown(trend: Mapping[str, Any]) -> str:
                 sep_row,
             ]
         )
-        for row in reversed(primary_rows):
+        for row in display_rows(primary_rows):
             lines.append("| " + " | ".join(md_cell(c) for c in _trend_row_cells(row)) + " |")
     else:
         lines.append("尚无完整的评测运行记录。")
@@ -450,7 +451,7 @@ def render_daily_trend_markdown(trend: Mapping[str, Any]) -> str:
                 sep_row,
             ]
         )
-        for row in reversed(archived_rows):
+        for row in display_rows(archived_rows, archived=True):
             lines.append(
                 "| "
                 + " | ".join(md_cell(c) for c in _trend_row_cells(row, include_reason=True))

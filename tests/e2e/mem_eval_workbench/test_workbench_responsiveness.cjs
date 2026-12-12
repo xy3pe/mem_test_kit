@@ -223,6 +223,7 @@ rows = [
     dict(run_date=f"2026-12-{day:02d}", subject_id=name, subject_name=name,
          config_group=group, overall_mean_score_percent=score, retrieval_p95_ms=score,
          retrieval_local_p95_ms=score, add_turn_p50_ms=score, add_effective_turn_ms=score, user_e2e_p50_s=score,
+         report_html=f"{day}/{group}/daily_eval_report.html",
          selection_key="shared", is_complete=True, commit=f"version{day}", config_fingerprint=f"config{day}")
     for name, group, score in [
         ("Agent Memory", "baseline_top50", 65.10),
@@ -232,7 +233,9 @@ rows = [
     ] for day in [5, 12]
 ]
 weeks = [dict(row, week="2026-W50" if row["run_date"] == "2026-12-12" else "2026-W49") for row in rows]
-weekly = [row for row in weeks if row["week"] == "2026-W50"]
+# Competitors completed in the scheduled batch. Agent Memory completed in the rerun.
+weekly = [dict(row, date_dir="2026-12-12_10-09-53" if row["subject_id"] == "Agent Memory" else "2026-12-12")
+          for row in reversed(weeks) if row["week"] == "2026-W50"]
 print(json.dumps([
     render_daily_trend_html({"primary_rows": rows, "archived_rows": []}),
     render_daily_trend_html({"period": "weekly", "primary_rows": weekly, "archived_rows": []}),
@@ -260,16 +263,18 @@ print(json.dumps([
       const series = [...main.querySelectorAll("#trend-svg .trend-series:not(.trend-end-label)")];
       return {
         cardsFirst: cards.getBoundingClientRect().bottom <= chart.getBoundingClientRect().top,
+        cards: [...cards.querySelectorAll(".label")].map(el => el.textContent),
+        legend: [...main.querySelectorAll(".legend-item span")].map(el => el.textContent),
+        details: [...main.querySelectorAll("#primary-tbody tr")].slice(0, 4).map(row => row.cells[1].textContent),
         keys: series.map(group => {
-          const point = group.querySelector(".trend-point, .trend-bar path");
+          const point = group.querySelector(".trend-point");
           const line = group.querySelector("path[fill='none']");
-          const bar = group.querySelector("rect:last-child");
           const label = group.querySelector("[data-label]").dataset.label;
           const card = [...cards.querySelectorAll(".label")].find(el => el.textContent === label);
           const legend = [...main.querySelectorAll(".legend-item")].find(el => el.dataset.series === group.dataset.series);
           return {
             label, shape: point.getAttribute("d"), color: getComputedStyle(point).fill,
-            stroke: line ? getComputedStyle(line).stroke : getComputedStyle(bar).fill,
+            stroke: line ? getComputedStyle(line).stroke : getComputedStyle(point).fill,
             dash: line ? getComputedStyle(line).strokeDasharray : "none",
             card: getComputedStyle(card.querySelector("path")).fill,
             legend: getComputedStyle(legend.querySelector("path:last-child")).fill,
@@ -279,6 +284,13 @@ print(json.dumps([
     });
     assert.ok(styles.cardsFirst, "summary cards should be above the chart");
     assert.equal(styles.keys.length, 4);
+    const groups = ["baseline_top50", "infer_false_keyword_top50", "resurface_default_top50", "mnemotree_default_top50"];
+    assert.deepEqual(await frame.locator(".config-id").allTextContents(), groups);
+    assert.deepEqual(styles.cards, styles.legend);
+    assert.deepEqual(styles.cards, styles.keys.map(key => key.label));
+    assert.ok(styles.details.every((name, i) => name.includes(groups[i])));
+    assert.equal(await labels.count(), 4);
+    assert.equal(await frame.locator("#chart-legend").isVisible(), true);
     assert.equal(new Set(styles.keys.map(s => s.shape)).size, 4);
     assert.equal(new Set(styles.keys.map(s => s.color)).size, 4);
     for (const key of styles.keys) {
@@ -320,12 +332,27 @@ print(json.dumps([
   assert.match(await labels.first().textContent(), /ms/);
   await page.getByRole("link", {name: "周评", exact: true}).click();
   await page.waitForURL("**/#/daily?period=weekly");
-  const bars = frame.locator(".trend-bar");
-  await bars.nth(3).waitFor();
-  assert.equal(await labels.count(), 0);
-  assert.match(await frame.locator("#chart-heading").textContent(), /对比.*2026-W50/);
-  assert.match(await bars.first().textContent(), /65\.10%/);
-  await bars.first().hover();
+  await frame.locator('[data-period="2026-W50"]').first().waitFor({state: "attached"});
+  assert.equal(await frame.locator("#chart-heading").textContent(), "综合均分趋势");
+  assert.equal(await frame.locator("#trend-svg .trend-bar").count(), 0);
+  assert.equal(await frame.locator("#auto-scale-wrap").isVisible(), true);
+  assert.equal(await frame.locator(".trend-point").count(), 4);
+  const baselineLink = frame.locator('.trend-end-label[data-series*="baseline_top50"] a');
+  assert.equal(await baselineLink.getAttribute("href"), "12/baseline_top50/daily_eval_report.html");
+  assert.equal(await baselineLink.getAttribute("target"), "_blank");
+  assert.equal(await labels.locator("a path").count(), 4);
+  await page.context().route("**/daily-reports/*/*/daily_eval_report.html", route => route.fulfill({body: "report"}));
+  const reportOpened = page.waitForEvent("popup");
+  await baselineLink.locator("text").click();
+  const popup = await reportOpened;
+  await popup.waitForURL(origin + "/daily-reports/12/baseline_top50/daily_eval_report.html", {timeout: 5000});
+  await popup.close();
+  assert.equal(await frame.locator(".trend-series:not(.trend-end-label) path[fill='none']").count(), 0);
+  assert.match(await frame.locator("#trend-svg").textContent(), /2026-W50/);
+  await frame.locator("#show-incomplete").check();
+  assert.equal(await frame.locator('[data-period="2026-W50"]').count(), 4);
+  await frame.locator("#show-incomplete").uncheck();
+  await frame.locator(".trend-point").last().hover();
   assert.match(await frame.locator("#chart-popover").textContent(), /同期其他配置/);
   assert.deepEqual(periods, ["daily", "weekly"]);
   await checkMetrics(dailyStyles);
@@ -334,16 +361,16 @@ print(json.dumps([
   const dark = await checkChart();
   assert.notDeepEqual(dark, dailyStyles);
   await page.setViewportSize({width: 390, height: 844});
-  assert.equal(await frame.locator("#chart-legend").isVisible(), false);
   await frame.locator("#trend-svg").evaluate(el => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   assert.ok(await frame.locator("body").evaluate(el => el.scrollWidth <= innerWidth + 1));
-  assert.ok(await bars.evaluateAll(nodes => nodes.every(el => {
-    const [name, value] = el.querySelectorAll("text");
-    return name.getBoundingClientRect().right < value.getBoundingClientRect().left;
-  })));
+  await frame.locator(".legend-item").first().click();
+  assert.equal(await labels.count(), 3);
+  await frame.locator(".legend-item").first().click();
+  assert.equal(await labels.count(), 4);
   weeklyDocument = multiWeek;
   await page.reload();
   await labels.nth(3).waitFor();
+  assert.equal(await frame.locator(".trend-series:not(.trend-end-label) path[fill='none']").count(), 4);
   await checkMetrics(dark);
   assert.ok(await frame.locator("body").evaluate(el => el.scrollWidth <= innerWidth + 1));
   await page.locator("#theme-toggle").click();

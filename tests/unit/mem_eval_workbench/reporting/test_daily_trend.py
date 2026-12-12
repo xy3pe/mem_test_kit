@@ -210,6 +210,22 @@ def test_build_daily_trend_filters_smoke_fork_profile_suite_and_computes_deltas(
         assert stat.S_IMODE(out_file.stat().st_mode) == 0o644
 
 
+def test_weekly_display_preserves_config_order_and_keeps_latest_period_first() -> None:
+    current = {"run_date": "2026-12-12", "week": "2026-W50", "subject_id": "agent_memory"}
+    rows = [
+        dict(current, config_group="mnemotree_default_top50", date_dir="2026-12-12"),
+        dict(current, config_group="baseline_top50", date_dir="2026-12-12_10-09-53"),
+        dict(current, config_group="resurface_default_top50", date_dir="2026-12-12"),
+        {"run_date": "2026-12-05", "week": "2026-W49", "config_group": "baseline_top50"},
+    ]
+    report = render_daily_trend_markdown(
+        {"period": "weekly", "generated_at": "2026-12-12T11:00:00+08:00", "primary_rows": rows}
+    )
+    assert report.index("baseline_top50") < report.index("resurface_default_top50")
+    assert report.index("resurface_default_top50") < report.index("mnemotree_default_top50")
+    assert report.index("mnemotree_default_top50") < report.index("2026-12-05")
+
+
 def test_trend_html_xss_escape_nan_sanitization_and_embed_invariants() -> None:
     row1 = {
         "run_date": "2026-12-01",

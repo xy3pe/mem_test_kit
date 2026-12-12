@@ -16,6 +16,7 @@ from mem_eval_workbench.reporting.theme import (
     render_topbar_html,
     safe_json_for_script,
 )
+from mem_eval_workbench.reporting.trend_order import CONFIG_LABELS, display_rows
 
 
 def _selection_key_priority(sk: str, primary_keys: set[str]) -> tuple[int, int, str]:
@@ -70,8 +71,9 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
         "date_count": date_count,
         "report_count": report_count,
         "selection_keys": selection_keys,
-        "primary_rows": primary_rows,
-        "archived_rows": archived_rows,
+        "config_labels": list(CONFIG_LABELS.items()),
+        "primary_rows": display_rows(primary_rows),
+        "archived_rows": display_rows(archived_rows, archived=True),
     }
     embedded_json = safe_json_for_script(payload)
     diag_labels_map = {

@@ -43,7 +43,9 @@ tbody tr:hover td.col-sticky-r{background:var(--surface-hover)}
 #chart-legend { gap: 8px; }
 #chart-legend .legend-item { border-radius: var(--radius-sm); padding: 4px 10px; font: inherit; max-width: 100%; }
 #chart-legend .legend-item:hover { background: var(--surface-hover); border-color: var(--line-strong); }
-.trend-point { cursor: pointer; }
+.trend-point[data-href]:not([data-href=""]) { cursor: pointer; }
+.trend-end-label a:hover text, .trend-end-label a:focus-visible text { text-decoration: underline; }
+.trend-end-label a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .legend-item span { overflow-wrap: anywhere; text-align: left; }
 .legend-item svg, .legend-item strong { flex-shrink: 0; }
 .legend-item strong, .trend-end-label text { font-variant-numeric: tabular-nums; }
@@ -52,8 +54,7 @@ tbody tr:hover td.col-sticky-r{background:var(--surface-hover)}
 .trend-series { transition: opacity .12s ease; }
 .trend-series.is-muted { opacity: .18; }
 .legend-item.is-muted { opacity: .62; }
-.trend-end-label text, .trend-bar text { font-size: 13px; }
-.trend-bar { font-variant-numeric: tabular-nums; font-weight: 600; cursor: pointer; }
+.trend-end-label text { font-size: 13px; }
 #trend-changes {
   margin-top: 12px;
   padding: 10px 0 0;
@@ -82,7 +83,7 @@ tbody tr:hover td.col-sticky-r{background:var(--surface-hover)}
   #trend-changes li { grid-template-columns: 1fr; gap: 4px; }
   #chart-legend .legend-item { width: 100%; }
   .legend-item strong { margin-left: auto; }
-  .trend-end-label text, .trend-bar text { font-size: 11px; }
+  .trend-end-label text { font-size: 11px; }
   .toolbar select { max-width: 100%; }
   #metric-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; margin-left: 0; }
   #metric-tabs button { padding-inline: 4px; min-height: 32px; }
