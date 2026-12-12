@@ -18,7 +18,7 @@
   - 所有新文件必须使用 `from __future__ import annotations`。
   - 强制使用 PEP 585 内置泛型（`list[X]`、`dict[K, V]`、`tuple[X, ...]`）与 PEP 604 联合语法（`X | Y`、`X | None`）；抽象基类（`Mapping`、`Sequence`、`Callable`、`Iterator`）从 `collections.abc` 导入；禁止从 `typing` 导入 `List`/`Dict`/`Set`/`Tuple`/`Optional`/`Union`。
   - 所有跨模块公开函数与类方法必须提供完整参数与返回值类型标注；结构化跨模块数据使用 `@dataclass(frozen=True)` 或 `TypedDict`，禁止函数间传递无契约的深层裸 `dict`。
-  - 渐进接入 `mypy`（配置见 `pyproject.toml` `[tool.mypy]`）：优先对 `contracts/`、`common/` 与新包严格校验，Stage 4 覆盖全部核心包。
+  - 完整门禁对 `mem_eval`、`mem_eval_gateway` 和 `mem_eval_workbench` 全量运行 `mypy`，配置见 `pyproject.toml` 的 `[tool.mypy]`。
 
 ### 1.2 静态门禁与 CodeCheck 高频项（对齐 `.codecheck.cfg` 与 `ruff`）
 | CodeCheck 规范 | 要求 | 本地对应机审 |
@@ -113,7 +113,7 @@
 2. **首屏与切页性能**：一级视图统一使用 `viewCache` + `sessionStorage` + 后台静默校验（stale-while-revalidate），切页零白屏闪烁；静态资源必须带内容哈希 `?v=` 不可变缓存参数。
 3. **样式分层与响应式**：CSS 按 `tokens / base / layout / components / pages / canvas` 拆分，所有颜色/字号/间距走 CSS 变量；覆盖宽屏（`>= 1440px`）、中屏（`<= 1080px`）、窄屏（`<= 660px`）三档布局。
 4. **静态校验与核心逻辑单测**：
-   - 所有 `.js` / `.cjs` / `.mjs` 改动必须通过 `node --check`，既有前端逻辑单测（`tests/unit/local_mini8/test_*.js`）纳入 CI 必跑；
+   - 所有 `.js` / `.cjs` / `.mjs` 改动必须通过 `node --check`，既有前端逻辑单测（`tests/unit/mem_eval_workbench/frontend/test_*.mjs`）纳入 CI 必跑；
    - Stage 3 拆分 ES Modules 后，`js/core/`（路由、缓存、格式化、状态管理）必须配套 Node 20 原生 `node --test` 纯逻辑单测，并在 CI 中执行静态 ES Module `import` 图校验（零断链、零循环依赖）。
 
 ---

@@ -183,6 +183,8 @@ def _execute_http_search(
     exec_id = canonical_sha256(
         {"schema_version": 1, "query_id": runtime.query.query_id, "top_n": top_k}
     )
+    if runtime.http_client is None:
+        raise ValueError("missing HTTP SUT client")
     res = runtime.http_client.search(
         SearchRequest(
             store_id=store_id,

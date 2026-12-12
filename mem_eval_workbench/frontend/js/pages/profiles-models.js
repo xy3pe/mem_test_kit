@@ -186,11 +186,11 @@ export function renderModelProfilesTab({ bodyEl, editorSlot, gen, getModProfiles
       const r = m.roles || {};
       return `<tr>
         <td><strong>${escapeHTML(m.name)}</strong>${m.is_default ? '<span class="source-tag scheduled">默认</span>' : ""}${m.description ? `<small>${escapeHTML(m.description)}</small>` : ""}</td>
-        <td><code>${escapeHTML(r.memory_llm?.model || "")}</code><small>${escapeHTML(r.memory_llm?.base_url || "")}</small></td>
-        <td class="col-fit"><code>${escapeHTML(r.qa_llm?.model || "")}</code></td>
-        <td class="col-fit"><code>${escapeHTML(r.judge_llm?.model || "")}</code><small>FP ${escapeHTML(shortFp(m.judge_model_fingerprint))}</small></td>
-        <td class="col-fit"><code>${escapeHTML(r.embedding?.model || "")}</code><small>${r.embedding?.dimensions || 1024}d</small></td>
-        <td class="col-fit">${r.reranker?.enabled ? `<code>${escapeHTML(r.reranker.model)}</code>` : '<span class="muted">关闭</span>'}</td>
+        <td data-field="写入"><code>${escapeHTML(r.memory_llm?.model || "")}</code><small>${escapeHTML(r.memory_llm?.base_url || "")}</small></td>
+        <td data-field="问答" class="col-fit"><code>${escapeHTML(r.qa_llm?.model || "")}</code></td>
+        <td data-field="判分" class="col-fit"><code>${escapeHTML(r.judge_llm?.model || "")}</code><small>FP ${escapeHTML(shortFp(m.judge_model_fingerprint))}</small></td>
+        <td data-field="向量" class="col-fit"><code>${escapeHTML(r.embedding?.model || "")}</code><small>${r.embedding?.dimensions || 1024}d</small></td>
+        <td data-field="重排" class="col-fit">${r.reranker?.enabled ? `<code>${escapeHTML(r.reranker.model)}</code>` : '<span class="muted">关闭</span>'}</td>
         <td class="col-fit col-actions">
           <div class="task-links">
             <button type="button" class="link-btn mp-edit" data-id="${escapeHTML(m.id)}">编辑</button>
@@ -206,7 +206,7 @@ export function renderModelProfilesTab({ bodyEl, editorSlot, gen, getModProfiles
       <h2>模型预设（5 角色独立托管 · 严禁落盘明文 Key）</h2>
       <button type="button" class="primary" id="mp-new-btn">+ 新建模型预设</button>
     </div>
-    <div class="tablewrap"><table>
+    <div class="tablewrap"><table class="profile-cards">
       <thead><tr><th>预设名称</th><th>写入 / 抽取 LLM</th><th class="col-fit">问答 LLM</th><th class="col-fit">判分 Judge LLM</th><th class="col-fit">Embedding</th><th class="col-fit">Reranker</th><th class="col-fit col-actions">操作</th></tr></thead>
       <tbody>${rows || '<tr><td colspan="7" class="wb-empty-cell">暂无模型预设</td></tr>'}</tbody>
     </table></div>

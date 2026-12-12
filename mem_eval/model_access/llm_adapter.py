@@ -6,7 +6,7 @@ import os
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from mem_eval.model_access.common_call import (
     CallPolicy,
@@ -18,6 +18,8 @@ from mem_eval.model_access.common_call import (
 from mem_eval.model_access.llm_call import LLMCall, LLMCallConfig, LLMResult
 from mem_eval.model_access.llm_request import LLMRequest, messages_from_chat_messages
 from mem_eval.model_access.llm_stage import STRUCTURED_PROTOCOL_STAGES, LLMStage, parse_stage
+
+call_factory: type[LLMCall] = LLMCall
 
 
 @dataclass(frozen=True)
@@ -95,7 +97,11 @@ class LLMAdapter:
             raise ContentPolicyRejected("sample is already blocked by upstream content policy")
         temperature = options.pop("temperature", self._default_temperature)
         requested_max_tokens = options.pop("max_tokens", self._default_max_tokens)
-        max_tokens = int(requested_max_tokens) if self._token_limit_enabled else None  # type: ignore[arg-type]
+        max_tokens = (
+            int(cast(str | float | int, requested_max_tokens))
+            if self._token_limit_enabled
+            else None
+        )
         extra: dict[str, Any] = {str(key): value for key, value in options.items()}
         if self._stage == LLMStage.EXTRACT and os.getenv(
             "EXTRACT_JSON_RESPONSE_MODE", "false"
@@ -118,7 +124,7 @@ class LLMAdapter:
             audit_file=self._audit_file,
             retry_protocol_issue=self._retry_protocol_issue,
         )
-        return LLMCall(call_config, transport=self._transport).execute(
+        return call_factory(call_config, transport=self._transport).execute(
             request,
             current_model_call_context(),
         )
@@ -183,7 +189,7 @@ def bool_from_config(value: object, *, name: str) -> bool:
 def _positive_int(value: object, name: str) -> int:
     if isinstance(value, bool):
         raise ValueError(f"{name} must be a positive integer")
-    parsed = int(value)  # type: ignore[arg-type]
+    parsed = int(cast(str | float | int, value))
     if parsed <= 0:
         raise ValueError(f"{name} must be a positive integer")
     return parsed

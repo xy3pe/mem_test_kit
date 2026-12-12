@@ -124,7 +124,7 @@ def bind_evaluation_stage_llms(memory: dict[str, Any]) -> None:
     """Bind missing stage LLM references onto configured evaluation LLM instances."""
     if not isinstance(memory, dict):
         return
-    llm_ns = memory.get("llm") if isinstance(memory.get("llm"), dict) else {}
+    llm_ns = memory["llm"] if isinstance(memory.get("llm"), dict) else {}
     _bind_evolver_stage_llms(memory, llm_ns)
     for spec in (memory.get("extractor") or {}).values():
         if isinstance(spec, dict) and spec.get("target") in _LLM_EXTRACTOR_TARGETS:
@@ -178,7 +178,7 @@ def _validate_evolver_bindings(memory: Mapping[str, Any], llm_ns: Mapping[str, A
     for name, spec in (memory.get("evolver") or {}).items():
         if not isinstance(spec, Mapping):
             continue
-        params = spec.get("params") if isinstance(spec.get("params"), Mapping) else {}
+        params = spec["params"] if isinstance(spec.get("params"), Mapping) else {}
         if spec.get("target") == "orchestrating_evaluation":
             for param_key, _ in _EVOLVER_STAGE_LLM_SLOTS:
                 _check_llm_ref(llm_ns, f"evolver.{name}", param_key, params.get(param_key))
@@ -189,12 +189,12 @@ def _validate_evolver_bindings(memory: Mapping[str, Any], llm_ns: Mapping[str, A
 def _validate_component_bindings(memory: Mapping[str, Any], llm_ns: Mapping[str, Any]) -> None:
     for name, spec in (memory.get("extractor") or {}).items():
         if isinstance(spec, Mapping) and spec.get("target") in _LLM_EXTRACTOR_TARGETS:
-            params = spec.get("params") if isinstance(spec.get("params"), Mapping) else {}
+            params = spec["params"] if isinstance(spec.get("params"), Mapping) else {}
             _check_llm_ref(llm_ns, f"extractor.{name}", "llm", params.get("llm"))
     for ns in ("abstractor", "associator", "classifier"):
         for name, spec in (memory.get(ns) or {}).items():
             if isinstance(spec, Mapping) and spec.get("target") == "llm":
-                params = spec.get("params") if isinstance(spec.get("params"), Mapping) else {}
+                params = spec["params"] if isinstance(spec.get("params"), Mapping) else {}
                 _check_llm_ref(llm_ns, f"{ns}.{name}", "llm", params.get("llm"))
 
 
@@ -202,13 +202,13 @@ def validate_evaluation_memory_bindings(memory: Mapping[str, Any]) -> None:
     """Fail closed when any evaluation memory stage would fall back to EchoLLM."""
     if not isinstance(memory, Mapping):
         return
-    llm_ns = memory.get("llm") if isinstance(memory.get("llm"), Mapping) else {}
+    llm_ns = memory["llm"] if isinstance(memory.get("llm"), Mapping) else {}
     _validate_evolver_bindings(memory, llm_ns)
     _validate_component_bindings(memory, llm_ns)
     for name, spec in (memory.get("query_parser") or {}).items():
         if not isinstance(spec, Mapping):
             continue
-        params = spec.get("params") if isinstance(spec.get("params"), Mapping) else {}
+        params = spec["params"] if isinstance(spec.get("params"), Mapping) else {}
         rewrite = params.get("rewrite_enabled")
         if rewrite is True or str(rewrite).strip().lower() == "true":
             _check_llm_ref(llm_ns, f"query_parser.{name}", "llm", params.get("llm"))

@@ -89,11 +89,11 @@ def _live_row(
         return None
     top_k, row = picked
     query_doc = _read_json(result_path.parent.parent / "queries" / result_path.name) or {}
-    query = query_doc.get("query") if isinstance(query_doc.get("query"), dict) else {}
-    q_eval = query.get("evaluation") if isinstance(query.get("evaluation"), dict) else {}
-    evaluation = row.get("evaluation") if isinstance(row.get("evaluation"), dict) else {}
-    judge = row.get("judge") if isinstance(row.get("judge"), dict) else {}
-    answer = row.get("answer") if isinstance(row.get("answer"), dict) else {}
+    query = query_doc["query"] if isinstance(query_doc.get("query"), dict) else {}
+    q_eval = query["evaluation"] if isinstance(query.get("evaluation"), dict) else {}
+    evaluation = row["evaluation"] if isinstance(row.get("evaluation"), dict) else {}
+    judge = row["judge"] if isinstance(row.get("judge"), dict) else {}
+    answer = row["answer"] if isinstance(row.get("answer"), dict) else {}
     raw_score = evaluation.get("primary_metric_value", judge.get("primary_metric_value"))
     passed = judge.get("passed") if "passed" in judge else evaluation.get("judge_passed")
     status = str(evaluation.get("status") or "unknown")
@@ -152,7 +152,7 @@ def live_question_rows(
 def task_primary_cutoff(folder: Path) -> int | None:
     """Read the task's configured primary cutoff (``config.cutoff``) from ``task.json``."""
     doc = _read_json(Path(folder) / "task.json") or {}
-    cfg = doc.get("config") if isinstance(doc.get("config"), dict) else {}
+    cfg = doc["config"] if isinstance(doc.get("config"), dict) else {}
     raw = cfg.get("cutoff")
     return raw if isinstance(raw, int) and not isinstance(raw, bool) else None
 

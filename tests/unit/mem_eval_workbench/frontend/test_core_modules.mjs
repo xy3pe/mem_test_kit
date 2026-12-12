@@ -279,3 +279,18 @@ test("tasks list helpers filter orphan batch mirrors, paginate, format concise t
     state.expandedSuites = prevExpanded;
   }
 });
+
+test("view cache evicts the least recently accessed view and stores the payload once", () => {
+  const storage = createMockStorage();
+  invalidateViewCache("", storage);
+  for (let i = 0; i < 32; i++) writeViewCache(`task:${i}`, { id: i }, storage);
+  readViewCache("task:0", storage);
+  writeViewCache("task:32", { id: 32 }, storage);
+  assert.equal(viewCache.size, 32);
+  assert.ok(viewCache.has("task:0"));
+  assert.ok(!viewCache.has("task:1"));
+  const saved = JSON.parse(storage.getItem(SESSION_CACHE_PREFIX + "task:1"));
+  assert.ok(!("sig" in saved));
+  assert.equal(readViewCache("task:1", storage).sig, JSON.stringify(saved.value));
+  invalidateViewCache("", storage);
+});

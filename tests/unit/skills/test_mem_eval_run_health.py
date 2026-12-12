@@ -5,9 +5,10 @@ import io
 import json
 import runpy
 import shlex
+import sqlite3
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import closing, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -26,21 +27,13 @@ class MemEvalRunHealthScriptTests(unittest.TestCase):
         cls.module = SimpleNamespace(**namespace)
         cls.remote_script = str(namespace["REMOTE_SCRIPT"])
 
-    def remote_function(self, name: str, *dependencies: str):
+    def remote_function(self, name: str):
+        # Load the probe's own imports and helper dependencies without executing its entrypoint.
         tree = ast.parse(self.remote_script)
-        required = {"read_json", name, *dependencies}
-        nodes = [
-            node
-            for node in tree.body
-            if isinstance(node, ast.FunctionDef) and node.name in required
-        ]
-        self.assertIn(name, {node.name for node in nodes})
         snippet = "\n".join(
-            [
-                "import json, re, statistics",
-                "from pathlib import Path",
-                *(ast.unparse(node) for node in nodes),
-            ]
+            ast.unparse(node)
+            for node in tree.body
+            if isinstance(node, (ast.Import, ast.ImportFrom, ast.FunctionDef))
         )
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp_script = Path(tmpdir) / "probe_subset.py"
@@ -95,7 +88,7 @@ class MemEvalRunHealthScriptTests(unittest.TestCase):
         self.assertEqual(
             shlex.split(command),
             [
-                "/tmp/kit with spaces/work/.venv/bin/python",
+                "/tmp/kit with spaces/.venv/bin/python",
                 "-",
                 "/tmp/kit with spaces",
                 "24.0",
@@ -104,13 +97,54 @@ class MemEvalRunHealthScriptTests(unittest.TestCase):
             ],
         )
 
+    def test_shared_python_override_is_one_shell_argument(self) -> None:
+        command = self.module.build_remote_command(
+            "/kit", 1.0, "", "", interpreter="/shared env/bin/python"
+        )
+        self.assertEqual(
+            shlex.split(command), ["/shared env/bin/python", "-", "/kit", "1.0", "", ""]
+        )
+
     def test_explicit_result_bypasses_nightly_state(self) -> None:
-        resolve = self.remote_function("resolve_run_source", "state_path_for_config", "parse_env")
+        resolve = self.remote_function("resolve_run_source")
         state, state_path, error = resolve(Path("/tmp/kit"), "", "/tmp/manual-run")
         self.assertIsNone(state_path)
         self.assertIsNone(error)
         self.assertEqual(state["run_id"], "manual-run")
         self.assertEqual(state["result"], "/tmp/manual-run")
+
+    @staticmethod
+    def _manual_result(root: Path, run_ids: list[str]) -> Path:
+        result = root / "target-baseline"
+        runtime = result / "runtime"
+        runtime.mkdir(parents=True)
+        with closing(sqlite3.connect(runtime / "run_store.sqlite3")) as db, db:
+            db.execute("CREATE TABLE runs (run_id TEXT PRIMARY KEY, status TEXT, updated_at TEXT)")
+            db.executemany(
+                "INSERT INTO runs VALUES (?, 'running', '2026-12-12')",
+                [(run_id,) for run_id in run_ids],
+            )
+        return result
+
+    def test_manual_result_resolves_unique_run_even_when_folder_name_differs(self) -> None:
+        resolve = self.remote_function("resolve_run_source")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            result = self._manual_result(root, ["actual-run"])
+            state, state_path, error = resolve(root, "", str(result))
+            self.assertIsNone(error)
+            self.assertIsNone(state_path)
+            self.assertEqual(state["run_id"], "actual-run")
+            self.assertEqual(state["result"], str(result))
+
+    def test_manual_result_rejects_ambiguous_runs_without_manifest(self) -> None:
+        resolve = self.remote_function("resolve_run_source")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            result = self._manual_result(root, ["first-run", "second-run"])
+            state, _, error = resolve(root, "", str(result))
+            self.assertTrue(error, "ambiguous RunStore must not be reported as zero progress")
+            self.assertIsNone(state)
 
     def test_canonical_turn_progress_reports_distribution(self) -> None:
         progress = self.remote_function("canonical_turn_progress")(
@@ -141,9 +175,7 @@ class MemEvalRunHealthScriptTests(unittest.TestCase):
             self.assertEqual(measure(audit, {"a", "b"}), 1)
 
     def test_canonical_progress_excludes_query_workers(self) -> None:
-        progress = self.remote_function(
-            "canonical_history_progress", "canonical_events_with_model_calls"
-        )
+        progress = self.remote_function("canonical_history_progress")
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             history = root / "history.json"
@@ -210,7 +242,7 @@ class MemEvalRunHealthScriptTests(unittest.TestCase):
             self.assertTrue(check(root, "run-1", "completed", jobs))
 
     def test_state_path_uses_explicit_config_base(self) -> None:
-        state_path_for = self.remote_function("state_path_for_config", "parse_env")
+        state_path_for = self.remote_function("state_path_for_config")
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             config = root / "baseline.env"

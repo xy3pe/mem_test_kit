@@ -8,7 +8,7 @@ import os
 from collections.abc import Mapping
 from copy import deepcopy
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 from mem_eval.common.contracts.dataset_types import DatasetScope
 from mem_eval.common.contracts.serialization import canonical_sha256
@@ -59,12 +59,12 @@ _QUERY_FLOAT_KEYS = (
 )
 
 
-def is_strict_int(value: Any) -> bool:
+def is_strict_int(value: Any) -> TypeGuard[int]:
     """Return True iff ``value`` is an ``int`` and not a ``bool``."""
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def is_strict_number(value: Any) -> bool:
+def is_strict_number(value: Any) -> TypeGuard[int | float]:
     """Return True iff ``value`` is an ``int`` or ``float`` and not a ``bool``."""
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
@@ -315,10 +315,8 @@ def compact_unit_metadata(unit: Mapping[str, Any]) -> dict[str, str]:
     ).strip()
     if len(content) > _COMPACT_CONTENT_LIMIT:
         content = content[: _COMPACT_CONTENT_LIMIT - 1].rstrip() + "…"
-    temporal = unit.get("temporal") if isinstance(unit.get("temporal"), Mapping) else {}
-    sys_meta = (
-        unit.get("system_metadata") if isinstance(unit.get("system_metadata"), Mapping) else {}
-    )
+    temporal = unit["temporal"] if isinstance(unit.get("temporal"), Mapping) else {}
+    sys_meta = unit["system_metadata"] if isinstance(unit.get("system_metadata"), Mapping) else {}
     ts = str(
         temporal.get("t_event") or temporal.get("t_message") or sys_meta.get("timestamp") or ""
     )

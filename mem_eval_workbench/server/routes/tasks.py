@@ -19,7 +19,12 @@ from mem_eval_workbench.reporting.diff import (
 )
 from mem_eval_workbench.reporting.summary import build_task_comparison, render_daily_summary_html
 from mem_eval_workbench.reporting.theme import sanitize_json_value
-from mem_eval_workbench.server.middleware import bytes_etag, file_etag, safe_resolve_under
+from mem_eval_workbench.server.middleware import (
+    bytes_etag,
+    etag_matches,
+    file_etag,
+    safe_resolve_under,
+)
 from mem_eval_workbench.server.routes.deps import (
     REPORT_EXT_MIME,
     SUBJECT_REPORT_ETAG,
@@ -99,7 +104,7 @@ def get_defaults(request: Request) -> Response:
 
 
 @router.get("/api/tasks")
-def list_tasks(request: Request) -> list[dict[str, Any]]:
+def list_tasks(request: Request, standalone: bool = False) -> list[dict[str, Any]]:
     """List all tasks sorted newest first with matched daily baseline annotations."""
     wb = get_workbench(request)
     daily_cat: dict[str, Any] | None = None
@@ -107,7 +112,15 @@ def list_tasks(request: Request) -> list[dict[str, Any]]:
     for path in wb.root.glob("*/task.json"):
         if not task_store.TASK_ID_RE.fullmatch(path.parent.name):
             continue
-        item = task_service.inspect_task(path.parent, reports_root=wb.daily_reports)
+        if path.is_symlink() or path.parent.is_symlink():
+            continue
+        try:
+            doc = task_store.read_task(path.parent, check_report=False)
+        except (OSError, ValueError):
+            continue
+        if standalone and (doc.get("daily_batch_id") or doc.get("daily_routine")):
+            continue
+        item = task_service.inspect_task(path.parent, snapshot=doc)
         if item.get("has_report"):
             if daily_cat is None:
                 daily_cat = daily_index.daily_reports_catalog(wb.daily_reports)
@@ -247,7 +260,7 @@ def post_stop_task(request: Request, task_id: str) -> dict[str, Any]:
     folder = task_store.task_dir(wb.root, task_id)
     task_doc = task_store.read_task(folder)
     if task_doc.get("daily_batch_id"):
-        daily_trigger_service.stop_daily_run(wb.daily_reports)
+        daily_trigger_service.stop_daily_run(wb.daily_reports, task_doc["daily_batch_id"])
         return task_service.inspect_task(folder, reports_root=wb.daily_reports)
     return task_service.stop_task(folder)
 
@@ -314,7 +327,7 @@ def post_launch(request: Request, body: LaunchRequest, response: Response) -> di
         system_profiles.get_system_profile(wb.root, pid, kit=wb.kit_root) for pid in pid_list
     ]
     is_sweep = bool(isinstance(body.sweep, dict) and body.sweep.get("param_key"))
-    if is_sweep:
+    if is_sweep and body.sweep is not None:
         if len(sys_profs) != 1:
             raise ValueError("1D 参数扫描仅支持基于单个基准记忆方案展开")
         variants = system_profiles.preview_1d_sweep(
@@ -358,7 +371,7 @@ def post_launch(request: Request, body: LaunchRequest, response: Response) -> di
         return {"mode": "single", "task": started}
     batch = daily_trigger_service.launch_profile_suite(
         wb.daily_reports,
-        sys_profs,
+        list(sys_profs),
         daily_trigger_service.DailyRunLaunchContext(
             bench=wb.bench,
             kit=wb.kit_root,
@@ -396,6 +409,8 @@ def get_task_report_file(request: Request, task_id: str, ext: str = "html") -> R
         raise FileNotFoundError("任务尚未生成报告")
     suffix = f"{SUBJECT_REPORT_ETAG}-{task_id}" if ext == "html" else ""
     etag = file_etag(target.stat(), suffix)
+    if etag_matches(request.headers.get("If-None-Match"), etag):
+        return etag_response(request, b"", REPORT_EXT_MIME[ext], etag=etag)
     data = target.read_bytes()
     if ext == "html":
         data = inject_console_report_meta(

@@ -273,8 +273,8 @@ def collect_competitor_comparison(paths: CompetitorComparisonPaths) -> dict[str,
     selection = old["selection_digest"]
     expected_history: dict[str, int] = {}
     for path in (paths.frozen_dir / "artifacts/canonical/histories").glob("*.json"):
-        hist = _read_json(path)["history"]
-        expected_history[hist["history_id"]] = len(hist["events"])
+        history_doc = _read_json(path)["history"]
+        expected_history[history_doc["history_id"]] = len(history_doc["events"])
     questions = [{k: v for k, v in q.items() if k != "cutoffs"} for q in old["questions"]]
     by_id = {q["query"]: q for q in questions}
     for q in questions:

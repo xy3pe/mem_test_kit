@@ -14,7 +14,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlsplit
 
 import httpx
@@ -99,6 +99,11 @@ class PublicRelayHTTPServer(ThreadingHTTPServer):
 
 class PublicRelayHandler(BaseHTTPRequestHandler):
     """HTTP request handler for caller-key passthrough LLM relaying."""
+
+    @property
+    def request_headers(self) -> Mapping[str, str]:
+        """Keep HTTPMessage's case-insensitive lookup and duplicate-header semantics."""
+        return cast(Mapping[str, str], self.headers)
 
     protocol_version = "HTTP/1.1"
     server_version = "MemEvalRelay/2.0"
@@ -189,7 +194,7 @@ class PublicRelayHandler(BaseHTTPRequestHandler):
 
     def _request_timeout(self) -> float:
         config = self.relay.config
-        requested = request_timeout_seconds(self.headers, config.request_timeout_seconds)
+        requested = request_timeout_seconds(self.request_headers, config.request_timeout_seconds)
         return min(requested, config.request_timeout_seconds)
 
     @staticmethod
@@ -234,7 +239,7 @@ class PublicRelayHandler(BaseHTTPRequestHandler):
         config = self.relay.config
         split = urlsplit(self.path)
         target = relay_target_url(config, req.route, split.query)
-        headers = build_forward_headers(self.headers)
+        headers = build_forward_headers(self.request_headers)
         headers["Accept-Encoding"] = "identity"
         upstream_started = time.monotonic()
         timeout = self._httpx_timeout(remaining)
@@ -371,7 +376,7 @@ class PublicRelayHandler(BaseHTTPRequestHandler):
                     RelayAuditContext(
                         route=req.route,
                         status=status,
-                        headers=self.headers,
+                        headers=self.request_headers,
                         admission_wait_ms=admission_wait_ms,
                         upstream_elapsed_ms=upstream_elapsed_ms,
                         stream_complete=stream_complete,
@@ -387,7 +392,7 @@ class PublicRelayHandler(BaseHTTPRequestHandler):
                 RelayAuditContext(
                     route=route,
                     status=error.status,
-                    headers=self.headers,
+                    headers=self.request_headers,
                     error=error.code,
                 ),
             )

@@ -111,7 +111,7 @@ def _extract_prev_score_candidate(
         s1, s2 = doc["1_test_subject"], doc["2_config_group"]
         s3 = doc["3_question_results_and_accuracy"]
         acc = s3["overall_accuracy"] if isinstance(s3, dict) else None
-        if not all(isinstance(x, dict) for x in (s1, s2, acc)):
+        if not isinstance(s1, dict) or not isinstance(s2, dict) or not isinstance(acc, dict):
             return None
         score = acc.get("overall_mean_score_percent")
         if not (is_complete_acc(acc) and is_strict_number(score)):

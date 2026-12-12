@@ -24,3 +24,4 @@
 - 仅依赖 Python 标准库（含 `sqlite3`）、`pyyaml` 与 `mem_eval.common.*`。
 - 严禁导入 `engine`、`sut`、`mem_eval_gateway` 或 `mem_eval_workbench`。
 - 正常读路径始终读取投影表；事件重放仅用于显式修复。
+- `evaluation_jobs.py` 在写事务内领取可运行的查询，同一段历史最多同时执行一道题。没有可运行的查询时优先构建待答题数多的历史，同数按历史 ID 排序。

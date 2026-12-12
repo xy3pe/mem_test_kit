@@ -9,6 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
 from fastapi.testclient import TestClient
 
 from mem_eval_workbench.server import WorkbenchConfig, create_app
@@ -140,7 +141,8 @@ def test_task_crud_start_conflict_stop_reports_and_delete(tmp_path: Path) -> Non
     assert client.delete(f"/api/tasks/{t1}", headers=SAME_ORIGIN).status_code == 200
 
 
-def test_task_executor_runs_with_mocked_daily_runner(tmp_path: Path) -> None:
+@pytest.mark.parametrize("valid", [True, False])
+def test_task_executor_runs_with_mocked_daily_runner(tmp_path: Path, valid: bool) -> None:
     bench, sut, root = tmp_path / "bench", tmp_path / "sut", tmp_path / "tasks"
     bench.mkdir()
     sut.mkdir()
@@ -183,6 +185,8 @@ def test_task_executor_runs_with_mocked_daily_runner(tmp_path: Path) -> None:
         assert suite_path.is_file()
         events.append("run_target")
         _seed_task_report(task_folder, score=91.0)
+        if not valid:
+            (task_folder / "run" / "daily_eval_report.json").write_text("{}", encoding="utf-8")
         return 0
 
     with (
@@ -191,11 +195,11 @@ def test_task_executor_runs_with_mocked_daily_runner(tmp_path: Path) -> None:
     ):
         rc = task_executor.execute_task(folder, bench=bench, sut=sut)
 
-    assert rc == 0
+    assert rc == (0 if valid else 1)
     assert events == ["backend_enter", "run_target", "backend_exit"]
     final_doc = task_store.read_task(folder)
-    assert final_doc["status"] == "succeeded"
-    assert final_doc["has_report"] is True
+    assert final_doc["status"] == ("succeeded" if valid else "failed")
+    assert final_doc["has_report"] is valid
     assert final_doc["ephemeral_backend_destroyed"] is True
 
 
@@ -438,7 +442,8 @@ def test_task_executor_external_ports_and_competitor_dispatch(tmp_path: Path) ->
     seen_ports: dict[str, str] = {}
 
     def capture_ext_env(suite_path: Path, task_folder: Path, b: Path, s: Path) -> int:
-        del suite_path, task_folder, b, s
+        del suite_path, b, s
+        _seed_task_report(task_folder)
         for k in ("REDIS_PORT", "ES_URL", "ES_HOSTS", "MILVUS_LOW", "MILVUS_HIGH"):
             seen_ports[k] = os.environ.get(k, "")
         return 0
@@ -487,7 +492,9 @@ def test_task_executor_external_ports_and_competitor_dispatch(tmp_path: Path) ->
         ),
         patch(
             "mem_eval_workbench.daily.competitors.score.score_competitor",
-            side_effect=lambda *a, **kw: calls.append("score") or 0,
+            side_effect=lambda *a, **kw: (
+                calls.append("score") or _seed_task_report(comp_folder) or 0
+            ),
         ),
         patch(
             "mem_eval_workbench.daily.run_target.run_target",

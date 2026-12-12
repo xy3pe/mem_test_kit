@@ -21,23 +21,11 @@
     });
   }
 
+  var records = comparisonRows(tbl);
   function apply() {
-    var matched = [];
-    tbl.querySelectorAll('tr.q-row').forEach(function (r) {
-      var ch = r.getAttribute('data-change');
-      var ok = mode === 'all' || (mode === 'changed' && ch !== 'unchanged') || mode === ch;
-      if (ok && ds && r.getAttribute('data-ds') !== ds) ok = false;
-      if (ok && q && (r.getAttribute('data-search') || '').indexOf(q) === -1) ok = false;
-      if (ok) {
-        matched.push(r);
-      } else {
-        r.hidden = true;
-        var d = document.getElementById(r.getAttribute('data-target'));
-        if (d) {
-          d.hidden = true;
-          r.classList.remove('is-open');
-        }
-      }
+    var matched = records.filter(function (r) {
+      var ok = mode === 'all' || (mode === 'changed' && r.change !== 'unchanged') || mode === r.change;
+      return ok && (!ds || r.ds === ds) && (!q || r.search.includes(q));
     });
     var total = matched.length;
     var pages = pageSize > 0 ? Math.max(1, Math.ceil(total / pageSize)) : 1;
@@ -45,17 +33,7 @@
     if (page < 1) page = 1;
     var start = pageSize > 0 ? (page - 1) * pageSize : 0;
     var end = pageSize > 0 ? start + pageSize : total;
-    matched.forEach(function (r, idx) {
-      var inPage = idx >= start && idx < end;
-      r.hidden = !inPage;
-      if (!inPage) {
-        var d = document.getElementById(r.getAttribute('data-target'));
-        if (d) {
-          d.hidden = true;
-          r.classList.remove('is-open');
-        }
-      }
-    });
+    tbody.innerHTML = matched.slice(start, end).map(r => r.html).join('');
     var emptyRow = tbody.querySelector('tr.empty-filter-row');
     if (!emptyRow) {
       emptyRow = document.createElement('tr');
@@ -73,7 +51,7 @@
       emptyRow.hidden = true;
     }
     if (pager) {
-      pager.style.display = tbl.querySelectorAll('tr.q-row').length <= 25 && total <= 25 ? 'none' : 'flex';
+      pager.style.display = records.length <= 25 && total <= 25 ? 'none' : 'flex';
     }
     if (pInfo) {
       var lo = total ? start + 1 : 0;
@@ -85,10 +63,10 @@
     if (pNext) pNext.disabled = page >= pages;
     var reBtn = document.getElementById('diff-reeval-btn');
     if (reBtn) {
-      var seenQ = {};
+      var seenQ = Object.create(null);
       var uniqQ = [];
       matched.forEach(function (r) {
-        var qid = (r.getAttribute('data-qid') || '').trim();
+        var qid = (r.qid || '').trim();
         if (qid && !seenQ[qid]) {
           seenQ[qid] = true;
           uniqQ.push(qid);

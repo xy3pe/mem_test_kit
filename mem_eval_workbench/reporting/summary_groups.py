@@ -126,9 +126,10 @@ def _build_dataset_matrix(
                 cell["delta_vs_baseline_percent"] = 0.0
             else:
                 both_comp = run.is_complete and baseline.is_complete
-                both_num = is_strict_number(pct) and is_strict_number(base_pct)
                 cell["delta_vs_baseline_percent"] = (
-                    round_opt(float(pct) - float(base_pct), 2) if (both_comp and both_num) else None
+                    round_opt(float(pct) - float(base_pct), 2)
+                    if both_comp and is_strict_number(pct) and is_strict_number(base_pct)
+                    else None
                 )
             per_sub[run.label] = cell
         rows.append(
@@ -189,7 +190,7 @@ def _extract_question_cell(q: Mapping[str, Any], status: str, score: Any) -> dic
             if rv is not None
             else f"{ev_check['retrieved_hits']}/{ev_check['gold_total']}"
         )
-    raw_ctxs = q.get("retrieved_contexts") if isinstance(q.get("retrieved_contexts"), list) else []
+    raw_ctxs = q["retrieved_contexts"] if isinstance(q.get("retrieved_contexts"), list) else []
     picked_ctxs = [
         {
             "rank": safe_rank(c.get("rank"), fallback=idx_c),

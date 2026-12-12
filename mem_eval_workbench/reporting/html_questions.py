@@ -31,6 +31,7 @@ from mem_eval_workbench.reporting.html_question_detail import (
     result_badge_html,
     status_badge_html,
 )
+from mem_eval_workbench.reporting.theme import encode_table_rows
 
 _Q_HEADERS_BASE: tuple[tuple[str, str], ...] = (
     ("#", "num col-sticky-idx"),
@@ -108,6 +109,8 @@ def render_questions_table_section(
         )
         for orig_pos, row in enumerate(all_q_rows)
     ]
+    initial = "".join(item["row"] + item["detail"] for item in body_parts[:25])
+    remaining = encode_table_rows(body_parts[25:])
     raw_run = str(s1.get("run_id") or "report")
     safe_slug = re.sub(r"[^A-Za-z0-9_.-]+", "_", raw_run).strip("_") or "report"
     subj_type = str(s1.get("subject_type") or s1.get("subject_id") or "agent_memory")
@@ -125,7 +128,8 @@ def render_questions_table_section(
         f'<table id="q-detail-table" class="wide-table" data-view="overview" '
         f'data-run-id="{escape(safe_slug)}" data-subject-type="{escape(subj_type)}">'
         f"<thead><tr>{q_thead}</tr></thead>"
-        f"<tbody>{''.join(body_parts)}</tbody></table></div>{pager_html}"
+        f"<tbody>{initial}</tbody></table></div>{pager_html}"
+        f'<script type="application/json" id="q-remaining">{remaining}</script>'
     )
 
 
@@ -261,7 +265,7 @@ def _render_question_row_pair(
     row: Mapping[str, Any],
     row_pair: tuple[Mapping[str, Any] | None, Mapping[str, Any] | None],
     opts: tuple[Any, bool, int],
-) -> str:
+) -> dict[str, Any]:
     tok_row, dur_row = row_pair
     slow_thr, has_any_err, col_count = opts
     dur_st = as_dict(as_dict(dur_row).get("stages_seconds"))
@@ -298,19 +302,29 @@ def _render_question_row_pair(
     )
     search_val = (str(row["query_id"]) + " " + str(row.get("question", ""))).lower()
     row_cls = "q-row q-failed" if is_failed else "q-row"
-    tr_attrs = (
-        f' class="{row_cls}" data-orig-idx="{orig_pos}" '
-        f'data-qid="{escape(str(row["query_id"]))}" data-topk="{escape(str(row["top_k"]))}" '
-        f'data-diag="{escape(diag_code or "passed")}" data-ds="{escape(str(row["source_id"]))}" '
-        f'data-search="{escape(search_val)}" '
-        f'data-failed="{"1" if is_failed else "0"}" data-slow="{"1" if is_slow else "0"}" '
-        f'data-ret-ms="{ret_ms if ret_ms is not None else -1:.2f}" '
-        f'data-local-ret-ms="{ret_loc if ret_loc is not None else -1:.2f}" '
-        f'data-e2e-s="{e2e_s if e2e_s is not None else -1:.4f}" '
-        f'data-q-tok="{q_tok:.2f}" data-q-tok-logical="{q_tok_log:.2f}" '
-        f'data-alloc-tok="{al_tok:.2f}" data-alloc-tok-logical="{al_tok_log:.2f}" '
-        f'data-score="{score_val:.6f}" data-target="{row_id}"'
-    )
+    attributes = {
+        "orig-idx": str(orig_pos),
+        "qid": str(row["query_id"]),
+        "topk": str(row["top_k"]),
+        "diag": diag_code or "passed",
+        "ds": str(row["source_id"]),
+        "search": search_val,
+        "failed": str(int(is_failed)),
+        "slow": str(int(is_slow)),
+        "ret-ms": f"{ret_ms if ret_ms is not None else -1:.2f}",
+        "local-ret-ms": f"{ret_loc if ret_loc is not None else -1:.2f}",
+        "e2e-s": f"{e2e_s if e2e_s is not None else -1:.4f}",
+        "q-tok": f"{q_tok:.2f}",
+        "q-tok-logical": f"{q_tok_log:.2f}",
+        "alloc-tok": f"{al_tok:.2f}",
+        "alloc-tok-logical": f"{al_tok_log:.2f}",
+        "score": f"{score_val:.6f}",
+        "target": row_id,
+    }
+    tr_attrs = f' class="{row_cls}"'
+    if orig_pos < 25:
+        tr_attrs += "".join(f' data-{key}="{escape(val)}"' for key, val in attributes.items())
+
     ret_tag = fmt_ret_cache_tag(as_dict(dur_row).get("retrieval_cache_state"))
     loc_tag = f"本地 {fmt_num(ret_loc, digits=1)}ms" if ret_loc is not None else ""
     ret_meta = [p for p in (ret_tag, loc_tag) if p]
@@ -343,7 +357,7 @@ def _render_question_row_pair(
     q_tok_txt = escape(fmt_actual_logical(q_tok, q_tok_log) if tok_row is not None else "—")
     al_tok_txt = escape(fmt_actual_logical(al_tok, al_tok_log) if tok_row is not None else "—")
     detail_html = render_question_detail_body_html(row, tok_row=tok_row, dur_row=dur_row)
-    return (
+    summary = (
         f"<tr{tr_attrs}>"
         f'<td class="num col-sticky-idx">{escape(str(row["index"]))}</td>'
         f'<td class="col-sticky"><code>{escape(str(row["query_id"]))}</code></td>'
@@ -385,9 +399,12 @@ def _render_question_row_pair(
         f"{escape(fmt_evidence_hit(row.get('evidence_check')))}</td>"
         f'<td class="col-nowrap" data-csv="{escape(diag_lbl)}">{diag_cell}</td>'
         f"{err_td}</tr>"
+    )
+    detail = (
         f'<tr id="{row_id}" class="diag-row" hidden>'
         f'<td colspan="{col_count}">{detail_html}</td></tr>'
     )
+    return {"attrs": attributes, "row": summary, "detail": detail}
 
 
 __all__ = [

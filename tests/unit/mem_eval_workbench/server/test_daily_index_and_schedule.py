@@ -272,6 +272,32 @@ def test_routine_plans_crud_next_trigger_and_once_per_day_tick(tmp_path: Path) -
     assert not reloaded["weekly_locomo"]["enabled"]
 
 
+@pytest.mark.parametrize(
+    ("plan_id", "day", "next_day"), [("daily", 11, 14), ("weekly_locomo", 12, 19)]
+)
+def test_plan_view_shows_pending_trigger_during_grace_until_fired(
+    tmp_path: Path, plan_id: str, day: int, next_day: int
+) -> None:
+    scheduled = datetime(2026, 12, day, tzinfo=ZoneInfo("Asia/Shanghai"))
+    saved = routine_plans.save_routine_plan(
+        tmp_path, plan_id, {"enabled": True, "trigger_at": "00:00", "targets": ["baseline"]}
+    )
+    next_iso = scheduled.replace(day=next_day).isoformat(timespec="seconds")
+    for minute in (0, 3, 15):
+        view = routine_plans.plan_view(plan_id, saved, now_dt=scheduled.replace(minute=minute))
+        assert view["next_trigger_at"] == scheduled.isoformat(timespec="seconds")
+    after_grace = routine_plans.plan_view(plan_id, saved, now_dt=scheduled.replace(minute=16))
+    assert after_grace["next_trigger_at"] == next_iso
+
+    now = scheduled.replace(minute=3)
+    fired = routine_plans.check_and_run_due_plans(
+        tmp_path, trigger_fn=lambda *_: {"batch_id": "launched"}, now_dt=now
+    )
+    assert fired == {plan_id: {"batch_id": "launched"}}
+    updated = routine_plans.load_plans(tmp_path)[plan_id]
+    assert routine_plans.plan_view(plan_id, updated, now_dt=now)["next_trigger_at"] == next_iso
+
+
 def test_daily_index_reads_suite_index_failed_status_and_elapsed_timing(tmp_path: Path) -> None:
     reports = tmp_path / "reports"
     day = reports / "2026-12-07_00-00-05"
@@ -493,3 +519,26 @@ def test_legacy_suite_kind_is_read_only(tmp_path: Path, source: str, kind: str) 
     detail = daily_index.get_daily_run_detail(tmp_path, batch_id)
     assert detail["kind"] == kind
     assert path.read_text() == raw
+
+
+def test_summaries_share_one_parse_and_drop_all_question_arrays(tmp_path: Path) -> None:
+    from unittest.mock import patch
+
+    from mem_eval_workbench.server.services import report_projection
+
+    folder = tmp_path / "run"
+    folder.mkdir()
+    path = folder / "daily_eval_report.json"
+    _write_report(folder)
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    for key in list(doc):
+        if key.startswith(("3_", "4_", "5_")):
+            doc[key]["questions"] = [{"query_id": "not-for-the-list"}]
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    with patch.object(
+        report_projection, "safe_read_json", wraps=report_projection.safe_read_json
+    ) as read:
+        compact = daily_index.read_daily_report_summary(path)
+        assert "not-for-the-list" not in json.dumps(compact)
+        assert report_projection.task_report_summary(tmp_path) == (82.5, 422, 422)
+        read.assert_called_once()

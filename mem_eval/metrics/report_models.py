@@ -17,7 +17,7 @@ from mem_eval.common.contracts.serialization import (
 )
 
 REPORT_SCHEMA_VERSION = 3
-CANONICAL_CUTOFFS = (10, 20, 50, 100, 200)
+CANONICAL_CUTOFFS: tuple[int, ...] = (10, 20, 50, 100, 200)
 _REPORT_STATUSES = frozenset({"succeeded", "failed", "blocked", "excluded", "quarantined"})
 _COMPONENT_STATUSES = frozenset({"succeeded", "failed", "blocked", "unavailable", "skipped"})
 _CACHE_STATUSES = frozenset({"hit", "miss", "bypass", "unknown"})

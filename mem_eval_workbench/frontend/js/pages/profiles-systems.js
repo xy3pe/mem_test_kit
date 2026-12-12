@@ -52,7 +52,7 @@ export function renderSystemProfilesTab({
         <a class="btn primary" id="sp-new-btn" target="_blank" rel="noopener" href="#/profile-new?subject=agent_memory">新建记忆方案 ↗</a>
       </div>
     </div>
-    <div class="tablewrap"><table>
+    <div class="tablewrap"><table class="profile-cards">
       <thead><tr><th class="col-chk">对比</th><th>方案名称</th><th class="col-fit">对象</th><th>核心方法摘要</th><th class="col-fit">版本 / 指纹</th><th class="col-fit col-actions">操作</th></tr></thead>
       <tbody>${rows || '<tr><td colspan="6" class="wb-empty-cell">当前筛选下暂无记忆方案</td></tr>'}</tbody>
     </table></div>

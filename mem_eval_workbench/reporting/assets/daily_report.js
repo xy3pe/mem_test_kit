@@ -1,4 +1,10 @@
 (function () {
+  function revealSection() {
+    var section = document.getElementById(location.hash.slice(1));
+    if (section && section.tagName === 'DETAILS') section.open = true;
+  }
+  window.addEventListener('hashchange', revealSection);
+  revealSection();
   var table = document.getElementById('q-detail-table');
   if (!table) return;
   var tbody = table.querySelector('tbody');
@@ -16,14 +22,30 @@
   };
   var lastMatched = [];
   var pairs = [];
+  var visibleColumns = 0;
   tbody.querySelectorAll('tr.q-row').forEach(function (row) {
-    var tid = row.getAttribute('data-target');
-    pairs.push({ row: row, detail: tid ? document.getElementById(tid) : null });
+    var attrs = Object.fromEntries(Array.from(row.attributes)
+      .filter(a => a.name.startsWith('data-')).map(a => [a.name.slice(5), a.value]));
+    var detail = document.getElementById(attrs.target);
+    pairs.push({attrs: attrs, row: row.outerHTML, detail: detail ? detail.outerHTML : ''});
   });
+  var remaining = document.getElementById('q-remaining');
+  if (remaining) {
+    pairs = pairs.concat(deferredRows(remaining));
+  }
+  var byTarget = new Map(pairs.map(p => [p.attrs.target, p]));
 
-  function numAttr(el, attr) {
-    var v = parseFloat(el.getAttribute(attr));
+  function numAttr(pair, attr) {
+    var v = parseFloat(pair.attrs[attr]);
     return isNaN(v) ? -1 : v;
+  }
+
+  function materialize(p) {
+    var holder = document.createElement('tbody');
+    holder.innerHTML = p.row;
+    var row = holder.firstElementChild;
+    for (var key of ['target', 'qid', 'ds', 'topk']) row.setAttribute('data-' + key, p.attrs[key]);
+    return row;
   }
 
   function setView(v) {
@@ -47,17 +69,19 @@
         visCols += 1;
       }
     });
-    if (visCols > 0) {
-      pairs.forEach(function (p) {
-        if (p.detail && p.detail.firstElementChild) p.detail.firstElementChild.colSpan = visCols;
-      });
-    }
+    visibleColumns = visCols;
+    tbody.querySelectorAll('tr.diag-row td:first-child').forEach(cell => { cell.colSpan = visCols; });
   }
 
   function toggleRow(row, forceOpen) {
     var tid = row.getAttribute('data-target');
     if (!tid) return;
     var detail = document.getElementById(tid);
+    if (!detail && forceOpen !== false) {
+      row.insertAdjacentHTML('afterend', byTarget.get(tid).detail);
+      detail = document.getElementById(tid);
+      if (detail && visibleColumns) detail.firstElementChild.colSpan = visibleColumns;
+    }
     if (!detail) return;
     var open = forceOpen !== undefined ? forceOpen : detail.hidden;
     detail.hidden = !open;
@@ -69,46 +93,39 @@
   function sortPairs() {
     var mode = state.sort;
     pairs.sort(function (a, b) {
-      if (mode === 'ret_desc') return numAttr(b.row, 'data-ret-ms') - numAttr(a.row, 'data-ret-ms');
-      if (mode === 'local_ret_desc') return numAttr(b.row, 'data-local-ret-ms') - numAttr(a.row, 'data-local-ret-ms');
-      if (mode === 'e2e_desc') return numAttr(b.row, 'data-e2e-s') - numAttr(a.row, 'data-e2e-s');
+      if (mode === 'ret_desc') return numAttr(b, 'ret-ms') - numAttr(a, 'ret-ms');
+      if (mode === 'local_ret_desc') return numAttr(b, 'local-ret-ms') - numAttr(a, 'local-ret-ms');
+      if (mode === 'e2e_desc') return numAttr(b, 'e2e-s') - numAttr(a, 'e2e-s');
       if (mode === 'tok_logical_desc') {
         return (
-          numAttr(b.row, 'data-q-tok-logical') - numAttr(a.row, 'data-q-tok-logical') ||
-          numAttr(b.row, 'data-q-tok') - numAttr(a.row, 'data-q-tok') ||
-          numAttr(b.row, 'data-alloc-tok-logical') - numAttr(a.row, 'data-alloc-tok-logical') ||
-          numAttr(b.row, 'data-alloc-tok') - numAttr(a.row, 'data-alloc-tok')
+          numAttr(b, 'q-tok-logical') - numAttr(a, 'q-tok-logical') ||
+          numAttr(b, 'q-tok') - numAttr(a, 'q-tok') ||
+          numAttr(b, 'alloc-tok-logical') - numAttr(a, 'alloc-tok-logical') ||
+          numAttr(b, 'alloc-tok') - numAttr(a, 'alloc-tok')
         );
       }
       if (mode === 'tok_desc') {
-        return numAttr(b.row, 'data-q-tok') - numAttr(a.row, 'data-q-tok') ||
-          numAttr(b.row, 'data-q-tok-logical') - numAttr(a.row, 'data-q-tok-logical');
+        return numAttr(b, 'q-tok') - numAttr(a, 'q-tok') ||
+          numAttr(b, 'q-tok-logical') - numAttr(a, 'q-tok-logical');
       }
       if (mode === 'alloc_tok_logical_desc') {
-        return numAttr(b.row, 'data-alloc-tok-logical') - numAttr(a.row, 'data-alloc-tok-logical') ||
-          numAttr(b.row, 'data-alloc-tok') - numAttr(a.row, 'data-alloc-tok');
+        return numAttr(b, 'alloc-tok-logical') - numAttr(a, 'alloc-tok-logical') ||
+          numAttr(b, 'alloc-tok') - numAttr(a, 'alloc-tok');
       }
       if (mode === 'alloc_tok_desc') {
-        return numAttr(b.row, 'data-alloc-tok') - numAttr(a.row, 'data-alloc-tok') ||
-          numAttr(b.row, 'data-alloc-tok-logical') - numAttr(a.row, 'data-alloc-tok-logical');
+        return numAttr(b, 'alloc-tok') - numAttr(a, 'alloc-tok') ||
+          numAttr(b, 'alloc-tok-logical') - numAttr(a, 'alloc-tok-logical');
       }
-      if (mode === 'score_asc') return numAttr(a.row, 'data-score') - numAttr(b.row, 'data-score');
-      return numAttr(a.row, 'data-orig-idx') - numAttr(b.row, 'data-orig-idx');
+      if (mode === 'score_asc') return numAttr(a, 'score') - numAttr(b, 'score');
+      return numAttr(a, 'orig-idx') - numAttr(b, 'orig-idx');
     });
-    var frag = document.createDocumentFragment();
-    pairs.forEach(function (p) {
-      frag.appendChild(p.row);
-      if (p.detail) frag.appendChild(p.detail);
-    });
-    tbody.appendChild(frag);
   }
 
   function collectMatchedUniqueQids() {
-    var seen = {};
+    var seen = Object.create(null);
     var uniq = [];
     lastMatched.forEach(function (p) {
-      var row = p.row;
-      var qid = (row.getAttribute('data-qid') || (row.querySelector('code') && row.querySelector('code').textContent) || '').trim();
+      var qid = p.attrs.qid.trim();
       if (qid && !seen[qid]) {
         seen[qid] = true;
         uniq.push(qid);
@@ -130,22 +147,14 @@
   }
 
   function applyFilters() {
-    var matched = [];
-    pairs.forEach(function (p) {
-      var row = p.row;
-      var show = true;
-      if (state.mode === 'failed' && row.getAttribute('data-failed') !== '1') show = false;
-      if (state.mode === 'slow' && row.getAttribute('data-slow') !== '1') show = false;
-      if (state.diag && row.getAttribute('data-diag') !== state.diag) show = false;
-      if (state.ds && row.getAttribute('data-ds') !== state.ds) show = false;
-      if (state.topk && row.getAttribute('data-topk') !== state.topk) show = false;
-      if (state.q && (row.getAttribute('data-search') || '').indexOf(state.q) === -1) show = false;
-      if (show) {
-        matched.push(p);
-      } else {
-        row.hidden = true;
-        toggleRow(row, false);
-      }
+    var matched = pairs.filter(function (p) {
+      var attrs = p.attrs;
+      return (state.mode !== 'failed' || attrs.failed === '1') &&
+        (state.mode !== 'slow' || attrs.slow === '1') &&
+        (!state.diag || attrs.diag === state.diag) &&
+        (!state.ds || attrs.ds === state.ds) &&
+        (!state.topk || attrs.topk === state.topk) &&
+        (!state.q || attrs.search.includes(state.q));
     });
     lastMatched = matched;
     var total = matched.length;
@@ -155,11 +164,8 @@
     if (state.page < 1) state.page = 1;
     var start = ps > 0 ? (state.page - 1) * ps : 0;
     var end = ps > 0 ? start + ps : total;
-    matched.forEach(function (p, idx) {
-      var inPage = idx >= start && idx < end;
-      p.row.hidden = !inPage;
-      if (!inPage) toggleRow(p.row, false);
-    });
+    tbody.replaceChildren(...matched.slice(start, end).map(materialize));
+    table.dispatchEvent(new Event('questionsrendered'));
     var emptyRow = tbody.querySelector('tr.empty-filter-row');
     if (!emptyRow) {
       emptyRow = document.createElement('tr');
@@ -196,8 +202,9 @@
     var lines = [headers.join(',')];
     lastMatched.forEach(function (p) {
       var cells = [];
-      for (var i = 0; i < p.row.children.length; i++) {
-        var td = p.row.children[i];
+      var row = materialize(p);
+      for (var i = 0; i < row.children.length; i++) {
+        var td = row.children[i];
         cells.push(csvCell(td.hasAttribute('data-csv') ? td.getAttribute('data-csv') : td.textContent));
       }
       lines.push(cells.join(','));
@@ -306,21 +313,17 @@
       state.mode = 'all'; state.diag = ''; state.ds = ''; state.q = '';
       var dsEl = document.getElementById('q-ds-filter'); if (dsEl) dsEl.value = '';
       var qEl = document.getElementById('q-search'); if (qEl) qEl.value = '';
-      var matchIdx = -1;
-      for (var i = 0; i < pairs.length; i++) {
-        var r = pairs[i].row;
-        if (r.getAttribute('data-qid') === qid && (!ds || r.getAttribute('data-ds') === ds) && (!topk || r.getAttribute('data-topk') === topk)) {
-          matchIdx = i; break;
-        }
+      var item = pairs.find(p => p.attrs.qid === qid && (!ds || p.attrs.ds === ds) &&
+        (!topk || p.attrs.topk === topk)) || pairs.find(p => p.attrs.qid === qid);
+      if (item && topkEl) {
+        state.topk = item.attrs.topk;
+        topkEl.value = state.topk;
       }
-      if (matchIdx === -1) {
-        for (var j = 0; j < pairs.length; j++) {
-          if (pairs[j].row.getAttribute('data-qid') === qid) { matchIdx = j; break; }
-        }
-      }
+      var filtered = pairs.filter(p => !state.topk || p.attrs.topk === state.topk);
+      var matchIdx = filtered.indexOf(item);
       state.page = matchIdx >= 0 && state.pageSize > 0 ? Math.floor(matchIdx / state.pageSize) + 1 : 1;
       applyFilters();
-      var targetRow = matchIdx >= 0 ? pairs[matchIdx].row : null;
+      var targetRow = item && tbody.querySelector('tr.q-row[data-target="' + item.attrs.target + '"]');
       if (targetRow) {
         toggleRow(targetRow, true);
         targetRow.scrollIntoView({ behavior: 'smooth', block: 'center' });

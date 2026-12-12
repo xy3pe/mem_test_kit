@@ -5,19 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
-from mem_eval.benchmark.adapters.longmemeval import LongMemEvalDataset, LongMemEvalOptions
-from mem_eval.benchmark.registry import DatasetSource, SourceRegistry, materialize_sampling_config
-from mem_eval.benchmark.sources.beam import BEAMSource
-from mem_eval.benchmark.sources.daily_v1_catalog import (
-    CATALOG_EXTENDED_SOURCES,
-    DailyV1CatalogSource,
-)
-from mem_eval.benchmark.sources.locomo_refined import LoCoMoRefinedSource
-from mem_eval.benchmark.sources.longmemeval import LongMemEvalSource
-from mem_eval.benchmark.sources.personamem import PersonaMemSource
-from mem_eval.benchmark.task_family import DEFAULT_TASK_FAMILY_MAP
 from mem_eval.common.contracts.benchmark import (
     EvaluationSpec,
     HistoryCase,
@@ -32,6 +21,9 @@ from mem_eval.common.contracts.specs import ArtifactRef
 from mem_eval.common.hashing import sha256_file
 from mem_eval.storage.artifact_store import ArtifactStore
 from mem_eval.sut.observer import snapshot_value
+
+if TYPE_CHECKING:
+    from mem_eval.benchmark.registry import DatasetSource, SourceRegistry
 
 
 class CanonicalLauncherError(RuntimeError):
@@ -302,6 +294,10 @@ def _build_longmemeval_source(
     raw_inputs: Mapping[str, Any],
     opts: DailySourceRegistryOptions,
 ) -> DatasetSource:
+    from mem_eval.benchmark.adapters.longmemeval import LongMemEvalDataset, LongMemEvalOptions
+    from mem_eval.benchmark.sources.longmemeval import LongMemEvalSource
+    from mem_eval.benchmark.task_family import DEFAULT_TASK_FAMILY_MAP
+
     path = _require_path(paths.longmemeval_data, "LongMemEval source requires --longmemeval-data")
     long_hash = raw_inputs["longmemeval"]["longmemeval_s_cleaned_sha256"]
     _require_equal(sha256_file(path), long_hash, "longmemeval data hash")
@@ -326,6 +322,9 @@ def _build_longmemeval_source(
 def _build_locomo_source(
     paths: CanonicalSourcePaths, raw_inputs: Mapping[str, Any]
 ) -> DatasetSource:
+    from mem_eval.benchmark.sources.locomo_refined import LoCoMoRefinedSource
+    from mem_eval.benchmark.task_family import DEFAULT_TASK_FAMILY_MAP
+
     expected = raw_inputs["locomo_refined"]
     questions = _require_path(paths.locomo_questions, "LoCoMo requires questions_sha256")
     convs = _require_path(paths.locomo_conversations, "LoCoMo requires conversations_sha256")
@@ -340,6 +339,9 @@ def _build_locomo_source(
 
 
 def _build_beam_source(paths: CanonicalSourcePaths, raw_inputs: Mapping[str, Any]) -> DatasetSource:
+    from mem_eval.benchmark.sources.beam import BEAMSource
+    from mem_eval.benchmark.task_family import DEFAULT_TASK_FAMILY_MAP
+
     parquet = _require_path(paths.beam_parquet, "BEAM source requires --beam-parquet")
     _require_equal(
         sha256_file(parquet), raw_inputs["beam"]["100k_parquet_sha256"], "BEAM parquet hash"
@@ -354,6 +356,8 @@ def _build_beam_source(paths: CanonicalSourcePaths, raw_inputs: Mapping[str, Any
 def _build_catalog_source(
     src_id: str, paths: CanonicalSourcePaths, raw_inputs: Mapping[str, Any]
 ) -> DatasetSource:
+    from mem_eval.benchmark.sources.daily_v1_catalog import DailyV1CatalogSource
+
     cat_root = _require_path(
         paths.daily_v1_catalog_root, f"{src_id} source requires --daily-v1-catalog"
     )
@@ -385,6 +389,11 @@ def build_daily_source_registry(
     longmemeval_granularity: Literal["turn", "dialogue_turn", "session"] | None = None,
 ) -> SourceRegistry:
     """Register all verified daily benchmark sources with pinned SHA-256 input checks."""
+    from mem_eval.benchmark.registry import SourceRegistry
+    from mem_eval.benchmark.sources.daily_v1_catalog import CATALOG_EXTENDED_SOURCES
+    from mem_eval.benchmark.sources.personamem import PersonaMemSource
+    from mem_eval.benchmark.task_family import DEFAULT_TASK_FAMILY_MAP
+
     opts = options if options is not None else DailySourceRegistryOptions()
     if longmemeval_granularity is not None:
         opts = replace(opts, longmemeval_granularity=longmemeval_granularity)
@@ -416,6 +425,8 @@ def materialize_daily_selection(
     frozen_manifest: Mapping[str, Any],
 ) -> dict[str, SelectedBenchmarkBundle]:
     """Materialize a sampling config and validate it against a frozen manifest."""
+    from mem_eval.benchmark.registry import materialize_sampling_config
+
     selections = materialize_sampling_config(
         sampling_config, source_registry, selection_key=frozen_manifest.get("selection_key")
     )

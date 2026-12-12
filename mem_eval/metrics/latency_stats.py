@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeGuard
 
 DEFAULT_LATENCY_GATE_MIN_SAMPLES = 20
 DEFAULT_LATENCY_GATE_MIN_DELTA_MS = 50.0
@@ -44,7 +44,7 @@ class LatencyGateInput:
     min_delta_ms: float = DEFAULT_LATENCY_GATE_MIN_DELTA_MS
 
 
-def is_finite_number(value: Any) -> bool:
+def is_finite_number(value: Any) -> TypeGuard[int | float]:
     """Return True when ``value`` is a finite int/float (excluding bool)."""
     return (
         not isinstance(value, bool)

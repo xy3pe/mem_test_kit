@@ -5,10 +5,10 @@ from __future__ import annotations
 from dataclasses import asdict
 
 from mem_eval.sut.http_client import HTTPMemorySUT
-from mem_eval.sut.protocol import MemorySUT, SUTRuntimeConfigLike
+from mem_eval.sut.protocol import SUTRuntimeConfigLike
 
 
-def build_memory_sut(config: SUTRuntimeConfigLike) -> MemorySUT:
+def build_memory_sut(config: SUTRuntimeConfigLike) -> HTTPMemorySUT:
     """Instantiate an ``HTTPMemorySUT`` client and verify its identity matches ``config.spec``."""
     client = HTTPMemorySUT(
         config.base_url,

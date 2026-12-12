@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,8 @@ from mem_eval.model_access.common_call import (
 )
 from mem_eval.model_access.embedding_call import EmbeddingCall, EmbeddingCallConfig
 from mem_eval.model_access.embedding_request import EmbeddingRequest
+
+transport_factory: Callable[[], Any] = HttpxTransport
 
 
 @dataclass(frozen=True)
@@ -51,7 +54,7 @@ class EmbeddingAdapter(Embedder):
         transport: Any | None = None,
     ) -> None:
         self._config = config
-        self._transport = transport or HttpxTransport()
+        self._transport = transport or transport_factory()
         raw_audit = os.getenv("LME_CLIENT_API_AUDIT_PATH", "").strip()
         self._audit_file = config.audit_file or (Path(raw_audit) if raw_audit else None)
 

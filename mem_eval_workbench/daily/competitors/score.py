@@ -218,7 +218,7 @@ def _score_one_cutoff(
     hits_valid = isinstance(raw_hits, list) and all(
         isinstance(hit, dict) and isinstance(hit.get("content"), str) for hit in raw_hits[:cutoff]
     )
-    if evidence_obj.get("status") != "complete" or not hits_valid:
+    if evidence_obj.get("status") != "complete" or not isinstance(raw_hits, list) or not hits_valid:
         default_err = (
             "Missing sealed history"
             if evidence_obj.get("status") != "complete"
@@ -404,7 +404,7 @@ def score_competitor(
     score_started = time.perf_counter()
 
     _configure_scoring_env(target, out_dir, opts.cache_dir)
-    llm_adapter.LLMCall = DailyLLMCall
+    llm_adapter.call_factory = DailyLLMCall
     llm_store()
 
     payload = _build_memory_payload(target, opts.memory_config)

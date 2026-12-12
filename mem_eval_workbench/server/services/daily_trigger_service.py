@@ -2,18 +2,18 @@
 
 from __future__ import annotations
 
-import contextlib
 import json
+import logging
 import os
 import shutil
 import signal
 import subprocess
-import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from mem_eval.common.atomic_io import atomic_write_json, ensure_readable_dir, file_lock
 from mem_eval.common.repo_url import short_repo_label
@@ -26,16 +26,12 @@ from mem_eval_workbench.daily.routine_origin import (
     TRIGGER_MANUAL,
     TRIGGERS,
 )
-from mem_eval_workbench.daily.runtime_config import (
-    load_bench_local_env,
-    merge_local_env_defaults,
-)
 from mem_eval_workbench.server.config import DEFAULT_SUT_REF, DEFAULT_SUT_REPO
 from mem_eval_workbench.server.errors import ConflictError
 from mem_eval_workbench.server.services import (
     daily_index,
     daily_live,
-    ops_service,
+    daily_process,
     routine_plans,
     task_store,
 )
@@ -44,7 +40,6 @@ from mem_eval_workbench.server.services.daily_suite_builder import (
     available_daily_targets,
     synthesize_profile_suite,
 )
-from mem_eval_workbench.server.services.profile_store import load_local_env_values
 
 RECENT_SOURCES_FILE = ".daily-recent-sources.json"
 
@@ -164,111 +159,11 @@ class DailyRunLaunchContext:
 
 
 def _extract_sut_fields(payload: Mapping[str, Any]) -> tuple[str, str, str]:
-    src = payload.get("sut_source") if isinstance(payload.get("sut_source"), Mapping) else {}
+    src = payload["sut_source"] if isinstance(payload.get("sut_source"), Mapping) else {}
     repo = str(payload.get("sut_repo") or src.get("repo_url") or DEFAULT_SUT_REPO).strip()
     ref = str(payload.get("sut_ref") or src.get("ref") or DEFAULT_SUT_REF).strip()
     mr = str(payload.get("sut_mr") or src.get("mr") or "").strip()
     return repo, ref, mr
-
-
-def _resolve_alert_root(context: DailyRunLaunchContext, reports_root: Path) -> Path | None:
-    if context.task_root is not None:
-        return context.task_root
-    bench_path = Path(context.bench).resolve()
-    candidates = (
-        bench_path / "console-tasks",
-        bench_path / "tasks",
-        reports_root.parent / "console-tasks",
-        reports_root.parent / "tasks",
-        bench_path.parent / "console-tasks",
-        bench_path.parent / "tasks",
-    )
-    for cand in candidates:
-        if (cand / ops_service.ALERT_POLICY_FILE).is_file():
-            return cand
-    return None
-
-
-def _build_daily_cli_cmd(
-    *,
-    root: Path,
-    batch_id: str,
-    context: DailyRunLaunchContext,
-    payload: Mapping[str, Any],
-    sut_fields: tuple[str, str, str],
-) -> list[str]:
-    repo_url, ref, sut_mr = sut_fields
-    cmd = [
-        sys.executable,
-        "-m",
-        "mem_eval_workbench.cli.daily_cli",
-        "run",
-        "--reports-root",
-        str(root),
-        "--date",
-        batch_id,
-        "--bench",
-        str(Path(context.bench).resolve()),
-        "--sut",
-        str(Path(context.sut).resolve()),
-    ]
-    suite_cfg = context.suite_config or payload.get("suite_config")
-    if suite_cfg:
-        cmd.extend(["--suite-config", str(Path(suite_cfg).resolve())])
-    targets = payload.get("targets") or []
-    if targets:
-        cmd.extend(["--targets", ",".join(str(t) for t in targets)])
-    deadline_at = str(payload.get("deadline_at") or context.deadline_at or "").strip()
-    if deadline_at:
-        cmd.extend(["--deadline-at", deadline_at])
-    preset = str(payload.get("sampling_preset") or "").strip()
-    if preset and preset not in {"from_config", "custom", "targeted"} and not suite_cfg:
-        cmd.extend(["--sampling-preset", preset])
-    if repo_url:
-        cmd.extend(["--sut-repo", repo_url])
-    if sut_mr:
-        cmd.extend(["--sut-mr", sut_mr])
-    elif ref:
-        cmd.extend(["--sut-ref", ref])
-    if payload.get("update_kit") is False or context.trigger_source == SOURCE_PROFILE_SUITE:
-        cmd.append("--no-auto-update")
-    if context.allow_local_sut:
-        cmd.append("--allow-local-sut")
-    return cmd
-
-
-def _build_daily_spawn_env(
-    context: DailyRunLaunchContext,
-    reports_root: Path,
-    *,
-    deadline_at: str | None = None,
-) -> dict[str, str]:
-    env = dict(os.environ)
-    alert_root = _resolve_alert_root(context, reports_root)
-    env.update(ops_service.alert_env_overrides(alert_root))
-    if context.credential:
-        env.setdefault("API_KEY", context.credential)
-        env.setdefault("MINI8_PROVIDER_KEY", context.credential)
-        env.setdefault("JUDGE_API_KEY", context.credential)
-    disable_pool = bool((context.extra_env or {}).get("MINI8_DISABLE_KEY_POOL") == "1")
-    if context.extra_env:
-        if disable_pool and context.extra_env.get("API_KEY"):
-            env.pop("MINI8_PROVIDER_KEYS", None)
-            env.pop("MINI8_PROVIDER_KEYS_FILE", None)
-        env.update(context.extra_env)
-    if deadline_at == "":
-        env["DAILY_DEADLINE_AT"] = ""
-    bench_local = load_bench_local_env(context.bench, base_env=env)
-    env.update(merge_local_env_defaults(env, bench_local))
-    if not disable_pool:
-        env.pop("MINI8_DISABLE_KEY_POOL", None)
-        local_vals = load_local_env_values(kit=context.kit, bench=context.bench, base_env=env)
-        for key_var in ("MINI8_PROVIDER_KEYS_FILE", "MINI8_PROVIDER_KEYS"):
-            if not env.get(key_var) and local_vals.get(key_var):
-                env[key_var] = local_vals[key_var]
-    if context.allow_local_sut:
-        env["MINI8_ALLOW_LOCAL_SUT"] = "1"
-    return env
 
 
 def start_daily_run(
@@ -346,27 +241,49 @@ def _spawn_batch(
     }
     suite_meta_dir = ensure_readable_dir(batch_dir / ".console-suite")
     atomic_write_json(suite_meta_dir / "suite.json", meta, mode=0o644)
-    env = _build_daily_spawn_env(context, root, deadline_at=deadline_at)
+    env = daily_process.build_daily_spawn_env(context, root, deadline_at=deadline_at)
     if "update_competitors" in payload:
         env["DAILY_UPDATE_COMPETITORS"] = str(bool(payload["update_competitors"])).lower()
-    cmd = _build_daily_cli_cmd(
+    cmd = daily_process.build_daily_cli_cmd(
         root=root,
         batch_id=batch_id,
         context=context,
         payload=payload,
         sut_fields=(repo_url, ref, sut_mr),
     )
+    state_path = root / daily_live.STATE_FILENAME
+    reservation = {
+        **common,
+        "status": "starting",
+        "instance_id": uuid4().hex,
+        "log_path": str(log_path),
+    }
     with log_path.open("ab") as log_fh:
-        proc = subprocess.Popen(
-            cmd,
-            cwd=str(Path(context.kit).resolve()),
-            stdout=log_fh,
-            stderr=subprocess.STDOUT,
-            env=env,
-            start_new_session=True,
-        )
-    state = {**common, "status": "running", "pid": proc.pid, "log_path": str(log_path)}
-    atomic_write_json(root / daily_live.STATE_FILENAME, state)
+        atomic_write_json(state_path, reservation)
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                cwd=str(Path(context.kit).resolve()),
+                stdout=log_fh,
+                stderr=subprocess.STDOUT,
+                env=env,
+                start_new_session=True,
+            )
+        except (OSError, ValueError, subprocess.SubprocessError):
+            atomic_write_json(state_path, {**reservation, "status": "failed"})
+            raise
+    state = {
+        **reservation,
+        "status": "running",
+        "pid": proc.pid,
+        "pid_start": task_store.process_stamp(proc.pid),
+    }
+    # Recover the PID even if replacing the public launch projection fails.
+    try:
+        atomic_write_json(root / ".daily-spawn.json", state)
+    except OSError:
+        logging.getLogger(__name__).warning("Cannot save launch receipt", exc_info=True)
+    atomic_write_json(state_path, state)
     return {"started": True, **state}
 
 
@@ -398,60 +315,70 @@ def _spawn_profiles(
             context=context,
             spec=launch_spec,
         )
-        merged_env = {**(context.extra_env or {}), **extra_env}
-        suite_ctx = DailyRunLaunchContext(
-            bench=context.bench,
-            kit=context.kit,
-            sut=context.sut,
-            triggered_by=context.triggered_by,
-            trigger_source=SOURCE_PROFILE_SUITE,
-            credential=merged_env.get("API_KEY") or context.credential,
-            is_sweep=context.is_sweep,
-            deadline_at=context.deadline_at,
-            task_root=context.task_root,
-            suite_config=suite_yml,
-            extra_env=merged_env,
-            batch_id=batch_dir.name,
-            allow_local_sut=launch_spec.allow_local_sut or context.allow_local_sut,
-        )
-        return _spawn_batch(
-            batch_dir,
-            {
-                "targets": target_ids,
-                "deadline_at": context.deadline_at,
-                "sampling_preset": sample_preset,
-                "sut_source": launch_spec.sut_source_cfg or {},
-                "is_official_main": False,
-                "is_sweep": context.is_sweep,
-                "update_kit": False,
-            },
-            suite_ctx,
-        )
     except Exception:
+        # Only configuration generation is known to be strictly before spawn.
         shutil.rmtree(batch_dir, ignore_errors=True)
         raise
+    merged_env = {**(context.extra_env or {}), **extra_env}
+    suite_ctx = DailyRunLaunchContext(
+        bench=context.bench,
+        kit=context.kit,
+        sut=context.sut,
+        triggered_by=context.triggered_by,
+        trigger_source=SOURCE_PROFILE_SUITE,
+        credential=merged_env.get("API_KEY") or context.credential,
+        is_sweep=context.is_sweep,
+        deadline_at=context.deadline_at,
+        task_root=context.task_root,
+        suite_config=suite_yml,
+        extra_env=merged_env,
+        batch_id=batch_dir.name,
+        allow_local_sut=launch_spec.allow_local_sut or context.allow_local_sut,
+    )
+    return _spawn_batch(
+        batch_dir,
+        {
+            "targets": target_ids,
+            "deadline_at": context.deadline_at,
+            "sampling_preset": sample_preset,
+            "sut_source": launch_spec.sut_source_cfg or {},
+            "is_official_main": False,
+            "is_sweep": context.is_sweep,
+            "update_kit": False,
+        },
+        suite_ctx,
+    )
 
 
-def stop_daily_run(reports_root: Path) -> dict[str, Any]:
-    """Send SIGTERM to an active daily suite process group."""
+def stop_daily_run(
+    reports_root: Path, batch_id: str, *, instance_id: str | None = None
+) -> dict[str, Any]:
+    """Apply a stop to the observed instance only, serialized with launch and removal."""
     root = Path(reports_root).resolve()
-    live = daily_live.get_daily_run_status(root)
-    if not live["active"]:
-        raise ConflictError("当前没有正在运行的每日例行批次")
-    pid = live.get("pid")
-    if isinstance(pid, int) and pid > 0:
+    with file_lock(root / ".daily-launch.lock"):
+        live = daily_live.get_daily_run_status(root)
+        stale = instance_id is not None and instance_id != live["instance_id"]
+        if not batch_id or live["batch_id"] != batch_id or stale:
+            raise ConflictError("评测批次已变更，请刷新后再试")
+        result = {"stopping": True, "batch_id": batch_id}
+        if live["status"] == "stopping":
+            return result
+        if not live["can_stop"]:
+            raise ConflictError("当前批次不处于可停止状态")
+        path = root / daily_live.STATE_FILENAME
+        state = task_store.read_json(path)
+        if state.get("status") == "starting":
+            state = task_store.read_json(root / ".daily-spawn.json")
+        if not task_store.process_matches(state):
+            raise ConflictError("评测进程已退出或变更")
         try:
-            os.killpg(pid, signal.SIGTERM)
-        except OSError:
-            with contextlib.suppress(OSError):
-                os.kill(pid, signal.SIGTERM)
-    state_path = root / daily_live.STATE_FILENAME
-    if state_path.is_file():
-        state = json.loads(state_path.read_text(encoding="utf-8"))
-        state["status"] = "stopping"
-        state["stop_requested_at"] = task_store.now_iso()
-        atomic_write_json(state_path, state)
-    return {"stopping": True, "batch_id": live.get("batch_id", "")}
+            os.killpg(state["pid"], signal.SIGTERM)
+        except OSError as exc:
+            raise ConflictError("未能停止评测进程，请刷新状态") from exc
+        atomic_write_json(
+            path, {**state, "status": "stopping", "stop_requested_at": task_store.now_iso()}
+        )
+        return result
 
 
 def _cleanup_batch_mirror_tasks(task_root: Path | None, batch_id: str) -> list[str]:
@@ -463,6 +390,13 @@ def _cleanup_batch_mirror_tasks(task_root: Path | None, batch_id: str) -> list[s
         return []
     removed: list[str] = []
     for tfile in sorted(root.glob("*/task.json")):
+        folder = tfile.parent
+        if (
+            folder.is_symlink()
+            or tfile.is_symlink()
+            or not task_store.TASK_ID_RE.fullmatch(folder.name)
+        ):
+            continue
         try:
             doc = json.loads(tfile.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -471,9 +405,15 @@ def _cleanup_batch_mirror_tasks(task_root: Path | None, batch_id: str) -> list[s
             continue
         if str(doc.get("daily_batch_id") or "").strip() != batch_id:
             continue
-        folder = tfile.parent.resolve()
-        if folder.is_relative_to(root) and folder != root:
-            shutil.rmtree(folder, ignore_errors=True)
+        if doc.get("id", folder.name) != folder.name:
+            continue
+        try:
+            shutil.rmtree(folder)
+        except OSError:
+            logging.getLogger(__name__).warning(
+                "Cannot remove mirror %s", folder.name, exc_info=True
+            )
+        else:
             removed.append(folder.name)
     return removed
 
@@ -490,18 +430,22 @@ def delete_daily_batch(
     if not daily_index.DATE_DIR_RE.fullmatch(batch_id):
         raise FileNotFoundError("日评批次不存在")
     root = Path(reports_root).resolve()
-    live = daily_live.get_daily_run_status(root)
-    if live["active"] and live.get("batch_id") == batch_id:
-        raise ConflictError("运行中的日评批次不可删除，请先停止")
-    target = (root / batch_id).resolve()
-    if not target.is_relative_to(root) or not target.is_dir():
-        raise FileNotFoundError("日评批次不存在")
-    detail = daily_index.get_daily_run_detail(root, batch_id)
-    if detail.get("is_official_main") and confirm_batch_id != batch_id:
-        raise ValueError("删除确认批次 ID 不匹配")
-    with file_lock(root / daily_live.LOCK_FILENAME):
-        shutil.rmtree(target)
-    deleted_mirror_tasks = _cleanup_batch_mirror_tasks(task_root, batch_id)
+    with file_lock(root / ".daily-launch.lock"):
+        live = daily_live.get_daily_run_status(root)
+        uncertain = not live["batch_id"] or live["phase"] == "unknown"
+        if live["active"] and (live["batch_id"] == batch_id or uncertain):
+            raise ConflictError("批次正在运行或清理中，暂不可删除")
+        target = root / batch_id
+        if target.is_symlink() or not target.is_dir():
+            raise FileNotFoundError("日评批次不存在")
+        detail = daily_index.get_daily_run_detail(root, batch_id)
+        if detail.get("is_official_main") and confirm_batch_id != batch_id:
+            raise ValueError("删除确认批次 ID 不匹配")
+        if any(task_store.is_file_locked_ro(path) for path in target.glob("*/.daily-run.lock")):
+            raise ConflictError("批次仍有评测目标在运行")
+        with file_lock(root / daily_live.LOCK_FILENAME):
+            shutil.rmtree(target)
+        deleted_mirror_tasks = _cleanup_batch_mirror_tasks(task_root, batch_id)
     if on_trend_invalidate is not None:
         on_trend_invalidate(root)
     return {

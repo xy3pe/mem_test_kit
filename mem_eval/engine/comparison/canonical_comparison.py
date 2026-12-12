@@ -140,7 +140,7 @@ def _build_group_rows(
     for key in sorted(indexed):
         audited_groups = {
             arm.name: (
-                audited_query_costs[arm.name].get("by_group", {}).get(key[:3])
+                (audited_query_costs[arm.name] or {}).get("by_group", {}).get(key[:3])
                 if isinstance(audited_query_costs[arm.name], Mapping)
                 else None
             )

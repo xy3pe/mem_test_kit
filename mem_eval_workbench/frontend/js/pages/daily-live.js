@@ -9,6 +9,9 @@ export function renderDailyLiveBar(status) {
     preflight: "环境预检中",
     running: `${liveInfo.tagLabel}运行中`,
     reporting: "汇总报告生成中",
+    stopping: "正在停止，等待进程退出",
+    finalizing: "正在生成报告并清理环境",
+    unknown: "正在核对进程状态",
   };
   const phaseTxt = phaseLabels[status.phase] || `${liveInfo.tagLabel}运行中`;
   const src = status.sut_source || {};
@@ -67,7 +70,7 @@ export function renderDailyLiveBar(status) {
         ${srcTxt ? `<span class="branch-pill${status.is_official_main ? " official" : ""}">${escapeHTML(srcTxt)}</span>` : ""}
       </div>
       <div class="actions">
-        ${status.can_stop ? '<button type="button" id="daily-stop-btn" class="danger-btn">优雅停止</button>' : '<span class="muted">由定时任务 / CLI 启动</span>'}
+        ${status.can_stop ? '<button type="button" id="daily-stop-btn" class="danger-btn">优雅停止</button>' : ''}
       </div>
     </div>
     <div class="daily-live-meta">

@@ -5,6 +5,11 @@ from __future__ import annotations
 from pydantic import BaseModel, ConfigDict, Field
 
 
+class DailyStopRequest(BaseModel):
+    batch_id: str = Field(min_length=1)
+    instance_id: str = Field(min_length=1)
+
+
 class DailyRunStartRequest(BaseModel):
     """Payload for manually triggering a daily evaluation suite batch."""
 

@@ -13,6 +13,7 @@ from mem_eval_workbench.reporting.formatters import (
     fmt_num,
     fmt_pct,
     fmt_ret_cache_label,
+    retrieval_sort_key,
     row_ret_ms,
     row_user_e2e_s,
     tok_actual_val,
@@ -304,9 +305,7 @@ def render_section5_html(
         if multi_cutoff
         else s5["questions"]
     ) or s5["questions"]
-    top_slow = sorted(
-        pool, key=lambda r: row_ret_ms(r) if row_ret_ms(r) is not None else -1.0, reverse=True
-    )[:10]
+    top_slow = sorted(pool, key=retrieval_sort_key, reverse=True)[:10]
     if not top_slow:
         return profile_html, sec5_sum, '<p class="note">暂无逐题耗时记录。</p>'
     trs_list: list[str] = []

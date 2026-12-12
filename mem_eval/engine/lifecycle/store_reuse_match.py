@@ -234,10 +234,9 @@ def _validate_observer(value: Any) -> Mapping[str, Any]:
     extractions = observer.get("extractions")
     retrievals = observer.get("retrievals")
     stages = observer.get("stages")
-    arrays_valid = (
+    if not (
         isinstance(extractions, list) and isinstance(retrievals, list) and isinstance(stages, list)
-    )
-    if not arrays_valid:
+    ):
         raise MemoryStoreReuseError(
             "source observer extractions, retrievals, and stages must be arrays"
         )

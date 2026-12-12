@@ -152,7 +152,7 @@ export function renderSuiteRows(b, availTargets, opts = {}) {
   if (b.has_summary) suiteActions.push(`<a href="${escapeHTML(b.summary_url)}" target="_blank" rel="noopener noreferrer">汇总对比 ↗</a>`);
   suiteActions.push(`<a href="#/suite/${encodeURIComponent(b.batch_id)}">详情</a>`);
   if (b.active && b.can_stop) {
-    suiteActions.push(`<button type="button" class="btn-sm danger-btn" data-stop-suite="${escapeHTML(b.batch_id)}" data-suite-kind="${escapeHTML(info.tagLabel)}">优雅停止</button>`);
+    suiteActions.push(`<button type="button" class="btn-sm danger-btn" data-stop-suite="${escapeHTML(b.batch_id)}" data-instance-id="${escapeHTML(b.instance_id || "")}" data-suite-kind="${escapeHTML(info.tagLabel)}">优雅停止</button>`);
   } else if (!b.active) {
     suiteActions.push(
       `<button type="button" class="link-btn danger-link" data-delete-suite="${escapeHTML(b.batch_id)}" data-suite-label="${escapeHTML(info.fullTitle || info.title)}" data-protected-formal="${isProtectedFormal ? "1" : "0"}" data-completed-targets="${Number(b.completed_targets || 0)}" data-total-targets="${Number(b.total_targets || 0)}">删除</button>`,
@@ -208,7 +208,7 @@ export function renderStandaloneRow(t, opts = {}) {
     actions.push(`<a href="${escapeHTML(b.diff_url)}" target="_blank" rel="noopener noreferrer" title="对比最新正式日评 ${escapeHTML(b.date)} ${escapeHTML(b.config_group)}">对比日评 Diff ↗</a>`);
   }
   if (hasStorage(t)) actions.push(storageLink(t.id));
-  if (t.status !== "running" && t.status !== "queued") {
+  if (!["running", "queued", "stopping"].includes(t.status)) {
     actions.push(`<button type="button" class="link-btn danger-link" data-delete-task="${escapeHTML(t.id)}" data-task-name="${escapeHTML(t.config.name)}">删除</button>`);
   }
   const metaParts = [sampleLabel(t.config.sample, state.settings.samples), `Top ${t.config.cutoff}`];

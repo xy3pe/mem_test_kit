@@ -1,7 +1,7 @@
 // In-memory + sessionStorage stale-while-revalidate view cache.
 
 export const viewCache = new Map();
-export const SESSION_CACHE_PREFIX = "mem_eval.vc.v1:";
+export const SESSION_CACHE_PREFIX = "mem_eval.vc.v2:";
 export const SESSION_DEFAULTS_KEY = "mem_eval.defaults.v2";
 const SESSION_PERSIST_KEYS = new Set(["tasks", "daily-reports", "profiles"]);
 
@@ -22,17 +22,23 @@ export function shouldPersistCacheKey(key) {
   );
 }
 
+function remember(key, entry) {
+  viewCache.delete(key);
+  viewCache.set(key, entry);
+  if (viewCache.size > 32) viewCache.delete(viewCache.keys().next().value);
+  return entry;
+}
+
 export function readViewCache(key, storageOverride) {
-  if (viewCache.has(key)) return viewCache.get(key);
+  if (viewCache.has(key)) return remember(key, viewCache.get(key));
   if (shouldPersistCacheKey(key)) {
     const storage = getStorage(storageOverride);
     try {
       const raw = storage?.getItem(SESSION_CACHE_PREFIX + key);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === "object" && "value" in parsed && typeof parsed.sig === "string") {
-          viewCache.set(key, parsed);
-          return parsed;
+        if (parsed && typeof parsed === "object" && "value" in parsed && Number.isFinite(parsed.at)) {
+          return remember(key, { ...parsed, sig: JSON.stringify(parsed.value) });
         }
       }
     } catch { /* ignore corrupt or unavailable storage */ }
@@ -43,11 +49,11 @@ export function readViewCache(key, storageOverride) {
 export function writeViewCache(key, value, storageOverride) {
   const sig = JSON.stringify(value);
   const entry = { value, at: Date.now(), sig };
-  viewCache.set(key, entry);
+  remember(key, entry);
   if (shouldPersistCacheKey(key)) {
     const storage = getStorage(storageOverride);
     try {
-      storage?.setItem(SESSION_CACHE_PREFIX + key, JSON.stringify(entry));
+      storage?.setItem(SESSION_CACHE_PREFIX + key, `{"at":${entry.at},"value":${sig}}`);
     } catch { /* ignore quota exceeded */ }
   }
   return entry;

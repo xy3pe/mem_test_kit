@@ -269,7 +269,13 @@ def render_daily_summary_html(summary: Mapping[str, Any]) -> str:
             (f"{doc['selection_group_count']} 个样本集", "neutral"),
         ],
     )
-    summary_js = load_report_asset("daily_summary.js")
+    summary_js = (
+        load_report_asset("table_rows.js")
+        + "\n"
+        + load_report_asset("comparison_rows.js")
+        + "\n"
+        + load_report_asset("daily_summary.js")
+    )
     heading = "任务报告对比" if tasks else "多对象评测横向对比汇总"
     sha_short = escape(str(doc.get("summary_content_sha256", ""))[:12])
     return (

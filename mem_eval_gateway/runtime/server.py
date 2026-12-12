@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any
+from typing import Any, cast
 from urllib.parse import parse_qs, urlsplit
 
 from mem_eval_gateway.shared import (
@@ -74,6 +74,11 @@ class GatewayHTTPServer(ThreadingHTTPServer):
 class GatewayRequestHandler(BaseHTTPRequestHandler):
     """Provider-neutral HTTP listener over one GatewayRuntime."""
 
+    @property
+    def request_headers(self) -> Mapping[str, str]:
+        """Keep HTTPMessage's case-insensitive lookup and duplicate-header semantics."""
+        return cast(Mapping[str, str], self.headers)
+
     protocol_version = "HTTP/1.1"
     server_version = "MemEvalGateway/2.0"
 
@@ -117,17 +122,17 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(200 if health["ready"] else 503, health, scheduler_reason="health")
                 return
             if path == "/metrics":
-                authorize_runtime(self.runtime, self.headers)
+                authorize_runtime(self.runtime, self.request_headers)
                 self._send_json(200, self.runtime.snapshot(), scheduler_reason="metrics")
                 return
             raise GatewayError(404, "not_found", "not_found", "route not found")
         except GatewayError as exc:
-            self.runtime.record_local_error(exc, self.headers)
+            self.runtime.record_local_error(exc, self.request_headers)
             self._send_error(exc)
         except (BrokenPipeError, ConnectionResetError):
             return
         except Exception as exc:  # noqa: BLE001
-            self.runtime.record_unexpected_error(exc, self.headers)
+            self.runtime.record_unexpected_error(exc, self.request_headers)
             self._send_error(
                 GatewayError(
                     500,
@@ -141,7 +146,7 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
         """Handle authenticated admin and business forwarding POST routes."""
         split = urlsplit(self.path)
         try:
-            authorize_runtime(self.runtime, self.headers)
+            authorize_runtime(self.runtime, self.request_headers)
             if split.path == "/metrics/reset":
                 self.runtime.reset_metrics()
                 self._send_json(200, {"ok": True}, scheduler_reason="metrics_reset")
@@ -163,17 +168,19 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
             if split.path == self.business_path:
                 body = read_business_body(self)
                 estimated_tokens = self.estimate_tokens(body)
-                result = self.runtime.forward(body, self.headers, estimated_tokens=estimated_tokens)
+                result = self.runtime.forward(
+                    body, self.request_headers, estimated_tokens=estimated_tokens
+                )
                 self._send_upstream(result)
                 return
             raise GatewayError(404, "not_found", "not_found", "route not found")
         except GatewayError as exc:
-            self.runtime.record_local_error(exc, self.headers)
+            self.runtime.record_local_error(exc, self.request_headers)
             self._send_error(exc)
         except (BrokenPipeError, ConnectionResetError):
             return
         except Exception as exc:  # noqa: BLE001
-            self.runtime.record_unexpected_error(exc, self.headers)
+            self.runtime.record_unexpected_error(exc, self.request_headers)
             self._send_error(
                 GatewayError(
                     500,

@@ -136,7 +136,7 @@ def interpreter_info(bench: Path, profile: str, *, kit_root: Path | None = None)
         info = ConfigParser(interpolation=None)
         try:
             info.read_string("[venv]\n" + cfg.read_text(encoding="utf-8", errors="replace"))
-            version = info["venv"].get("version_info") or info["venv"].get("version", "")
+            version = info["venv"].get("version_info") or info["venv"].get("version") or ""
         except (ConfigParserError, OSError):
             version = ""
     return {

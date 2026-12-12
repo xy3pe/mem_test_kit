@@ -13,6 +13,7 @@ from mem_eval_workbench.reporting.formatters import (
     fmt_pct,
     fmt_ret_cache_label,
     md_table,
+    retrieval_sort_key,
     row_ret_ms,
     row_user_e2e_s,
     tok_actual_val,
@@ -106,7 +107,7 @@ def render_s4_s5_s6_md(
     dur_sum = s5["summary"]["by_stage_seconds"]
     top_slow = sorted(
         s5.get("questions") or (),
-        key=lambda r: row_ret_ms(r) if row_ret_ms(r) is not None else -1.0,
+        key=retrieval_sort_key,
         reverse=True,
     )[:10]
     lc, ec = s6["llm_cache"], s6["embedding_cache"]

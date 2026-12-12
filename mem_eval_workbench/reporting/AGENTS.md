@@ -22,3 +22,4 @@
 - 所有写盘统一经 `mem_eval.common.atomic_io.atomic_write_text(..., mode=0o644)` 原子落盘且禁用 `NaN`/`Infinity`（`allow_nan=False`）。
 - 所有外部输入、题干、模型作答、配置值与内嵌 JSON 均须经过 HTML 转义或 `safe_json_for_script`（防止 `</script>` 与 XSS 注入）。
 - 规模红线：每个生产 `.py <= 550` 行，每个 `.css <= 380` 行，每个 `.js <= 420` 行。
+- 单目标、汇总和 Diff 报告首屏最多渲染 25 道题。其余行用 `theme.encode_table_rows` 编码，由内嵌的 `assets/table_rows.js` 按页还原。筛选、定位、排序和导出须覆盖全部匹配行，离线打开无需请求额外文件。

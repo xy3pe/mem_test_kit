@@ -62,11 +62,9 @@ def task_catalog(root: Path) -> list[dict[str, Any]]:
         if cfg.get("subject_id", "agent_memory") != "agent_memory" or task.get("status") == "draft":
             continue
         resolved_src = (
-            task.get("sut_source_resolved")
-            if isinstance(task.get("sut_source_resolved"), dict)
-            else {}
+            task["sut_source_resolved"] if isinstance(task.get("sut_source_resolved"), dict) else {}
         )
-        cfg_src = cfg.get("sut_source") if isinstance(cfg.get("sut_source"), dict) else {}
+        cfg_src = cfg["sut_source"] if isinstance(cfg.get("sut_source"), dict) else {}
         rows.append(
             {
                 "id": task["id"],

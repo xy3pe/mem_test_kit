@@ -8,6 +8,7 @@ from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime
+from time import monotonic
 
 from mem_eval.common.contracts.benchmark import SelectedBenchmarkBundle
 from mem_eval.storage.evaluation_jobs import (
@@ -123,12 +124,15 @@ class HistoryQueryWorkerPool:
         self.should_stop = config.should_stop
         self.on_job_finished = config.on_job_finished
         self._stop = threading.Event()
+        self._ready = threading.Condition()
+        self._next_poll = 0.0
         self._lock = threading.Lock()
         self._claimed = 0
         self._succeeded = 0
         self._failed = 0
         self._blocked = 0
         self._errors = 0
+        self._failure: Exception | None = None
 
     def _record(self, status: str) -> None:
         with self._lock:
@@ -151,7 +155,7 @@ class HistoryQueryWorkerPool:
         renewal_error: list[BaseException] = []
 
         def renew_loop() -> None:
-            interval = max(0.1, self.lease_seconds / 3.0)
+            interval = self.lease_seconds / 3.0
             while not renew_stop.wait(interval):
                 try:
                     self.scheduler.renew(job, lease_seconds=self.lease_seconds)
@@ -170,6 +174,8 @@ class HistoryQueryWorkerPool:
             status = outcome if isinstance(outcome, str) else outcome.status
             if status not in {"succeeded", "failed", "blocked"}:
                 raise ValueError(f"invalid worker outcome: {status}")
+            if renewal_error:
+                raise EvaluationJobError("lease renewal failed") from renewal_error[-1]
             self.scheduler.finish(job, status=status)
             self._notify_finished(job, status)
         except EvaluationJobError:
@@ -197,18 +203,48 @@ class HistoryQueryWorkerPool:
             renewal.join(timeout=1.0)
 
     def _run(self, index: int) -> None:
+        try:
+            self._drain(index)
+        except Exception as exc:
+            with self._lock:
+                if self._failure is None:
+                    self._failure = exc
+            self.stop()
+
+    def _drain(self, index: int) -> None:
         worker_id = f"{self.scheduler.run_id}:history-query:{index}:{threading.get_ident()}"
         while not self._stop.is_set():
             if self.should_stop is not None and self.should_stop():
                 return
-            job = self.scheduler.claim(worker_id, lease_seconds=self.lease_seconds)
-            if job is None:
-                snapshot = self.scheduler.status()
-                if snapshot.running == 0:
+            # SQLite serializes writes. Let just one waiter probe a saturated queue.
+            with self._ready:
+                delay = self._next_poll - monotonic()
+                if delay > 0:
+                    self._ready.wait(delay)
+                    continue
+                if self._stop.is_set():
                     return
-                self._stop.wait(self.poll_seconds)
-                continue
-            self._execute_job(worker_id, job)
+                job = self.scheduler.claim(worker_id, lease_seconds=self.lease_seconds)
+                if job is None:
+                    snapshot = self.scheduler.status()
+                    if snapshot.terminal:
+                        self._stop.set()
+                        self._ready.notify_all()
+                        return
+                    if not snapshot.running:
+                        # A dependency may have finished between claim and snapshot.
+                        job = self.scheduler.claim(worker_id, lease_seconds=self.lease_seconds)
+                        if job is None and self.scheduler.status() == snapshot:
+                            raise EvaluationJobError("queued jobs have no runnable dependencies")
+                    if job is None:
+                        self._next_poll = monotonic() + self.poll_seconds
+                        continue
+            try:
+                self._execute_job(worker_id, job)
+            finally:
+                with self._ready:
+                    self._next_poll = 0.0
+                    self._ready.notify_all()
 
     def run(self) -> HistoryQueryWorkerResult:
         """Start worker threads and wait for all ready jobs to complete."""
@@ -226,6 +262,8 @@ class HistoryQueryWorkerPool:
         for thread in threads:
             thread.join()
         with self._lock:
+            if self._failure is not None:
+                raise self._failure
             return HistoryQueryWorkerResult(
                 claimed=self._claimed,
                 succeeded=self._succeeded,
@@ -237,6 +275,8 @@ class HistoryQueryWorkerPool:
     def stop(self) -> None:
         """Request workers to exit once their in-flight job completes."""
         self._stop.set()
+        with self._ready:
+            self._ready.notify_all()
 
 
 __all__ = [

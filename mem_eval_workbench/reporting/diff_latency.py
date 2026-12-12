@@ -157,21 +157,17 @@ def _build_write_latency_section(
     head_lp = (h_s5.get("latency_profile") or {}).get("write") or {}
     base_mode = str(base_lp.get("write_mode") or "unknown")
     head_mode = str(head_lp.get("write_mode") or "unknown")
-    b_ack = base_lp.get("add_ack_ms") if isinstance(base_lp.get("add_ack_ms"), Mapping) else {}
-    h_ack = head_lp.get("add_ack_ms") if isinstance(head_lp.get("add_ack_ms"), Mapping) else {}
-    b_ready = (
-        base_lp.get("add_ready_ms") if isinstance(base_lp.get("add_ready_ms"), Mapping) else {}
-    )
-    h_ready = (
-        head_lp.get("add_ready_ms") if isinstance(head_lp.get("add_ready_ms"), Mapping) else {}
-    )
+    b_ack = base_lp["add_ack_ms"] if isinstance(base_lp.get("add_ack_ms"), Mapping) else {}
+    h_ack = head_lp["add_ack_ms"] if isinstance(head_lp.get("add_ack_ms"), Mapping) else {}
+    b_ready = base_lp["add_ready_ms"] if isinstance(base_lp.get("add_ready_ms"), Mapping) else {}
+    h_ready = head_lp["add_ready_ms"] if isinstance(head_lp.get("add_ready_ms"), Mapping) else {}
     b_eff = (
-        base_lp.get("effective_turn_ms")
+        base_lp["effective_turn_ms"]
         if isinstance(base_lp.get("effective_turn_ms"), Mapping)
         else {}
     )
     h_eff = (
-        head_lp.get("effective_turn_ms")
+        head_lp["effective_turn_ms"]
         if isinstance(head_lp.get("effective_turn_ms"), Mapping)
         else {}
     )

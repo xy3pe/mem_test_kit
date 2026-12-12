@@ -38,6 +38,9 @@ REMOTE_SCRIPT = _load_remote_script()
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default=DEFAULT_HOST, help="SSH host")
+    parser.add_argument(
+        "--python", default="", help="Remote interpreter path for a shared virtualenv"
+    )
     parser.add_argument("--kit", default=DEFAULT_KIT, help="remote kit root")
     parser.add_argument("--window-hours", type=float, default=24.0)
     parser.add_argument("--timeout", type=float, default=30.0)
@@ -214,8 +217,10 @@ def print_report(data: dict[str, Any]) -> None:
     print(f"audit last_age_seconds={format_value(audit_age)}")
 
 
-def build_remote_command(kit: str, window_hours: float, config: str, result: str) -> str:
-    python = Path(kit) / "work" / ".venv" / "bin" / "python"
+def build_remote_command(
+    kit: str, window_hours: float, config: str, result: str, *, interpreter: str = ""
+) -> str:
+    python = Path(interpreter) if interpreter else Path(kit) / ".venv" / "bin" / "python"
     return " ".join(
         [
             shlex.quote(str(python)),
@@ -232,7 +237,9 @@ def main() -> int:
     args = parse_args()
     if args.window_hours <= 0:
         raise SystemExit("--window-hours must be positive")
-    remote_command = build_remote_command(args.kit, args.window_hours, args.config, args.result)
+    remote_command = build_remote_command(
+        args.kit, args.window_hours, args.config, args.result, interpreter=args.python
+    )
     try:
         process = subprocess.run(
             ["ssh", args.host, remote_command],

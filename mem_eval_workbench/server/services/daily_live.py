@@ -5,9 +5,8 @@ from __future__ import annotations
 import json
 import os
 import re
-import sqlite3
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
@@ -16,8 +15,12 @@ from typing import Any
 from mem_eval.common.repo_url import short_repo_label
 from mem_eval.common.timefmt import SHANGHAI_TZ
 from mem_eval_workbench.daily.routine_origin import batch_origin
-from mem_eval_workbench.reporting.migrations import is_report_official_main, is_smoke_run
 from mem_eval_workbench.server.services import task_store
+from mem_eval_workbench.server.services.job_progress import read_job_progress
+from mem_eval_workbench.server.services.report_projection import (
+    extract_report_fields,
+    read_daily_report_summary,
+)
 
 STATE_FILENAME = ".daily-trigger-state.json"
 LOCK_FILENAME = ".daily-trigger.lock"
@@ -69,86 +72,7 @@ def compute_remaining_seconds(
     return max(0, int(candidate.timestamp() - now_ts))
 
 
-@lru_cache(maxsize=512)
-def _cached_job_progress(
-    db_str: str, mtime_ns: int, size: int, wal_mtime_ns: int, wal_size: int
-) -> dict[str, dict[str, int]]:
-    del mtime_ns, size, wal_mtime_ns, wal_size
-    counts: dict[str, dict[str, int]] = {}
-    try:
-        conn = sqlite3.connect(f"file:{db_str}?mode=ro", uri=True, timeout=0.5)
-        try:
-            cur = conn.execute(
-                "SELECT kind, status, COUNT(*) FROM evaluation_jobs GROUP BY kind, status"
-            )
-            for kind, status, cnt in cur.fetchall():
-                bucket = counts.setdefault(str(kind), {"total": 0, "succeeded": 0, "running": 0})
-                val = int(cnt)
-                bucket[str(status)] = bucket.get(str(status), 0) + val
-                bucket["total"] += val
-        finally:
-            conn.close()
-    except sqlite3.Error:
-        return {}
-    return counts
-
-
-def read_job_progress(run_dir: Path) -> dict[str, dict[str, int]]:
-    """Inspect SQLite ``evaluation_jobs`` progress counters under ``runtime/run_store.sqlite3``."""
-    db_path = Path(run_dir) / "runtime" / "run_store.sqlite3"
-    try:
-        st = db_path.stat()
-    except OSError:
-        return {}
-    try:
-        wst = db_path.with_name(f"{db_path.name}-wal").stat()
-        wal_sig = (wst.st_mtime_ns, wst.st_size)
-    except OSError:
-        wal_sig = (0, 0)
-    cached = _cached_job_progress(
-        str(db_path.resolve()), st.st_mtime_ns, st.st_size, wal_sig[0], wal_sig[1]
-    )
-    return {k: dict(v) for k, v in cached.items()}
-
-
-def normalize_cache_section(sec6: Mapping[str, Any] | None) -> dict[str, Any]:
-    """Normalize report section 6 cache stats into UI-expected ``{llm, embedding}`` shape."""
-    if not isinstance(sec6, Mapping) or not sec6:
-        return {}
-    out: dict[str, Any] = {}
-    llm_c = sec6.get("llm_cache") if isinstance(sec6.get("llm_cache"), Mapping) else {}
-    if llm_c.get("hit_rate_percent") is not None:
-        out["llm"] = {
-            "hits": int(llm_c.get("hits") or 0),
-            "total": int(llm_c.get("lookups") or llm_c.get("total") or 0),
-            "hit_rate_percent": float(llm_c["hit_rate_percent"]),
-        }
-    emb_c = sec6.get("embedding_cache") if isinstance(sec6.get("embedding_cache"), Mapping) else {}
-    rate = (
-        emb_c.get("item_hit_rate_percent")
-        if emb_c.get("item_hit_rate_percent") is not None
-        else emb_c.get("hit_rate_percent")
-    )
-    if rate is not None:
-        out["embedding"] = {
-            "hits": int(emb_c.get("item_hits") or emb_c.get("hits") or 0),
-            "total": int(emb_c.get("item_lookups") or emb_c.get("lookups") or 0),
-            "hit_rate_percent": float(rate),
-        }
-    return out
-
-
-def read_cache_summary(run_dir: Path) -> dict[str, Any]:
-    """Read normalized cache hit summary from a finished report if present."""
-    report = _read_json_safe(Path(run_dir) / "daily_eval_report.json")
-    if isinstance(report, Mapping):
-        sec6 = report.get("6_cache_hit_rate_stats") or report.get("6_cache_and_transport_summary")
-        if isinstance(sec6, Mapping):
-            return normalize_cache_section(sec6)
-    return {}
-
-
-def aggregate_cache(targets: list[Mapping[str, Any]]) -> dict[str, Any]:
+def aggregate_cache(targets: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """Aggregate LLM and embedding cache hit counters across a list of target payloads."""
     lh = lt = eh = et = 0
     for target in targets:
@@ -171,102 +95,6 @@ def aggregate_cache(targets: list[Mapping[str, Any]]) -> dict[str, Any]:
     return out
 
 
-def _extract_report_fields(
-    report: Mapping[str, Any] | None,
-    spec_doc: Mapping[str, Any],
-    tdir_name: str,
-) -> dict[str, Any]:
-    s1 = (report.get("1_test_subject") or {}) if isinstance(report, Mapping) else {}
-    s2 = (report.get("2_config_group") or {}) if isinstance(report, Mapping) else {}
-    s3 = (
-        (report.get("3_question_results_and_accuracy") or {}) if isinstance(report, Mapping) else {}
-    )
-    s5 = (report.get("5_question_duration_by_stage") or {}) if isinstance(report, Mapping) else {}
-    acc = (
-        s3.get("overall_accuracy")
-        if isinstance(s3, Mapping) and isinstance(s3.get("overall_accuracy"), Mapping)
-        else {}
-    )
-    lp = (
-        s5.get("latency_profile")
-        if isinstance(s5, Mapping) and isinstance(s5.get("latency_profile"), Mapping)
-        else {}
-    )
-    sel = (
-        s1.get("selection")
-        if isinstance(s1, Mapping) and isinstance(s1.get("selection"), Mapping)
-        else {}
-    )
-    spec_subj = spec_doc.get("subject") if isinstance(spec_doc.get("subject"), Mapping) else {}
-    spec_cg = (
-        spec_doc.get("config_group") if isinstance(spec_doc.get("config_group"), Mapping) else {}
-    )
-    prof_meta = (
-        s2.get("profile_metadata")
-        if isinstance(s2.get("profile_metadata"), Mapping)
-        else (
-            spec_cg.get("profile_metadata")
-            if isinstance(spec_cg.get("profile_metadata"), Mapping)
-            else {}
-        )
-    )
-    subject_id = str(s1.get("subject_id") or spec_subj.get("subject_id") or "")
-    subject_name = str(s1.get("subject_name") or spec_subj.get("subject_name") or tdir_name)
-    config_group = str(s2.get("config_group") or spec_cg.get("name") or "")
-    repo_url = str(
-        s1.get("sut_repo") or s1.get("repository") or spec_subj.get("repository") or ""
-    ).strip()
-    sut_ref = str(s1.get("ref") or s1.get("sut_branch") or spec_subj.get("ref") or "").strip()
-    sut_mr = str(s1.get("sut_mr") or spec_subj.get("sut_mr") or "").strip()
-    commit = str(s1.get("commit") or spec_subj.get("commit") or "")[:12]
-    selection_key = str((sel or {}).get("selection_key") or "")
-    planned = acc.get("planned_questions") if isinstance(acc, Mapping) else None
-    succeeded = acc.get("succeeded_questions") if isinstance(acc, Mapping) else None
-    score = acc.get("overall_mean_score_percent") if isinstance(acc, Mapping) else None
-    sec6 = (
-        (report.get("6_cache_hit_rate_stats") or report.get("6_cache_and_transport_summary"))
-        if isinstance(report, Mapping)
-        else None
-    )
-    official = bool(is_report_official_main(s1)) if s1 else True
-    smoke = bool(
-        is_smoke_run(
-            selection_key=selection_key,
-            run_dir_name=tdir_name,
-            planned_questions=planned,
-        )
-    )
-    return {
-        "target_id": str(spec_doc.get("target_id") or tdir_name),
-        "subject_id": subject_id,
-        "subject_name": subject_name,
-        "config_group": config_group,
-        "repository": repo_url,
-        "repo_label": short_repo_label(repo_url) if repo_url else "",
-        "sut_ref": sut_ref,
-        "sut_mr": sut_mr,
-        "commit": commit,
-        "selection_key": selection_key,
-        "cutoff": (
-            s2.get("primary_cutoff") or s3.get("primary_cutoff") or spec_cg.get("primary_cutoff")
-        ),
-        "score": score,
-        "planned": planned,
-        "succeeded": succeeded,
-        "ret_p50_ms": ((lp.get("retrieval") or {}).get("net_ms") or {}).get("p50"),
-        "ret_p95_ms": ((lp.get("retrieval") or {}).get("net_ms") or {}).get("p95"),
-        "write_p50_ms": ((lp.get("write") or {}).get("add_ack_ms") or {}).get("p50"),
-        "e2e_p50_s": ((lp.get("user_e2e") or {}).get("net_seconds") or {}).get("p50"),
-        "cache": normalize_cache_section(sec6),
-        "is_official_main": official,
-        "is_smoke": smoke,
-        "is_formal_daily": bool(official and not smoke),
-        "profile_id": str((prof_meta or {}).get("system_profile_id") or ""),
-        "report_started_at": str(s1.get("started_at") or s1.get("generated_at") or ""),
-        "report_finished_at": str(s1.get("finished_at") or s1.get("generated_at") or ""),
-    }
-
-
 @lru_cache(maxsize=512)
 def _cached_report_extracted(
     report_str: str,
@@ -275,10 +103,10 @@ def _cached_report_extracted(
     tdir_name: str,
 ) -> dict[str, Any] | None:
     del mtime_ns, size
-    report = _read_json_safe(Path(report_str))
+    report = read_daily_report_summary(Path(report_str))
     if not isinstance(report, Mapping):
         return None
-    return _extract_report_fields(report, {}, tdir_name)
+    return extract_report_fields(report, {}, tdir_name)
 
 
 def _resolve_target_state(
@@ -352,7 +180,7 @@ def inspect_target_dir(
     fields = (
         dict(cached_fields)
         if cached_fields is not None
-        else _extract_report_fields(None, spec_map, tdir.name)
+        else extract_report_fields(None, spec_map, tdir.name)
     )
     if index_entry:
         if fields["planned"] is None and index_entry.get("planned_questions") is not None:
@@ -468,14 +296,29 @@ def get_daily_run_status(
     lock_held = task_store.is_file_locked_ro(root / LOCK_FILENAME) or task_store.is_file_locked_ro(
         root / ".daily-suite.lock"
     )
-    pid_live = task_store.pid_alive(state_dict.get("pid"))
-    active = bool(state_dict.get("status") == "running" and (lock_held or pid_live))
+    if state_dict.get("status") == "starting":
+        receipt = _read_json_safe(root / ".daily-spawn.json")
+        if isinstance(receipt, dict) and receipt.get("instance_id") == state_dict.get(
+            "instance_id"
+        ):
+            state_dict = receipt
+    pid_live = task_store.process_matches(state_dict)
+    phase = str(state_dict.get("status") or "idle")
+    if lock_held and not pid_live and phase not in {"stopping", "finalizing", "starting"}:
+        phase = "unknown"
+    active = lock_held or pid_live or phase == "starting"
     batch_id = str(state_dict.get("batch_id") or "")
-    log_path = Path(state_dict["log_path"]) if state_dict.get("log_path") else None
+    if Path(batch_id).name != batch_id or batch_id == "..":
+        batch_id = ""
+    log_path = None
     targets: list[dict[str, Any]] = []
-    if batch_id and (root / batch_id).is_dir():
-        for sub in sorted((root / batch_id).iterdir(), key=lambda p: p.name):
-            if sub.is_dir() and not sub.name.startswith("."):
+    batch_dir = root / batch_id
+    if batch_id and not batch_dir.is_symlink() and batch_dir.is_dir():
+        log = batch_dir / "daily-trigger.log"
+        if not log.is_symlink():
+            log_path = log
+        for sub in sorted(batch_dir.iterdir(), key=lambda p: p.name):
+            if sub.is_dir() and not sub.is_symlink() and not sub.name.startswith("."):
                 targets.append(inspect_target_dir(sub, suite_active=active, batch_id=batch_id))
     started_at = str(state_dict.get("started_at") or "")
     deadline_at = str(state_dict.get("deadline_at") or "")
@@ -486,13 +329,14 @@ def get_daily_run_status(
         if (active and deadline_at)
         else None
     )
-    status_val = "running" if active else str(state_dict.get("status") or "idle")
+    status_val = phase if active else "idle"
     routine_plan, routine_trigger = batch_origin(state_dict) if state_dict else ("", "")
     payload: dict[str, Any] = {
         "active": active,
         "status": status_val,
-        "phase": "running" if active else status_val,
-        "can_stop": bool(active and state_dict.get("pid")),
+        "phase": status_val,
+        "instance_id": state_dict.get("instance_id") or state_dict.get("started_at") or "",
+        "can_stop": bool(pid_live and phase == "running"),
         "batch_id": batch_id,
         "pid": state_dict.get("pid") if active else None,
         "started_at": started_at,
@@ -523,9 +367,7 @@ def resolve_batch_sut_source(
     targets: list[dict[str, Any]],
 ) -> dict[str, str]:
     """Assemble normalized ``sut_source`` metadata for a daily batch summary."""
-    meta_src = (
-        suite_meta.get("sut_source") if isinstance(suite_meta.get("sut_source"), Mapping) else {}
-    )
+    meta_src = suite_meta["sut_source"] if isinstance(suite_meta.get("sut_source"), Mapping) else {}
     agent_targets = [t for t in targets if t.get("subject_id") == "agent_memory"]
     src_t = agent_targets[0] if agent_targets else (targets[0] if targets else {})
     repo_url = str(

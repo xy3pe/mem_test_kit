@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import os
 import signal
 import subprocess
@@ -10,11 +9,11 @@ import sys
 from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field
-from functools import lru_cache
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from mem_eval.common.atomic_io import file_lock
 from mem_eval_workbench.server.config import default_kit_root
 from mem_eval_workbench.server.errors import ConflictError
 from mem_eval_workbench.server.services import daily_live
@@ -25,6 +24,7 @@ from mem_eval_workbench.server.services import system_profiles as sp_svc
 from mem_eval_workbench.server.services import task_config as tcfg
 from mem_eval_workbench.server.services import task_store as store
 from mem_eval_workbench.server.services.profile_store import normalize_slug
+from mem_eval_workbench.server.services.report_projection import task_report_summary
 
 config_from_json = tcfg.config_from_json
 default_task_config = tcfg.default_task_config
@@ -186,47 +186,16 @@ def save_task(
         return task
 
 
-@lru_cache(maxsize=512)
-def _cached_report_summary(
-    report_str: str,
-    mtime_ns: int,
-    size: int,
-) -> tuple[Any, Any, Any] | None:
-    del mtime_ns, size
-    try:
-        report = store.read_json(Path(report_str))
-    except (OSError, ValueError):
-        return None
-    sec3 = report.get("3_question_results_and_accuracy") or {}
-    acc = sec3.get("overall_accuracy") if isinstance(sec3, Mapping) else {}
-    if not isinstance(acc, Mapping):
-        return None
-    return (
-        acc.get("overall_mean_score_percent"),
-        acc.get("planned_questions"),
-        acc.get("succeeded_questions"),
-    )
-
-
-def inspect_task(folder: Path, *, reports_root: Path | None = None) -> dict[str, Any]:
+def inspect_task(
+    folder: Path, *, reports_root: Path | None = None, snapshot: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """Read and reconcile live task status, progress, and report score."""
     del reports_root
-    task = store.read_task(folder)
-    report_path = Path(folder) / "run" / "daily_eval_report.json"
-    try:
-        st = report_path.stat()
-    except OSError:
-        st = None
-    if st is not None:
-        task["has_report"] = True
-        summary = _cached_report_summary(str(report_path.resolve()), st.st_mtime_ns, st.st_size)
-        if summary is not None:
-            score, planned, completed = summary
-            task["score"] = score
-            if planned is not None:
-                task["planned"] = planned
-            if completed is not None:
-                task["completed"] = completed
+    task = store.read_task(folder, check_report=False) if snapshot is None else dict(snapshot)
+    summary = task_report_summary(folder)
+    task["has_report"] = summary is not None
+    if summary is not None:
+        task["score"], task["planned"], task["completed"] = summary
     if task.get("status") in {"running", "queued", "stopping"}:
         jobs = daily_live.read_job_progress(Path(folder) / "run")
         if jobs:
@@ -234,42 +203,42 @@ def inspect_task(folder: Path, *, reports_root: Path | None = None) -> dict[str,
             qe = jobs.get("query_eval")
             if isinstance(qe, Mapping) and qe.get("succeeded") is not None:
                 task["completed"] = int(qe["succeeded"])
-    if task.get("status") in {"running", "queued"}:
-        lock_file = Path(folder) / "task.lock"
-        alive = store.pid_alive(task.get("pid")) or store.is_file_locked_ro(lock_file)
-        if not alive:
-            task["status"] = "succeeded" if task.get("has_report") else "failed"
-            task.setdefault("ended", store.now_iso())
-            with contextlib.suppress(OSError):
-                store.write_json(Path(folder) / "task.json", task)
+        if not store.task_busy(folder, task) and not task.get("daily_batch_id"):
+            task["status"] = "stopped" if task["status"] == "stopping" else "failed"
+            task["recovery_reason"] = "进程已退出，缺少执行终态"
     return task
 
 
 def stop_task(folder: Path) -> dict[str, Any]:
-    """Send SIGTERM to a running task worker and mark stopping."""
-    task = store.read_task(folder)
-    if task.get("status") not in {"running", "queued"}:
-        raise ConflictError("当前任务未处于运行状态")
-    pid = task.get("pid")
-    if isinstance(pid, int) and pid > 0:
+    """Serialize stop with worker startup and terminal state publication."""
+    with file_lock(folder.parent / ".launch.lock"):
+        task = store.read_task(folder)
+        if task.get("status") == "stopping":
+            return task
+        if task.get("status") not in {"running", "queued"} or not store.process_matches(task):
+            raise ConflictError("当前任务未处于运行状态")
         try:
-            os.killpg(pid, signal.SIGTERM)
-        except OSError:
-            with contextlib.suppress(OSError):
-                os.kill(pid, signal.SIGTERM)
-    task["status"] = "stopping"
-    task["stop_requested_at"] = store.now_iso()
-    store.write_json(Path(folder) / "task.json", task)
-    return task
+            os.killpg(task["pid"], signal.SIGTERM)
+        except OSError as exc:
+            raise ConflictError("未能停止任务，请刷新状态") from exc
+        task["status"] = "stopping"
+        task["stop_requested_at"] = store.now_iso()
+        store.write_json(folder / "task.json", task)
+        return task
 
 
 def start_task(folder: Path, options: TaskStartOptions) -> dict[str, Any]:
-    """Start a task worker subprocess for ``folder``."""
-    root = Path(folder).parent
-    limit = options.max_concurrent
-    if limit > 0 and store.active_running_count(root, exclude_id=folder.name) >= limit:
-        raise ConflictError(f"当前运行任务数已达上限（{limit}），请稍后再试")
-    store.check_external_port_conflicts(root, options.config, exclude_id=folder.name)
+    """Reserve quota and ports atomically, through publication of the PID."""
+    root = folder.parent
+    with file_lock(root / ".launch.lock"):
+        limit = options.max_concurrent
+        if limit > 0 and store.active_running_count(root, exclude_id=folder.name) >= limit:
+            raise ConflictError(f"当前运行任务数已达上限（{limit}），请稍后再试")
+        store.check_external_port_conflicts(root, options.config, exclude_id=folder.name)
+        return _start_reserved(folder, options)
+
+
+def _start_reserved(folder: Path, options: TaskStartOptions) -> dict[str, Any]:
     with store.lock_task(folder):
         task = store.read_task(folder)
         if task.get("status") != "draft":
@@ -280,6 +249,21 @@ def start_task(folder: Path, options: TaskStartOptions) -> dict[str, Any]:
         task["sut_revision"] = options.revision
         task["planned"] = sampling.sample_count(options.config["sample"], kit=options.kit)
         store.write_json(Path(folder) / "task.json", task)
+    try:
+        proc = _spawn_worker(folder, options)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        task["status"] = "draft"
+        task.pop("started", None)
+        store.write_json(folder / "task.json", task)
+        raise
+    task["pid_start"] = store.process_stamp(proc.pid)
+    task["pid"] = proc.pid
+    task["status"] = "running"
+    store.write_json(Path(folder) / "task.json", task)
+    return task
+
+
+def _spawn_worker(folder: Path, options: TaskStartOptions) -> subprocess.Popen[bytes]:
     env = dict(os.environ)
     key_overrides = service_key_env_overrides(options.key, options.service_keys)
     if options.explicit_api_key_override and key_overrides.get("API_KEY"):
@@ -305,17 +289,13 @@ def start_task(folder: Path, options: TaskStartOptions) -> dict[str, Any]:
     ]
     log_path = Path(folder) / "execution.log"
     with log_path.open("ab") as log_fh:
-        proc = subprocess.Popen(
+        return subprocess.Popen(
             cmd,
             stdout=log_fh,
             stderr=subprocess.STDOUT,
             env=env,
             start_new_session=True,
         )
-    task["pid"] = proc.pid
-    task["status"] = "running"
-    store.write_json(Path(folder) / "task.json", task)
-    return task
 
 
 def launch_from_profile(root: Path, options: ProfileLaunchOptions) -> dict[str, Any]:
@@ -407,7 +387,7 @@ def list_task_reports(folder: Path) -> dict[str, Any]:
                 "url": f"/reports/{tid}/daily_eval_report.{ext}",
                 "size": cand.stat().st_size,
             }
-    return {"task_id": tid, "has_report": "json" in files, "files": files}
+    return {"task_id": tid, "has_report": task_report_summary(folder) is not None, "files": files}
 
 
 def sut_revision(sut: Path) -> str:

@@ -85,10 +85,14 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
         f"整轮耗时 {fmt_num(s1.get('total_wall_seconds'), digits=2)} 秒",
         f"生成时间 {doc['generated_at']}",
     ]
-    report_js = load_report_asset("daily_report.js")
+    report_js = load_report_asset("table_rows.js") + "\n" + load_report_asset("daily_report.js")
     console_js = load_report_asset("daily_report_console.js")
+    label = {"daily": "工作日日评", "weekly_locomo": "LoCoMo 周评"}.get(
+        str(s1.get("routine_plan") or doc.get("routine_plan") or ""),
+        "对比实验" if s1.get("trigger_source") == "profile_suite" else "评测报告",
+    )
     page_title = (
-        f"每日评测报告 · {escape(s1['subject_name'])}（{escape(s2['config_group'])}）"
+        f"{label} · {escape(s1['subject_name'])}（{escape(s2['config_group'])}）"
         f"· {escape(s1['run_date'])}"
     )
     sha_short = escape(str(doc.get("report_content_sha256", ""))[:12])
@@ -101,6 +105,9 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
 {THEME_INIT_SCRIPT}
 <style>
 {REPORT_THEME_CSS}
+main > details {{ border-bottom: 1px solid var(--line); }}
+main > details > summary {{ cursor:pointer; font-size:15px; font-weight:600; padding:10px 0; }}
+main > details:target {{ scroll-margin-top:80px; }}
 </style>
 {DAILY_QUESTION_LAYOUT}
 </head>
@@ -108,7 +115,7 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
 {topbar_html}
 <main>
 <header class="page-head">
-  <div class="eyebrow">每日评测报告 · {escape(s1["run_date"])}</div>
+  <div class="eyebrow">{label} · {escape(s1["run_date"])}</div>
   <h1>{escape(s1["subject_name"])}（{escape(s2["config_group"])}）</h1>
   <p class="meta">{escape(" · ".join(meta_parts))}</p>
   <nav>
@@ -121,8 +128,8 @@ def render_daily_report_html(report: Mapping[str, Any]) -> str:
   </nav>
 </header>
 {cards_html}
-<section id="s1"><h2>1. 测试对象</h2>{sec1}</section>
-<section id="s2"><h2>2. 配置组</h2>{sec2}</section>
+<details id="s1"><summary>1. 测试对象</summary>{sec1}</details>
+<details id="s2"><summary>2. 配置组</summary>{sec2}</details>
 <section id="s3"><h2>3. 每道题的结果与总正确率（主评 Top {s3["primary_cutoff"]}）</h2>
   <h3>总览指标</h3>{sec3_ov}
   {sec3_cutoff}

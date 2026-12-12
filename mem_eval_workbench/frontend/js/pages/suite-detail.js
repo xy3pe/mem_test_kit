@@ -1,4 +1,5 @@
 // Daily / comparison / sweep batch detail page (#/suite/:batchId).
+import { refreshMarkup } from "../core/refresh.js";
 import { api, getDefaults } from "../core/api.js";
 import { readViewCache, writeViewCache } from "../core/cache.js";
 import { applyProgressWidths, badge, btn, confirmModal, empty, header, metric, notify, storageLink } from "../core/dom.js";
@@ -109,7 +110,7 @@ export async function suiteDetailPage(batchId, gen, defaultsP, opts = {}) {
     ? `<section class="panel"><details class="daily-live-log"${savedLogState.open ? " open" : ""}><summary>运行日志尾部（最新 40 行）</summary><pre>${escapeHTML(b.log_tail)}</pre></details></section>`
     : "";
 
-  main.innerHTML =
+  const markup =
     header(info.fullTitle || info.title, subText, actionsHtml, `批次 ${b.batch_id}`) +
     `<div class="metrics">${metric("批次状态", statusLabels[b.status] || b.status)}${metric("目标进度", `${b.completed_targets} / ${b.total_targets}`)}${metric("主基线均分", percent(b.primary_score))}${elapsedMetric}</div>
      <section class="panel"><div class="rowhead"><h2>批次信息</h2>${badge(b)}</div><dl class="meta">
@@ -125,6 +126,8 @@ export async function suiteDetailPage(batchId, gen, defaultsP, opts = {}) {
        ${targetRowsHtml ? `<div class="tablewrap"><table><thead><tr><th>目标对象 / 配置组</th><th class="col-fit">状态</th><th class="col-fit">进度</th><th class="col-fit col-center">均分</th><th class="col-fit num">检索 P50/P95</th><th class="col-fit num">写入 P50</th><th class="col-fit num">E2E P50</th><th class="col-fit num">缓存命中</th><th class="col-fit col-actions">报告与操作</th></tr></thead><tbody>${targetRowsHtml}</tbody></table></div>` : empty("该批次尚无目标执行记录")}
      </section>
      ${archivedSection}${logSection}`;
+  if (opts.fresh || opts.prefetched) refreshMarkup(main, markup);
+  else main.innerHTML = markup;
   applyProgressWidths(main);
 
   const stopBtn = main.querySelector("#suite-stop");
@@ -138,7 +141,7 @@ export async function suiteDetailPage(batchId, gen, defaultsP, opts = {}) {
       });
       if (!ok) return;
       stopBtn.disabled = true;
-      try { await api("/api/daily/runs/stop", {}); notify("已发送优雅停止信号，正在生成阶段报告并清理临时容器"); triggerRoute(); }
+      try { await api("/api/daily/runs/stop", { batch_id: b.batch_id, instance_id: b.instance_id }); notify("已发送优雅停止信号，正在生成阶段报告并清理临时容器"); triggerRoute(); }
       catch (err) { notify(`停止失败：${err.message}`); stopBtn.disabled = false; }
     };
   }
@@ -175,10 +178,10 @@ export async function suiteDetailPage(batchId, gen, defaultsP, opts = {}) {
   }
   const archivedDetails = main.querySelector("#suite-archived-details");
   if (archivedDetails) {
-    archivedDetails.addEventListener("toggle", () => {
+    archivedDetails.ontoggle = () => {
       if (archivedDetails.open) state.suiteArchivedOpen.add(batchId);
       else state.suiteArchivedOpen.delete(batchId);
-    });
+    };
   }
   const logDetails = main.querySelector(".daily-live-log");
   const logPre = logDetails?.querySelector("pre");

@@ -11,7 +11,7 @@ import tempfile
 import time
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, cast
 from urllib.parse import urlsplit
 
 import yaml
@@ -174,7 +174,13 @@ def freeze_selection(
     """Materialize and freeze canonical dataset selection into ``manifest_path``."""
     cfg = yaml.safe_load(sampling_path.read_text(encoding="utf-8"))
     raw = _collect_raw_input_hashes(paths, cfg)
-    registry = build_daily_source_registry(paths, raw, longmemeval_granularity=granularity)
+    if granularity not in {"turn", "session", "dialogue_turn"}:
+        raise ValueError("Invalid LongMemEval granularity")
+    registry = build_daily_source_registry(
+        paths,
+        raw,
+        longmemeval_granularity=cast(Literal["turn", "dialogue_turn", "session"], granularity),
+    )
     selections = materialize_sampling_config(cfg, registry)
     targeted_qids = extract_targeted_query_ids(cfg)
     if not selections:

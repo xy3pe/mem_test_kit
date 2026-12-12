@@ -6,7 +6,7 @@ import math
 import re
 from collections.abc import Mapping, Sequence
 from html import escape
-from typing import Any
+from typing import Any, TypeGuard
 
 from mem_eval.common.repo_url import short_repo_label
 from mem_eval.metrics.latency_stats import is_finite_number
@@ -100,12 +100,12 @@ def as_dict(value: Any) -> Mapping[str, Any]:
     return value if isinstance(value, Mapping) else {}
 
 
-def is_strict_int(value: Any) -> bool:
+def is_strict_int(value: Any) -> TypeGuard[int]:
     """Return True for non-boolean integers."""
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def is_strict_number(value: Any) -> bool:
+def is_strict_number(value: Any) -> TypeGuard[int | float]:
     """Return True for finite non-boolean numeric values."""
     return is_finite_number(value)
 
@@ -378,6 +378,11 @@ def row_ret_ms(drow: Mapping[str, Any] | None) -> float | None:
     if is_finite_number(st.get("retrieval")):
         return float(st["retrieval"]) * 1000.0
     return None
+
+
+def retrieval_sort_key(row: Mapping[str, Any]) -> float:
+    elapsed = row_ret_ms(row)
+    return elapsed if elapsed is not None else -1.0
 
 
 def row_user_e2e_s(drow: Mapping[str, Any] | None) -> float | None:

@@ -7,7 +7,7 @@ from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 CACHE_HIT_RATE_DIFF_WARN_THRESHOLD = 0.05
 
@@ -84,11 +84,11 @@ class ArmReport:
         return self._require_mapping("extra")
 
 
-def is_plain_int(value: object) -> bool:
+def is_plain_int(value: object) -> TypeGuard[int]:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def is_real_number(value: object) -> bool:
+def is_real_number(value: object) -> TypeGuard[int | float]:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
@@ -238,7 +238,7 @@ def _add_query_cost(target: dict[str, Any], row: Mapping[str, Any]) -> None:
         target["upstream_requests"] += 1
     elapsed = row.get("elapsed_ms")
     if is_real_number(elapsed):
-        elapsed_f = float(elapsed)  # type: ignore[arg-type]
+        elapsed_f = float(elapsed)
         target["latency_ms_sum"] += elapsed_f
         if is_upstream:
             target["upstream_latency_ms_sum"] += elapsed_f
@@ -255,10 +255,10 @@ def _add_query_usage(target: dict[str, Any], usage: object, *, is_upstream: bool
         target["missing_usage"] += 1
         return
     total_raw = usage.get("total_tokens")
-    total = int(total_raw) if is_plain_int(total_raw) else int(prompt) + int(completion)  # type: ignore[arg-type]
+    total = int(total_raw) if is_plain_int(total_raw) else int(prompt) + int(completion)
     for prefix in ("", "upstream_") if is_upstream else ("",):
-        target[f"{prefix}prompt_tokens"] += int(prompt)  # type: ignore[arg-type]
-        target[f"{prefix}completion_tokens"] += int(completion)  # type: ignore[arg-type]
+        target[f"{prefix}prompt_tokens"] += int(prompt)
+        target[f"{prefix}completion_tokens"] += int(completion)
         target[f"{prefix}total_tokens"] += total
 
 
@@ -472,7 +472,7 @@ def compute_delta(current: Mapping[str, Any], previous: Mapping[str, Any]) -> di
         before = previous.get(name)
         after = current.get(name)
         if is_real_number(before) and is_real_number(after):
-            values[name] = float(after) - float(before)  # type: ignore[arg-type]
+            values[name] = float(after) - float(before)
     values["latency_comparability"] = latency_comparability(
         previous.get("cache_hit_rate"),
         current.get("cache_hit_rate"),

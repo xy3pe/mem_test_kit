@@ -94,5 +94,45 @@ class HistoryQuerySchedulerTests(unittest.TestCase):
             self.assertTrue(scheduler.status().terminal)
 
 
+def test_idle_workers_share_one_poll_and_wake_when_history_finishes(tmp_path: Path) -> None:
+    import time
+    from unittest.mock import patch
+
+    store = RunStore(tmp_path / "run.sqlite3")
+    store.register_run("run-1", "a" * 64, "deploy", "1", now=NOW)
+    scheduler = HistoryQueryScheduler("run-1", EvaluationJobStore(store))
+    scheduler.enqueue_bundle(_selected_bundle(), now=NOW)
+
+    def execute(job: EvaluationJob) -> str:
+        time.sleep(0.08)
+        return "succeeded"
+
+    with patch.object(scheduler, "claim", wraps=scheduler.claim) as claim:
+        result = HistoryQueryWorkerPool(
+            scheduler,
+            execute,
+            HistoryQueryPoolConfig(workers=12, lease_seconds=30, poll_seconds=0.02),
+        ).run()
+    assert result.succeeded == 3
+    assert claim.call_count < 35, "idle workers must coalesce their SQLite polls"
+
+
+def test_claim_error_reaches_pool_caller(tmp_path: Path) -> None:
+    from unittest.mock import patch
+
+    import pytest
+
+    store = RunStore(tmp_path / "run.sqlite3")
+    scheduler = HistoryQueryScheduler("run-1", EvaluationJobStore(store))
+    pool = HistoryQueryWorkerPool(
+        scheduler, lambda job: "succeeded", HistoryQueryPoolConfig(workers=2, lease_seconds=30)
+    )
+    with (
+        patch.object(scheduler, "claim", side_effect=OSError("disk failure")),
+        pytest.raises(OSError, match="disk failure"),
+    ):
+        pool.run()
+
+
 if __name__ == "__main__":
     unittest.main()

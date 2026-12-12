@@ -305,8 +305,8 @@ def _strip_llm_section(llm_section: dict[str, Any]) -> dict[str, Any]:
 def _strip_construction_memory_api(memory_api: Mapping[str, Any]) -> dict[str, Any]:
     """Project ``memory_api`` down to construction-only semantics."""
     doc = deepcopy(dict(memory_api))
-    for section in _READ_PATH_SECTIONS:
-        doc.pop(section, None)
+    for key in _READ_PATH_SECTIONS:
+        doc.pop(key, None)
     if isinstance(doc.get("globals"), dict):
         doc["globals"] = _strip_globals_section(doc["globals"])
     if isinstance(doc.get("llm"), dict):

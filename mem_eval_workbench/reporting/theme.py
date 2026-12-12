@@ -62,7 +62,7 @@ TASK_FAMILY_LABELS: dict[str, str] = {
 
 def sanitize_json_value(value: Any) -> Any:
     """Recursively replace non-finite float values (NaN/Inf) with None for strict JSON."""
-    if isinstance(value, bool) or value is None:
+    if value is None or isinstance(value, (str, int)):
         return value
     if isinstance(value, float):
         return value if math.isfinite(value) else None
@@ -88,6 +88,29 @@ def safe_json_for_script(obj: Any) -> str:
         .replace("\u2028", "\\u2028")
         .replace("\u2029", "\\u2029")
     )
+
+
+def encode_table_rows(records: Sequence[Mapping[str, Any]]) -> str:
+    """Store repeated markup once per table. Values are already HTML-escaped by renderers."""
+    tags: dict[str, int] = {}
+
+    def segments(markup: str) -> list[str | int]:
+        chunks: list[str | int] = []
+        for part in re.split(r"(<[^>]+>)", markup):
+            if part.startswith("<"):
+                chunks.append(tags.setdefault(part, len(tags)))
+            elif part:
+                chunks.append(part)
+        return chunks
+
+    rows = [
+        {
+            key: segments(value) if key in {"row", "html", "detail"} else value
+            for key, value in item.items()
+        }
+        for item in records
+    ]
+    return safe_json_for_script({"tags": list(tags), "rows": rows})
 
 
 def render_topbar_html(

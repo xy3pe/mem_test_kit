@@ -1,0 +1,195 @@
+// Fully intercepted browser fixtures. No listening port, model or live workbench required.
+const assert = require("node:assert/strict");
+const {execFileSync} = require("node:child_process");
+const {readFile} = require("node:fs/promises");
+const path = require("node:path");
+const test = require("node:test");
+const {chromium} = require("playwright");
+
+const root = path.resolve(__dirname, "../../..");
+const frontend = path.join(root, "mem_eval_workbench/frontend");
+const origin = "http://workbench.invalid";
+const batch = "2026-12-12_10-09-53";
+const python = source => execFileSync(process.env.PYTHON_BIN || "python", ["-c", source], {
+  cwd: root, encoding: "utf8", maxBuffer: 4 * 1024 * 1024,
+});
+
+let browser;
+let fixtures;
+test.before(async () => {
+  fixtures = JSON.parse(python(`
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from fastapi.testclient import TestClient
+from mem_eval_workbench.server import WorkbenchConfig, create_app
+with TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    reports = root / "bench" / "reports"
+    reports.mkdir(parents=True)
+    (root / "sut").mkdir()
+    config = WorkbenchConfig(bench=root / "bench", sut=root / "sut", root=root / "tasks",
+                             daily_reports=reports, enable_scheduler=False)
+    with TestClient(create_app(config)) as client:
+        print(json.dumps({url: client.get(url).raise_for_status().json() for url in
+                          ("/api/defaults", "/api/routine-plans", "/api/system-profiles")}))
+`));
+  browser = await chromium.launch({channel: process.env.PLAYWRIGHT_CHANNEL || "chrome"});
+});
+test.after(() => browser?.close());
+
+async function openPage(t, width = 1440) {
+  const page = await browser.newPage({viewport: {width, height: 900}, serviceWorkers: "block"});
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.setDefaultTimeout(12000);
+  t.after(async () => {
+    await page.close();
+    assert.deepEqual(errors, []);
+  });
+  return page;
+}
+
+async function workbench(t, width, routeName) {
+  const page = await openPage(t, width);
+  let succeeded = 1;
+  const reports = ["a", "b"].map(letter => ({
+    id: letter.repeat(32), config: {name: letter, sample: "mini", cutoff: 50},
+    status: "succeeded", has_report: true,
+  }));
+  await page.route("**/*", route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin || route.request().method() !== "GET") return route.abort();
+    const key = url.pathname;
+    if (key === "/") return route.fulfill({path: path.join(frontend, "index.html")});
+    if (key.startsWith("/static/")) return route.fulfill({path: path.join(frontend, key.slice(8))});
+    if (key === "/api/tasks") return route.fulfill({json: reports});
+    const target = {
+      run_dir: batch + "/baseline", subject_name: "Agent Memory", is_running: true,
+      status: "running", planned: 100, succeeded, jobs: {query_eval: {total: 100, succeeded}},
+    };
+    const active = {active: true, batch_id: batch, targets: [target], status: "running"};
+    const suite = {...active, kind: "weekly_routine", completed_targets: 0, total_targets: 1, report_count: 0};
+    if (key === "/api/daily/runs") return route.fulfill({json: {runs: [suite], active}});
+    if (key === "/api/daily/runs/active") return route.fulfill({json: active});
+    if (Object.hasOwn(fixtures, key)) return route.fulfill({json: fixtures[key]});
+    return route.fulfill({status: 404, json: {}});
+  });
+  await page.goto(origin + "/#/" + routeName);
+  return {page, advance: () => { succeeded = 37; }};
+}
+
+for (const expanded of [false, true]) {
+  test(`live progress preserves focus and report selection (schedule expanded=${expanded})`, async t => {
+    const {page, advance} = await workbench(t, 1440, expanded ? "tasks?schedule=1" : "tasks");
+    const progress = page.locator(".tree-live-row");
+    await progress.getByText("1/100", {exact: true}).waitFor();
+    await page.locator("#compare-mode-toggle").click();
+    const baseline = page.locator('[data-compare="task:' + "a".repeat(32) + '"]');
+    await baseline.check();
+    const table = await page.locator(".task-table").elementHandle();
+    const filter = page.getByRole("button", {name: "隐藏失败"});
+    await filter.focus();
+    advance();
+    await progress.getByText("37/100", {exact: true}).waitFor();
+    assert.ok(await filter.evaluate(el => document.activeElement === el), "polling moved keyboard focus");
+    assert.ok(await table.evaluate(el => el.isConnected), "polling replaced the task table");
+    assert.ok(await baseline.isChecked(), "polling discarded the selected report");
+  });
+}
+
+test("mobile task search has room for a meaningful query", async t => {
+  const {page} = await workbench(t, 390, "tasks");
+  const search = page.getByRole("searchbox", {name: "搜索任务或批次"});
+  const bounds = await search.boundingBox();
+  assert.ok(bounds.width >= 180, `search width was ${bounds.width}px`);
+});
+
+test("all subject filters fit on the narrow launch page", async t => {
+  const {page} = await workbench(t, 320, "launch");
+  await page.locator("#launch-profile-list .launch-profile-card").first().waitFor();
+  const right = await page.locator("#launch-subj-pills button").last().evaluate(el => el.getBoundingClientRect().right);
+  assert.ok(right <= 321, `last filter ends at ${right}px on a 320px viewport`);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+});
+
+test("offline question paging, sorting, filtering and CSV operate on all matching rows", async t => {
+  const page = await openPage(t);
+  await page.context().setOffline(true);
+  const html = python(`
+from tests.unit.mem_eval_workbench.reporting.test_daily_report import _sample_run_data
+from mem_eval_workbench.reporting.daily_report import build_daily_report, render_daily_report_html
+report = build_daily_report(_sample_run_data(), generated_at="2026-12-01T00:00:00+08:00")
+report["1_test_subject"]["selection"]["question_count"] = 60
+section = report["3_question_results_and_accuracy"]
+source = section["questions"][0]
+section["questions"] = [
+    dict(source, index=i, query_id=f"fixture-{i:02d}", score=(60-i)/60,
+         question=("selected" if i % 2 == 0 else "excluded") + f" question {i}")
+    for i in range(1, 61)
+]
+print(render_daily_report_html(report))
+`);
+  await page.setContent(html);
+  const rows = page.locator("#q-detail-table tr.q-row");
+  const visible = page.locator("#q-detail-table tr.q-row:visible");
+  await page.locator("#q-pager-info").getByText(/共 60 条/).waitFor();
+  const initialCount = await rows.count();
+  assert.equal(await visible.count(), 25);
+  await page.locator("#q-next-page").click();
+  assert.equal(await visible.first().getAttribute("data-qid"), "fixture-26");
+  await page.locator("#q-sort").selectOption("score_asc");
+  assert.equal(await visible.first().getAttribute("data-qid"), "fixture-60");
+  await page.locator("#q-search").fill("SELECTED");
+  await page.locator("#q-pager-info").getByText(/共 30 条/).waitFor();
+  await visible.first().locator(".diag-toggle").click();
+  await page.locator(".diag-row:visible").getByText(/selected question 60/).first().waitFor();
+  const downloading = page.waitForEvent("download");
+  await page.locator("#q-export-csv").click();
+  const csv = await readFile(await (await downloading).path(), "utf8");
+  const lines = csv.trimEnd().split(/\r?\n/).slice(1);
+  const ids = lines.map(line => line.match(/fixture-\d+/)?.[0]);
+  assert.deepEqual(ids, Array.from({length: 30}, (_, i) => "fixture-" + String(60 - i * 2).padStart(2, "0")));
+  assert.equal(initialCount, 25, "off-screen questions should not create live DOM rows");
+});
+
+test("offline comparisons page all changed questions and find off-page IDs", async t => {
+  const page = await openPage(t);
+  await page.context().setOffline(true);
+  const [diff, summary] = JSON.parse(python(`
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from tests.unit.mem_eval_workbench.reporting.test_daily_summary import _make_subject_report, _write_json
+from mem_eval_workbench.reporting.summary import build_task_comparison, render_daily_summary_html
+from mem_eval_workbench.reporting.diff import diff_runs, render_daily_diff_html
+with TemporaryDirectory() as tmp:
+    inputs = []
+    for i in (0, 1):
+        ident = ("a" if i else "b") * 32
+        folder = Path(tmp) / ident / "run"
+        rows = [("sample", f"item-{n:03}", "single_fact_recall", float(i), bool(i), "succeeded", "a")
+                for n in range(60)]
+        doc = _make_subject_report(q_outcomes=rows, config_group=f"test-{i}")
+        _write_json(folder / "daily_eval_report.json", doc)
+        (folder / "daily_eval_report.html").write_text("test")
+        inputs.append((ident, f"Test {i}", folder))
+    print(json.dumps([render_daily_diff_html(diff_runs(inputs[0][2],inputs[1][2])),
+                      render_daily_summary_html(build_task_comparison(inputs))], ensure_ascii=False))
+`));
+  for (const [html, table, input, row] of [
+    [diff, "#diff-table", "#diff-search", "tr.q-row"],
+    [summary, "table.diff-table", "[data-diff-search]", "tr.diff-row"],
+  ]) {
+    await page.setContent(html);
+    const grid = page.locator(table).first();
+    await grid.evaluate(el => { el.closest("details").open = true; });
+    const rows = grid.locator(row);
+    assert.equal(await rows.count(), 25);
+    await page.locator(input).first().fill("item-059");
+    await rows.first().getByText("item-059", {exact: true}).first().waitFor();
+    assert.equal(await rows.count(), 1);
+    await rows.first().click();
+    assert.ok(await grid.locator("tr.detail-row, tr.diag-row").first().isVisible());
+  }
+});

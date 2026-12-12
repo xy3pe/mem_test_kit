@@ -12,7 +12,6 @@ from mem_eval.common.atomic_io import atomic_write_json
 from mem_eval.common.contracts.serialization import canonical_sha256
 from mem_eval.engine.launcher.freeze import CANONICAL_CUTOFFS
 from mem_eval.engine.launcher.manifest import (
-    history_from_mapping,
     query_from_mapping,
     query_result_path,
 )
@@ -104,7 +103,7 @@ def _evaluate_cutoff(
     identity = {
         "query_id": eval_ctx["query"].query_id,
         "source_id": eval_ctx["source_id"],
-        "history_id": eval_ctx["history"].history_id,
+        "history_id": eval_ctx["history_id"],
         "canonical_family": eval_ctx["query"].canonical_family,
         "raw_family": eval_ctx["query"].raw_family,
         "context_profile_id": str(eval_ctx["query_payload"]["context_profile_id"]),
@@ -115,7 +114,7 @@ def _evaluate_cutoff(
         with telemetry_scope(
             phase="query_eval",
             source_id=eval_ctx["source_id"],
-            history_id=eval_ctx["history"].history_id,
+            history_id=eval_ctx["history_id"],
             query_id=eval_ctx["query"].query_id,
             top_k=top_k,
         ):
@@ -201,12 +200,12 @@ def query_job(args: Any, *, harness_factory: Callable[..., Any] = EvalHarness) -
     build_payload = load_query_build_payload(
         Path(args.artifact_root), str(history_payload["history"]["history_id"])
     )
-    history = history_from_mapping(history_payload["history"])
+    history_id = str(history_payload["history"]["history_id"])
     scope = runtime_scope(history_payload)
     query = query_from_mapping(query_payload["query"])
     source_id = str(query_payload["source_id"])
     job = validate_job(args.job_file, "query_eval")
-    if job.get("history_id") != history.history_id or job.get("query_id") != query.query_id:
+    if job.get("history_id") != history_id or job.get("query_id") != query.query_id:
         raise ValueError("query job does not match query artifact")
     if build_payload.get("build_mode") == "readonly_reuse":
         if not isinstance(build_payload.get("reuse"), Mapping):
@@ -230,7 +229,7 @@ def query_job(args: Any, *, harness_factory: Callable[..., Any] = EvalHarness) -
     message_filter = question_message_filter(source_id, query.question_time)
     call_context = ModelCallContext.from_environment(
         query_id=query.query_id,
-        metadata={"history_id": history.history_id, "source_id": source_id},
+        metadata={"history_id": history_id, "source_id": source_id},
     )
     search_opts = SUTSearchOptions(
         filters=message_filter,
@@ -244,7 +243,7 @@ def query_job(args: Any, *, harness_factory: Callable[..., Any] = EvalHarness) -
         telemetry_scope(
             phase="retrieval",
             source_id=source_id,
-            history_id=history.history_id,
+            history_id=history_id,
             query_id=query.query_id,
         ),
         model_call_boundary(call_context),
@@ -289,12 +288,13 @@ def query_job(args: Any, *, harness_factory: Callable[..., Any] = EvalHarness) -
         "sessions_by_item": sessions_by_item,
         "outcome": outcome,
         "query": query,
-        "history": history,
+        "history_id": history_id,
         "source_id": source_id,
         "query_payload": query_payload,
         "protocol_id": protocol.protocol_id,
     }
     rows: dict[str, Any] = {}
+    ranked_snapshot = snapshot_value(items)
     for top_k in cutoffs:
         checkpoint = Path(args.output_dir) / f"cutoff-{top_k}.json"
         fingerprint = canonical_sha256(
@@ -303,7 +303,7 @@ def query_job(args: Any, *, harness_factory: Callable[..., Any] = EvalHarness) -
                 "method": args.method_fingerprint,
                 "query": query_payload,
                 "cutoff": top_k,
-                "ranked": snapshot_value(items[:top_k]),
+                "ranked": ranked_snapshot[:top_k],
                 "events": events_by_item[:top_k],
                 "sessions": sessions_by_item[:top_k],
             }
@@ -320,7 +320,6 @@ def query_job(args: Any, *, harness_factory: Callable[..., Any] = EvalHarness) -
         rows[str(top_k)] = row
         atomic_write_json(checkpoint, {"fingerprint": fingerprint, "row": row})
 
-    ranked_snapshot = snapshot_value(items)
     units_by_id = (
         build_payload["units_by_id"]
         if isinstance(build_payload.get("units_by_id"), dict)
@@ -340,7 +339,7 @@ def query_job(args: Any, *, harness_factory: Callable[..., Any] = EvalHarness) -
         {
             "schema_version": 4,
             "query_id": query.query_id,
-            "history_id": history.history_id,
+            "history_id": history_id,
             "extensions": snapshot_value(extensions),
             "cutoffs": rows,
             "retrieved_contexts": retrieved_contexts,
@@ -351,7 +350,7 @@ def query_job(args: Any, *, harness_factory: Callable[..., Any] = EvalHarness) -
         {
             "schema_version": 4,
             "query_id": query.query_id,
-            "history_id": history.history_id,
+            "history_id": history_id,
             "extensions": snapshot_value(extensions),
             "ranked_unit_ids": [item.unit_id for item in items],
             "filters": message_filter,

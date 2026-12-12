@@ -40,19 +40,10 @@
     var pPrev = pager.querySelector('.diff-prev-page');
     var pNext = pager.querySelector('.diff-next-page');
 
+    var records = comparisonRows(table);
     function apply() {
-      var matched = [];
-      table.querySelectorAll('tr.diff-row').forEach(function (row) {
-        var show = true;
-        if (state.cat && row.getAttribute('data-cat') !== state.cat) show = false;
-        if (state.q && (row.getAttribute('data-search') || '').indexOf(state.q) === -1) show = false;
-        if (show) {
-          matched.push(row);
-        } else {
-          row.hidden = true;
-          toggleRow(row, false);
-        }
-      });
+      var matched = records.filter(r => (!state.cat || r.cat === state.cat) &&
+        (!state.q || r.search.includes(state.q)));
       var total = matched.length;
       var ps = state.pageSize;
       var pages = ps > 0 ? Math.max(1, Math.ceil(total / ps)) : 1;
@@ -60,11 +51,7 @@
       if (state.page < 1) state.page = 1;
       var start = ps > 0 ? (state.page - 1) * ps : 0;
       var end = ps > 0 ? start + ps : total;
-      matched.forEach(function (row, idx) {
-        var inPage = idx >= start && idx < end;
-        row.hidden = !inPage;
-        if (!inPage) toggleRow(row, false);
-      });
+      table.tBodies[0].innerHTML = matched.slice(start, end).map(r => r.html).join('');
       var emptyRow = table.querySelector('tr.empty-filter-row');
       if (!emptyRow && table.tBodies[0]) {
         emptyRow = document.createElement('tr');
@@ -74,7 +61,7 @@
         table.tBodies[0].appendChild(emptyRow);
       }
       if (emptyRow) emptyRow.hidden = total > 0;
-      var totalAll = table.querySelectorAll('tr.diff-row').length;
+      var totalAll = records.length;
       pager.style.display = totalAll <= 25 && total <= 25 ? 'none' : 'flex';
       if (pInfo) {
         var lo = total ? start + 1 : 0;

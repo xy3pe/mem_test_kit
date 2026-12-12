@@ -76,7 +76,7 @@ def relay() -> None:
         def send() -> None:
             with suppress(OSError):
                 while True:
-                    block = sys.stdin.buffer.read1(65536)
+                    block = getattr(sys.stdin.buffer, "read1", sys.stdin.buffer.read)(65536)
                     if not block:
                         break
                     peer.sendall(block)
