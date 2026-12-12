@@ -1,55 +1,109 @@
-name: CI Quality Gates
+name: CI
 
 on:
   pull_request:
     branches: [master, main]
   push:
     branches: [master, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  quality-gates:
-    name: Lint, Typecheck, Architecture & Offline Tests
-    # Playwright 1.56.1 provides Chromium dependencies for Ubuntu 24.04.
+  checks:
+    name: ${{ matrix.title }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - stage: static
+            title: Static checks and build
+          - stage: unit
+            title: Unit tests
+          - stage: integration
+            title: Integration tests
+          - stage: jiuwen
+            title: Agent Memory compatibility
+          - stage: browser
+            title: Browser tests
+    env:
+      CI_REPORT_DIR: ${{ github.workspace }}/work/ci-results
+      STAGE: ${{ matrix.stage }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
+
+      - name: Set up Python 3.11 and uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.17"
           python-version: "3.11"
+          enable-cache: true
+          cache-dependency-glob: |
+            uv.lock
+            configs/sut/native-suts.requirements.txt
+          cache-suffix: ${{ matrix.stage }}
 
-      - name: Set up Node.js 20
-        uses: actions/setup-node@v4
+      - name: Verify uv.lock and install dependencies
+        run: uv sync --locked --python 3.11
+
+      - name: Set up Node.js 24
+        if: matrix.stage == 'static' || matrix.stage == 'unit' || matrix.stage == 'browser'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "20"
+          node-version: "24"
 
-      - name: Install uv
-        uses: astral-sh/setup-uv@v5
+      - name: Run ShellCheck
+        if: matrix.stage == 'static'
+        run: shellcheck scripts/check.sh deploy/release.sh .githooks/pre-commit
 
-      - name: Sync locked environment
-        run: uv sync --frozen --python 3.11
-
-      - name: ShellCheck static analysis (CI-only)
+      - name: Install the pinned Agent Memory SDK
+        if: matrix.stage == 'jiuwen'
         run: |
-          set -euo pipefail
-          if command -v shellcheck >/dev/null 2>&1; then
-            shellcheck scripts/check.sh deploy/release.sh .githooks/pre-commit
-          fi
+          sdk=$(grep -Ex 'JiuwenMemory @ git\+https://gitcode\.com/openJiuwen/agent-memory\.git@[0-9a-f]{40}' configs/sut/native-suts.requirements.txt)
+          uv pip install --python .venv/bin/python "$sdk"
+          uv pip check --python .venv/bin/python
 
-      - name: Full offline quality gates (scripts/check.sh --full)
-        run: bash scripts/check.sh --full
+      - name: Install and audit Playwright dependencies
+        if: matrix.stage == 'browser'
+        working-directory: tests/e2e/mem_eval_workbench
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm audit --audit-level=high
+          ./node_modules/.bin/playwright install --with-deps chromium
 
-      - name: Verify workbench and offline report interactions in Chromium
+      - name: Run ${{ matrix.title }}
+        id: tests
         env:
-          PYTHON_BIN: .venv/bin/python
           PLAYWRIGHT_CHANNEL: chromium
+        run: bash scripts/check.sh --stage "$STAGE"
+
+      - name: Build and verify the Python wheel
+        if: matrix.stage == 'static'
         run: |
-          npm install --no-save --no-package-lock playwright@1.56.1
-          npx playwright install --with-deps chromium
-          node --test tests/e2e/mem_eval_workbench/test_workbench_responsiveness.cjs
+          uv build --quiet --wheel --out-dir "$RUNNER_TEMP/dist"
+          .venv/bin/python -m zipfile -t "$RUNNER_TEMP"/dist/*.whl
+
+      - name: Summarize results and verify test completion
+        if: ${{ !cancelled() && (steps.tests.outcome == 'success' || steps.tests.outcome == 'failure') }}
+        run: |
+          .venv/bin/python scripts/ci_summary.py "$STAGE" "$CI_REPORT_DIR" | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
+
+      - name: Upload JUnit reports on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-${{ matrix.stage }}
+          path: work/ci-results/*.xml
+          retention-days: 5
+          if-no-files-found: ignore

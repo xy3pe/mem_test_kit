@@ -31,8 +31,8 @@ class MessageVisibilityTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             question_message_filter("timlmembench_zh", "yesterday")
 
+    @pytest.mark.jiuwen
     def test_replay_excludes_future_messages_with_jiuwen_matcher(self) -> None:
-        pytest.importorskip("jiuwen_memory")
         from jiuwen_memory.common.type_def.filter import normalize
         from jiuwen_memory.common.type_def.memory_filter import matches_memory_unit
 

@@ -63,7 +63,10 @@ bash scripts/check.sh --fast
 # 3. 完整离线门禁（含 integration 测试与 FastAPI TestClient 路由测试）
 bash scripts/check.sh --full
 
-# 4. 启用本地 pre-commit 文档与护栏钩子
+# 4. 单独复现 CI 分组（依赖准备见 README.md）
+bash scripts/check.sh --stage static  # 也可选 unit、integration、jiuwen、browser
+
+# 5. 启用本地 pre-commit 文档与护栏钩子
 git config core.hooksPath .githooks
 ```
 

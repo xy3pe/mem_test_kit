@@ -90,6 +90,34 @@ bash scripts/check.sh --full
 git config core.hooksPath .githooks
 ```
 
+### GitHub Actions
+
+PR 和主分支推送会并行运行五项检查。每项任务的摘要列出通过、失败和跳过数量。任务失败时，已有的 JUnit 文件保留 5 天。可用 `bash scripts/check.sh --stage <分组>` 复现各组的测试部分。
+
+| 分组 | 覆盖范围 |
+| --- | --- |
+| `static` | Shell 与 JS 语法、Ruff、mypy 和架构测试。CI 另跑 ShellCheck 和 wheel 构建校验 |
+| `unit` | Node.js 24 前端单测和基础 Python 单测 |
+| `integration` | 离线集成测试和工作台 API |
+| `jiuwen` | 依赖 Agent Memory SDK 的单元与集成测试 |
+| `browser` | Chromium 下的工作台交互与离线报告布局 |
+
+本地 `--fast` 和 `--full` 不联网安装 SDK。缺少 SDK 时会逐项标记跳过。CI 将这些用例交给独立的 `jiuwen` 任务，安装失败、结果缺失、空报告或跳过都会导致 CI 失败。日志中的 `deselected` 表示该用例由其他分组负责。要在本机单独验证兼容性，可在仓库根目录执行以下命令。
+
+```bash
+UV_PROJECT_ENVIRONMENT=work/ci-jiuwen uv sync --locked --python 3.11
+uv pip install --python work/ci-jiuwen/bin/python "$(grep '^JiuwenMemory @ ' configs/sut/native-suts.requirements.txt)"
+PYTHON_BIN=work/ci-jiuwen/bin/python bash scripts/check.sh --stage jiuwen
+```
+
+浏览器测试只使用本地样例。先安装测试依赖和 Chromium，再执行以下命令。
+
+```bash
+npm ci --prefix tests/e2e/mem_eval_workbench --ignore-scripts
+tests/e2e/mem_eval_workbench/node_modules/.bin/playwright install chromium
+PLAYWRIGHT_CHANNEL=chromium bash scripts/check.sh --stage browser
+```
+
 详细架构与规范请阅读 [AGENTS.md](AGENTS.md)、[全景工程整改设计方案](docs/architecture/engineering-overhaul-design.md) 与 [编码与工程规范](docs/architecture/coding-standards.md)。
 
 ### 定时评测和手动补跑

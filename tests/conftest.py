@@ -13,6 +13,7 @@ import json
 import threading
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from importlib.util import find_spec
 from typing import Any
 
 import pytest
@@ -23,6 +24,14 @@ from mem_eval.common.ports import GatewayResponse
 _AST_RACE_MESSAGE = "AST constructor recursion depth mismatch"
 _AST_PARSE_ATTEMPTS = 4
 _AST_PARSE_LOCK = threading.RLock()
+
+
+def pytest_runtest_setup(item: pytest.Item) -> None:
+    """Keep optional SDK tests collectable even in a minimal offline environment."""
+    if item.get_closest_marker("jiuwen") and find_spec("jiuwen_memory") is None:
+        pytest.skip(
+            "Missing jiuwen_memory SDK. Covered by the Agent Memory compatibility job in CI."
+        )
 
 
 class InMemoryRunStore:

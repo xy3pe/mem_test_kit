@@ -1,135 +1,143 @@
 #!/usr/bin/env bash
-# Local & CI quality gate script.
-# Usage:
-#   bash scripts/check.sh          # fast offline gates (syntax + ruff + mypy + architecture + unit)
-#   bash scripts/check.sh --fast   # alias for default fast offline gates
-#   bash scripts/check.sh --full   # strict full gate (fails closed on missing tools) + integration tests
+# Shared local and CI entry point. Dependency installation is deliberately separate.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
+MODE=fast
+case "${1:---fast}" in
+  --fast) MODE=fast ;;
+  --full) MODE=full ;;
+  --stage)
+    MODE="${2:-}"
+    case "$MODE" in
+      static|unit|integration|jiuwen|browser) ;;
+      *) echo 'Expected --stage static|unit|integration|jiuwen|browser' >&2; exit 2 ;;
+    esac
+    shift ;;
+  *) echo "Unknown argument: $1" >&2; exit 2 ;;
+esac
+if (( $# > 1 )); then echo "Unexpected argument: $2" >&2; exit 2; fi
 
-MODE="fast"
-for arg in "$@"; do
-  case "$arg" in
-    --fast) MODE="fast" ;;
-    --full) MODE="full" ;;
-    *)
-      echo "Unknown argument: $arg (supported: --fast, --full)" >&2
-      exit 2
-      ;;
-  esac
-done
-
-PYTHON_BIN="${PYTHON_BIN:-}"
-if [[ -z "$PYTHON_BIN" ]]; then
-  if [[ -x "$ROOT_DIR/.venv/bin/python" ]]; then
-    PYTHON_BIN="$ROOT_DIR/.venv/bin/python"
-  elif command -v uv >/dev/null 2>&1; then
-    PYTHON_BIN="uv run --offline --python 3.11 python"
-  fi
+PYTHON_BIN="${PYTHON_BIN:-$ROOT_DIR/.venv/bin/python}"
+if [[ ! -x "$PYTHON_BIN" && "$PYTHON_BIN" == "$ROOT_DIR/.venv/bin/python" ]] && command -v uv >/dev/null; then
+  PYTHON_BIN="uv run --offline --python 3.11 python"
 fi
-
+read -r -a PYTHON_CMD <<< "$PYTHON_BIN"
 RUFF_BIN="${RUFF_BIN:-$ROOT_DIR/.venv/bin/ruff}"
 MYPY_BIN="${MYPY_BIN:-$ROOT_DIR/.venv/bin/mypy}"
 NODE_BIN="${NODE_BIN:-$(command -v node || true)}"
-
-HAS_NODE=false
-[[ -n "$NODE_BIN" && -x "$NODE_BIN" ]] && HAS_NODE=true
-
-HAS_RUFF=false
-if [[ -x "$RUFF_BIN" ]]; then
-  HAS_RUFF=true
-elif command -v uv >/dev/null 2>&1; then
-  HAS_RUFF=true
-fi
-
-HAS_MYPY=false
-if [[ -x "$MYPY_BIN" ]]; then
-  HAS_MYPY=true
-elif [[ "$MYPY_BIN" == "$ROOT_DIR/.venv/bin/mypy" ]] && command -v mypy >/dev/null 2>&1; then
+if [[ ! -x "$MYPY_BIN" && "$MYPY_BIN" == "$ROOT_DIR/.venv/bin/mypy" ]] && command -v mypy >/dev/null; then
   MYPY_BIN="$(command -v mypy)"
-  HAS_MYPY=true
 fi
 
-if [[ "$MODE" == "full" ]]; then
-  MISSING_TOOLS=()
-  command -v bash >/dev/null 2>&1 || MISSING_TOOLS+=("bash")
-  [[ -n "$PYTHON_BIN" ]] || MISSING_TOOLS+=(".venv/bin/python (or uv)")
-  [[ "$HAS_NODE" == true ]] || MISSING_TOOLS+=("node")
-  [[ "$HAS_RUFF" == true ]] || MISSING_TOOLS+=(".venv/bin/ruff (or uv)")
-  [[ "$HAS_MYPY" == true ]] || MISSING_TOOLS+=("$MYPY_BIN")
-  if ((${#MISSING_TOOLS[@]} > 0)); then
-    echo "ERROR: scripts/check.sh --full requires all quality gate tools; missing:" >&2
-    for tool in "${MISSING_TOOLS[@]}"; do
-      echo "  - $tool" >&2
-    done
-    exit 1
-  fi
+missing=()
+command -v "${PYTHON_CMD[0]}" >/dev/null || missing+=("$PYTHON_BIN")
+if [[ "$MODE" == full || "$MODE" == static || "$MODE" == unit || "$MODE" == browser ]]; then
+  [[ -x "$NODE_BIN" ]] || missing+=("node")
 fi
-
-if [[ -z "$PYTHON_BIN" ]]; then
-  echo "ERROR: neither .venv/bin/python nor uv is available" >&2
+if [[ "$MODE" == full || "$MODE" == static ]]; then
+  [[ -x "$MYPY_BIN" ]] || missing+=("$MYPY_BIN")
+  [[ -x "$RUFF_BIN" ]] || command -v uv >/dev/null || missing+=("ruff")
+fi
+if (( ${#missing[@]} )); then
+  printf 'Missing required tools (%s): %s\n' "$MODE" "${missing[*]}" >&2
   exit 1
 fi
 
-read -r -a PYTHON_CMD <<< "$PYTHON_BIN"
+REPORT_DIR="${CI_REPORT_DIR:-}"
+if [[ -n "$REPORT_DIR" ]]; then mkdir -p "$REPORT_DIR"; fi
 
-echo "==> [1/5] Shell syntax check (bash -n)"
-while IFS= read -r -d '' sh_file; do
-  bash -n "$sh_file"
-done < <(find . -maxdepth 4 -type f -name '*.sh' \
-  -not -path './.git/*' \
-  -not -path './.venv/*' \
-  -not -path './venv/*' \
-  -not -path './work/*' \
-  -not -path './cache/*' \
-  -print0)
-if [[ -f ./.githooks/pre-commit ]]; then
-  bash -n ./.githooks/pre-commit
-fi
+heading() {
+  printf '\n==> %s\n' "$1"
+}
 
-echo "==> [2/5] Frontend & reporting JS syntax + Node unit tests"
-if [[ "$HAS_NODE" == true ]]; then
-  for js_root in mem_eval_workbench/frontend mem_eval_workbench/reporting/assets tests; do
-    if [[ -d "$js_root" ]]; then
-      while IFS= read -r -d '' js_file; do
-        "$NODE_BIN" --check "$js_file"
-      done < <(find "$js_root" -type f \( -name '*.js' -o -name '*.cjs' -o -name '*.mjs' \) -print0)
-    fi
-  done
-  if [[ -d tests/unit/mem_eval_workbench/frontend ]]; then
-    while IFS= read -r -d '' js_test; do
-      "$NODE_BIN" --test "$js_test"
-    done < <(find tests/unit/mem_eval_workbench/frontend -type f -name 'test_*.mjs' -print0)
+python_tests() {
+  local suite="$1"
+  shift
+  if [[ -n "$REPORT_DIR" ]]; then
+    set -- "$@" "--junitxml=$REPORT_DIR/$suite.xml"
   fi
+  "${PYTHON_CMD[@]}" -m pytest --strict-markers "$@"
+}
+
+node_tests() {
+  local suite="$1"
+  shift
+  if [[ -n "$REPORT_DIR" ]]; then
+    set -- --test-reporter=spec --test-reporter-destination=stdout \
+      --test-reporter=junit "--test-reporter-destination=$REPORT_DIR/$suite.xml" "$@"
+  fi
+  "$NODE_BIN" --test "$@"
+}
+
+static_checks() {
+  heading "Shell syntax"
+  while IFS= read -r -d '' file; do
+    bash -n "$file"
+  done < <(find . -maxdepth 4 -type f -name '*.sh' \
+    -not -path './.git/*' -not -path './.venv/*' -not -path './venv/*' \
+    -not -path './work/*' -not -path './cache/*' -print0)
+  if [[ -f .githooks/pre-commit ]]; then bash -n .githooks/pre-commit; fi
+
+  heading "JavaScript syntax"
+  if [[ -x "$NODE_BIN" ]]; then
+    while IFS= read -r -d '' file; do
+      "$NODE_BIN" --check "$file"
+    done < <(find mem_eval_workbench/frontend mem_eval_workbench/reporting/assets tests \
+      -name node_modules -prune -o -type f \( -name '*.js' -o -name '*.cjs' -o -name '*.mjs' \) -print0)
+  else
+    echo "[skip] Node.js unavailable in fast mode"
+  fi
+
+  heading "Lint and formatting (Ruff)"
+  local paths=(mem_eval mem_eval_gateway mem_eval_workbench mem-eval-run-health scripts tests)
+  local ruff=("$RUFF_BIN")
+  if [[ ! -x "$RUFF_BIN" ]]; then ruff=(uv run --offline --python 3.11 ruff); fi
+  "${ruff[@]}" check "${paths[@]}"
+  "${ruff[@]}" format --check "${paths[@]}"
+
+  heading "Type checking (mypy)"
+  if [[ -x "$MYPY_BIN" ]]; then
+    "$MYPY_BIN" mem_eval mem_eval_gateway mem_eval_workbench
+  else
+    echo "[skip] mypy unavailable in fast mode"
+  fi
+
+  heading "Architecture and repository checks"
+  python_tests architecture tests/architecture
+}
+
+if [[ "$MODE" == fast || "$MODE" == full || "$MODE" == static ]]; then
+  static_checks
+fi
+
+# Local runs retain automatic SDK detection. CI runs the two disjoint selections separately.
+if [[ "$MODE" == unit || "$MODE" == integration ]]; then
+  set -- -m "not jiuwen"
 else
-  echo "  [skip] node not found in PATH (--fast mode only; --full fails closed)"
+  set --
 fi
-
-echo "==> [3/5] Whole-repo Ruff lint & format check"
-if [[ -x "$RUFF_BIN" ]]; then
-  "$RUFF_BIN" check mem_eval mem_eval_gateway mem_eval_workbench mem-eval-run-health scripts tests
-  "$RUFF_BIN" format --check mem_eval mem_eval_gateway mem_eval_workbench mem-eval-run-health scripts tests
-else
-  uv run --offline --python 3.11 ruff check mem_eval mem_eval_gateway mem_eval_workbench mem-eval-run-health scripts tests
-  uv run --offline --python 3.11 ruff format --check mem_eval mem_eval_gateway mem_eval_workbench mem-eval-run-health scripts tests
+if [[ "$MODE" == fast || "$MODE" == full || "$MODE" == unit ]]; then
+  if [[ -x "$NODE_BIN" ]]; then
+    heading "Frontend unit tests"
+    node_tests frontend tests/unit/mem_eval_workbench/frontend/test_*.mjs
+  fi
+  heading "Python unit tests"
+  python_tests unit tests/unit "$@"
 fi
-
-echo "==> [4/5] Architecture guard tests (zero-baseline offline)"
-"${PYTHON_CMD[@]}" -m pytest tests/architecture -v
-
-echo "==> [5/5] Offline unit test suite & static type check"
-"${PYTHON_CMD[@]}" -m pytest tests/unit -q
-if [[ "$HAS_MYPY" == true ]]; then
-  "$MYPY_BIN" mem_eval mem_eval_gateway mem_eval_workbench
-else
-  echo "  [skip] mypy not found (--fast mode only; --full fails closed)"
+if [[ "$MODE" == full || "$MODE" == integration ]]; then
+  heading "Offline integration tests"
+  python_tests integration tests/integration "$@"
 fi
-
-if [[ "$MODE" == "full" ]]; then
-  echo "==> [6/6] Integration test suite"
-  "${PYTHON_CMD[@]}" -m pytest tests/integration -q
+if [[ "$MODE" == jiuwen ]]; then
+  heading "Agent Memory compatibility"
+  "${PYTHON_CMD[@]}" -c 'import jiuwen_memory'
+  python_tests jiuwen tests/unit tests/integration -m jiuwen
 fi
-
+if [[ "$MODE" == browser ]]; then
+  heading "Browser tests for the workbench and offline reports"
+  export PYTHON_BIN
+  node_tests browser tests/e2e/mem_eval_workbench/test_{daily_report_layout,workbench_responsiveness}.cjs
+fi
 echo "==> All checks passed (mode=${MODE})."

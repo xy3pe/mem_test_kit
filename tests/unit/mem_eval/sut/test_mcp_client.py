@@ -47,8 +47,8 @@ class McpClientTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             unpack_result("memory_search", ok(None, []))
 
+    @pytest.mark.jiuwen
     def test_temporal_result_and_provenance_survive_transport(self) -> None:
-        pytest.importorskip("jiuwen_memory")
         from jiuwen_memory.common.type_def import Context, Scope
         from jiuwen_memory.retrieval.types import DisclosureLevel
 

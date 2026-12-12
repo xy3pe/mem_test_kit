@@ -21,3 +21,4 @@ __pycache__/
 .mypy_cache/
 *.egg-info/
 .DS_Store
+/tests/e2e/mem_eval_workbench/node_modules/

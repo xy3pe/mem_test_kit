@@ -18,6 +18,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
+    "defusedxml>=0.7.1,<1",
     "pytest>=8.0,<9.0",
     "pytest-cov>=6.0,<7.0",
     "ruff>=0.9",
@@ -34,6 +35,7 @@ competitors = [
 
 [dependency-groups]
 dev = [
+    "defusedxml>=0.7.1,<1",
     "pytest>=8.0,<9.0",
     "pytest-cov>=6.0,<7.0",
     "ruff>=0.9",
@@ -69,6 +71,7 @@ addopts = "-ra -q"
 markers = [
     "architecture: static architecture, dependency boundary, and size ratchet gates",
     "unit: fast deterministic offline unit and contract tests",
+    "jiuwen: Agent Memory SDK compatibility tests (requires jiuwen_memory)",
     "integration: multi-component integration tests using mocks and temp storage",
     "e2e: end-to-end tests requiring real backends, containers, or external SUT",
 ]

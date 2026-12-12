@@ -33,4 +33,6 @@ bash scripts/check.sh --full
 uv run --offline pytest tests/unit/mem_eval_gateway
 ```
 
+依赖真实 Agent Memory SDK 的用例用 `@pytest.mark.jiuwen` 标记，整模块可用 `pytestmark = pytest.mark.jiuwen`。把 SDK 导入放在测试函数内，确保无 SDK 时仍能收集所有用例。基础 CI 选择 `not jiuwen`，独立兼容性任务选择 `jiuwen`，两个分组共同覆盖单元和集成测试。CI 的任一分组缺少结果、失败或跳过都会报错。
+
 Linux-only nightly launcher 测试在非 Linux 主机上可跳过；不要用 skip 掩盖跨模块回归。

@@ -80,14 +80,18 @@ class PublicRelayIntegrationTests(unittest.TestCase):
             timeout=5,
         )
 
-    def audit_rows(self) -> list[dict[str, Any]]:
-        if not self.audit_path.exists():
-            return []
-        return [
-            json.loads(line)
-            for line in self.audit_path.read_text(encoding="utf-8").splitlines()
-            if line.strip()
-        ]
+    def wait_for_audit(self, expected: int) -> str:
+        # The handler flushes the response before appending its audit row in finally.
+        deadline = time.monotonic() + 2
+        while True:
+            data = self.audit_path.read_bytes()
+            count = data.count(b"\n")
+            if count >= expected and data.endswith(b"\n"):
+                self.assertEqual(count, expected, "unexpected number of relay audit rows")
+                return data.decode("utf-8")
+            if time.monotonic() >= deadline:
+                self.fail(f"Expected {expected} complete relay audit rows, found {count}")
+            time.sleep(0.01)
 
     def test_health_models_and_buffered_chat_passthrough(self) -> None:
         health = httpx.get(f"{self.url}/health", timeout=2)
@@ -117,7 +121,11 @@ class PublicRelayIntegrationTests(unittest.TestCase):
             self.upstream.requests[-1]["headers"]["Authorization"],
             "Bearer caller-chat-key",
         )
-        audit_text = self.audit_path.read_text(encoding="utf-8")
+        audit_text = self.wait_for_audit(expected=2)
+        self.assertCountEqual(
+            [json.loads(line)["route"] for line in audit_text.splitlines()],
+            ["/v1/models", "/v1/chat/completions"],
+        )
         self.assertNotIn("caller-models-key", audit_text)
         self.assertNotIn("caller-chat-key", audit_text)
 
@@ -161,13 +169,13 @@ class PublicRelayIntegrationTests(unittest.TestCase):
             self.upstream.release_stream.set()
             remaining = b"".join(raw)
         self.assertIn(b"data: second", remaining)
-        audit = self.audit_rows()
-        self.assertEqual(len(audit), 1)
-        self.assertTrue(audit[0]["stream_complete"])
+        audit = json.loads(self.wait_for_audit(expected=1))
+        self.assertEqual(audit["route"], "/v1/chat/completions")
+        self.assertTrue(audit["stream_complete"])
 
     def test_admission_timeout_does_not_contact_upstream(self) -> None:
         second_server = create_server(
-            self._config(concurrency=1, timeout=2),
+            self._config(concurrency=1),
             audit_jsonl=self.root / "admission-audit.jsonl",
         )
         second_thread = threading.Thread(target=second_server.serve_forever, daemon=True)
@@ -179,38 +187,31 @@ class PublicRelayIntegrationTests(unittest.TestCase):
             second_thread.join(timeout=2)
 
         self.addCleanup(close_second_server)
-        second_url = f"http://127.0.0.1:{second_server.server_port}"
-        self.upstream.reply(200, {"ok": True}, delay_seconds=0.4)
-        first_result: list[httpx.Response] = []
-
-        def send_request(relay_url: str, timeout_ms: int) -> httpx.Response:
-            return httpx.post(
-                f"{relay_url}/v1/chat/completions",
-                content=payload(),
-                headers={
-                    "Authorization": "Bearer caller-key",
-                    "Content-Type": "application/json",
-                    "X-MemEval-Request-Timeout-Ms": str(timeout_ms),
-                },
-                timeout=3,
-            )
-
-        thread = threading.Thread(
-            target=lambda: first_result.append(send_request(second_url, 2000))
+        endpoint = f"http://127.0.0.1:{second_server.server_port}/v1/chat/completions"
+        # Hold the only admission slot until the second response arrives. An elapsed
+        # sleep cannot guarantee overlap when a busy runner opens the second connection.
+        self.upstream.reply_stream(
+            200, (b"first", b"last"), content_type="text/event-stream", hold_after_first=True
         )
-        thread.start()
-        deadline = time.monotonic() + 2
-        while not self.upstream.requests and time.monotonic() < deadline:
-            time.sleep(0.01)
-        self.assertEqual(len(self.upstream.requests), 1)
-
-        second = send_request(second_url, 20)
-        self.assertEqual(second.status_code, 503)
-        self.assertEqual(second.json()["error"]["code"], "relay_overloaded")
-        self.assertEqual(len(self.upstream.requests), 1)
-        thread.join(timeout=2)
-        self.assertFalse(thread.is_alive())
-        self.assertEqual(first_result[0].status_code, 200)
+        headers = {"Authorization": "Bearer caller-key", "Content-Type": "application/json"}
+        with (
+            httpx.Client(headers=headers, timeout=5, trust_env=False) as client,
+            client.stream("POST", endpoint, content=payload(stream=True)) as first,
+        ):
+            try:
+                self.assertEqual(first.status_code, 200)
+                chunks = first.iter_raw()
+                self.assertEqual(next(chunks), b"first")
+                self.assertEqual(len(self.upstream.requests), 1)
+                second = client.post(
+                    endpoint, content=payload(), headers={"X-MemEval-Request-Timeout-Ms": "20"}
+                )
+                self.assertEqual(second.status_code, 503)
+                self.assertEqual(second.json()["error"]["code"], "relay_overloaded")
+                self.assertEqual(len(self.upstream.requests), 1)
+            finally:
+                self.upstream.release_stream.set()
+            self.assertEqual(b"".join(chunks), b"last")
 
     def test_invalid_payload_and_unknown_route_do_not_contact_upstream(self) -> None:
         invalid = self.post(b"[]")

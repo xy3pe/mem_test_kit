@@ -48,8 +48,8 @@ class SchemaTemporalRoutingTests(unittest.TestCase):
         self.assertEqual(result["retrieval_pipeline"], "hybrid-v2")
         self.assertEqual(result["schema_temporal"]["mode"], "history")
 
+    @pytest.mark.jiuwen
     def test_forced_temporal_modes_with_schema_time_extractor(self) -> None:
-        pytest.importorskip("jiuwen_memory")
         opts = {"evaluation_temporal_mode": "latest", "evaluation_include_undated": "exclude"}
         self.assertEqual(
             temporal_extensions("A regular question", enabled=True, settings=opts),
