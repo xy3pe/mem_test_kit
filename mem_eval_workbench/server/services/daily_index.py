@@ -13,6 +13,7 @@ from mem_eval.common.repo_url import short_repo_label
 from mem_eval_workbench.daily.routine_origin import PLAN_WEEKLY, batch_kind, batch_origin
 from mem_eval_workbench.reporting.migrations import is_report_official_main, is_smoke_run
 from mem_eval_workbench.reporting.trend import build_period_trend
+from mem_eval_workbench.reporting.trend_order import config_sort_key
 from mem_eval_workbench.server.services import daily_live
 from mem_eval_workbench.server.services.report_projection import read_daily_report_summary
 
@@ -193,6 +194,9 @@ def daily_reports_catalog(
         else:
             runs = [item for item in raw_entries if not official_only or item["is_formal_daily"]]
         if runs:
+            # The unfiltered catalog also feeds task baseline matching. Preserve its priority.
+            if official_only or weekly_only:
+                runs.sort(key=config_sort_key)
             days.append(
                 {
                     "date": day_dir.name,

@@ -116,32 +116,30 @@
   function render() {
     var sk = selEl.value;
     var inc = incEl.checked;
-    var rowKey = function (r) { return String(r.run_date || '') + '|' + String(r.date_dir || r.batch_id || ''); };
-    var prim = (DATA.primary_rows || []).filter(function (r) { return (r.selection_key || 'default') === sk; })
-      .slice().sort(function (a, b) { return rowKey(a).localeCompare(rowKey(b)); });
-    var arch = (DATA.archived_rows || []).filter(function (r) { return (r.selection_key || 'default') === sk; })
-      .slice().sort(function (a, b) { return rowKey(a).localeCompare(rowKey(b)); });
+    const matches = row => (row.selection_key || 'default') === sk;
+    const prim = DATA.primary_rows.filter(matches);
+    const arch = DATA.archived_rows.filter(matches);
     var cfg = METRICS[activeMetric] || METRICS.score;
     var valOf = function (r) { var v = r[cfg.field]; return typeof v === 'number' && isFinite(v) ? v : null; };
     var chartRows = inc
       ? prim.concat(arch.filter(function (r) { return (weekly || !r.is_custom_branch) && !r.is_smoke && !r.is_complete && valOf(r) != null; }))
       : prim;
-    chartRows = chartRows.slice().sort(function (a, b) { return rowKey(a).localeCompare(rowKey(b)); });
 
-    var styleKeys = [...new Set(prim.concat(arch).map(r => (r.subject_name || r.subject_id) + ' (' + r.config_group + ')'))].sort();
-    var latestBySeries = {};
-    var prevBySeries = {};
-    prim.forEach(function (r) {
-      var k = (r.subject_name || r.subject_id) + ' (' + r.config_group + ')';
-      if (latestBySeries[k]) prevBySeries[k] = latestBySeries[k];
-      latestBySeries[k] = r;
-    });
+    const seriesStyles = trendChart.seriesStyles(prim.concat(arch), DATA.config_labels);
+    const order = [...seriesStyles.keys()];
+    const latestBySeries = new Map(), prevBySeries = new Map();
+    // Display rows are newest first. Reruns must not change configuration order.
+    for (const row of prim) {
+      const key = trendChart.seriesName(row);
+      if (!latestBySeries.has(key)) latestBySeries.set(key, row);
+      else if (!prevBySeries.has(key)) prevBySeries.set(key, row);
+    }
     document.getElementById('kpi-cards').innerHTML =
-      Object.keys(latestBySeries).map(function (k) {
-        var r = latestBySeries[k];
-        var prev = prevBySeries[k];
+      order.filter(k => latestBySeries.has(k)).map(function (k) {
+        var r = latestBySeries.get(k);
+        var prev = prevBySeries.get(k);
         var pct = typeof r.overall_mean_score_percent === 'number' && isFinite(r.overall_mean_score_percent) ? r.overall_mean_score_percent : null;
-        var keyStyle = trendChart.style(r, styleKeys.indexOf(k));
+        var keyStyle = seriesStyles.get(k);
         var cardActs = [];
         var rh = safeRelHref(r.report_html);
         if (rh) cardActs.push('<a href="' + esc(rh) + '" target="_blank" rel="noopener noreferrer">查看报告 ↗</a>');
@@ -171,11 +169,11 @@
     pop.style.display = 'none';
     var seriesMap = {};
     var xSet = {};
-    var useBatchAxis = inc;
+    var useBatchAxis = chartRows.length > prim.length;
     if (!useBatchAxis) {
       var seenSeriesDate = {};
       chartRows.forEach(function (r) {
-        var sd = (r.subject_name || r.subject_id) + '|' + r.config_group + '|' + r.run_date;
+        var sd = trendChart.seriesName(r) + '|' + (r.week || r.run_date);
         if (seenSeriesDate[sd]) useBatchAxis = true;
         seenSeriesDate[sd] = true;
       });
@@ -183,36 +181,35 @@
     var xKeyOf = function (r) { return useBatchAxis ? String(r.date_dir || r.batch_id || r.run_date || '') : String(r.week || r.run_date || ''); };
     chartRows.forEach(function (r) {
       if (valOf(r) == null) return;
-      var s = (r.subject_name || r.subject_id) + ' (' + r.config_group + ')';
+      var s = trendChart.seriesName(r);
       if (!seriesMap[s]) seriesMap[s] = [];
       seriesMap[s].push(r);
       xSet[xKeyOf(r)] = true;
     });
     var dates = Object.keys(xSet).sort();
-    var seriesNames = Object.keys(seriesMap).sort();
+    var seriesNames = order.filter(name => seriesMap[name]);
     seriesNames.forEach(function (name) {
       seriesMap[name].sort(function (a, b) { return xKeyOf(a).localeCompare(xKeyOf(b)); });
     });
 
     var styles = seriesNames.map(function (name) {
       var last = seriesMap[name].at(-1);
-      return {name: name, ...trendChart.style(last, styleKeys.indexOf(name)), value: fmtMetric(valOf(last), cfg)};
+      return {name: name, ...seriesStyles.get(name), value: fmtMetric(valOf(last), cfg)};
     });
     trendChart.legend(wrap, styles, hiddenSeries, render, esc);
-    wrap.querySelector('#chart-legend').style.display = dates.length === 1 && seriesNames.every(name => !hiddenSeries[name]) ? 'none' : '';
     chartWidth = svg.clientWidth;
     var W = Math.max(300, chartWidth), compact = W < 680;
     var visible = seriesNames.filter(name => !hiddenSeries[name]);
-    var single = dates.length === 1 && visible.length > 0;
-    chartHeading.textContent = single ? cfg.title.replace('趋势', '对比') + ' · ' + fmtBatch(dates[0]) : cfg.title;
-    if (autoYWrap) autoYWrap.style.display = cfg.fixed100 && !single ? 'inline-flex' : 'none';
-    var H = single ? visible.length * 60 : Math.max(320, 78 + visible.length * 26);
+    var single = dates.length === 1;
+    chartHeading.textContent = cfg.title;
+    if (autoYWrap) autoYWrap.style.display = cfg.fixed100 ? 'inline-flex' : 'none';
+    var H = Math.max(320, 78 + visible.length * 26);
     svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
     svg.style.height = H + 'px';
     var changes = [], labels = [];
     tip.textContent = single
-      ? '当前只有一期数据，满两期后显示折线。点击横条打开报告。'
-      : '悬停图例突出对应曲线，点击图例显示或隐藏。点击数据点打开报告。';
+      ? '当前只有一期数据，下一期完成后将自动连线。点击图例显示或隐藏配置，点击数据点或右侧标签打开报告。'
+      : '悬停图例突出对应曲线，点击图例显示或隐藏。点击数据点或右侧标签打开报告。';
     if (!dates.length || !visible.length) {
       svg.innerHTML = '<text x="50%" y="50%" text-anchor="middle" fill="var(--muted)" font-size="14">' +
         (dates.length ? '点击图例重新显示曲线' : '当前筛选下暂无可绘制的数据') + '</text>';
@@ -232,7 +229,7 @@
         });
       });
       if (cfg.fixed100) {
-        if (!single && autoYEl && autoYEl.checked && isFinite(obsMin) && isFinite(obsMax)) {
+        if (autoYEl && autoYEl.checked && isFinite(obsMin) && isFinite(obsMax)) {
           var rawSpan = Math.max(4, obsMax - obsMin);
           var stepY = [2, 5, 10, 20, 25].find(function (s) { return rawSpan / s <= 4; }) || 25;
           minY = Math.max(0, Math.floor((obsMin - stepY * 0.6) / stepY) * stepY);
@@ -248,7 +245,7 @@
       var ySpan = Math.max(1e-6, maxY - minY);
       var yOf = function (v) { return padT + plotH * (1 - Math.max(0, Math.min(ySpan, v - minY)) / ySpan); };
       var parts = [];
-      if (!single) yTicks.forEach(function (gv, tIdx) {
+      yTicks.forEach(function (gv, tIdx) {
         var y = yOf(gv);
         var tickTxt = cfg.fixed100 ? Math.round(gv) + '%' : (gv >= 100 ? Math.round(gv) : gv.toFixed(1)) + cfg.unit;
         parts.push('<line x1="' + padL + '" y1="' + y + '" x2="' + (W - padR) + '" y2="' + y + '" stroke="var(--line)" stroke-width="1" stroke-dasharray="' + (tIdx === 0 ? '' : '3,3') + '"/>');
@@ -256,10 +253,10 @@
       });
       var tickGap = useBatchAxis ? 100 : weekly ? 82 : 58;
       var step = Math.max(1, Math.ceil((dates.length - 1) / Math.max(1, Math.floor(plotW / tickGap))));
-      if (!single) dates.forEach(function (d, idx) {
+      dates.forEach(function (d, idx) {
         if (idx === 0 || idx === dates.length - 1 || (idx % step === 0 && dates.length - 1 - idx >= step)) {
           var tx = xOf(d);
-          var anchor = tx > W - padR - 24 ? 'end' : tx < padL + 24 ? 'start' : 'middle';
+          var anchor = single ? 'middle' : tx > W - padR - 24 ? 'end' : tx < padL + 24 ? 'start' : 'middle';
           parts.push('<text x="' + tx + '" y="' + (H - 14) + '" text-anchor="' + anchor + '" fill="var(--muted)" font-size="11">' + esc(fmtXAxis(d)) + '</text>');
         }
       });
@@ -268,10 +265,10 @@
         var {color: col, label} = styles[idx];
         parts.push('<g class="trend-series" data-series="' + esc(name) + '">');
         var pts = seriesMap[name];
-        if (!single) {
+        var last = pts.at(-1);
+        labels.push({...styles[idx], href: safeRelHref(last.report_html), x: xOf(xKeyOf(last)), y: yOf(valOf(last))});
+        if (pts.length > 1) {
           var dAttr = pts.map(function (r, i) { return (i === 0 ? 'M' : 'L') + xOf(xKeyOf(r)).toFixed(1) + ',' + yOf(valOf(r)).toFixed(1); }).join(' ');
-          var last = pts.at(-1);
-          labels.push({name, label, color: col, value: fmtMetric(valOf(last), cfg), x: xOf(xKeyOf(last)), y: yOf(valOf(last))});
           parts.push('<path d="' + dAttr + '" fill="none" stroke="' + col +
             '" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>');
         }
@@ -301,17 +298,14 @@
             + ' data-metric-label="' + esc(cfg.label) + '" data-metric-val="' + esc(mDisp) + '"'
             + ' data-fingerprint="' + esc(r.config_fingerprint || '') + '" data-score="' + esc(fmtPct(r.overall_mean_score_percent)) + '" data-commit="' + esc(r.commit || '—') + '"'
             + ' data-done="' + esc(fmtDone(r)) + '" data-tokens="' + esc(fmtNum(r.llm_total_tokens)) + '"';
-          if (single) {
-            parts.push(trendChart.bar(visible.indexOf(name), W, styles[idx], mVal / maxY, attrs, esc));
-          } else {
-            parts.push(trendChart.marker(styles[idx], cx.toFixed(1), cy.toFixed(1), 'class="trend-point" ' + attrs));
-          }
+          parts.push(trendChart.marker(styles[idx], cx.toFixed(1), cy.toFixed(1), 'class="trend-point" ' + attrs));
         });
         parts.push('</g>');
       });
-      parts.push(trendChart.endLabels(labels, W, padT, H - padB, padR, esc));
+      const labelSpace = single ? padR + plotW / 2 : padR;
+      parts.push(trendChart.endLabels(labels, W, padT, H - padB, labelSpace, esc));
       svg.innerHTML = parts.join('');
-      trendChart.bindChart(wrap, padR);
+      trendChart.bindChart(wrap, labelSpace);
       svg.querySelectorAll('[data-metric-val]').forEach(function (c) {
         c.addEventListener('mouseenter', function (ev) {
           pop.innerHTML = '<div class="pop-title">' + esc(c.dataset.label) + '</div>'
@@ -342,7 +336,7 @@
 
     trendChart.changes(changes, esc);
     document.getElementById('primary-tbody').innerHTML =
-      prim.slice().reverse().map(function (r) {
+      prim.map(function (r) {
         var retPair = typeof r.retrieval_p50_ms === 'number' || typeof r.retrieval_p95_ms === 'number'
           ? fmtNum(r.retrieval_p50_ms, 1) + ' / ' + fmtNum(r.retrieval_p95_ms, 1)
           : '—';
@@ -371,7 +365,7 @@
 
     document.getElementById('archived-summary').textContent = '重跑与未完成记录归档（共 ' + arch.length + ' 条）';
     document.getElementById('archived-tbody').innerHTML =
-      arch.slice().reverse().map(function (r) {
+      arch.map(function (r) {
         var reason = r.completion_reason === 'time_boxed' ? '8h 兜底截断 (time_boxed)' : r.archive_reason || '—';
         return '<tr><td class="col-nowrap">' + esc(fmtBatch(r.date_dir || r.batch_id || r.run_date)) + '</td>'
           + '<td class="col-nowrap">' + subjectCell(r, false) + '</td>'

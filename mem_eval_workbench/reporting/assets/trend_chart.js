@@ -7,21 +7,27 @@ const trendChart = (() => {
     'M-4 -4H4V4H-4Z',
     'M0 -5.5L5 4H-5Z',
   ];
-  const defaults = new Map([
-    ['baseline_top50', [0, '基线 Top 50']],
-    ['infer_false_keyword_top50', [1, '关闭推理 · 关键词 Top 50']],
-    ['resurface_default_top50', [2, 'Top 50']],
-    ['mnemotree_default_top50', [3, 'Top 50']],
-  ]);
+  function seriesName(row) {
+    return (row.subject_name || row.subject_id) + ' (' + row.config_group + ')';
+  }
 
-  function style(row, index) {
-    const [id, label] = defaults.get(row.config_group) || [defaults.size + index, row.config_group];
-    const subject = row.subject_name || row.subject_id;
-    return {
-      color: 'var(' + palette[id % palette.length] + ')',
-      shape: markers[id % markers.length],
-      label: label ? subject + ' · ' + label : subject,
-    };
+  function seriesStyles(rows, configLabels) {
+    const defaults = new Map(configLabels.map(([group, label], rank) => [group, {rank, label}]));
+    const unique = new Map(rows.map(row => [seriesName(row), row]));
+    const rank = row => defaults.get(row.config_group)?.rank ?? defaults.size;
+    const ordered = [...unique].sort(([a, left], [b, right]) => rank(left) - rank(right) || a.localeCompare(b));
+    let custom = defaults.size;
+    return new Map(ordered.map(([name, row]) => {
+      const spec = defaults.get(row.config_group);
+      const id = spec?.rank ?? custom++;
+      const label = spec?.label ?? row.config_group;
+      const subject = row.subject_name || row.subject_id;
+      return [name, {
+        color: 'var(' + palette[id % palette.length] + ')',
+        shape: markers[id % markers.length],
+        label: label ? subject + ' · ' + label : subject,
+      }];
+    }));
   }
 
   function marker({color, shape}, x, y, attrs = '') {
@@ -75,29 +81,18 @@ const trendChart = (() => {
       cursor = labels[i].textY - gap;
     }
     const textX = width - right + 28;
-    return labels.map(({name, label, color, x, y, textY, value}) => {
+    return labels.map(({name, label, color, href, x, y, textY, value}) => {
       const full = label + '  ' + value;
       const caption = width < 680 ? value : full;
+      // Keep the leader distinct from a measured point, especially for one-period charts.
+      const content = '<path d="M' + (x + 6) + ' ' + y + ' L' + (textX - 9) + ' ' + textY +
+        '" fill="none" stroke="' + color + '" stroke-width="1.6" stroke-linecap="round"/>' +
+        '<text x="' + textX + '" y="' + (textY + 4) + '" fill="var(--ink)" font-weight="600">' + esc(caption) + '</text>';
+      const link = href ? '<a href="' + esc(href) + '" target="_blank" rel="noopener noreferrer" aria-label="' +
+        esc(full + ' 查看报告') + '">' + content + '</a>' : content;
       return '<g class="trend-series trend-end-label" data-series="' + esc(name) + '">' +
-        '<title>' + esc(name) + '</title>' +
-        '<path d="M' + (x + 6) + ' ' + y + ' L' + (textX - 10) + ' ' + textY +
-        '" fill="none" stroke="' + color + '" stroke-width="1.4" opacity=".75"/>' +
-        '<text x="' + textX + '" y="' + (textY + 4) + '" fill="var(--ink)" font-weight="600">' + esc(caption) + '</text></g>';
+        '<title>' + esc(name) + '</title>' + link + '</g>';
     }).join('');
-  }
-
-  function bar(row, width, style, ratio, attrs, esc) {
-    const y = row * 60 + 22;
-    const track = width - 16;
-    return '<g class="trend-bar" ' + attrs + '>' +
-      '<title>' + esc(style.name) + '</title>' +
-      '<rect x="0" y="' + (y - 19) + '" width="' + width + '" height="48" fill="transparent"/>' +
-      marker(style, 13, y - 4) +
-      '<text x="26" y="' + y + '" fill="var(--ink)">' + esc(style.label) + '</text>' +
-      '<text x="' + (width - 8) + '" y="' + y + '" text-anchor="end" fill="var(--ink)">' + esc(style.value) + '</text>' +
-      '<rect x="8" y="' + (y + 10) + '" width="' + track + '" height="10" rx="5" fill="var(--line)"/>' +
-      '<rect x="8" y="' + (y + 10) + '" width="' + track * Math.min(1, Math.max(0, ratio)) +
-      '" height="10" rx="5" fill="' + style.color + '"/></g>';
   }
 
   function fitLabel(el, max, suffix = '') {
@@ -118,10 +113,6 @@ const trendChart = (() => {
     svg.querySelectorAll('.trend-end-label text').forEach(el => {
       const split = el.textContent.lastIndexOf('  ');
       if (split >= 0) fitLabel(el, right - 30, el.textContent.slice(split));
-    });
-    svg.querySelectorAll('.trend-bar').forEach(group => {
-      const [name, value] = group.querySelectorAll('text');
-      fitLabel(name, svg.viewBox.baseVal.width - 46 - value.getComputedTextLength());
     });
     svg.querySelectorAll('.trend-series').forEach(el => {
       el.onmouseenter = () => highlight(wrap, el.dataset.series);
@@ -148,5 +139,5 @@ const trendChart = (() => {
         esc(other.dataset.metricVal) + '</strong></div>').join('');
   }
 
-  return {style, marker, icon, legend, bar, endLabels, bindChart, changes, compareAt};
+  return {seriesName, seriesStyles, marker, icon, legend, endLabels, bindChart, changes, compareAt};
 })();

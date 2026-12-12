@@ -58,6 +58,27 @@ def _write_report(run_dir: Path, overrides: dict | None = None) -> None:
     (run_dir / "daily_eval_report.html").write_text("<html><head></head><body>ok</body></html>")
 
 
+def test_catalog_configuration_order_is_independent_of_directory_names(tmp_path: Path) -> None:
+    groups = [
+        "baseline_top50",
+        "infer_false_keyword_top50",
+        "resurface_default_top50",
+        "mnemotree_default_top50",
+        "custom",
+    ]
+    for index, group in enumerate(reversed(groups)):
+        _write_report(tmp_path / "2026-12-12" / f"run_{index}", {"config_group": group})
+    original = daily_index.daily_reports_catalog(tmp_path)["days"][0]["runs"]
+    assert [run["config_group"] for run in original] == list(reversed(groups))
+    daily = daily_index.daily_reports_catalog(tmp_path, official_only=True)["days"][0]["runs"]
+    assert [run["config_group"] for run in daily] == groups
+    suite = tmp_path / "2026-12-12" / ".console-suite"
+    suite.mkdir()
+    (suite / "suite.json").write_text('{"routine_plan":"weekly_locomo"}', encoding="utf-8")
+    weekly = daily_index.daily_reports_catalog(tmp_path, weekly_only=True)["days"][0]["runs"]
+    assert [run["config_group"] for run in weekly] == groups
+
+
 def test_daily_reports_catalog_official_filter_and_baseline_match(tmp_path: Path) -> None:
     reports = tmp_path / "reports"
     _write_report(reports / "2026-04-10" / "agent_memory__baseline_top50", {"score": 88.0})
