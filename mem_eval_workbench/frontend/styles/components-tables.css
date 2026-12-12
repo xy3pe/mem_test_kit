@@ -89,7 +89,7 @@ td small {
 }
 tr.diff-added td { background: var(--pass-bg); }
 tr.diff-removed td { background: var(--fail-bg); }
-tr.diff-changed td { background: #fffbeb; }
+tr.diff-changed td { background: var(--warn-bg); }
 .meta {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);

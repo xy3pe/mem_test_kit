@@ -11,7 +11,6 @@
   --trend-plum: #e4a2c6;
   --trend-ochre: #dbb363;
   --trend-olive: #b5cb83;
-  color-scheme: dark;
 }
 #metric-tabs { margin-left: 8px; }
 .trend-options { margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px 14px; }

@@ -26,4 +26,5 @@
 - 运行中任务的轮询必须在 `document.hidden` 时暂停，并在路由 cleanup（`state.activeInspectorCleanup` 等）中清除定时器。
 - 改动后必须执行 `node --check`（覆盖全部 `.js`/`.mjs`）与 `node --test tests/unit/mem_eval_workbench/frontend/test_*.mjs`。
 - 进度刷新保留焦点、展开状态和已选报告。仅对可信渲染器生成的内容调用 `refreshMarkup`。内存视图缓存最多保留最近使用的 32 项。
+- 根元素的 `color-scheme` 随工作台主题切换。趋势图和记忆检视子页通过 `prefers-color-scheme` 跟随外层主题，切换时保留筛选和输入状态。报告沙箱禁止直接读取父页面 DOM。
 - 日评和周评的趋势图与归档目录可以并行加载。目录返回时保留图表及其交互状态，从归档进入时延迟到点击趋势图再加载图表。

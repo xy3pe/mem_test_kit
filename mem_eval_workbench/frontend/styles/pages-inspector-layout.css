@@ -14,7 +14,7 @@ main.is-inspector-page { padding: 12px var(--gutter) 14px; }
 .mi-topbar-left { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1 1 360px; }
 .mi-title { margin: 0; font-size: 1rem; font-weight: 700; letter-spacing: -0.02em; white-space: nowrap; }
 .mi-task-select { max-width: 480px; min-width: 220px; min-height: 32px; padding: 4px 28px 4px 10px; font-size: 0.83rem; }
-.mi-task-picker { position: relative; flex: 1 1 320px; max-width: 680px; min-width: 240px; }
+.mi-task-picker { position: relative; flex: 1 1 320px; max-width: 680px; min-width: 0; }
 .mi-task-trigger {
   width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px;
   min-height: 34px; padding: 4px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm);
@@ -111,8 +111,8 @@ main.is-inspector-page { padding: 12px var(--gutter) 14px; }
 .mi-ctx-hid { font-size: 0.75rem; margin-inline-end: 12px; }
 .mi-ctx-map { color: var(--ink); font-weight: 520; }
 .mi-ctx-qchip { min-height: 22px; padding: 0 7px; font-size: 0.73rem; font-weight: 620; border-radius: 999px; background: var(--fail-bg); color: var(--fail-ink); border: 1px solid var(--fail-border); }
-.mi-ctx-qchip:hover { background: #fee2e2; border-color: var(--fail-ink); }
-.mi-ctx-qchip.is-active { background: var(--accent); color: #ffffff; border-color: var(--accent); }
+.mi-ctx-qchip:hover { background: var(--fail-hover); border-color: var(--fail-ink); }
+.mi-ctx-qchip.is-active { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 .mi-qidx { font-family: var(--mono); font-size: 0.78rem; font-weight: 700; color: var(--accent); }
 .mi-range-chip { font-size: 0.74rem; font-weight: 600; color: var(--ink); }
 .mi-tabs-bar { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; padding: 0 12px; border-bottom: 1px solid var(--line); background: var(--paper); }

@@ -91,13 +91,13 @@ button:hover,
 .primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #ffffff;
+  color: var(--accent-ink);
   font-weight: 580;
 }
 .primary:hover:not(:disabled) {
   background: var(--accent-hover);
   border-color: var(--accent-hover);
-  color: #ffffff;
+  color: var(--accent-ink);
 }
 .danger-btn {
   color: var(--fail-ink);
@@ -105,8 +105,8 @@ button:hover,
   background: var(--fail-bg);
 }
 .danger-btn:hover {
-  background: #fee2e2;
-  border-color: #fca5a5;
+  background: var(--fail-hover);
+  border-color: var(--fail-hover-border);
   color: var(--fail-ink);
 }
 .btn-danger-ghost {
@@ -147,7 +147,7 @@ button:disabled {
   opacity: 0.45;
 }
 :focus-visible {
-  outline: 2px solid rgba(194, 65, 12, 0.45);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 input:focus,
@@ -155,7 +155,7 @@ select:focus,
 textarea:focus {
   outline: none;
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgba(194, 65, 12, 0.12);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
 }
 ::-webkit-scrollbar {
   width: 8px;

@@ -138,6 +138,6 @@ fi
 if [[ "$MODE" == browser ]]; then
   heading "Browser tests for the workbench and offline reports"
   export PYTHON_BIN
-  node_tests browser tests/e2e/mem_eval_workbench/test_{daily_report_layout,workbench_responsiveness}.cjs
+  node_tests browser tests/e2e/mem_eval_workbench/test_{daily_report_layout,workbench_responsiveness,workbench_theme}.cjs
 fi
 echo "==> All checks passed (mode=${MODE})."
