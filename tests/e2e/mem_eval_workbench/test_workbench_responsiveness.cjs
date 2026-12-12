@@ -216,12 +216,13 @@ with TemporaryDirectory() as tmp:
 
 test("trend labels distinguish close scores and keep weekly navigation separate", async t => {
   const {page} = await workbench(t, 1920, "tasks");
-  const [trend, weeklyTrend] = JSON.parse(python(`
+  const [trend, weeklyTrend, multiWeek] = JSON.parse(python(`
 import json
 from mem_eval_workbench.reporting.trend_html import render_daily_trend_html
 rows = [
     dict(run_date=f"2026-12-{day:02d}", subject_id=name, subject_name=name,
          config_group=group, overall_mean_score_percent=score, retrieval_p95_ms=score,
+         retrieval_local_p95_ms=score, add_turn_p50_ms=score, add_effective_turn_ms=score, user_e2e_p50_s=score,
          selection_key="shared", is_complete=True, commit=f"version{day}", config_fingerprint=f"config{day}")
     for name, group, score in [
         ("Agent Memory", "baseline_top50", 65.10),
@@ -230,12 +231,15 @@ rows = [
         ("mnemotree", "mnemotree_default_top50", 65.13),
     ] for day in [5, 12]
 ]
-weekly = [dict(row, week="2026-W50") for row in rows if row["run_date"] == "2026-12-12"]
+weeks = [dict(row, week="2026-W50" if row["run_date"] == "2026-12-12" else "2026-W49") for row in rows]
+weekly = [row for row in weeks if row["week"] == "2026-W50"]
 print(json.dumps([
     render_daily_trend_html({"primary_rows": rows, "archived_rows": []}),
     render_daily_trend_html({"period": "weekly", "primary_rows": weekly, "archived_rows": []}),
+    render_daily_trend_html({"period": "weekly", "primary_rows": weeks, "archived_rows": []}),
 ]))
 `));
+  let weeklyDocument = weeklyTrend;
   const periods = [];
   await page.route("**/api/daily-reports?*", route => route.fulfill({json: {
     has_trend: true, days: [{date: "2026-12-12", runs: []}],
@@ -243,12 +247,60 @@ print(json.dumps([
   await page.route("**/daily-reports/daily-trend.html?*", route => {
     const period = new URL(route.request().url()).searchParams.get("period");
     periods.push(period);
-    return route.fulfill({contentType: "text/html", body: period === "weekly" ? weeklyTrend : trend});
+    return route.fulfill({contentType: "text/html", body: period === "weekly" ? weeklyDocument : trend});
   });
   await page.goto(origin + "/#/daily");
   const frame = page.frameLocator("#daily-trend-frame");
   const labels = frame.locator(".trend-end-label");
-  await frame.locator("#trend-svg circle").first().waitFor();
+  await frame.locator("#trend-svg .trend-point").first().waitFor();
+  const checkChart = async () => {
+    const styles = await frame.locator("main").evaluate(main => {
+      const chart = main.querySelector("#chart-heading");
+      const cards = main.querySelector("#kpi-cards");
+      const series = [...main.querySelectorAll("#trend-svg .trend-series:not(.trend-end-label)")];
+      return {
+        cardsFirst: cards.getBoundingClientRect().bottom <= chart.getBoundingClientRect().top,
+        keys: series.map(group => {
+          const point = group.querySelector(".trend-point, .trend-bar path");
+          const line = group.querySelector("path[fill='none']");
+          const bar = group.querySelector("rect:last-child");
+          const label = group.querySelector("[data-label]").dataset.label;
+          const card = [...cards.querySelectorAll(".label")].find(el => el.textContent === label);
+          const legend = [...main.querySelectorAll(".legend-item")].find(el => el.dataset.series === group.dataset.series);
+          return {
+            label, shape: point.getAttribute("d"), color: getComputedStyle(point).fill,
+            stroke: line ? getComputedStyle(line).stroke : getComputedStyle(bar).fill,
+            dash: line ? getComputedStyle(line).strokeDasharray : "none",
+            card: getComputedStyle(card.querySelector("path")).fill,
+            legend: getComputedStyle(legend.querySelector("path:last-child")).fill,
+          };
+        }),
+      };
+    });
+    assert.ok(styles.cardsFirst, "summary cards should be above the chart");
+    assert.equal(styles.keys.length, 4);
+    assert.equal(new Set(styles.keys.map(s => s.shape)).size, 4);
+    assert.equal(new Set(styles.keys.map(s => s.color)).size, 4);
+    for (const key of styles.keys) {
+      assert.equal(key.dash, "none");
+      assert.equal(key.color, key.stroke);
+      assert.equal(key.color, key.card);
+      assert.equal(key.color, key.legend);
+    }
+    return styles.keys;
+  };
+  const checkMetrics = async expected => {
+    const metrics = frame.locator("#metric-tabs button");
+    assert.equal(await metrics.count(), 6);
+    for (const button of await metrics.all()) {
+      await button.click();
+      assert.equal(await button.getAttribute("aria-pressed"), "true");
+      assert.deepEqual(await checkChart(), expected);
+    }
+    await metrics.first().click();
+  };
+  const dailyStyles = await checkChart();
+  await checkMetrics(dailyStyles);
   assert.equal(await labels.count(), 4);
   assert.doesNotMatch(await frame.locator("#trend-svg").textContent(), /version|config12/);
   await frame.locator("#trend-changes summary").click();
@@ -258,7 +310,7 @@ print(json.dumps([
   assert.ok(bounds.slice(1).every((y, i) => y - bounds[i] >= 16), "close scores must have separate labels");
   assert.match((await labels.allTextContents()).join(" "), /65\.10%/);
   assert.ok(await frame.locator("#trend-svg").evaluate(el => el.getBoundingClientRect().width > 1500));
-  await frame.locator("#trend-svg circle").last().hover();
+  await frame.locator("#trend-svg .trend-point").last().hover();
   assert.match(await frame.locator("#chart-popover").textContent(), /同期其他配置/);
   await frame.locator(".legend-item").first().hover();
   assert.equal(await frame.locator(".trend-series.is-muted:not(.trend-end-label)").count(), 3);
@@ -276,6 +328,11 @@ print(json.dumps([
   await bars.first().hover();
   assert.match(await frame.locator("#chart-popover").textContent(), /同期其他配置/);
   assert.deepEqual(periods, ["daily", "weekly"]);
+  await checkMetrics(dailyStyles);
+  await page.locator("#theme-toggle").click();
+  await frame.locator('html[data-theme="dark"]').waitFor();
+  const dark = await checkChart();
+  assert.notDeepEqual(dark, dailyStyles);
   await page.setViewportSize({width: 390, height: 844});
   assert.equal(await frame.locator("#chart-legend").isVisible(), false);
   await frame.locator("#trend-svg").evaluate(el => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -284,4 +341,53 @@ print(json.dumps([
     const [name, value] = el.querySelectorAll("text");
     return name.getBoundingClientRect().right < value.getBoundingClientRect().left;
   })));
+  weeklyDocument = multiWeek;
+  await page.reload();
+  await labels.nth(3).waitFor();
+  await checkMetrics(dark);
+  assert.ok(await frame.locator("body").evaluate(el => el.scrollWidth <= innerWidth + 1));
+  await page.locator("#theme-toggle").click();
+  await frame.locator('html[data-theme="light"]').waitFor();
+  assert.deepEqual(await checkChart(), dailyStyles);
+});
+
+test("trend period has a single highlighted link with no navigation underline", async t => {
+  const {page} = await workbench(t, 1440, "tasks");
+  await page.route("**/api/daily-reports?*", route => route.fulfill({json: {days: []}}));
+  await page.goto(origin + "/#/daily?period=weekly");
+  const periods = page.getByRole("navigation", {name: "评测周期"});
+  const checkPeriod = async (name, subtitle) => {
+    await periods.locator('[aria-current="page"]').filter({hasText: name}).waitFor();
+    await periods.getByText(name === "周评" ? "日评" : "周评").hover();
+    assert.equal(await periods.locator("[aria-current]").count(), 1);
+    assert.match(await page.locator(".daily-head small").textContent(), subtitle);
+    const [active, idle] = await periods.evaluate(el => {
+      const read = link => {
+        const css = getComputedStyle(link);
+        return {
+          bg: css.backgroundColor, color: css.color, weight: Number(css.fontWeight),
+          bottom: css.borderBottomColor, top: css.borderTopColor, decoration: css.textDecorationLine,
+        };
+      };
+      return [read(el.querySelector('[aria-current="page"]')), read(el.querySelector("a:not([aria-current])"))];
+    });
+    assert.notEqual(active.bg, idle.bg);
+    assert.notEqual(active.color, idle.color);
+    assert.ok(active.weight > idle.weight);
+    for (const link of [active, idle]) {
+      assert.equal(link.bottom, link.top, "period picker inherited the main navigation underline");
+      assert.equal(link.decoration, "none");
+    }
+    assert.equal(await page.locator('.mast nav [aria-current="page"]').textContent().then(s => s.trim()), "评测趋势");
+  };
+  await checkPeriod("周评", /LoCoMo/);
+  await periods.getByText("日评").click();
+  await checkPeriod("日评", /每日/);
+  await page.locator("#theme-toggle").click();
+  await page.setViewportSize({width: 390, height: 844});
+  await page.getByRole("tab", {name: /报告归档/}).click();
+  await periods.getByText("周评").click();
+  await page.waitForURL("**/#/daily?period=weekly&tab=archive");
+  await checkPeriod("周评", /LoCoMo/);
+  assert.equal(await page.getByRole("tab", {name: /报告归档/}).getAttribute("aria-selected"), "true");
 });

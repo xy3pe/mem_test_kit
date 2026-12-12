@@ -19,6 +19,12 @@ jobs:
     name: ${{ matrix.title }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      static: ${{ steps.results.outputs.static }}
+      unit: ${{ steps.results.outputs.unit }}
+      integration: ${{ steps.results.outputs.integration }}
+      jiuwen: ${{ steps.results.outputs.jiuwen }}
+      browser: ${{ steps.results.outputs.browser }}
     strategy:
       fail-fast: false
       matrix:
@@ -93,10 +99,11 @@ jobs:
           uv build --quiet --wheel --out-dir "$RUNNER_TEMP/dist"
           .venv/bin/python -m zipfile -t "$RUNNER_TEMP"/dist/*.whl
 
-      - name: Summarize results and verify test completion
+      - name: Verify test completion and collect counts
+        id: results
         if: ${{ !cancelled() && (steps.tests.outcome == 'success' || steps.tests.outcome == 'failure') }}
         run: |
-          .venv/bin/python scripts/ci_summary.py "$STAGE" "$CI_REPORT_DIR" | tee -a "$GITHUB_STEP_SUMMARY"
+          .venv/bin/python scripts/ci_summary.py "$STAGE" "$CI_REPORT_DIR"
         shell: bash
 
       - name: Upload JUnit reports on failure
@@ -107,3 +114,24 @@ jobs:
           path: work/ci-results/*.xml
           retention-days: 5
           if-no-files-found: ignore
+
+  overview:
+    name: Test results
+    needs: checks
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Check out the summary script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Publish one table for all test suites
+        env:
+          TEST_RESULTS: ${{ toJSON(needs.checks.outputs) }}
+          CHECK_RESULT: ${{ needs.checks.result }}
+        shell: bash
+        run: |
+          python3 scripts/ci_summary.py overview | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$CHECK_RESULT" = success

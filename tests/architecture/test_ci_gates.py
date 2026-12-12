@@ -56,3 +56,47 @@ def test_ci_summary_rejects_entity_declarations(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     assert not summarize("jiuwen", tmp_path)
+
+
+def test_matrix_summary_combines_all_suites_in_one_table(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from scripts.ci_summary import render_overview
+
+    results = {
+        "browser": '{"browser":[9,0,0]}',
+        "integration": '{"integration":[218,0,0]}',
+        "unit": '{"frontend":[28,0,0],"unit":[522,0,0]}',
+        "jiuwen": '{"jiuwen":[11,0,0]}',
+        "static": '{"architecture":[28,0,0]}',
+    }
+    assert render_overview(results)
+    table = capsys.readouterr().out
+    assert table.count("| Suite |") == 1
+    assert table.index("Architecture") < table.index("Frontend") < table.index("Workbench")
+    assert "**816**" in table
+
+    results["integration"] = '{"integration":[217,1,0]}'
+    assert not render_overview(results)
+    assert "| Offline integration tests | 217 | 1 | 0 |" in capsys.readouterr().out
+    del results["unit"]
+    assert not render_overview(results)
+    partial = capsys.readouterr().out
+    assert partial.count("No valid results") == 2
+    assert "Subtotal" in partial
+
+    results["unit"] = '{"frontend":[true,0,0],"unit":[0,0,0]}'
+    assert not render_overview(results)
+    assert capsys.readouterr().out.count("No valid results") == 2
+
+
+def test_matrix_outputs_do_not_expose_test_content(tmp_path: Path) -> None:
+    from scripts.ci_summary import summarize
+
+    output = tmp_path / "output"
+    (tmp_path / "jiuwen.xml").write_text(
+        '<testsuite><testcase name="input"><failure>details</failure></testcase></testsuite>',
+        encoding="utf-8",
+    )
+    assert not summarize("jiuwen", tmp_path, output)
+    assert output.read_text(encoding="utf-8").strip() == 'jiuwen={"jiuwen":[0,1,0]}'

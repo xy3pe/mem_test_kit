@@ -11,7 +11,14 @@
 }
 .trend-heading { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; margin-bottom: 6px; }
 .trend-heading h1 { margin: 0; }
-.trend-heading a { display: inline-flex; align-items: center; text-decoration: none; }
+.trend-heading a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 54px;
+  white-space: nowrap;
+  text-decoration: none;
+}
 .daily-tabs a, .daily-tabs button {
   min-height: 28px;
   background: transparent;
@@ -22,12 +29,13 @@
   font-weight: 540;
   border-radius: 5px;
 }
-.daily-tabs a:hover, .daily-tabs button:hover { color: var(--ink); background: transparent; }
+.daily-tabs a:hover, .daily-tabs button:hover { color: var(--ink); background: var(--surface-hover); }
+.daily-tabs :is(a, button):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .daily-tabs a[aria-current="page"], .daily-tabs button[aria-selected="true"] {
-  background: var(--paper);
-  color: var(--ink);
+  background: var(--ink);
+  color: var(--paper);
   font-weight: 600;
-  border-color: var(--line-strong);
+  border-color: var(--ink);
 }
 .daily-tabs .tab-count {
   display: inline-block;
@@ -42,8 +50,8 @@
   text-align: center;
 }
 .daily-tabs button[aria-selected="true"] .tab-count {
-  background: var(--soft);
-  color: var(--accent);
+  background: var(--paper);
+  color: var(--ink);
 }
 .daily-trend-frame {
   width: 100%;

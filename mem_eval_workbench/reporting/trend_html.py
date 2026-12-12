@@ -123,8 +123,8 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
 <div class="toolbar">
   <label for="sel-filter"><strong>样本集：</strong></label>
   <select id="sel-filter">{sel_options}</select>
-  <div class="chip-group" id="metric-tabs" style="margin-left:8px"
-       role="tablist" aria-label="趋势指标切换">
+  <div class="chip-group" id="metric-tabs"
+       role="group" aria-label="趋势指标切换">
     <button type="button" class="chip active" data-metric="score">综合均分 (%)</button>
     <button type="button" class="chip" data-metric="retrieval_p95">检索 P95 (ms)</button>
     <button type="button" class="chip" data-metric="retrieval_local_p95">本地检索 P95 (ms)</button>
@@ -132,17 +132,18 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
     <button type="button" class="chip" data-metric="add_effective_turn">写入均摊 (ms/turn)</button>
     <button type="button" class="chip" data-metric="user_e2e_p50">用户 E2E P50 (s)</button>
   </div>
-  <div style="margin-left:auto;display:inline-flex;align-items:center;gap:14px;flex-wrap:wrap">
-    <label id="auto-scale-wrap"
-           style="font-size:13px;color:var(--muted);display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+  <div class="trend-options">
+    <label id="auto-scale-wrap">
       <input type="checkbox" id="auto-scale-y" checked> Y 轴自适应缩放
     </label>
-    <label
-           style="font-size:13px;color:var(--muted);display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+    <label>
       <input type="checkbox" id="show-incomplete"> 包含未完成记录
     </label>
   </div>
 </div>
+
+<h2>各配置最新完整结果</h2>
+<div class="cards" id="kpi-cards"></div>
 
 <h2 id="chart-heading">综合均分趋势</h2>
 <div class="chart-wrap" id="chart-wrap">
@@ -154,10 +155,8 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
   <details id="trend-changes" hidden><summary>变更记录</summary><ul></ul></details>
 </div>
 
-<h2>各配置最新完整结果</h2>
-<div class="cards" id="kpi-cards"></div>
 <div class="embed-hide">
-<h2>2. 主趋势明细（最新在前）</h2>
+<h2>主趋势明细（最新在前）</h2>
 <div class="scroll">
   <table>
     <thead>

@@ -57,7 +57,7 @@ export async function dailyPage(gen, query, opts = {}) {
   const latestDate = days[0]?.date || "";
   const initialTab = params.get("tab") === "archive" ? "archive" : "trend";
   const latestLabel = fmtBatchTime(latestDate);
-  const periodCopy = weekly ? "LoCoMo 全量 · 每周各配置取最新完整结果" : "官方主干 mem2.0 · 每日各配置取最新完整结果";
+  const periodCopy = weekly ? "LoCoMo 全量 · 每周展示各配置的最新完整结果" : "官方主干 mem2.0 · 每日展示各配置的最新完整结果";
   const subTitle = days.length
     ? `${periodCopy} · ${days.length} 个批次 · ${totalRuns} 份报告 · 最新 ${latestLabel}`
     : `${periodCopy} · 暂无报告`;
@@ -67,8 +67,8 @@ export async function dailyPage(gen, query, opts = {}) {
          <div class="trend-heading">
            <h1>评测趋势</h1>
            <nav class="daily-tabs" aria-label="评测周期">
-             <a href="${urlFor("daily", initialTab === "archive")}" aria-current="${weekly ? "false" : "page"}">日评</a>
-             <a href="${urlFor("weekly", initialTab === "archive")}" aria-current="${weekly ? "page" : "false"}">周评</a>
+             <a href="${urlFor("daily", initialTab === "archive")}"${weekly ? "" : ' aria-current="page"'}>日评</a>
+             <a href="${urlFor("weekly", initialTab === "archive")}"${weekly ? ' aria-current="page"' : ""}>周评</a>
            </nav>
          </div>
          <small>${escapeHTML(subTitle)}</small>
