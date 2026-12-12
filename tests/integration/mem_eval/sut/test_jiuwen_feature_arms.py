@@ -11,14 +11,10 @@ from unittest.mock import patch
 
 import pytest
 
-pytest.importorskip("jiuwen_memory")
+from mem_eval.sut.harness import SUTAdapter, SUTSearchOptions
+from mem_eval.sut.schema_temporal import temporal_extensions
 
-from jiuwen_memory.common.type_def import Context, Scope  # noqa: E402
-from jiuwen_memory.config.config import Config  # noqa: E402
-from jiuwen_memory.retrieval.types import DisclosureLevel  # noqa: E402
-
-from mem_eval.sut.harness import SUTAdapter, SUTSearchOptions  # noqa: E402
-from mem_eval.sut.schema_temporal import temporal_extensions  # noqa: E402
+pytestmark = pytest.mark.jiuwen
 
 
 def _in_memory_config(*, add_infer: bool) -> dict[str, Any]:
@@ -38,6 +34,9 @@ def _in_memory_config(*, add_infer: bool) -> dict[str, Any]:
 
 class JiuwenFeatureArmTests(unittest.TestCase):
     def test_native_public_add_raw_keeps_content_and_bypasses_llm(self) -> None:
+        from jiuwen_memory.common.type_def import Scope
+        from jiuwen_memory.config.config import Config
+
         memory = _in_memory_config(add_infer=False)
         with patch("httpx.post", side_effect=AssertionError("raw called LLM")):
             adapter = SUTAdapter(config=Config.from_dict(memory))
@@ -57,6 +56,10 @@ class JiuwenFeatureArmTests(unittest.TestCase):
             self.assertTrue(all(unit.system_metadata["infer"] is False for unit in units))
 
     def test_native_schema_add_and_temporal_search_return_property_view(self) -> None:
+        from jiuwen_memory.common.type_def import Context, Scope
+        from jiuwen_memory.config.config import Config
+        from jiuwen_memory.retrieval.types import DisclosureLevel
+
         memory = _in_memory_config(add_infer=True)
         fact = "Ada moved to Paris on 2024-01-03."
         scope = Scope(org="eval", user="h1")

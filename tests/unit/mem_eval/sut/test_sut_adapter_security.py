@@ -23,8 +23,8 @@ class SUTAdapterSecurityTests(unittest.TestCase):
         kwargs = SUTAdapter.security_kwargs(_legacy_method, scope)
         self.assertEqual(kwargs, {"identity": scope})
 
+    @pytest.mark.jiuwen
     def test_security_context_is_trusted_and_uses_target_scope(self) -> None:
-        pytest.importorskip("jiuwen_memory")
         from jiuwen_memory.common.security import RequestSecurityContext
         from jiuwen_memory.common.type_def import Scope
 

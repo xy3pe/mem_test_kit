@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import tempfile
 import threading
-import time
 import unittest
 from pathlib import Path
 from typing import Any
@@ -167,7 +166,7 @@ class PublicRelayIntegrationTests(unittest.TestCase):
 
     def test_admission_timeout_does_not_contact_upstream(self) -> None:
         second_server = create_server(
-            self._config(concurrency=1, timeout=2),
+            self._config(concurrency=1),
             audit_jsonl=self.root / "admission-audit.jsonl",
         )
         second_thread = threading.Thread(target=second_server.serve_forever, daemon=True)
@@ -179,38 +178,31 @@ class PublicRelayIntegrationTests(unittest.TestCase):
             second_thread.join(timeout=2)
 
         self.addCleanup(close_second_server)
-        second_url = f"http://127.0.0.1:{second_server.server_port}"
-        self.upstream.reply(200, {"ok": True}, delay_seconds=0.4)
-        first_result: list[httpx.Response] = []
-
-        def send_request(relay_url: str, timeout_ms: int) -> httpx.Response:
-            return httpx.post(
-                f"{relay_url}/v1/chat/completions",
-                content=payload(),
-                headers={
-                    "Authorization": "Bearer caller-key",
-                    "Content-Type": "application/json",
-                    "X-MemEval-Request-Timeout-Ms": str(timeout_ms),
-                },
-                timeout=3,
-            )
-
-        thread = threading.Thread(
-            target=lambda: first_result.append(send_request(second_url, 2000))
+        endpoint = f"http://127.0.0.1:{second_server.server_port}/v1/chat/completions"
+        # Hold the only admission slot until the second response arrives. An elapsed
+        # sleep cannot guarantee overlap when a busy runner opens the second connection.
+        self.upstream.reply_stream(
+            200, (b"first", b"last"), content_type="text/event-stream", hold_after_first=True
         )
-        thread.start()
-        deadline = time.monotonic() + 2
-        while not self.upstream.requests and time.monotonic() < deadline:
-            time.sleep(0.01)
-        self.assertEqual(len(self.upstream.requests), 1)
-
-        second = send_request(second_url, 20)
-        self.assertEqual(second.status_code, 503)
-        self.assertEqual(second.json()["error"]["code"], "relay_overloaded")
-        self.assertEqual(len(self.upstream.requests), 1)
-        thread.join(timeout=2)
-        self.assertFalse(thread.is_alive())
-        self.assertEqual(first_result[0].status_code, 200)
+        headers = {"Authorization": "Bearer caller-key", "Content-Type": "application/json"}
+        with (
+            httpx.Client(headers=headers, timeout=5, trust_env=False) as client,
+            client.stream("POST", endpoint, content=payload(stream=True)) as first,
+        ):
+            try:
+                self.assertEqual(first.status_code, 200)
+                chunks = first.iter_raw()
+                self.assertEqual(next(chunks), b"first")
+                self.assertEqual(len(self.upstream.requests), 1)
+                second = client.post(
+                    endpoint, content=payload(), headers={"X-MemEval-Request-Timeout-Ms": "20"}
+                )
+                self.assertEqual(second.status_code, 503)
+                self.assertEqual(second.json()["error"]["code"], "relay_overloaded")
+                self.assertEqual(len(self.upstream.requests), 1)
+            finally:
+                self.upstream.release_stream.set()
+            self.assertEqual(b"".join(chunks), b"last")
 
     def test_invalid_payload_and_unknown_route_do_not_contact_upstream(self) -> None:
         invalid = self.post(b"[]")

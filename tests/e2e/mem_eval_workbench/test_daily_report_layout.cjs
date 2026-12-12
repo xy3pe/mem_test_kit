@@ -6,14 +6,14 @@ const {chromium} = require("playwright");
 
 test("all visible question fields fit the report, including an expanded question", async t => {
   const root = path.resolve(__dirname, "../../..");
-  const html = execFileSync("python", ["-c", `
+  const html = execFileSync(process.env.PYTHON_BIN || "python", ["-c", `
 from tests.unit.mem_eval_workbench.reporting.test_daily_report import _sample_run_data
 from mem_eval_workbench.reporting.daily_report import build_daily_report, render_daily_report_html
 report = build_daily_report(_sample_run_data(), generated_at="2026-12-01T00:00:00+08:00")
 report["3_question_results_and_accuracy"]["questions"][0]["error"] = "LONG_ERROR_" * 30
 print(render_daily_report_html(report))
 `], {cwd: root, env: {...process.env, PYTHONPATH: root}, encoding: "utf8"});
-  const browser = await chromium.launch({channel: "chrome"});
+  const browser = await chromium.launch({channel: process.env.PLAYWRIGHT_CHANNEL || "chrome"});
   t.after(() => browser.close());
   const page = await browser.newPage();
   await page.setContent(html);

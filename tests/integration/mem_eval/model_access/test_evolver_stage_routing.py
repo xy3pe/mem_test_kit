@@ -8,21 +8,9 @@ from unittest import mock
 
 import pytest
 
-pytest.importorskip("jiuwen_memory")
+from mem_eval.model_access.common_call import CallPolicy
 
-from jiuwen_memory.common.errors import ValidationError  # noqa: E402
-from jiuwen_memory.common.llm.base import LlmProducer  # noqa: E402
-from jiuwen_memory.common.type_def import DedupDecision, MemoryUnit, Segment  # noqa: E402
-from jiuwen_memory.config import Config  # noqa: E402
-from jiuwen_memory.config.context import ComponentConfig  # noqa: E402
-
-from mem_eval.model_access import sut_integration  # noqa: E402
-from mem_eval.model_access.common_call import CallPolicy  # noqa: E402
-from mem_eval.model_access.evolver_adapter import (  # noqa: E402
-    EvaluationEvolver,
-    StageRoutingLLM,
-    _resolve_stage_llm,
-)
+pytestmark = pytest.mark.jiuwen
 
 
 class RecordingLLM:
@@ -49,6 +37,8 @@ class RecordingLLM:
 
 class EvolverStageRoutingTests(unittest.TestCase):
     def test_registered_llm_builder_uses_call_policy(self) -> None:
+        from mem_eval.model_access import sut_integration
+
         class _Config:
             values = {
                 "stage": "extract",
@@ -69,6 +59,8 @@ class EvolverStageRoutingTests(unittest.TestCase):
         self.assertIs(adapter_cfg.thinking_enabled, True)
 
     def test_registered_llm_builder_passes_disabled_thinking(self) -> None:
+        from mem_eval.model_access import sut_integration
+
         class _Config:
             values = {
                 "stage": "extract",
@@ -89,6 +81,10 @@ class EvolverStageRoutingTests(unittest.TestCase):
         self.assertIs(adapter_cfg.thinking_enabled, False)
 
     def test_batch_failure_falls_back_to_single_dedup_stage(self) -> None:
+        from jiuwen_memory.common.type_def import DedupDecision, MemoryUnit, Segment
+
+        from mem_eval.model_access.evolver_adapter import EvaluationEvolver, StageRoutingLLM
+
         single = RecordingLLM(
             "dedup.single", response='{"decision": "noop", "reason": "duplicate"}'
         )
@@ -112,6 +108,14 @@ class EvolverStageRoutingTests(unittest.TestCase):
             evolver._llm.chat([])
 
     def test_resolve_stage_llm_refuses_silent_echo_fallback(self) -> None:
+        from jiuwen_memory.common.errors import ValidationError
+        from jiuwen_memory.common.llm.base import LlmProducer
+        from jiuwen_memory.config import Config
+        from jiuwen_memory.config.context import ComponentConfig
+
+        from mem_eval.model_access import sut_integration  # noqa: F401 - register evaluation_llm
+        from mem_eval.model_access.evolver_adapter import _resolve_stage_llm
+
         def _evolver_cfg(ctx: Any) -> ComponentConfig:
             raw = ctx.lookup("evolver", "default")
             return ComponentConfig(raw.params, ctx, target=raw.target, name="default")

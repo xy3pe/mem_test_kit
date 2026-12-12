@@ -114,7 +114,7 @@
 3. **样式分层与响应式**：CSS 按 `tokens / base / layout / components / pages / canvas` 拆分，所有颜色/字号/间距走 CSS 变量；覆盖宽屏（`>= 1440px`）、中屏（`<= 1080px`）、窄屏（`<= 660px`）三档布局。
 4. **静态校验与核心逻辑单测**：
    - 所有 `.js` / `.cjs` / `.mjs` 改动必须通过 `node --check`，既有前端逻辑单测（`tests/unit/mem_eval_workbench/frontend/test_*.mjs`）纳入 CI 必跑；
-   - Stage 3 拆分 ES Modules 后，`js/core/`（路由、缓存、格式化、状态管理）必须配套 Node 20 原生 `node --test` 纯逻辑单测，并在 CI 中执行静态 ES Module `import` 图校验（零断链、零循环依赖）。
+   - Stage 3 拆分 ES Modules 后，`js/core/`（路由、缓存、格式化、状态管理）必须配套 Node 24 原生 `node --test` 纯逻辑单测，并在 CI 中执行静态 ES Module `import` 图校验（零断链、零循环依赖）。
 
 ---
 
