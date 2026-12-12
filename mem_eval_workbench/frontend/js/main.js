@@ -4,21 +4,23 @@ import { hydrateDefaultsFromSession } from "./core/cache.js";
 import { initThemeToggle } from "./core/dom.js";
 import { createRouter } from "./core/router.js";
 import { state } from "./core/state.js";
-import { listPage } from "./pages/tasks-list.js";
 
 // Lazy page modules: warm the browser module cache on idle so the first navigation skips the network.
 const PREFETCH_MODULES = [
+  "./pages/tasks-list.js",
+  "./components/profile-editor.js",
   "./pages/tasks-detail.js",
   "./pages/suite-detail.js",
   "./pages/tasks-create.js",
+  "./pages/tasks-routine-launch.js",
   "./pages/inspector-page.js",
   "./pages/daily-overview.js",
   "./pages/profiles-workbench.js",
   "./pages/environments-page.js",
 ];
 
-function prefetchPageModules() {
-  for (const rel of PREFETCH_MODULES) {
+function preloadModules(modules) {
+  for (const rel of modules) {
     const link = document.createElement("link");
     link.rel = "modulepreload";
     link.href = new URL(rel, import.meta.url).href;
@@ -26,7 +28,7 @@ function prefetchPageModules() {
   }
 }
 
-function bootstrap() {
+async function bootstrap() {
   state.main = document.querySelector("main");
   const hydrated = hydrateDefaultsFromSession();
   if (hydrated) {
@@ -36,18 +38,29 @@ function bootstrap() {
   initThemeToggle();
 
   const handlers = {
-    tasks: ({ gen, query, defaultsP, opts }) => listPage(gen, query, defaultsP, opts),
+    tasks: async ({ gen, query, defaultsP, opts }) => {
+      // Start both rendering dependencies alongside the entry module on a direct visit.
+      if (gen === 1) preloadModules(["./pages/tasks-list-render.js", "./pages/tasks-routines.js"]);
+      const { listPage } = await import("./pages/tasks-list.js");
+      return listPage(gen, query, defaultsP, opts);
+    },
     launch: async ({ gen, query, defaultsP }) => {
+      const params = new URLSearchParams(query);
+      const plan = params.get("plan");
+      if (plan) {
+        const { showRoutineLaunch } = await import("./pages/tasks-routine-launch.js");
+        return showRoutineLaunch(gen, plan, defaultsP);
+      }
       const { launchPage } = await import("./pages/tasks-create.js");
-      return launchPage(gen, query, defaultsP);
+      return launchPage(gen, params, defaultsP);
     },
     suite: async ({ gen, id, defaultsP, opts }) => {
-      if (!id) return listPage(gen, "", defaultsP, opts);
+      if (!id) return handlers.tasks({ gen, query: "", defaultsP, opts });
       const { suiteDetailPage } = await import("./pages/suite-detail.js");
       return suiteDetailPage(decodeURIComponent(id), gen, defaultsP, opts);
     },
     task: async ({ gen, id, defaultsP, opts }) => {
-      if (!id) return listPage(gen, "", defaultsP, opts);
+      if (!id) return handlers.tasks({ gen, query: "", defaultsP, opts });
       const { taskDetailPage } = await import("./pages/tasks-detail.js");
       return taskDetailPage(id, gen, defaultsP, opts);
     },
@@ -75,9 +88,9 @@ function bootstrap() {
       const { profileDiffPage } = await import("./components/profile-editor.js");
       return profileDiffPage(gen, new URLSearchParams(query || ""));
     },
-    environments: async ({ gen }) => {
+    environments: async ({ gen, defaultsP }) => {
       const { environmentPage } = await import("./pages/environments-page.js");
-      return environmentPage(gen);
+      return environmentPage(gen, defaultsP);
     },
     storage: async ({ gen, query }) => {
       const { storagePage } = await import("./pages/inspector-page.js");
@@ -90,9 +103,9 @@ function bootstrap() {
   };
 
   const router = createRouter({ handlers, getDefaults });
-  router.start();
+  await router.start();
   const onIdle = window.requestIdleCallback || ((cb) => setTimeout(cb, 1500));
-  onIdle(prefetchPageModules);
+  if (!navigator.connection?.saveData) onIdle(() => preloadModules(PREFETCH_MODULES));
 }
 
 bootstrap();

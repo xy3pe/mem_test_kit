@@ -8,6 +8,12 @@ export function renderModeAndDiagnostics(ctx) {
   const { dom, st, switchTab } = ctx;
   const { modePill, diagSlot } = dom;
   const cfg = st.backendConfig;
+  if (cfg?.pending || cfg?.unavailable) {
+    modePill.className = "mi-mode-pill is-snapshot";
+    modePill.textContent = "记忆快照";
+    modePill.title = diagSlot.textContent = cfg.pending ? "正在检查后端…" : "无法获取后端状态";
+    return;
+  }
   if (!cfg) {
     const entry = ctx.entryById?.get(dom.taskSel.value);
     if (entry?.status === "running" || entry?.status === "queued") {

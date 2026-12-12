@@ -1,83 +1,7 @@
-// Fully intercepted browser fixtures. No listening port, model or live workbench required.
 const assert = require("node:assert/strict");
-const {execFileSync} = require("node:child_process");
 const {readFile} = require("node:fs/promises");
-const path = require("node:path");
 const test = require("node:test");
-const {chromium} = require("playwright");
-
-const root = path.resolve(__dirname, "../../..");
-const frontend = path.join(root, "mem_eval_workbench/frontend");
-const origin = "http://workbench.invalid";
-const batch = "2026-12-12_10-09-53";
-const python = source => execFileSync(process.env.PYTHON_BIN || "python", ["-c", source], {
-  cwd: root, encoding: "utf8", maxBuffer: 4 * 1024 * 1024,
-});
-
-let browser;
-let fixtures;
-test.before(async () => {
-  fixtures = JSON.parse(python(`
-import json
-from pathlib import Path
-from tempfile import TemporaryDirectory
-from fastapi.testclient import TestClient
-from mem_eval_workbench.server import WorkbenchConfig, create_app
-with TemporaryDirectory() as tmp:
-    root = Path(tmp)
-    reports = root / "bench" / "reports"
-    reports.mkdir(parents=True)
-    (root / "sut").mkdir()
-    config = WorkbenchConfig(bench=root / "bench", sut=root / "sut", root=root / "tasks",
-                             daily_reports=reports, enable_scheduler=False)
-    with TestClient(create_app(config)) as client:
-        print(json.dumps({url: client.get(url).raise_for_status().json() for url in
-                          ("/api/defaults", "/api/routine-plans", "/api/system-profiles")}))
-`));
-  browser = await chromium.launch({channel: process.env.PLAYWRIGHT_CHANNEL || "chrome"});
-});
-test.after(() => browser?.close());
-
-async function openPage(t, width = 1440) {
-  const page = await browser.newPage({viewport: {width, height: 900}, serviceWorkers: "block"});
-  const errors = [];
-  page.on("pageerror", error => errors.push(error.message));
-  page.setDefaultTimeout(12000);
-  t.after(async () => {
-    await page.close();
-    assert.deepEqual(errors, []);
-  });
-  return page;
-}
-
-async function workbench(t, width, routeName) {
-  const page = await openPage(t, width);
-  let succeeded = 1;
-  const reports = ["a", "b"].map(letter => ({
-    id: letter.repeat(32), config: {name: letter, sample: "mini", cutoff: 50},
-    status: "succeeded", has_report: true,
-  }));
-  await page.route("**/*", route => {
-    const url = new URL(route.request().url());
-    if (url.origin !== origin || route.request().method() !== "GET") return route.abort();
-    const key = url.pathname;
-    if (key === "/") return route.fulfill({path: path.join(frontend, "index.html")});
-    if (key.startsWith("/static/")) return route.fulfill({path: path.join(frontend, key.slice(8))});
-    if (key === "/api/tasks") return route.fulfill({json: reports});
-    const target = {
-      run_dir: batch + "/baseline", subject_name: "Agent Memory", is_running: true,
-      status: "running", planned: 100, succeeded, jobs: {query_eval: {total: 100, succeeded}},
-    };
-    const active = {active: true, batch_id: batch, targets: [target], status: "running"};
-    const suite = {...active, kind: "weekly_routine", completed_targets: 0, total_targets: 1, report_count: 0};
-    if (key === "/api/daily/runs") return route.fulfill({json: {runs: [suite], active}});
-    if (key === "/api/daily/runs/active") return route.fulfill({json: active});
-    if (Object.hasOwn(fixtures, key)) return route.fulfill({json: fixtures[key]});
-    return route.fulfill({status: 404, json: {}});
-  });
-  await page.goto(origin + "/#/" + routeName);
-  return {page, advance: () => { succeeded = 37; }};
-}
+const {batch, openPage, origin, python, workbench} = require("./workbench_fixture.cjs");
 
 for (const expanded of [false, true]) {
   test(`live progress preserves focus and report selection (schedule expanded=${expanded})`, async t => {
@@ -131,6 +55,9 @@ test("all subject filters fit on the narrow launch page", async t => {
   const right = await page.locator("#launch-subj-pills button").last().evaluate(el => el.getBoundingClientRect().right);
   assert.ok(right <= 321, `last filter ends at ${right}px on a 320px viewport`);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+  await page.locator('.launch-modes a[href*="weekly_locomo"]').click();
+  await page.locator(".routine-launch").waitFor();
+  assert.equal(await page.locator("#launch-form").count(), 0);
 });
 
 test("offline question paging, sorting, filtering and CSV operate on all matching rows", async t => {
@@ -282,6 +209,7 @@ print(json.dumps([
         }),
       };
     });
+    assert.equal(await frame.locator("#chart-tip").count(), 0);
     assert.ok(styles.cardsFirst, "summary cards should be above the chart");
     assert.equal(styles.keys.length, 4);
     const groups = ["baseline_top50", "infer_false_keyword_top50", "resurface_default_top50", "mnemotree_default_top50"];
@@ -311,9 +239,9 @@ print(json.dumps([
     }
     await metrics.first().click();
   };
+  assert.equal(await page.locator("#daily-batches").evaluate(el => el.childElementCount), 0);
   const dailyStyles = await checkChart();
   await checkMetrics(dailyStyles);
-  assert.equal(await labels.count(), 4);
   assert.doesNotMatch(await frame.locator("#trend-svg").textContent(), /version|config12/);
   await frame.locator("#trend-changes summary").click();
   assert.match(await frame.locator("#trend-changes ul").textContent(), /version/);
@@ -334,21 +262,21 @@ print(json.dumps([
   await page.waitForURL("**/#/daily?period=weekly");
   await frame.locator('[data-period="2026-W50"]').first().waitFor({state: "attached"});
   assert.equal(await frame.locator("#chart-heading").textContent(), "综合均分趋势");
-  assert.equal(await frame.locator("#trend-svg .trend-bar").count(), 0);
   assert.equal(await frame.locator("#auto-scale-wrap").isVisible(), true);
   assert.equal(await frame.locator(".trend-point").count(), 4);
   const baselineLink = frame.locator('.trend-end-label[data-series*="baseline_top50"] a');
   assert.equal(await baselineLink.getAttribute("href"), "12/baseline_top50/daily_eval_report.html");
   assert.equal(await baselineLink.getAttribute("target"), "_blank");
-  assert.equal(await labels.locator("a path").count(), 4);
+  assert.equal(await frame.locator("#trend-svg path:not(.trend-point), #chart-legend path[stroke-linecap]").count(), 0);
   await page.context().route("**/daily-reports/*/*/daily_eval_report.html", route => route.fulfill({body: "report"}));
   const reportOpened = page.waitForEvent("popup");
   await baselineLink.locator("text").click();
   const popup = await reportOpened;
   await popup.waitForURL(origin + "/daily-reports/12/baseline_top50/daily_eval_report.html", {timeout: 5000});
   await popup.close();
-  assert.equal(await frame.locator(".trend-series:not(.trend-end-label) path[fill='none']").count(), 0);
-  assert.match(await frame.locator("#trend-svg").textContent(), /2026-W50/);
+  const points = await frame.locator(".trend-point").evaluateAll(nodes => nodes.map(el => el.getBoundingClientRect()));
+  assert.ok(points.every((r, i) => !i || r.left > points[i-1].right));
+  assert.doesNotMatch(await frame.locator("#trend-svg").textContent(), /2026-W50/);
   await frame.locator("#show-incomplete").check();
   assert.equal(await frame.locator('[data-period="2026-W50"]').count(), 4);
   await frame.locator("#show-incomplete").uncheck();
@@ -380,7 +308,7 @@ print(json.dumps([
 
 test("trend period has a single highlighted link with no navigation underline", async t => {
   const {page} = await workbench(t, 1440, "tasks");
-  await page.route("**/api/daily-reports?*", route => route.fulfill({json: {days: []}}));
+  await page.route("**/api/daily-reports?*", route => route.fulfill({json: {days: [{date: batch, runs: []}]}}));
   await page.goto(origin + "/#/daily?period=weekly");
   const periods = page.getByRole("navigation", {name: "评测周期"});
   const checkPeriod = async (name, subtitle) => {
@@ -407,14 +335,85 @@ test("trend period has a single highlighted link with no navigation underline", 
     }
     assert.equal(await page.locator('.mast nav [aria-current="page"]').textContent().then(s => s.trim()), "评测趋势");
   };
-  await checkPeriod("周评", /LoCoMo/);
+  await checkPeriod("周评", /^LoCoMo 全量 · 1 个批次 · 最新 2026-12-12 10:09$/);
   await periods.getByText("日评").click();
-  await checkPeriod("日评", /每日/);
+  await checkPeriod("日评", /^官方主干 mem2[.]0 · 1 个批次 · 最新 2026-12-12 10:09$/);
   await page.locator("#theme-toggle").click();
   await page.setViewportSize({width: 390, height: 844});
   await page.getByRole("tab", {name: /报告归档/}).click();
   await periods.getByText("周评").click();
   await page.waitForURL("**/#/daily?period=weekly&tab=archive");
-  await checkPeriod("周评", /LoCoMo/);
+  await checkPeriod("周评", /^LoCoMo 全量 · 1 个批次 · 最新 2026-12-12 10:09$/);
   assert.equal(await page.getByRole("tab", {name: /报告归档/}).getAttribute("aria-selected"), "true");
+});
+
+test("archive and chart load only when opened and survive tab switches", async t => {
+  const {page} = await workbench(t, 1440, "tasks");
+  let charts = 0;
+  await page.route("**/api/daily-reports?*", route => route.fulfill({json: {
+    has_trend: true, days: [{date: batch, runs: [{run_dir: batch + "/baseline"}]}],
+  }}));
+  await page.route("**/daily-reports/daily-trend.html?*", route => {
+    charts++;
+    return route.fulfill({body: "Chart", contentType: "text/html"});
+  });
+  await page.goto(origin + "/#/daily?tab=archive");
+  await page.locator(".daily-batch").waitFor();
+  assert.equal(await page.locator("#daily-trend-frame[src]").count(), 0);
+  await page.locator("#daily-search").fill("baseline");
+  await page.locator('[data-daily-tab="trend"]').click();
+  await page.frameLocator("#daily-trend-frame").getByText("Chart").waitFor();
+  await page.locator('[data-daily-tab="archive"]').click();
+  assert.equal(await page.locator("#daily-search").inputValue(), "baseline");
+  await page.locator('[data-daily-tab="trend"]').click();
+  assert.equal(charts, 1);
+});
+
+test("environment direct entry waits for one defaults request", async t => {
+  const {page} = await workbench(t, 1440, "tasks");
+  await page.locator(".task-table").waitFor();
+  await page.evaluate(() => sessionStorage.clear());
+  let defaults = 0;
+  await page.route("**/api/defaults", async route => {
+    defaults++;
+    await new Promise(resolve => setTimeout(resolve, 200));
+    await route.fallback();
+  });
+  await page.goto(origin + "/?direct#/environments");
+  await page.locator("#env-py-panel").waitFor({timeout: 3000});
+  await page.locator('main[aria-busy="false"]').waitFor();
+  assert.equal(defaults, 1);
+  assert.equal(await page.locator(".head small").count(), 0);
+});
+
+test("inspector separates dataset, sample and question numbers while backend status is pending", async t => {
+  const {page} = await workbench(t, 1440, "tasks");
+  const scope = {org: "test", user: "sample"};
+  const store = {id: "s", name: "beam:100k:10", sample: 50, dataset_label: "BEAM", scope, unit_count: 1206,
+    question_count: 12, failed_indices: [3,4,5,7,8,11,12], failed_count: 7, report_index_range: "#1–#12"};
+  const items = Array.from({length: 12}, (_, i) => ({
+    index: i+1, query_id: "q"+(i+1), store_id: store.id, has_snapshot: true, question: "Question "+(i+1),
+    sample: 50, dataset_label: "BEAM", failed: store.failed_indices.includes(i+1),
+  }));
+  await page.route("**/api/explorer", r => r.fulfill({json: {tasks: [{id:"t", name:"Test", status:"succeeded"}]}}));
+  await page.route("**/t/questions", r => r.fulfill({json: {items, stores: [store]}}));
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  await page.route("**/s/backends", async r => { await pending; await r.fulfill({json: {scope}}); });
+  await page.route("**/s/questions", r => r.fulfill({json: {items, count: items.length, failed_count: 7}}));
+  await page.route("**/s/list", r => r.fulfill({json: {items: [], count: 0}}));
+  await page.goto(origin + "/#/storage?task=t&query=q12");
+  const strip = page.locator("#mi-context-strip");
+  try {
+    await page.locator("#mi-badge-questions").filter({hasText: "7 错 / 12"}).waitFor({state: "attached", timeout: 3000});
+    assert.match(await strip.innerText(), /数据集 BEAM.*对话样本 50.*关联 12 题/s);
+    assert.doesNotMatch(await strip.innerText(), /beam:100k|#1–#12/);
+    assert.equal(await strip.locator('[aria-current="true"]').textContent(), "#12");
+    await strip.getByText("#3", {exact:true}).click();
+    await page.waitForURL(/query=q3/);
+    await strip.locator("summary").click();
+    assert.match(await strip.innerText(), /beam:100k:10.*报告题号 #1–#12/s);
+  } finally {
+    release();
+  }
 });

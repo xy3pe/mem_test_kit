@@ -1,7 +1,7 @@
 // Memory Inspector page controller: orchestrates rail, tabs, unit detail, and events.
 import { api, extractErrorMessage } from "../core/api.js";
 import { readViewCache, writeViewCache } from "../core/cache.js";
-import { btn, el, empty, notify } from "../core/dom.js";
+import { btn, el, empty, header, notify } from "../core/dom.js";
 import { getMain, state } from "../core/state.js";
 import { readLogs, renderDiagnosticView, renderModeAndDiagnostics } from "./inspector-diag.js";
 import { buildTaskEntries, extractKeywords, QUESTION_PAGE_SIZE, shortId } from "./inspector-helpers.js";
@@ -30,19 +30,18 @@ export async function storagePage(gen, query) {
       .catch(() => {});
   }
 
-  const taskEntries = buildTaskEntries(catalog);
+  const taskEntries = cachedCat ? entries : buildTaskEntries(catalog);
   const entryById = new Map(taskEntries.map((x) => [x.id, x]));
   const params = new URLSearchParams(String(query || "").split("#")[0]);
   const initialTask = params.get("task") || taskEntries[0]?.id;
 
   if (initialTask && !entryById.has(initialTask)) {
-    main.innerHTML = `<div class="head"><div><h1>记忆检视</h1><small>指定任务没有可检视的记忆快照。</small></div><div class="actions">${btn("#/tasks", "返回任务管理")}</div></div>`;
+    main.innerHTML = header("记忆检视", "指定任务没有可检视的记忆快照。", btn("#/tasks", "返回任务管理"));
     return;
   }
   if (!taskEntries.length) {
     main.innerHTML =
-      `<div class="head"><div><h1>记忆检视</h1><small>查看被测 Agent Memory 写入记忆库的快照、关联错题与底层索引。</small></div></div>` +
-      empty("尚无可检视的任务", "启动 Agent Memory 评测任务后，这里会显示离线记忆快照、关联题目与执行日志。");
+      header("记忆检视") + empty("暂无记忆快照", btn("#/launch", "发起评测"));
     return;
   }
 
@@ -309,7 +308,7 @@ export async function storagePage(gen, query) {
       dom.listCol.replaceChildren(el("div", "该题目所属对话样本建库失败，无持久化记忆快照。", "mi-empty-col"));
       renderMissingSnapshotDetail(dom.inspectorCol, missingQ);
       syncUrl();
-      notify(`报告 #${missingQ.index || "?"} 所属样本建库失败，无记忆快照`);
+      notify(`报告第 ${missingQ.index || "?"} 题对应的样本没有记忆快照`);
       return;
     }
     if (sid && sid !== st.activeStoreId) selectStore(ctx, sid, { wantedQuery: qid });

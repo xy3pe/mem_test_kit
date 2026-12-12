@@ -1,15 +1,18 @@
 // Review a one-off daily or weekly run without changing the saved schedule.
 import { api } from "../core/api.js";
 import { header, notify } from "../core/dom.js";
-import { scheduleVisiblePoll, state, triggerRoute } from "../core/state.js";
+import { getMain, scheduleVisiblePoll, state, triggerRoute } from "../core/state.js";
 import { bindEditor, editorHtml } from "../components/routine-editor.js";
-import { fetchActive, launchModes, updateRunStatus } from "../components/routine-plans.js";
+import { fetchActive, fetchPlans, launchModes, updateRunStatus } from "../components/routine-plans.js";
 
-export function showRoutineLaunch(main, gen, plansResp, planId) {
+export async function showRoutineLaunch(gen, planId, defaultsP) {
+  const [plansResp] = await Promise.all([fetchPlans(), defaultsP]);
+  if (gen !== state.generation) return;
+  const main = getMain();
   const plan = plansResp?.plans?.find((p) => p.id === planId);
   const availTargets = plansResp?.available_targets || [];
   main.innerHTML = header(
-    "发起评测", "按已保存的定时配置运行一次。修改仅对本次生效，不会改变定时设置。",
+    "发起评测", "修改仅本次生效，不影响定时计划。",
     '<a class="btn" href="#/tasks?schedule=1">管理定时评测</a>', "发起评测",
   ) + launchModes(plansResp, planId);
   if (!plan) {

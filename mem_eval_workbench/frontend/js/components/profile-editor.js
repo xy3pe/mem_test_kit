@@ -76,7 +76,7 @@ export function mountProfileDetail({
   const native = { ...(method?.system_params || subjectInfo.config.system_params) };
   const decided = new Set(record ? requiredPacks : []);
   const errors = new Map();
-  const title = snapshot ? "任务配置快照 · 只读" : isEdit ? "编辑记忆方案" : page === "profile-copy" ? "复制记忆方案" : "新建记忆方案";
+  const title = snapshot ? "任务配置快照" : isEdit ? "编辑记忆方案" : page === "profile-copy" ? "复制记忆方案" : "新建记忆方案";
   main.innerHTML = `<div class="head"><div>
     <div class="profile-title" id="profile-title-display"><h1></h1>${snapshot ? '<span class="badge">只读快照</span>' : '<button type="button" id="edit-profile-name">编辑名称</button>'}</div>
     ${snapshot ? "" : `<form class="profile-title" id="profile-name-form" hidden>

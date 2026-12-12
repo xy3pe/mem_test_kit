@@ -14,7 +14,7 @@ export function renderQuestionDiagnosisInto(container, q, { onJumpVerify, onOpen
 
   const head = el("div", "", "mi-insp-head");
   const meta = el("div", "", "mi-insp-tags");
-  if (q.index) meta.append(el("span", `报告 #${q.index}`, "mi-badge is-accent"));
+  if (q.index) meta.append(el("span", `报告第 ${q.index} 题`, "mi-badge is-accent"));
   const scoreTxt = q.score != null ? `${Math.round(Number(q.score) * 100)}%` : q.result_label || "—";
   meta.append(el("span", (q.passed ? "通过 " : "未通过 ") + scoreTxt, "mi-badge is-" + (q.passed ? "pass" : "fail")));
   if (q.failed && q.diagnosis?.label) meta.append(el("span", q.diagnosis.label, "mi-badge is-" + diagTone(q.diagnosis.code, true)));
@@ -159,7 +159,7 @@ export function renderUnitRecordInto(container, record, { fromQuestion = null, o
   if (fromQuestion) {
     const crumb = el("div", "", "mi-unit-crumb");
     const topRow = el("div", "", "mi-unit-crumb-top");
-    const qLabel = fromQuestion.fromQuestionIndex ? `报告 #${fromQuestion.fromQuestionIndex}` : fromQuestion.fromQuestionId;
+    const qLabel = fromQuestion.fromQuestionIndex ? `报告第 ${fromQuestion.fromQuestionIndex} 题` : fromQuestion.fromQuestionId;
     const backBtn = el("button", `← 返回 ${qLabel} 诊断`, "btn-sm mi-back-btn");
     backBtn.type = "button";
     backBtn.onclick = () => onBackToQuestion?.();
@@ -261,7 +261,7 @@ export function renderMissingSnapshotDetail(container, missingQ) {
   container.replaceChildren();
   const head = el("div", "", "mi-insp-head");
   const tags = el("div", "", "mi-insp-tags");
-  if (missingQ.index) tags.append(el("span", `报告 #${missingQ.index}`, "mi-badge is-accent"));
+  if (missingQ.index) tags.append(el("span", `报告第 ${missingQ.index} 题`, "mi-badge is-accent"));
   tags.append(el("span", "无记忆快照", "mi-badge is-fail"));
   if (missingQ.dataset_label) tags.append(el("span", missingQ.dataset_label, "mi-badge"));
   if (missingQ.query_id) tags.append(el("code", missingQ.query_id));

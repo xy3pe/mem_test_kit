@@ -90,7 +90,9 @@ export function createRouter({ handlers, getDefaults }) {
     state.renderedRouteKey = routeKey;
 
     try {
-      const defaultsP = getDefaults();
+      const defaultsP = page === "environments" ? state.settingsPromise || getDefaults(true) : getDefaults();
+      // Some views only use the session badge. A failed background refresh must not reject unhandled.
+      defaultsP.catch(() => {});
       const ctx = { gen, page, id, query, defaultsP, opts };
       if (handlers[page]) {
         await handlers[page](ctx);
@@ -135,7 +137,7 @@ export function createRouter({ handlers, getDefaults }) {
       window.scrollTo(0, 0);
       route();
     });
-    route();
+    return route();
   }
 
   return { route, start };

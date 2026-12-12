@@ -174,7 +174,7 @@ main {
   margin: 0;
   color: var(--ink);
 }
-.head h1 {
+.head h1:has(+ small) {
   margin-bottom: 4px;
 }
 .head small {

@@ -54,7 +54,7 @@ tbody tr:hover td.col-sticky-r{background:var(--surface-hover)}
 .trend-series { transition: opacity .12s ease; }
 .trend-series.is-muted { opacity: .18; }
 .legend-item.is-muted { opacity: .62; }
-.trend-end-label text { font-size: 13px; }
+.trend-end-label text { font-size: 13px; paint-order: stroke; stroke: var(--surface); stroke-width: 3px; }
 #trend-changes {
   margin-top: 12px;
   padding: 10px 0 0;
@@ -69,7 +69,6 @@ tbody tr:hover td.col-sticky-r{background:var(--surface-hover)}
 #trend-changes ul { list-style: none; margin: 8px 0 0; padding: 0; }
 #trend-changes li { display: grid; grid-template-columns: 150px minmax(160px, 1fr) 2fr; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 #trend-changes time { color: var(--muted); }
-#chart-tip { overflow-wrap: anywhere; }
 @media (min-width: 681px) and (max-width: 1080px) {
   #metric-tabs { order: 1; width: 100%; margin-left: 0; }
 }

@@ -122,48 +122,52 @@ export function renderContextStrip(ctx, missingQuestion = null) {
   if (missingQuestion) {
     contextStrip.hidden = false;
     contextStrip.replaceChildren(
-      el("span", `报告 #${missingQuestion.index}`, "mi-badge is-fail"),
-      el("strong", `对话样本 ${missingQuestion.history_id || "未知"} 无落盘记忆快照`),
-      el("span", "（该对话样本在建库阶段失败或未生成持久化快照，无法浏览记忆库）", "muted"),
+      el("span", `报告第 ${missingQuestion.index} 题`, "mi-badge is-fail"),
+      el("strong", "该对话样本没有记忆快照"),
+      el("span", missingQuestion.history_id ? `对话 ID ${missingQuestion.history_id}` : "", "muted"),
     );
     return;
   }
   const store = st.allStores.find((s) => s.id === st.activeStoreId);
   if (!store) { contextStrip.hidden = true; return; }
   contextStrip.hidden = false;
-  contextStrip.replaceChildren();
-  const ds = store.dataset_label || store.dataset || "未分类";
-  contextStrip.append(
-    el("span", "当前记忆库", "mi-ctx-label"),
-    el("span", ds, "mi-badge"),
-    el("strong", `样本 ${store.sample}`),
-    el("code", store.name, "mi-ctx-hid"),
-    el("span", `· ${store.unit_count} 条记忆`, "muted"),
+  const details = el("details", "", "mi-ctx-details");
+  const previous = contextStrip.querySelector("details");
+  details.dataset.store = store.id;
+  details.open = previous?.dataset.store === store.id && previous.open;
+  details.append(el("summary", "样本详情"), el("span", "对话 ID "), el("code", store.name, "mi-ctx-hid"));
+  if (store.report_index_range) details.append(el("span", `报告题号 ${store.report_index_range}`));
+  contextStrip.replaceChildren(
+    el("span", `数据集 ${store.dataset_label || store.dataset || "未分类"}`, "mi-badge"),
+    el("strong", `对话样本 ${store.sample ?? "—"}`),
+    el("span", `· ${store.unit_count ?? "—"} 条记忆`, "muted"),
+    el("span", store.question_count ? `· 关联 ${store.question_count} 题` : "· 暂无关联题目", "mi-ctx-map"),
   );
   if (store.question_count > 1) {
-    contextStrip.append(el("span", `· 供报告 ${store.report_index_range || `${store.question_count} 题`} 共 ${store.question_count} 题共用`, "mi-ctx-map"));
     const fIdxs = store.failed_indices || [];
     if (fIdxs.length) {
-      contextStrip.append(el("span", "错题：", "muted"));
+      contextStrip.append(el("span", "错题", "muted"));
       for (const fIdx of fIdxs.slice(0, 8)) {
         const fq = (st.sampleQuestions?.items || []).find((q) => q.index === fIdx) ||
           st.allQuestionsIndex.find((q) => q.index === fIdx && q.store_id === store.id);
         const chip = el("button", `#${fIdx}`, "mi-ctx-qchip" + (fq && fq.query_id === st.activeQueryId ? " is-active" : ""));
         chip.type = "button";
-        chip.title = fq ? `聚焦报告 #${fIdx} · ${fq.query_id}` : `报告 #${fIdx}`;
+        chip.disabled = !fq;
+        chip.title = `报告第 ${fIdx} 题`;
+        if (fq && fq.query_id === st.activeQueryId) chip.setAttribute("aria-current", "true");
         chip.onclick = () => { if (fq) focusQuestionInCurrentStore(fq.query_id); };
         contextStrip.append(chip);
       }
-      if (fIdxs.length > 8) contextStrip.append(el("span", `等 ${fIdxs.length} 错`, "muted"));
+      if (fIdxs.length > 8) contextStrip.append(el("span", `另有 ${fIdxs.length - 8} 道错题`, "muted"));
     } else {
       contextStrip.append(el("span", "全部通过", "mi-badge is-pass"));
     }
   } else if (store.question_count === 1) {
-    const diagTxt = store.sample_diagnosis ? `（${store.sample_diagnosis}）` : "（已通过）";
-    contextStrip.append(el("span", `· 对应报告 ${store.report_index_range || "#—"} · 1 对 1 独立库${diagTxt}`, "mi-ctx-map"));
-  } else {
-    contextStrip.append(el("span", "· 暂无评测报告关联题目", "muted"));
+    const failed = store.failed_count > 0 || store.failed_indices?.length;
+    contextStrip.append(el("span", store.sample_diagnosis || (failed ? "未通过" : "已通过"),
+      "mi-badge " + (failed ? "is-fail" : "is-pass")));
   }
+  contextStrip.append(details);
 }
 
 export function renderRailDatasetOptions(ctx) {
@@ -276,7 +280,7 @@ export function renderRail(ctx) {
             ? ` · 错题 ${s.failed_indices.slice(0, 4).map((i) => "#" + i).join(" ")}${s.failed_indices.length > 4 ? "…" : ""}` : "";
           return `<button type="button" class="mi-sample-item${active ? " is-active" : ""}" data-store-id="${escapeHTML(s.id)}">
             <div class="mi-sample-row1"><span class="mi-sample-ds">${escapeHTML(dsLabel)}</span><span class="mi-sample-num">样本 ${s.sample}</span>${statusPill}</div>
-            <div class="mi-sample-row2"><span class="mi-range-chip">${escapeHTML(s.report_index_range ? `报告 ${s.report_index_range}` : "无报告题号")}</span><span class="mi-sample-stat">${s.unit_count} 记忆</span></div>
+            <div class="mi-sample-row2"><span class="mi-range-chip">${escapeHTML(s.report_index_range ? `报告题号 ${s.report_index_range}` : "无报告题号")}</span><span class="mi-sample-stat">${s.unit_count} 条记忆</span></div>
             <div class="mi-sample-q" title="${escapeHTML(s.name + failedIdxTxt)}">${escapeHTML(s.name + failedIdxTxt)}</div>
           </button>`;
         })

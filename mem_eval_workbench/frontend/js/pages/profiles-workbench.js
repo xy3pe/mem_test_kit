@@ -44,7 +44,7 @@ export async function profilesPage(gen, query, defaultsP, opts = {}) {
   const selectedForDiff = new Set();
 
   main.innerHTML =
-    header("配置管理", "统一托管纯方法记忆方案（SystemProfile）与 5 角色模型预设（ModelProfile）；选择两份方案可逐行对比 YAML。") +
+    header("配置管理") +
     `<div class="subject-tabs" id="cfg-main-tabs" role="tablist" aria-label="配置管理分类">
       <button type="button" role="tab" data-ptab="system" aria-selected="${activeTab === "system"}">记忆方案（${sysProfiles.length}）</button>
       <button type="button" role="tab" data-ptab="models" aria-selected="${activeTab === "models"}">模型预设（${modProfiles.length}）</button>

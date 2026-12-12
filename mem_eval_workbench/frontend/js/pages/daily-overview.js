@@ -56,10 +56,10 @@ export async function dailyPage(gen, query, opts = {}) {
   const totalRuns = days.reduce((n, d) => n + (d.runs || []).length, 0);
   const latestDate = days[0]?.date || "";
   const initialTab = params.get("tab") === "archive" ? "archive" : "trend";
-  const latestLabel = fmtBatchTime(latestDate);
-  const periodCopy = weekly ? "LoCoMo 全量 · 每周展示各配置的最新完整结果" : "官方主干 mem2.0 · 每日展示各配置的最新完整结果";
+  const latestLabel = fmtBatchTime(latestDate).slice(0, 16);
+  const periodCopy = weekly ? "LoCoMo 全量" : "官方主干 mem2.0";
   const subTitle = days.length
-    ? `${periodCopy} · ${days.length} 个批次 · ${totalRuns} 份报告 · 最新 ${latestLabel}`
+    ? `${periodCopy} · ${days.length} 个批次 · 最新 ${latestLabel}`
     : `${periodCopy} · 暂无报告`;
 
   main.innerHTML = `<div class="head daily-head">
@@ -84,7 +84,7 @@ export async function dailyPage(gen, query, opts = {}) {
      <div id="daily-pane-trend"${initialTab === "trend" ? "" : " hidden"}>
        ${
          catalog.has_trend && days.length
-           ? `<iframe id="daily-trend-frame" class="daily-trend-frame" title="${label}趋势图" src="/daily-reports/daily-trend.html?embed=1&amp;period=${period}"></iframe>`
+           ? `<iframe id="daily-trend-frame" class="daily-trend-frame" title="${label}趋势图" data-src="/daily-reports/daily-trend.html?embed=1&amp;period=${period}"></iframe>`
            : empty(`暂无${label}趋势数据`, btn("#/tasks?schedule=1", "设置定时评测"))
        }
      </div>
@@ -118,12 +118,17 @@ export async function dailyPage(gen, query, opts = {}) {
     };
     window.addEventListener("message", state.dailyResizeListener);
   }
+  function loadTab(target) {
+    if (target === "trend" && trendFrame && !trendFrame.hasAttribute("src")) trendFrame.src = trendFrame.dataset.src;
+    if (target === "archive" && !batchesEl.childElementCount) renderBatches();
+  }
   main.querySelectorAll("[data-daily-tab]").forEach((b) => {
     b.onclick = () => {
       const target = b.dataset.dailyTab;
       main.querySelectorAll("[data-daily-tab]").forEach((x) => x.setAttribute("aria-selected", String(x === b)));
       paneTrend.hidden = target !== "trend";
       paneArchive.hidden = target !== "archive";
+      loadTab(target);
       main.querySelectorAll(".trend-heading a").forEach((link, index) => {
         link.href = urlFor(index ? "weekly" : "daily", target === "archive");
       });
@@ -231,5 +236,5 @@ export async function dailyPage(gen, query, opts = {}) {
       window.open(`/daily-diffs/${a}/${b}`, "_blank", "noopener,noreferrer");
     }
   };
-  renderBatches();
+  loadTab(initialTab);
 }

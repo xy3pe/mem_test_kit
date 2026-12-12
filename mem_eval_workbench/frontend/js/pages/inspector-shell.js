@@ -133,10 +133,27 @@ export async function selectStore(ctx, storeId, { wantedQuery = "", wantedUnit =
   dom.listCol.replaceChildren(el("div", "正在加载样本数据…", "mi-empty-col"));
   dom.inspectorCol.replaceChildren(el("div", "正在读取详情…", "mi-empty-col"));
   try {
-    const binfo = await callExplorer("backends", {}, signal);
-    if (signal.aborted || !isCurrent()) return;
-    st.backendConfig = binfo;
-    st.activeScope = binfo.scope;
+    // Snapshot reads are scope-checked by the server and need not wait for live backend probes.
+    const scope = st.allStores.find(store => store.id === storeId)?.scope;
+    const backends = callExplorer("backends", {}, signal);
+    if (scope) {
+      st.activeScope = scope;
+      st.backendConfig = { pending: true };
+      backends.then(info => {
+        if (signal.aborted || !isCurrent()) return;
+        st.backendConfig = info;
+        renderModeAndDiagnostics(ctx);
+      }, () => {
+        if (signal.aborted || !isCurrent()) return;
+        st.backendConfig = { unavailable: true };
+        renderModeAndDiagnostics(ctx);
+      });
+    } else {
+      const info = await backends;
+      if (signal.aborted || !isCurrent()) return;
+      st.backendConfig = info;
+      st.activeScope = info.scope;
+    }
     renderModeAndDiagnostics(ctx);
     const qdata = await callExplorer("questions", { scope: st.activeScope }, signal);
     if (signal.aborted || !isCurrent()) return;

@@ -22,10 +22,12 @@ export const btn = (url, txt, primary = false) =>
 export const empty = (title, extra = "") =>
   `<div class="empty"><strong>${escapeHTML(title)}</strong>${extra}</div>`;
 
-export function header(title, sub, action = "", back = "") {
+export function header(title, sub = "", action = "", back = "") {
+  const subtitle = sub ? `<small>${escapeHTML(sub)}</small>` : "";
+  const actions = action ? `<div class="actions">${action}</div>` : "";
   return (
     (back ? `<div class="crumb"><a href="#/tasks">任务管理</a> / ${escapeHTML(back)}</div>` : "") +
-    `<div class="head"><div><h1>${escapeHTML(title)}</h1><small>${escapeHTML(sub)}</small></div><div class="actions">${action}</div></div>`
+    `<div class="head"><div><h1>${escapeHTML(title)}</h1>${subtitle}</div>${actions}</div>`
   );
 }
 

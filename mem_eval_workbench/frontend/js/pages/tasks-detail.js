@@ -72,7 +72,7 @@ export async function taskDetailPage(id, gen, defaultsP, opts = {}) {
   const env = cfg.environment;
   const resolvedSrc = t.sut_source_resolved || (cfg.sut_source && (cfg.sut_source.repo_url || cfg.sut_source.ref) ? cfg.sut_source : null);
   const sutSubText = agent ? formatSutSourceSummary(resolvedSrc) : "";
-  const detailSubParts = [sutSubText, sampleLabel(cfg.sample, state.settings.samples), `${t.planned} 题`, cfg.model].filter(Boolean);
+  const detailSubParts = [sutSubText, sampleLabel(cfg.sample, state.settings.samples), t.planned != null ? `${t.planned} 题` : "", cfg.model].filter(Boolean);
   const cacheStats = t.cache_stats || null;
   const cacheHitParts = [];
   if (cacheStats?.llm) {
@@ -115,7 +115,7 @@ export async function taskDetailPage(id, gen, defaultsP, opts = {}) {
 
   const markup =
     header(
-      cfg.name,
+      cfg.name || "任务详情",
       detailSubParts.join(" · "),
       relaunchBtn +
         profileEditBtn +
