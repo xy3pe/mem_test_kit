@@ -72,7 +72,7 @@ node_tests() {
 }
 
 static_checks() {
-  heading "Shell 语法"
+  heading "Shell syntax"
   while IFS= read -r -d '' file; do
     bash -n "$file"
   done < <(find . -maxdepth 4 -type f -name '*.sh' \
@@ -80,31 +80,31 @@ static_checks() {
     -not -path './work/*' -not -path './cache/*' -print0)
   if [[ -f .githooks/pre-commit ]]; then bash -n .githooks/pre-commit; fi
 
-  heading "JavaScript 语法"
+  heading "JavaScript syntax"
   if [[ -x "$NODE_BIN" ]]; then
     while IFS= read -r -d '' file; do
       "$NODE_BIN" --check "$file"
     done < <(find mem_eval_workbench/frontend mem_eval_workbench/reporting/assets tests \
       -name node_modules -prune -o -type f \( -name '*.js' -o -name '*.cjs' -o -name '*.mjs' \) -print0)
   else
-    echo "[skip] --fast 未检测到 Node.js"
+    echo "[skip] Node.js unavailable in fast mode"
   fi
 
-  heading "Ruff 代码规范与格式"
+  heading "Lint and formatting (Ruff)"
   local paths=(mem_eval mem_eval_gateway mem_eval_workbench mem-eval-run-health scripts tests)
   local ruff=("$RUFF_BIN")
   if [[ ! -x "$RUFF_BIN" ]]; then ruff=(uv run --offline --python 3.11 ruff); fi
   "${ruff[@]}" check "${paths[@]}"
   "${ruff[@]}" format --check "${paths[@]}"
 
-  heading "mypy 静态类型检查"
+  heading "Type checking (mypy)"
   if [[ -x "$MYPY_BIN" ]]; then
     "$MYPY_BIN" mem_eval mem_eval_gateway mem_eval_workbench
   else
-    echo "[skip] --fast 未检测到 mypy"
+    echo "[skip] mypy unavailable in fast mode"
   fi
 
-  heading "架构与仓库规范"
+  heading "Architecture and repository checks"
   python_tests architecture tests/architecture
 }
 
@@ -120,23 +120,23 @@ else
 fi
 if [[ "$MODE" == fast || "$MODE" == full || "$MODE" == unit ]]; then
   if [[ -x "$NODE_BIN" ]]; then
-    heading "前端单元测试"
+    heading "Frontend unit tests"
     node_tests frontend tests/unit/mem_eval_workbench/frontend/test_*.mjs
   fi
-  heading "Python 单元测试"
+  heading "Python unit tests"
   python_tests unit tests/unit "$@"
 fi
 if [[ "$MODE" == full || "$MODE" == integration ]]; then
-  heading "离线集成测试"
+  heading "Offline integration tests"
   python_tests integration tests/integration "$@"
 fi
 if [[ "$MODE" == jiuwen ]]; then
-  heading "Agent Memory SDK 兼容性"
+  heading "Agent Memory compatibility"
   "${PYTHON_CMD[@]}" -c 'import jiuwen_memory'
   python_tests jiuwen tests/unit tests/integration -m jiuwen
 fi
 if [[ "$MODE" == browser ]]; then
-  heading "工作台与离线报告浏览器测试"
+  heading "Browser tests for the workbench and offline reports"
   export PYTHON_BIN
   node_tests browser tests/e2e/mem_eval_workbench/test_{daily_report_layout,workbench_responsiveness}.cjs
 fi

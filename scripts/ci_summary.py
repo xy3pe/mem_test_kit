@@ -10,17 +10,17 @@ from defusedxml import ElementTree as ET
 from defusedxml.common import DefusedXmlException
 
 REPORTS = {
-    "static": {"architecture": "架构与仓库规范"},
-    "unit": {"frontend": "前端单元测试", "unit": "Python 单元测试"},
-    "integration": {"integration": "离线集成测试"},
-    "jiuwen": {"jiuwen": "Agent Memory 兼容性"},
-    "browser": {"browser": "工作台与离线报告"},
+    "static": {"architecture": "Architecture and repository checks"},
+    "unit": {"frontend": "Frontend unit tests", "unit": "Python unit tests"},
+    "integration": {"integration": "Offline integration tests"},
+    "jiuwen": {"jiuwen": "Agent Memory compatibility"},
+    "browser": {"browser": "Workbench and offline reports"},
 }
 
 
 def summarize(stage: str, directory: Path) -> bool:
     """Only accept complete reports with nonempty, successful test suites."""
-    print("| 测试范围 | 通过 | 失败或错误 | 跳过 |")
+    print("| Suite | Passed | Failures and errors | Skipped |")
     print("| --- | ---: | ---: | ---: |")
     complete = True
     for name, label in REPORTS[stage].items():
@@ -29,7 +29,7 @@ def summarize(stage: str, directory: Path) -> bool:
         except (OSError, ParseError, DefusedXmlException):
             cases = []
         if not cases:
-            print(f"| {label} | 无有效测试结果 | — | — |")
+            print(f"| {label} | No valid results | - | - |")
             complete = False
             continue
         skipped = sum(case.find("skipped") is not None for case in cases)
@@ -40,7 +40,7 @@ def summarize(stage: str, directory: Path) -> bool:
         if failed or skipped:
             complete = False
     if not complete:
-        print("\n测试未完整通过，请查看当前任务的步骤日志。")
+        print("\nTests failed, were skipped, or returned no results. See the job log.")
     return complete
 
 

@@ -29,7 +29,9 @@ _AST_PARSE_LOCK = threading.RLock()
 def pytest_runtest_setup(item: pytest.Item) -> None:
     """Keep optional SDK tests collectable even in a minimal offline environment."""
     if item.get_closest_marker("jiuwen") and find_spec("jiuwen_memory") is None:
-        pytest.skip("未安装可选 SDK，CI 在 Agent Memory 兼容性任务中单独执行")
+        pytest.skip(
+            "Missing jiuwen_memory SDK. Covered by the Agent Memory compatibility job in CI."
+        )
 
 
 class InMemoryRunStore:
