@@ -19,7 +19,8 @@ ExecStart=/home/agent-memory/daily-bench/current/.venv/bin/mem-workbench serve \
   --credential-env CONSOLE_DEFAULT_API_KEY
 Restart=on-failure
 RestartSec=5
-KillMode=control-group
+# The scheduler owns isolated runner process groups across web restarts.
+KillMode=process
 TimeoutStopSec=30
 
 [Install]

@@ -20,10 +20,12 @@ Useful options:
 
 - `--host HOST`: SSH host; default `mem2-lme`.
 - `--kit PATH`: remote kit root; default `/home/agent-memory/daily-bench/current`.
+- `--python PATH` selects a shared remote interpreter. The default is `<kit>/.venv/bin/python`.
 - `--config PATH`: remote `config.env` used to resolve `BASE/nightly/state.json`; pass this for
   isolated runs.
 - `--result PATH`: remote result directory for a manual run without `state.json`; the helper reads
   the run store, coordinator process environment, shared Gateway manifest and active workers.
+  Without an explicit run ID the store must identify a single run.
 - `--window-hours N`: rolling audit window; default `24`.
 - `--json`: print the raw structured result for debugging or further analysis.
 

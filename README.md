@@ -73,6 +73,10 @@ uv run --frozen python -m mem_eval_gateway.public_relay --help
 
 生产主机部署请参考 `deploy/systemd/`、`deploy/nginx/` 与不可变发布脚本 [deploy/release.sh](deploy/release.sh)。
 
+- Linux 发布前确保 `DEPLOY_DIR` 指向已有的 `current` 符号链接，旧版本可通过相同的 systemd 单元启动。使用共享虚拟环境的旧部署需先核对解释器路径。默认以当前版本为 Git 来源，也可设置 `SOURCE_REPO` 指向干净的本地仓库。
+- `bash deploy/release.sh <ref>` 在独立 worktree 安装锁定依赖，原子切换链接并重启工作台。健康或就绪检查失败后切回旧版本并再次验证。保留旧目录，仍有运行中任务使用时不得删除。
+- 升级后刷新已打开的工作台。调用 `POST /api/daily/runs/stop` 或 `/api/daily/runs/cancel` 时须在 JSON 请求中传入 `GET /api/daily/runs/active` 返回的 `batch_id` 和 `instance_id`，防止旧页面停止后续批次。
+
 ## 本地质量门禁
 
 ```bash

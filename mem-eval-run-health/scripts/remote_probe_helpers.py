@@ -79,8 +79,23 @@ def state_path_for_config(kit, config_path):
 
 def resolve_run_source(kit, config_path, result_path):
     if result_path:
+        result = Path(result_path)
+        run_id = result.name
+        store = result / "runtime" / "run_store.sqlite3"
+        if store.is_file():
+            try:
+                conn = sqlite3.connect(f"{store.resolve().as_uri()}?mode=ro", uri=True, timeout=2)
+                try:
+                    rows = conn.execute("SELECT run_id FROM runs LIMIT 2").fetchall()
+                finally:
+                    conn.close()
+            except sqlite3.Error as exc:
+                return None, None, f"Cannot read RunStore: {exc}"
+            if len(rows) != 1 or not rows[0][0]:
+                return None, None, "Cannot identify unique run_id in RunStore"
+            run_id = rows[0][0]
         return {
-            "run_id": Path(result_path).name,
+            "run_id": run_id,
             "status": "unknown",
             "commit": "",
             "result": result_path,
