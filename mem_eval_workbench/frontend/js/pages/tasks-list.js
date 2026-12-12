@@ -88,7 +88,7 @@ export async function listPage(gen, query, defaultsP, opts = {}) {
   main.innerHTML =
     header(
       "任务管理",
-      "管理日评、周评和自定义任务，选择两份报告可对比结果。",
+      "",
       `<button type="button" id="routine-panel-toggle" aria-controls="routine-panel" aria-expanded="${openInitially}">${routineToggleLabel(plansResp)}</button>` + btn("#/launch", "+ 发起评测", true),
     ) +
     routinePanelHtml +

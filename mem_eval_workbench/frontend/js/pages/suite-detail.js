@@ -42,7 +42,7 @@ export async function suiteDetailPage(batchId, gen, defaultsP, opts = {}) {
   const src = b.sut_source || {};
   const info = batchKindInfo(b);
   const presetText = batchPresetLabel(b, true);
-  const subText = `${info.subtitle} · ${presetText} · ${b.total_targets} 个目标`;
+  const subText = [info.subtitle, presetText].filter(Boolean).join(" · ");
   const isProtectedFormal = Boolean(b.is_formal_daily && Number(b.completed_targets || 0) > 0);
   const actionsHtml =
     (b.has_summary ? `<a class="btn primary" href="${escapeHTML(b.summary_url)}" target="_blank" rel="noopener noreferrer">${b.is_formal_daily ? "当日汇总对比 ↗" : "批次汇总对比 ↗"}</a>` : "") +

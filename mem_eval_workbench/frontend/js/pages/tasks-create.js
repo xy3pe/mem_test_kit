@@ -6,17 +6,13 @@ import { getMain, state } from "../core/state.js";
 import { mountSampleEditor, mountTargetedPicker, parseTargetedIds } from "../components/sample-editor.js";
 import { collectSweepPayload, mountSweepControls } from "../components/sweep-controls.js";
 import { fetchPlans, launchModes, planBadges } from "../components/routine-plans.js";
-import { showRoutineLaunch } from "./tasks-routine-launch.js";
 
-export async function launchPage(gen, query, defaultsP) {
+export async function launchPage(gen, params, defaultsP) {
   const main = getMain();
-  const params = new URLSearchParams(query || "");
-  const planId = params.get("plan") || "";
   const [plansResp, spRes] = await Promise.all([
-    fetchPlans(), planId ? null : api("/api/system-profiles"), defaultsP || getDefaults(),
+    fetchPlans(), api("/api/system-profiles"), defaultsP || getDefaults(),
   ]);
   if (gen !== state.generation) return;
-  if (planId) return showRoutineLaunch(main, gen, plansResp, planId);
   const sysProfiles = spRes.profiles || [];
   const preselectedIds = new Set((params.get("profiles") || "").split(",").filter(Boolean));
   if (!preselectedIds.size && sysProfiles.length) preselectedIds.add(sysProfiles[0].id);
@@ -32,7 +28,7 @@ export async function launchPage(gen, query, defaultsP) {
   main.innerHTML =
     header(
       "发起评测",
-      "选择一个记忆方案可启动单任务或参数扫描，选择多个可对比评测。模型由各方案的 LLM 组件指定。",
+      "",
       '<a class="btn" href="#/configs">管理记忆方案</a>',
       "发起评测",
     ) +
@@ -50,6 +46,7 @@ export async function launchPage(gen, query, defaultsP) {
                 <button type="button" data-sf="mnemotree" aria-pressed="false">mnemotree</button>
               </div>
             </div>
+            <p class="help">单选可扫描参数，多选可对比方案。模型沿用各方案的配置。</p>
             <div id="launch-selected-chips" class="launch-selected-chips" aria-live="polite"></div>
             <div id="launch-profile-list" class="launch-profile-list"></div>
           </section>

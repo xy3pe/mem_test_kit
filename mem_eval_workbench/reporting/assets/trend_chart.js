@@ -49,9 +49,9 @@ const trendChart = (() => {
 
   function legend(wrap, series, hidden, render, esc) {
     const legend = wrap.querySelector('#chart-legend');
-    legend.innerHTML = series.map(({name, color, label, shape, value}) =>
+    legend.innerHTML = series.map(({name, color, label, shape, value, line}) =>
       '<button type="button" class="legend-item" aria-pressed="' + !hidden[name] + '" data-series="' + esc(name) + '" title="' + esc(name) + '">' +
-      icon({color, shape}, true) +
+      icon({color, shape}, line) +
       '<span>' + esc(label) + '</span><strong>' + esc(value) + '</strong></button>'
     ).join('');
     legend.querySelectorAll('button').forEach((el, index) => {
@@ -66,7 +66,7 @@ const trendChart = (() => {
     });
   }
 
-  function endLabels(labels, width, top, bottom, right, esc) {
+  function arrangeLabels(labels, top, bottom) {
     // Place the text independently from the real y values. Leaders stay attached to data.
     const gap = 26;
     labels.sort((a, b) => a.y - b.y);
@@ -80,14 +80,18 @@ const trendChart = (() => {
       labels[i].textY = Math.min(cursor, labels[i].textY);
       cursor = labels[i].textY - gap;
     }
-    const textX = width - right + 28;
+  }
+
+  function endLabels(labels, width, top, bottom, right, esc, single) {
+    if (!single) arrangeLabels(labels, top, bottom);
     return labels.map(({name, label, color, href, x, y, textY, value}) => {
       const full = label + '  ' + value;
-      const caption = width < 680 ? value : full;
-      // Keep the leader distinct from a measured point, especially for one-period charts.
-      const content = '<path d="M' + (x + 6) + ' ' + y + ' L' + (textX - 9) + ' ' + textY +
-        '" fill="none" stroke="' + color + '" stroke-width="1.6" stroke-linecap="round"/>' +
-        '<text x="' + textX + '" y="' + (textY + 4) + '" fill="var(--ink)" font-weight="600">' + esc(caption) + '</text>';
+      const caption = (single ? right < 260 : width < 680) ? value : full;
+      const textX = single ? x : width - right + 28;
+      const leader = single ? '' : '<path d="M' + (x + 6) + ' ' + y + ' L' + (textX - 9) + ' ' + textY +
+        '" fill="none" stroke="' + color + '" stroke-width="1.6" stroke-linecap="round"/>';
+      const content = leader + '<text x="' + textX + '" y="' + (single ? y - 12 : textY + 4) +
+        '" text-anchor="' + (single ? 'middle' : 'start') + '" fill="var(--ink)" font-weight="600">' + esc(caption) + '</text>';
       const link = href ? '<a href="' + esc(href) + '" target="_blank" rel="noopener noreferrer" aria-label="' +
         esc(full + ' 查看报告') + '">' + content + '</a>' : content;
       return '<g class="trend-series trend-end-label" data-series="' + esc(name) + '">' +
@@ -112,7 +116,12 @@ const trendChart = (() => {
     const svg = wrap.querySelector('svg.trend-svg');
     svg.querySelectorAll('.trend-end-label text').forEach(el => {
       const split = el.textContent.lastIndexOf('  ');
-      if (split >= 0) fitLabel(el, right - 30, el.textContent.slice(split));
+      const centered = el.getAttribute('text-anchor') === 'middle';
+      if (split >= 0) fitLabel(el, right - (centered ? 6 : 30), el.textContent.slice(split));
+      else if (centered && el.getComputedTextLength() > right - 4) {
+        el.setAttribute('textLength', Math.max(1, right - 4));
+        el.setAttribute('lengthAdjust', 'spacingAndGlyphs');
+      }
     });
     svg.querySelectorAll('.trend-series').forEach(el => {
       el.onmouseenter = () => highlight(wrap, el.dataset.series);

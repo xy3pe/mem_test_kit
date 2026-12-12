@@ -163,7 +163,6 @@
       }).join('') || '<div class="card"><div class="label">当前样本集暂无完整记录</div><div class="val">—</div></div>';
 
     var svg = document.getElementById('trend-svg');
-    var tip = document.getElementById('chart-tip');
     var pop = document.getElementById('chart-popover');
     var wrap = document.getElementById('chart-wrap');
     pop.style.display = 'none';
@@ -194,7 +193,7 @@
 
     var styles = seriesNames.map(function (name) {
       var last = seriesMap[name].at(-1);
-      return {name: name, ...seriesStyles.get(name), value: fmtMetric(valOf(last), cfg)};
+      return {name: name, line: seriesMap[name].length > 1, ...seriesStyles.get(name), value: fmtMetric(valOf(last), cfg)};
     });
     trendChart.legend(wrap, styles, hiddenSeries, render, esc);
     chartWidth = svg.clientWidth;
@@ -207,19 +206,18 @@
     svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
     svg.style.height = H + 'px';
     var changes = [], labels = [];
-    tip.textContent = single
-      ? '当前只有一期数据，下一期完成后将自动连线。点击图例显示或隐藏配置，点击数据点或右侧标签打开报告。'
-      : '悬停图例突出对应曲线，点击图例显示或隐藏。点击数据点或右侧标签打开报告。';
     if (!dates.length || !visible.length) {
       svg.innerHTML = '<text x="50%" y="50%" text-anchor="middle" fill="var(--muted)" font-size="14">' +
         (dates.length ? '点击图例重新显示曲线' : '当前筛选下暂无可绘制的数据') + '</text>';
     } else {
-      var padL = compact ? 54 : 78, padR = compact ? 95 : Math.min(390, Math.round(W * 0.40)), padT = 22, padB = 42;
+      var padL = compact ? 54 : 78, padR = single ? 8 : compact ? 95 : Math.min(390, Math.round(W * 0.40));
+      var padT = single ? 32 : 22, padB = single ? 16 : 42;
       var plotW = W - padL - padR, plotH = H - padT - padB;
-      var xOf = function (d) {
-        var i = dates.indexOf(d);
-        return dates.length === 1 ? padL + plotW / 2 : padL + (plotW * i) / (dates.length - 1);
-      };
+      // One period is a comparison across configurations. Only multiple periods have a time axis.
+      var slot = plotW / visible.length;
+      var positions = new Map((single ? visible : dates).map((key, i) =>
+        [key, padL + (single ? slot * (i + 0.5) : plotW * i / (dates.length - 1))]));
+      var xOf = (date, name) => positions.get(single ? name : date);
       var minY = 0, maxY = 100, yTicks = [0, 25, 50, 75, 100], obsMin = Infinity, obsMax = -Infinity;
       seriesNames.forEach(function (name) {
         if (hiddenSeries[name]) return;
@@ -253,10 +251,10 @@
       });
       var tickGap = useBatchAxis ? 100 : weekly ? 82 : 58;
       var step = Math.max(1, Math.ceil((dates.length - 1) / Math.max(1, Math.floor(plotW / tickGap))));
-      dates.forEach(function (d, idx) {
+      if (!single) dates.forEach(function (d, idx) {
         if (idx === 0 || idx === dates.length - 1 || (idx % step === 0 && dates.length - 1 - idx >= step)) {
           var tx = xOf(d);
-          var anchor = single ? 'middle' : tx > W - padR - 24 ? 'end' : tx < padL + 24 ? 'start' : 'middle';
+          var anchor = tx > W - padR - 24 ? 'end' : tx < padL + 24 ? 'start' : 'middle';
           parts.push('<text x="' + tx + '" y="' + (H - 14) + '" text-anchor="' + anchor + '" fill="var(--muted)" font-size="11">' + esc(fmtXAxis(d)) + '</text>');
         }
       });
@@ -266,15 +264,15 @@
         parts.push('<g class="trend-series" data-series="' + esc(name) + '">');
         var pts = seriesMap[name];
         var last = pts.at(-1);
-        labels.push({...styles[idx], href: safeRelHref(last.report_html), x: xOf(xKeyOf(last)), y: yOf(valOf(last))});
-        if (pts.length > 1) {
+        labels.push({...styles[idx], href: safeRelHref(last.report_html), x: xOf(xKeyOf(last), name), y: yOf(valOf(last))});
+        if (styles[idx].line) {
           var dAttr = pts.map(function (r, i) { return (i === 0 ? 'M' : 'L') + xOf(xKeyOf(r)).toFixed(1) + ',' + yOf(valOf(r)).toFixed(1); }).join(' ');
           parts.push('<path d="' + dAttr + '" fill="none" stroke="' + col +
             '" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>');
         }
         var prevCommit = null, prevCfgFp = null, prevModel = null, prevJudge = null;
         pts.forEach(function (r) {
-          var xk = xKeyOf(r), mVal = valOf(r), cx = xOf(xk), cy = yOf(mVal), changeTags = [];
+          var xk = xKeyOf(r), mVal = valOf(r), cx = xOf(xk, name), cy = yOf(mVal), changeTags = [];
           if (r.commit && prevCommit && r.commit !== prevCommit) changeTags.push('提交 ' + String(r.commit).slice(0, 7));
           if (r.config_fingerprint && prevCfgFp && r.config_fingerprint !== prevCfgFp) changeTags.push('配置:' + String(r.config_fingerprint).slice(0, 6));
           if (r.sut_model && prevModel && r.sut_model !== prevModel) changeTags.push('模型:' + String(r.sut_model).slice(0, 12));
@@ -302,8 +300,8 @@
         });
         parts.push('</g>');
       });
-      const labelSpace = single ? padR + plotW / 2 : padR;
-      parts.push(trendChart.endLabels(labels, W, padT, H - padB, labelSpace, esc));
+      const labelSpace = single ? slot : padR;
+      parts.push(trendChart.endLabels(labels, W, padT, H - padB, labelSpace, esc, single));
       svg.innerHTML = parts.join('');
       trendChart.bindChart(wrap, labelSpace);
       svg.querySelectorAll('[data-metric-val]').forEach(function (c) {

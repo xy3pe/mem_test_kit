@@ -34,16 +34,18 @@ function renderEnvTables(catalog) {
   return { pythons, backendsHtml };
 }
 
-export async function environmentPage(gen) {
+export async function environmentPage(gen, defaultsP) {
   const main = getMain();
-  const catalog = state.settings.environments;
+  const settings = state.settings || await defaultsP;
+  if (gen !== state.generation) return;
+  const catalog = settings.environments;
   const { pythons, backendsHtml } = renderEnvTables(catalog);
   const nodeHost = catalog.hostname || catalog.machines?.[0] || "localhost";
   const regHosts = (catalog.machines || []).join(" · ");
 
   main.innerHTML =
-    header("环境管理", "查看当前执行节点、本地评测依赖与检索后端镜像状态。") +
-    `<div class="env-host-strip"><span>当前节点 <code>${escapeHTML(nodeHost)}</code></span>${regHosts ? `<span>登记地址 <code>${escapeHTML(regHosts)}</code></span>` : ""}<small>任务由当前控制台所在节点直接调度启动。</small></div>
+    header("环境管理") +
+    `<div class="env-host-strip"><span>当前节点 <code>${escapeHTML(nodeHost)}</code></span>${regHosts ? `<span>登记地址 <code>${escapeHTML(regHosts)}</code></span>` : ""}</div>
     <div class="env-panels">
       <section class="panel" id="env-py-panel"><div class="rowhead"><h2>Python 执行环境</h2></div><div class="tablewrap"><table><thead><tr><th class="col-fit">环境</th><th class="col-fit">Python 版本</th><th>解释器路径</th><th class="col-fit col-actions">本地状态</th></tr></thead><tbody id="env-py-tbody">${pythons}</tbody></table></div>
       <p class="help">路径相对于本机评测依赖目录。竞品默认直接复用「日评环境」，仅在依赖隔离需要时才需单独安装竞品检索环境。</p></section>
@@ -120,12 +122,10 @@ export async function environmentPage(gen) {
   const envGrid = main.querySelector(".env-panels");
   const bgJobs = [
     loadCache(!cachedEnvCache),
-    api("/api/defaults")
+    defaultsP
       .then((fresh) => {
         if (!fresh || gen !== state.generation || !panel.isConnected) return;
-        const prevEnvSig = JSON.stringify(state.settings.environments);
-        state.settings = fresh;
-        if (JSON.stringify(fresh.environments) !== prevEnvSig) {
+        if (fresh !== settings && JSON.stringify(fresh.environments) !== JSON.stringify(catalog)) {
           const updated = renderEnvTables(fresh.environments);
           const pyBody = document.getElementById("env-py-tbody");
           const bkSlot = document.getElementById("env-backends-slot");

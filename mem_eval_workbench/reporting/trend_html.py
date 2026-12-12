@@ -114,11 +114,9 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
 {topbar_html}
 <main>
 <header class="page-head">
-  <div class="eyebrow">Mem Eval {title} · 评测趋势看板</div>
-  <h1>{title}历史趋势与根因演化</h1>
+  <h1>{title}趋势</h1>
   <p class="meta">
-    更新时间：{escape(generated_at)} · 累计留存 {date_count} {period_unit} / {report_count} 份报告
-    （主趋势按配置保留每期最新完整结果，未完成和重复运行单独归档）
+    {date_count} {period_unit} · {report_count} 份报告 · 更新于 {escape(generated_at)}
   </p>
 </header>
 
@@ -153,7 +151,6 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
   <svg class="trend-svg" id="trend-svg" viewBox="0 0 960 320"
        preserveAspectRatio="xMidYMid meet"></svg>
   <div class="chart-popover" id="chart-popover"></div>
-  <div class="tooltip" id="chart-tip"></div>
   <details id="trend-changes" hidden><summary>变更记录</summary><ul></ul></details>
 </div>
 
