@@ -38,6 +38,7 @@ from mem_eval_workbench.server.routes.deps import (
 from mem_eval_workbench.server.schemas.daily import (
     DailyRunDeleteRequest,
     DailyRunStartRequest,
+    DailyStopRequest,
     ResolveRefRequest,
 )
 from mem_eval_workbench.server.services import (
@@ -85,10 +86,12 @@ def get_daily_runs_active(request: Request) -> dict[str, Any]:
 
 @router.post("/api/daily/runs/stop")
 @router.post("/api/daily/runs/cancel")
-def post_daily_runs_stop(request: Request) -> dict[str, Any]:
+def post_daily_runs_stop(request: Request, body: DailyStopRequest) -> dict[str, Any]:
     """Send graceful stop signal to the active daily evaluation suite."""
     wb = get_workbench(request)
-    return daily_trigger_service.stop_daily_run(wb.daily_reports)
+    return daily_trigger_service.stop_daily_run(
+        wb.daily_reports, body.batch_id, instance_id=body.instance_id
+    )
 
 
 @router.get("/api/daily/runs")

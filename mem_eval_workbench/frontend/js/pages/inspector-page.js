@@ -17,7 +17,10 @@ const isActiveTask = (entry) => entry?.status === "running" || entry?.status ===
 export async function storagePage(gen, query) {
   const main = getMain();
   const isCurrent = () => gen === state.generation;
-  const cachedCat = readViewCache("explorer-catalog");
+  const requested = new URLSearchParams(query).get("task");
+  const cached = readViewCache("explorer-catalog");
+  const entries = cached ? buildTaskEntries(cached.value) : [];
+  const cachedCat = entries.length && (!requested || entries.some(t => t.id === requested)) ? cached : null;
   const catalog = cachedCat ? cachedCat.value : await api("/api/explorer");
   if (!isCurrent()) return;
   if (!cachedCat) writeViewCache("explorer-catalog", catalog);

@@ -68,8 +68,8 @@ def run_mcp_host(argv: Sequence[str] | None = None) -> int:
     sock_fd, config_fd, owner_fd = (int(item) for item in raw_args[:3])
     sys.argv = [sys.argv[0], f"/dev/fd/{config_fd}"]
     install_evaluation_targets()
-    llm_adapter.LLMCall = DailyLLMCall
-    embedding_adapter.HttpxTransport = LocalTransport
+    llm_adapter.call_factory = DailyLLMCall
+    embedding_adapter.transport_factory = LocalTransport
 
     from jiuwen_memory_entry.mcp_server import __main__ as native
 

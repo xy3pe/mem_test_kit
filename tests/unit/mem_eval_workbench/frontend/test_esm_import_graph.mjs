@@ -52,6 +52,11 @@ test("all static ES Module imports resolve to existing files and contain zero cy
         continue;
       }
       const target = path.resolve(path.dirname(file), spec);
+      const layer = file => path.relative(FRONTEND_ROOT, file).split(path.sep)[1];
+      const levels = { core: 0, components: 1, pages: 2 };
+      if (levels[layer(file)] < levels[layer(target)]) {
+        broken.push(`${path.basename(file)} -> reverse import "${spec}"`);
+      }
       if (!fs.existsSync(target)) {
         broken.push(`${path.relative(FRONTEND_ROOT, file)} -> missing "${spec}"`);
       } else {

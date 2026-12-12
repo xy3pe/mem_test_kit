@@ -14,10 +14,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from mem_eval.common.atomic_io import atomic_write_json
+from mem_eval.common.atomic_io import atomic_write_json, file_lock
 from mem_eval_workbench.server.errors import ConflictError
 from mem_eval_workbench.server.services import environment_service as environments
 from mem_eval_workbench.server.services.profile_store import normalize_slug
+from mem_eval_workbench.server.services.report_projection import task_report_summary
 
 TASK_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 HISTORICAL_CACHE: dict[str, bool] = {"llm": True, "embedding": True}
@@ -50,9 +51,11 @@ def task_dir(root: Path, ident: str) -> Path:
     return folder
 
 
-def read_task(folder: Path) -> dict[str, Any]:
+def read_task(folder: Path, *, check_report: bool = True) -> dict[str, Any]:
     """Read a task's ``task.json`` and normalize legacy fields."""
     doc = read_json(Path(folder) / "task.json")
+    if not isinstance(doc, dict) or doc.get("id") != folder.name:
+        raise ValueError("任务元数据缺失或与目录不匹配")
     cfg = doc.get("config")
     if isinstance(cfg, dict):
         subject = cfg.get("subject_id", "agent_memory")
@@ -63,7 +66,8 @@ def read_task(folder: Path) -> dict[str, Any]:
             cfg.setdefault("backend_mode", "external")
             cfg.setdefault("access_mode", "sdk")
         cfg.setdefault("environment", environments.default_environment(subject))
-    doc["has_report"] = (Path(folder) / "run" / "daily_eval_report.json").is_file()
+    if check_report:
+        doc["has_report"] = task_report_summary(folder) is not None
     doc.setdefault("daily_routine", False)
     doc.setdefault("routine_config_group", "")
     doc.setdefault("routine_target_id", "")
@@ -166,6 +170,23 @@ def is_file_locked_ro(path: Path) -> bool:
         return False
 
 
+def process_stamp(pid: int) -> str:
+    """Linux start ticks distinguish a live child from a recycled PID."""
+    try:
+        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+        return "zombie" if fields[0] == "Z" else fields[19]
+    except (OSError, IndexError, UnicodeError):
+        return ""
+
+
+def process_matches(doc: Mapping[str, Any]) -> bool:
+    pid = doc.get("pid")
+    if not isinstance(pid, int) or not pid_alive(pid):
+        return False
+    stamp = process_stamp(pid)
+    return stamp != "zombie" and (not doc.get("pid_start") or stamp == doc["pid_start"])
+
+
 def pid_alive(pid: Any) -> bool:
     """Check whether a local process ID is currently alive."""
     if not isinstance(pid, int) or pid <= 0:
@@ -215,13 +236,27 @@ def set_daily_routine(folder: Path, enabled: bool) -> dict[str, Any]:
 
 def delete_task(folder: Path) -> dict[str, Any]:
     """Delete a non-running task directory cleanly."""
-    with lock_task(folder):
+    with file_lock(folder.parent / ".launch.lock"), lock_task(folder):
         task = read_task(folder)
-        if task.get("status") in {"running", "queued"} and pid_alive(task.get("pid")):
+        if task.get("daily_batch_id") or task_busy(folder, task):
             raise ConflictError("运行中的任务不可删除，请先停止任务")
         tid = str(task["id"])
-    shutil.rmtree(folder)
+        shutil.rmtree(folder)
     return {"deleted": True, "id": tid}
+
+
+def task_busy(folder: Path, task: Mapping[str, Any]) -> bool:
+    if task.get("status") not in {"running", "queued", "stopping"}:
+        return False
+    if process_matches(task) or is_file_locked_ro(folder / "task.lock"):
+        return True
+    if task.get("status") != "queued":
+        return False
+    try:
+        reserved = datetime.fromisoformat(str(task["started"]))
+        return (datetime.now(UTC) - reserved).total_seconds() < 60
+    except (TypeError, ValueError, KeyError):
+        return False
 
 
 def active_running_count(root: Path, *, exclude_id: str | None = None) -> int:
@@ -235,9 +270,7 @@ def active_running_count(root: Path, *, exclude_id: str | None = None) -> int:
             doc = read_json(path)
         except (OSError, ValueError):
             continue
-        if doc.get("status") in {"running", "queued"} and (
-            pid_alive(doc.get("pid")) or is_file_locked_ro(path.parent / "task.lock")
-        ):
+        if task_busy(path.parent, doc):
             count += 1
     return count
 
@@ -266,15 +299,17 @@ def check_external_port_conflicts(
             other = read_json(path)
         except (OSError, ValueError):
             continue
-        if other.get("status") not in {"running", "queued"} or not pid_alive(other.get("pid")):
+        if not task_busy(path.parent, other):
             continue
         ocfg = other.get("config") or {}
         if ocfg.get("subject_id", "agent_memory") != "agent_memory":
             continue
         if ocfg.get("backend_mode", "external") != "external":
             continue
+        defaults = {"redis_port": 16483, "es_port": 19200, "milvus_port": 19539}
+        used = {int(ocfg.get(name) or default) for name, default in defaults.items()}
         for key, port in wanted.items():
-            if int(ocfg.get(key) or 0) == port:
+            if port in used:
                 raise ConflictError(f"端口 {port} ({key}) 正被运行中的任务 {tid[:8]} 占用")
 
 

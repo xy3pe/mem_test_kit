@@ -12,6 +12,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from mem_eval.common.atomic_io import file_lock
 from mem_eval.common.timefmt import SHANGHAI_TZ
 from mem_eval_workbench.daily.runtime_config import prepend_sut_pythonpath, with_sut_pythonpath
 from mem_eval_workbench.server.config import (
@@ -27,6 +28,7 @@ from mem_eval_workbench.server.services.daily_suite_builder import (
     write_suite,
 )
 from mem_eval_workbench.server.services.profile_store import load_local_env_values
+from mem_eval_workbench.server.services.report_projection import task_report_summary
 
 logger = logging.getLogger(__name__)
 
@@ -280,12 +282,15 @@ def execute_task(
         else os.getenv("MINI8_ALLOW_LOCAL_SUT", "").strip().lower() in {"1", "true", "yes"}
     )
     with store.lock_task(task_folder):
-        task = store.read_task(task_folder)
-        cfg = task["config"]
-        task["status"] = "running"
-        task["pid"] = os.getpid()
-        task.setdefault("started", store.now_iso())
-        store.write_json(task_folder / "task.json", task)
+        with file_lock(task_folder.parent / ".launch.lock"):
+            task = store.read_task(task_folder)
+            if task.get("status") == "stopping":
+                return 1
+            cfg = task["config"]
+            task["status"] = "running"
+            task["pid"] = os.getpid()
+            task.setdefault("started", store.now_iso())
+            store.write_json(task_folder / "task.json", task)
 
         exit_code = 1
         use_ephemeral = (
@@ -334,11 +339,19 @@ def execute_task(
             exit_code = 1
         finally:
             task["ended"] = store.now_iso()
-            task["has_report"] = (task_folder / "run" / "daily_eval_report.json").is_file()
+            task["has_report"] = task_report_summary(task_folder) is not None
+            if exit_code == 0 and not task["has_report"]:
+                task["error"] = "执行器已退出，未找到有效的评测报告"
+                exit_code = 1
             task["status"] = "succeeded" if exit_code == 0 else "failed"
             if use_ephemeral:
                 task["ephemeral_backend_destroyed"] = True
-            store.write_json(task_folder / "task.json", task)
+            with file_lock(task_folder.parent / ".launch.lock"):
+                current = store.read_task(task_folder)
+                if current.get("status") == "stopping":
+                    task["status"] = "stopped"
+                    task["stop_requested_at"] = current.get("stop_requested_at")
+                store.write_json(task_folder / "task.json", task)
         return exit_code
 
 

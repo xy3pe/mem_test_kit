@@ -23,3 +23,5 @@
 - 禁止使用 `sys.path.insert` / `spec_from_file_location` 或全局 `ContextVar` 注入后端工厂。
 - 所有写操作必须通过同源 `Origin`/`Host` 校验；所有文件路径拼接必须经过 `safe_resolve_under()` 校验。
 - `mem_eval_workbench.daily.*` 属于并行模块，采用延迟导入并严格遵循公开契约。
+- `services/daily_process.py` 组装进程环境与命令，`profile_validation.py` 校验方案，`job_progress.py` 读取 SQLite 进度，`report_projection.py` 提取报告摘要。
+- 批次停止请求必须携带活动接口返回的 `batch_id` 和 `instance_id`。进程已创建但状态写盘失败时，按实例恢复启动回执，禁止清理可能仍在运行的目录。

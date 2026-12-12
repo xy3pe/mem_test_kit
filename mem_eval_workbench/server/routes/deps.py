@@ -125,7 +125,7 @@ def render_report_config_response(request: Request, run_dir: Path, sut: Path) ->
         )
         if not has_group:
             raise FileNotFoundError("该报告缺少配置快照")
-        data = render_report_config(report, run_dir, sut=sut).encode("utf-8")
+        data = render_report_config(report, run_dir, sut=str(sut)).encode("utf-8")
     else:
         data = safe_resolve_under(run_dir, CONFIG_FILENAME).read_bytes()
     return etag_response(request, data, REPORT_EXT_MIME["html"], etag=bytes_etag(data))

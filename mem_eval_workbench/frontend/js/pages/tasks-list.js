@@ -1,4 +1,5 @@
 // Tasks & Daily Suites management page (#/tasks).
+import { refreshMarkup } from "../core/refresh.js";
 import { api, getDefaults } from "../core/api.js";
 import { readViewCache, writeViewCache } from "../core/cache.js";
 import { applyProgressWidths, btn, confirmModal, empty, header, metric, notify, openUnifiedDiff } from "../core/dom.js";
@@ -24,7 +25,7 @@ export async function listPage(gen, query, defaultsP, opts = {}) {
   const fetchFresh = async () => {
     const [, items, dailyRunsResp, plansResp] = await Promise.all([
       defaultsP || getDefaults(),
-      api("/api/tasks"),
+      api("/api/tasks?standalone=true"),
       api("/api/daily/runs").catch((err) => {
         if (err?.name === "AbortError") throw err;
         return { runs: [], active: null };
@@ -72,7 +73,7 @@ export async function listPage(gen, query, defaultsP, opts = {}) {
   const totalExecCount = dailyRuns.length + singleCount;
   const runningExecCount =
     dailyRuns.filter((b) => b.active || b.status === "running").length +
-    standaloneTasks.filter((t) => t.status === "running" || t.status === "queued").length;
+    standaloneTasks.filter((t) => ["running", "queued", "stopping"].includes(t.status)).length;
   const completedExecCount =
     dailyRuns.filter((b) => b.status === "succeeded").length +
     standaloneTasks.filter((t) => t.status === "succeeded").length;
@@ -116,7 +117,7 @@ export async function listPage(gen, query, defaultsP, opts = {}) {
          <button type="button" id="compare-exit" class="btn-sm">退出对比</button>
        </div>
      </div>
-     <div id="rows"></div></section>`;
+     <small role="status" id="refresh-state"></small><div id="rows"></div></section>`;
 
   const rows = main.querySelector("#rows");
   const compareBar = main.querySelector("#compare-bar");
@@ -187,9 +188,9 @@ export async function listPage(gen, query, defaultsP, opts = {}) {
     const bodyHtml = paged.slice
       .map((entry) => (entry.type === "suite" ? renderSuiteRows(entry.data, availTargets, renderOpts) : renderStandaloneRow(entry.data, renderOpts)))
       .join("");
-    rows.innerHTML = bodyHtml
+    refreshMarkup(rows, bodyHtml
       ? `<div class="tablewrap"><table class="task-table"><thead><tr><th>任务 / 批次</th><th class="col-fit">状态</th><th class="col-fit">开始时间（上海）</th><th class="col-fit num">执行耗时</th><th class="col-fit">执行进度</th><th class="col-fit col-center">评测均分</th><th class="col-fit col-actions">操作</th></tr></thead><tbody>${bodyHtml}</tbody></table></div>${renderPaginationBar(paged)}`
-      : totalExecCount ? empty("没有匹配的任务或批次", "调整类型、状态或搜索条件后即可查看。") : empty("还没有评测记录", btn("#/launch", "+ 发起评测", true));
+      : totalExecCount ? empty("没有匹配的任务或批次", "调整类型、状态或搜索条件后即可查看。") : empty("还没有评测记录", btn("#/launch", "+ 发起评测", true)));
     applyProgressWidths(rows);
     syncSelection();
     startLiveClockTicker();
@@ -236,6 +237,7 @@ export async function listPage(gen, query, defaultsP, opts = {}) {
     if (archBtn) { const bid = archBtn.dataset.toggleArchived; if (state.expandedArchived.has(bid)) state.expandedArchived.delete(bid); else state.expandedArchived.add(bid); renderRows(); return; }
     const stopBtn = ev.target.closest("[data-stop-suite]");
     if (stopBtn) {
+      const { stopSuite, instanceId } = stopBtn.dataset;
       const ok = await confirmModal({
         title: `优雅停止${stopBtn.dataset.suiteKind || "评测批次"}`,
         message: "停止后将产出阶段报告并回收临时容器，不会影响共享缓存。",
@@ -244,7 +246,7 @@ export async function listPage(gen, query, defaultsP, opts = {}) {
       });
       if (!ok) return;
       stopBtn.disabled = true;
-      try { await api("/api/daily/runs/stop", {}); notify("已发送优雅停止信号，正在生成阶段报告并清理临时容器"); triggerRoute(); }
+      try { await api("/api/daily/runs/stop", { batch_id: stopSuite, instance_id: instanceId }); notify("已发送优雅停止信号，正在生成阶段报告并清理临时容器"); triggerRoute(); }
       catch (err) { notify(`停止失败：${err.message}`); stopBtn.disabled = false; }
       return;
     }
@@ -343,13 +345,46 @@ export async function listPage(gen, query, defaultsP, opts = {}) {
   }
   async function refresh() {
     if (gen !== state.generation || !schedPanel.isConnected) return;
-    if (!schedPanel.hidden) {
-      const status = await fetchActive().catch(() => null);
-      if (gen !== state.generation || !schedPanel.isConnected) return;
-      updateRunStatus(main, status);
-      const unchanged = status?.active === liveStatus?.active && status?.batch_id === liveStatus?.batch_id;
-      if (!status || unchanged || schedPanel.querySelector("form:not([hidden])")) return scheduleRefresh();
+    const status = await fetchActive().catch(() => null);
+    if (gen !== state.generation || !schedPanel.isConnected) return;
+    const feedback = main.querySelector("#refresh-state");
+    if (!status) {
+      feedback.textContent = "进度刷新失败，保留上次结果，稍后重试";
+      return scheduleRefresh();
     }
+    feedback.textContent = "";
+    updateRunStatus(main, status);
+    const same = status.active === liveStatus?.active && status.batch_id === liveStatus?.batch_id &&
+      status.instance_id === liveStatus?.instance_id;
+    const activeRow = dailyRuns.find(b => b.batch_id === status.batch_id);
+    const singles = standaloneTasks.filter(t => ["running", "queued", "stopping"].includes(t.status));
+    let changed = !same;
+    if (same && activeRow && status.active) {
+      const existing = new Map((activeRow.targets || []).map(t => [t.run_dir, t]));
+      const targets = (status.targets || []).map(t => ({ ...existing.get(t.run_dir), ...t }));
+      const newReport = targets.some(t => t.has_report && !existing.get(t.run_dir)?.has_report);
+      changed ||= newReport;
+      Object.assign(activeRow, {
+        targets, cache: status.cache, elapsed_seconds: status.elapsed_seconds,
+        status: status.phase === "stopping" ? "stopping" : "running",
+        remaining_seconds: status.remaining_seconds, can_stop: status.can_stop, phase: status.phase,
+        completed_targets: targets.filter(t => t.status === "succeeded").length,
+        report_count: targets.filter(t => t.has_report).length,
+      });
+      dailyRunsResp.active = status;
+    }
+    if (singles.length) {
+      const latest = await api("/api/tasks?standalone=true").catch(() => null);
+      if (gen !== state.generation || !schedPanel.isConnected) return;
+      if (!latest) feedback.textContent = "单任务刷新失败，稍后重试";
+      else for (const task of singles) {
+        const update = latest.find(x => x.id === task.id);
+        if (!update || task.status !== update.status) changed = true;
+        if (update) Object.assign(task, update);
+      }
+    }
+    if (same && (status.active || singles.length)) renderRows();
+    if (!changed || schedPanel.querySelector("form:not([hidden])")) return scheduleRefresh();
     const focused = document.activeElement;
     if (main.contains(focused) && focused?.matches("input, select, textarea")) return scheduleRefresh();
     triggerRoute({ preserveScroll: window.scrollY, fresh: true, silent: true });

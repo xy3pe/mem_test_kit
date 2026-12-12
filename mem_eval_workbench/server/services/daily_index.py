@@ -13,6 +13,7 @@ from mem_eval.common.repo_url import short_repo_label
 from mem_eval_workbench.daily.routine_origin import PLAN_WEEKLY, batch_kind, batch_origin
 from mem_eval_workbench.reporting.migrations import is_report_official_main, is_smoke_run
 from mem_eval_workbench.server.services import daily_live
+from mem_eval_workbench.server.services.report_projection import read_daily_report_summary
 
 DATE_DIR_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:_\d{2}-\d{2}-\d{2})?$")
 RUN_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,160}$")
@@ -38,44 +39,6 @@ def _stat_sig(path: Path) -> tuple[int, int]:
 
 
 @lru_cache(maxsize=2048)
-def _read_report_summary_cached(
-    path_str: str,
-    mtime_ns: int,
-    size: int,
-) -> dict[str, Any] | None:
-    del mtime_ns, size
-    try:
-        raw = json.loads(Path(path_str).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    if not isinstance(raw, dict):
-        return None
-    sec3 = raw.get("3_question_results_and_accuracy")
-    compact_s3 = (
-        {k: v for k, v in sec3.items() if k != "questions"} if isinstance(sec3, dict) else {}
-    )
-    return {
-        "schema_version": raw.get("schema_version"),
-        "1_test_subject": raw.get("1_test_subject") or {},
-        "2_config_group": raw.get("2_config_group") or {},
-        "3_question_results_and_accuracy": compact_s3,
-        "4_question_token_usage_by_stage": raw.get("4_question_token_usage_by_stage") or {},
-        "5_question_duration_by_stage": raw.get("5_question_duration_by_stage") or {},
-        "6_cache_hit_rate_stats": raw.get("6_cache_hit_rate_stats") or {},
-        "6_cache_and_transport_summary": raw.get("6_cache_and_transport_summary") or {},
-    }
-
-
-def read_daily_report_summary(report_path: Path) -> dict[str, Any] | None:
-    """Load the compact metadata/metric sections of ``daily_eval_report.json`` with caching."""
-    resolved = Path(report_path).resolve()
-    mtime_ns, size = _stat_sig(resolved)
-    if size == 0:
-        return None
-    return _read_report_summary_cached(str(resolved), mtime_ns, size)
-
-
-@lru_cache(maxsize=2048)
 def _parse_report_entry(
     jpath_str: str,
     day_name: str,
@@ -87,27 +50,27 @@ def _parse_report_entry(
     doc = read_daily_report_summary(Path(jpath_str))
     if not doc:
         return None
-    s1 = doc.get("1_test_subject") if isinstance(doc.get("1_test_subject"), dict) else {}
-    s2 = doc.get("2_config_group") if isinstance(doc.get("2_config_group"), dict) else {}
+    s1 = doc["1_test_subject"] if isinstance(doc.get("1_test_subject"), dict) else {}
+    s2 = doc["2_config_group"] if isinstance(doc.get("2_config_group"), dict) else {}
     s3 = (
-        doc.get("3_question_results_and_accuracy")
+        doc["3_question_results_and_accuracy"]
         if isinstance(doc.get("3_question_results_and_accuracy"), dict)
         else {}
     )
     s4 = (
-        doc.get("4_question_token_usage_by_stage")
+        doc["4_question_token_usage_by_stage"]
         if isinstance(doc.get("4_question_token_usage_by_stage"), dict)
         else {}
     )
     s5 = (
-        doc.get("5_question_duration_by_stage")
+        doc["5_question_duration_by_stage"]
         if isinstance(doc.get("5_question_duration_by_stage"), dict)
         else {}
     )
-    acc = s3.get("overall_accuracy") if isinstance(s3.get("overall_accuracy"), dict) else {}
-    sel = s1.get("selection") if isinstance(s1.get("selection"), dict) else {}
-    lp = s5.get("latency_profile") if isinstance(s5.get("latency_profile"), dict) else {}
-    tot = s4.get("totals_by_stage") if isinstance(s4.get("totals_by_stage"), dict) else {}
+    acc = s3["overall_accuracy"] if isinstance(s3.get("overall_accuracy"), dict) else {}
+    sel = s1["selection"] if isinstance(s1.get("selection"), dict) else {}
+    lp = s5["latency_profile"] if isinstance(s5.get("latency_profile"), dict) else {}
+    tot = s4["totals_by_stage"] if isinstance(s4.get("totals_by_stage"), dict) else {}
     repo_url = str(s1.get("sut_repo") or s1.get("repository") or "").strip()
     selection_key = str(sel.get("selection_key") or "")
     planned = acc.get("planned_questions")
@@ -423,6 +386,8 @@ def _build_batch_summary(
         suite_index=suite_index or None,
     )
     live_map = active_status if (is_active and isinstance(active_status, Mapping)) else {}
+    if live_map.get("phase") == "stopping":
+        status = "stopping"
     cache_stats = (
         dict(live_map.get("cache") or {}) if is_active else daily_live.aggregate_cache(targets)
     )
@@ -438,6 +403,7 @@ def _build_batch_summary(
         "routine_plan": routine_plan,
         "trigger": routine_trigger,
         "active": is_active,
+        "instance_id": live_map.get("instance_id", "") if is_active else "",
         "can_stop": bool(live_map.get("can_stop", False)) if is_active else False,
         "status": status,
         "phase": str(live_map.get("phase") or "running") if is_active else status,

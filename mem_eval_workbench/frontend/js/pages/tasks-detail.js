@@ -1,4 +1,5 @@
 // Single task detail page (#/task/:id).
+import { refreshMarkup } from "../core/refresh.js";
 import { api, getDefaults } from "../core/api.js";
 import { peekTaskCache, readViewCache, writeViewCache } from "../core/cache.js";
 import { applyProgressWidths, badge, btn, header, metric, notify, reportUrl } from "../core/dom.js";
@@ -26,7 +27,7 @@ export async function taskDetailPage(id, gen, defaultsP, opts = {}) {
       t = peek.task;
       usedCacheSig = peek.sig;
       const listEntry = readViewCache("tasks");
-      if (dailyActive == null && listEntry?.value?.dailyActive) dailyActive = listEntry.value.dailyActive;
+      if (dailyActive == null && listEntry?.value?.dailyRunsResp?.active) dailyActive = listEntry.value.dailyRunsResp.active;
     }
   }
   const fetchFresh = async (needDailyActive) => {
@@ -52,7 +53,7 @@ export async function taskDetailPage(id, gen, defaultsP, opts = {}) {
       .then((fresh) => {
         if (gen !== state.generation) return;
         const nextEntry = writeViewCache(cacheKey, fresh.task);
-        if (nextEntry.sig === usedCacheSig && (!wantActive || dailyActive)) return;
+        if (nextEntry.sig === usedCacheSig && (!wantActive || JSON.stringify(dailyActive) === JSON.stringify(fresh.dailyActive))) return;
         const y = window.scrollY;
         clearScheduledPoll();
         stopLiveClockTicker();
@@ -109,10 +110,10 @@ export async function taskDetailPage(id, gen, defaultsP, opts = {}) {
     t.status === "running" && t.started && Number.isFinite(Date.parse(t.started))
       ? `<div class="metric"><span>执行耗时</span><strong data-live-since="${Date.parse(t.started)}">${escapeHTML(duration(t))}</strong></div>`
       : metric("执行耗时", duration(t));
-  const canDeleteTask = !t.daily_batch_id && t.status !== "running" && t.status !== "queued";
+  const canDeleteTask = !t.daily_batch_id && !["running", "queued", "stopping"].includes(t.status);
   const shortRev = revision && revision.length > 16 ? revision.slice(0, 12) : revision;
 
-  main.innerHTML =
+  const markup =
     header(
       cfg.name,
       detailSubParts.join(" · "),
@@ -144,6 +145,8 @@ export async function taskDetailPage(id, gen, defaultsP, opts = {}) {
        <dt>运行配置</dt><dd>Top ${cfg.cutoff}${agent ? ` · ${cfg.classifier === "llm" ? "LLM" : "关键词"}分类 · 写入推理${cfg.infer ? "开启" : "关闭"} · 查询改写${cfg.rewrite ? "开启" : "关闭"}` : Object.entries(cfg.system_params || {}).map(([k, v]) => " · " + escapeHTML(state.settings.subjects[cfg.subject_id]?.fields?.[k]?.[0] || k) + " " + escapeHTML(typeof v === "boolean" ? (v ? "开启" : "关闭") : v)).join("")}</dd>
        ${cfg.overrides && Object.keys(cfg.overrides).length ? `<dt>自定义参数</dt><dd><code>${escapeHTML(Object.entries(cfg.overrides).map(([k, v]) => k + " = " + v).join(" · "))}</code></dd>` : ""}
        ${t.detail ? `<dt>执行说明</dt><dd>${escapeHTML(t.detail)}</dd>` : ""}</dl></section>`;
+  if (opts.fresh || opts.prefetched) refreshMarkup(main, markup);
+  else main.innerHTML = markup;
   applyProgressWidths(main);
 
   const stopBtn = main.querySelector("#stop-task");
@@ -170,12 +173,12 @@ export async function taskDetailPage(id, gen, defaultsP, opts = {}) {
       const activeKind = dailyActive ? batchKindInfo(dailyActive).tagLabel : "评测批次";
       if (!window.confirm(`确认优雅停止当前运行中的${activeKind}？停止后将产出阶段报告并回收临时容器。`)) return;
       dailyStopBtn.disabled = true;
-      try { await api("/api/daily/runs/stop", {}); notify("已发送优雅停止信号，正在生成阶段报告并清理临时容器"); triggerRoute(); }
+      try { await api("/api/daily/runs/stop", { batch_id: dailyActive.batch_id, instance_id: dailyActive.instance_id }); notify("已发送优雅停止信号，正在生成阶段报告并清理临时容器"); triggerRoute(); }
       catch (err) { notify(`停止失败：${err.message}`); dailyStopBtn.disabled = false; }
     };
   }
   startLiveClockTicker();
-  if (t.status === "running" || t.status === "queued") {
-    scheduleVisiblePoll(() => triggerRoute({ preserveScroll: window.scrollY }), 4000);
+  if (["running","queued","stopping"].includes(t.status)) {
+    scheduleVisiblePoll(() => triggerRoute({ preserveScroll: window.scrollY, fresh:true, silent:true }), 4000);
   }
 }

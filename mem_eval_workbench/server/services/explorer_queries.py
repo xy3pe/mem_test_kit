@@ -179,7 +179,7 @@ def _compact_question_item(
         row.get("source_id") or row.get("dataset") or (store["dataset"] if store else "") or ""
     )
     passed = _question_passed(row)
-    diag = row.get("diagnosis") if isinstance(row.get("diagnosis"), Mapping) else {}
+    diag = row["diagnosis"] if isinstance(row.get("diagnosis"), Mapping) else {}
     return {
         "index": int(row.get("index") or 0),
         "query_id": str(row.get("query_id") or ""),

@@ -75,10 +75,24 @@ def test_daily_trigger_start_conflict_stop_schedule_and_delete(tmp_path: Path) -
 
         # Stop active run
         with patch("mem_eval_workbench.server.services.daily_trigger_service.os.killpg"):
-            stopped = client.post("/api/daily/runs/stop", json={}, headers=SAME_ORIGIN)
+            stop = {"batch_id": batch_id, "instance_id": active.json()["instance_id"]}
+            assert (
+                client.post("/api/daily/runs/stop", json={}, headers=SAME_ORIGIN).status_code == 422
+            )
+            stale = {**stop, "instance_id": "stale"}
+            assert (
+                client.post("/api/daily/runs/stop", json=stale, headers=SAME_ORIGIN).status_code
+                == 409
+            )
+            stopped = client.post("/api/daily/runs/stop", json=stop, headers=SAME_ORIGIN)
             assert stopped.status_code == 200
             assert stopped.json()["stopping"] is True
 
+            again = client.post("/api/daily/runs/stop", json=stop, headers=SAME_ORIGIN)
+            assert again.status_code == 200
+    # Simulate the runner exiting after shutdown, before deleting the batch.
+    state = reports / ".daily-trigger-state.json"
+    state.write_text("{}", encoding="utf-8")
     # Delete finished batch
     deleted = client.post(
         f"/api/daily/runs/{batch_id}/delete",

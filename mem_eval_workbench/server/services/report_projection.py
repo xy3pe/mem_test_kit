@@ -1,0 +1,184 @@
+"""Project report metrics into a compact workbench target summary."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+from mem_eval.common.repo_url import short_repo_label
+from mem_eval_workbench.reporting.migrations import is_report_official_main, is_smoke_run
+from mem_eval_workbench.reporting.report_io import safe_read_json
+
+
+def normalize_cache_section(sec6: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Normalize report section 6 cache stats into UI-expected ``{llm, embedding}`` shape."""
+    if not isinstance(sec6, Mapping) or not sec6:
+        return {}
+    out: dict[str, Any] = {}
+    llm_c = sec6["llm_cache"] if isinstance(sec6.get("llm_cache"), Mapping) else {}
+    if llm_c.get("hit_rate_percent") is not None:
+        out["llm"] = {
+            "hits": int(llm_c.get("hits") or 0),
+            "total": int(llm_c.get("lookups") or llm_c.get("total") or 0),
+            "hit_rate_percent": float(llm_c["hit_rate_percent"]),
+        }
+    emb_c = sec6["embedding_cache"] if isinstance(sec6.get("embedding_cache"), Mapping) else {}
+    rate = (
+        emb_c.get("item_hit_rate_percent")
+        if emb_c.get("item_hit_rate_percent") is not None
+        else emb_c.get("hit_rate_percent")
+    )
+    if rate is not None:
+        out["embedding"] = {
+            "hits": int(emb_c.get("item_hits") or emb_c.get("hits") or 0),
+            "total": int(emb_c.get("item_lookups") or emb_c.get("lookups") or 0),
+            "hit_rate_percent": float(rate),
+        }
+    return out
+
+
+def extract_report_fields(
+    report: Mapping[str, Any] | None,
+    spec_doc: Mapping[str, Any],
+    tdir_name: str,
+) -> dict[str, Any]:
+    s1 = (report.get("1_test_subject") or {}) if isinstance(report, Mapping) else {}
+    s2 = (report.get("2_config_group") or {}) if isinstance(report, Mapping) else {}
+    s3 = (
+        (report.get("3_question_results_and_accuracy") or {}) if isinstance(report, Mapping) else {}
+    )
+    s5 = (report.get("5_question_duration_by_stage") or {}) if isinstance(report, Mapping) else {}
+    acc = (
+        s3["overall_accuracy"]
+        if isinstance(s3, Mapping) and isinstance(s3.get("overall_accuracy"), Mapping)
+        else {}
+    )
+    lp = (
+        s5["latency_profile"]
+        if isinstance(s5, Mapping) and isinstance(s5.get("latency_profile"), Mapping)
+        else {}
+    )
+    sel = (
+        s1["selection"]
+        if isinstance(s1, Mapping) and isinstance(s1.get("selection"), Mapping)
+        else {}
+    )
+    spec_subj = spec_doc["subject"] if isinstance(spec_doc.get("subject"), Mapping) else {}
+    spec_cg = spec_doc["config_group"] if isinstance(spec_doc.get("config_group"), Mapping) else {}
+    prof_meta = (
+        s2["profile_metadata"]
+        if isinstance(s2.get("profile_metadata"), Mapping)
+        else (
+            spec_cg["profile_metadata"]
+            if isinstance(spec_cg.get("profile_metadata"), Mapping)
+            else {}
+        )
+    )
+    subject_id = str(s1.get("subject_id") or spec_subj.get("subject_id") or "")
+    subject_name = str(s1.get("subject_name") or spec_subj.get("subject_name") or tdir_name)
+    config_group = str(s2.get("config_group") or spec_cg.get("name") or "")
+    repo_url = str(
+        s1.get("sut_repo") or s1.get("repository") or spec_subj.get("repository") or ""
+    ).strip()
+    sut_ref = str(s1.get("ref") or s1.get("sut_branch") or spec_subj.get("ref") or "").strip()
+    sut_mr = str(s1.get("sut_mr") or spec_subj.get("sut_mr") or "").strip()
+    commit = str(s1.get("commit") or spec_subj.get("commit") or "")[:12]
+    selection_key = str((sel or {}).get("selection_key") or "")
+    planned = acc.get("planned_questions") if isinstance(acc, Mapping) else None
+    succeeded = acc.get("succeeded_questions") if isinstance(acc, Mapping) else None
+    score = acc.get("overall_mean_score_percent") if isinstance(acc, Mapping) else None
+    sec6 = (
+        (report.get("6_cache_hit_rate_stats") or report.get("6_cache_and_transport_summary"))
+        if isinstance(report, Mapping)
+        else None
+    )
+    official = bool(is_report_official_main(s1)) if s1 else True
+    smoke = bool(
+        is_smoke_run(
+            selection_key=selection_key,
+            run_dir_name=tdir_name,
+            planned_questions=planned,
+        )
+    )
+    return {
+        "target_id": str(spec_doc.get("target_id") or tdir_name),
+        "subject_id": subject_id,
+        "subject_name": subject_name,
+        "config_group": config_group,
+        "repository": repo_url,
+        "repo_label": short_repo_label(repo_url) if repo_url else "",
+        "sut_ref": sut_ref,
+        "sut_mr": sut_mr,
+        "commit": commit,
+        "selection_key": selection_key,
+        "cutoff": (
+            s2.get("primary_cutoff") or s3.get("primary_cutoff") or spec_cg.get("primary_cutoff")
+        ),
+        "score": score,
+        "planned": planned,
+        "succeeded": succeeded,
+        "ret_p50_ms": ((lp.get("retrieval") or {}).get("net_ms") or {}).get("p50"),
+        "ret_p95_ms": ((lp.get("retrieval") or {}).get("net_ms") or {}).get("p95"),
+        "write_p50_ms": ((lp.get("write") or {}).get("add_ack_ms") or {}).get("p50"),
+        "e2e_p50_s": ((lp.get("user_e2e") or {}).get("net_seconds") or {}).get("p50"),
+        "cache": normalize_cache_section(sec6),
+        "is_official_main": official,
+        "is_smoke": smoke,
+        "is_formal_daily": bool(official and not smoke),
+        "profile_id": str((prof_meta or {}).get("system_profile_id") or ""),
+        "report_started_at": str(s1.get("started_at") or s1.get("generated_at") or ""),
+        "report_finished_at": str(s1.get("finished_at") or s1.get("generated_at") or ""),
+    }
+
+
+def read_daily_report_summary(path: Path) -> dict[str, Any] | None:
+    """Return shared read-only metadata, invalidated even on same-size atomic replacement."""
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    return _compact_report(path.absolute(), stat.st_ino, stat.st_mtime_ns, stat.st_size)
+
+
+@lru_cache(maxsize=512)
+def _compact_report(path: Path, inode: int, mtime_ns: int, size: int) -> dict[str, Any] | None:
+    del inode, mtime_ns, size
+    report = safe_read_json(path)
+    if not isinstance(report, dict):
+        return None
+    summary = {"schema_version": report.get("schema_version")}
+    for key in (
+        "1_test_subject",
+        "2_config_group",
+        "3_question_results_and_accuracy",
+        "4_question_token_usage_by_stage",
+        "5_question_duration_by_stage",
+        "6_cache_hit_rate_stats",
+        "6_cache_and_transport_summary",
+    ):
+        section = report.get(key)
+        if isinstance(section, dict):
+            section.pop("questions", None)
+            summary[key] = section
+        else:
+            summary[key] = {}
+    return summary
+
+
+def task_report_summary(folder: Path) -> tuple[Any, int, int] | None:
+    """Only an existing report with coherent question counts can establish success."""
+    report = read_daily_report_summary(folder / "run" / "daily_eval_report.json")
+    section = report.get("3_question_results_and_accuracy") if isinstance(report, dict) else None
+    acc = section.get("overall_accuracy") if isinstance(section, dict) else None
+    if not isinstance(acc, dict):
+        return None
+    planned, completed = acc.get("planned_questions"), acc.get("succeeded_questions")
+    if not isinstance(planned, int) or not isinstance(completed, int):
+        return None
+    if isinstance(planned, bool) or isinstance(completed, bool):
+        return None
+    if planned <= 0 or not 0 <= completed <= planned:
+        return None
+    return acc.get("overall_mean_score_percent"), planned, completed

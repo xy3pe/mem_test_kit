@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from fastapi import Request, Response
 from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.types import ASGIApp
 
 from mem_eval_workbench.server.config import WorkbenchConfig
 from mem_eval_workbench.server.errors import InvalidPathError, error_response
@@ -137,7 +138,7 @@ def apply_security_headers(response: Response, path: str, request_id: str) -> Re
 class SecurityMiddleware(BaseHTTPMiddleware):
     """Enforce Host/Origin allowlists, request IDs, and security headers."""
 
-    def __init__(self, app: Callable[..., Awaitable[Response]], config: WorkbenchConfig) -> None:
+    def __init__(self, app: ASGIApp, config: WorkbenchConfig) -> None:
         super().__init__(app)
         self._config = config
         self._allowed_hosts, self._allowed_origins = config.allowed_hosts_and_origins()

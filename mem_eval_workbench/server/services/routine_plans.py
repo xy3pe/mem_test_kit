@@ -118,7 +118,7 @@ def _legacy_to_plans(legacy: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
     daily["last_triggered_date"] = str(
         legacy.get("last_triggered_date") or legacy.get("last_trigger_date") or ""
     )
-    history = legacy.get("weekly_history") if isinstance(legacy.get("weekly_history"), dict) else {}
+    history = legacy["weekly_history"] if isinstance(legacy.get("weekly_history"), dict) else {}
     weekly = {**shared, **{k: history[k] for k in _HISTORY_KEYS[:3] if k in history}}
     weekly["last_triggered_date"] = str(
         history.get("last_triggered_date") or history.get("last_trigger_date") or ""
@@ -202,7 +202,7 @@ def compute_next_trigger(
     now = now_dt.astimezone(SHANGHAI_TZ) if now_dt else datetime.now(SHANGHAI_TZ)
     candidate = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
     fired_today = str(cfg.get("last_triggered_date") or "") == now.strftime("%Y-%m-%d")
-    if candidate <= now or fired_today:
+    if fired_today or (candidate <= now and not _due(cfg, spec, now)):
         candidate += timedelta(days=1)
     while candidate.weekday() not in spec.weekdays:
         candidate += timedelta(days=1)
