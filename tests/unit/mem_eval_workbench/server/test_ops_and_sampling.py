@@ -110,6 +110,8 @@ def test_sampling_presets_targeted_preview_and_eval_sets(tmp_path: Path) -> None
     presets = sampling_service.catalog()
     assert presets["extended"]["count"] == 1152
     assert presets["full"]["count"] == 1174
+    assert presets["locomo_refined_full"]["count"] == 1382
+    assert sampling_service.validate_sample("locomo_refined_full") == "locomo_refined_full"
     assert "one" in presets
     assert "mini" in presets
     assert presets["one"]["count"] >= 1

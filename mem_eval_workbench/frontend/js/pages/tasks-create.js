@@ -5,13 +5,19 @@ import { escapeHTML, shortFp, SUBJECT_LABELS, summarizeMethod } from "../core/fo
 import { getMain, state } from "../core/state.js";
 import { mountSampleEditor, mountTargetedPicker, parseTargetedIds } from "../components/sample-editor.js";
 import { collectSweepPayload, mountSweepControls } from "../components/sweep-controls.js";
+import { fetchPlans, launchModes, planBadges } from "../components/routine-plans.js";
+import { showRoutineLaunch } from "./tasks-routine-launch.js";
 
 export async function launchPage(gen, query, defaultsP) {
   const main = getMain();
-  const [, spRes] = await Promise.all([defaultsP || getDefaults(), api("/api/system-profiles")]);
-  if (gen !== state.generation) return;
-  const sysProfiles = spRes.profiles || [];
   const params = new URLSearchParams(query || "");
+  const planId = params.get("plan") || "";
+  const [plansResp, spRes] = await Promise.all([
+    fetchPlans(), planId ? null : api("/api/system-profiles"), defaultsP || getDefaults(),
+  ]);
+  if (gen !== state.generation) return;
+  if (planId) return showRoutineLaunch(main, gen, plansResp, planId);
+  const sysProfiles = spRes.profiles || [];
   const preselectedIds = new Set((params.get("profiles") || "").split(",").filter(Boolean));
   if (!preselectedIds.size && sysProfiles.length) preselectedIds.add(sysProfiles[0].id);
 
@@ -30,6 +36,7 @@ export async function launchPage(gen, query, defaultsP) {
       '<a class="btn" href="#/configs">管理记忆方案</a>',
       "发起评测",
     ) +
+    launchModes(plansResp, "") +
     `<form id="launch-form">
       <div class="launch-layout">
         <div class="launch-col">
@@ -234,7 +241,7 @@ export async function launchPage(gen, query, defaultsP) {
             <div class="launch-profile-title">
               <strong>${escapeHTML(p.name)}</strong>
               <span class="badge">${escapeHTML(SUBJECT_LABELS[p.subject_id] || p.subject_id)}</span>
-              ${p.daily_routine ? '<span class="source-tag scheduled">每日例行</span>' : ""}
+              ${planBadges(p, plansResp)}
               <code title="纯方法指纹">${escapeHTML(shortFp(p.config_fingerprint))}</code>
               <span class="wb-muted-xs">v${p.revision || 1}</span>
             </div>

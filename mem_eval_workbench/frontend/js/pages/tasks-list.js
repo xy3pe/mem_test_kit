@@ -16,6 +16,7 @@ import {
   renderSuiteRows,
   TASK_STATUS_FILTER_OPTIONS,
 } from "./tasks-list-render.js";
+import { fetchActive, fetchPlans, updateRunStatus } from "../components/routine-plans.js";
 import { renderRoutinePanel, routineToggleLabel, wireRoutinePanel } from "./tasks-routines.js";
 
 export async function listPage(gen, query, defaultsP, opts = {}) {
@@ -28,10 +29,7 @@ export async function listPage(gen, query, defaultsP, opts = {}) {
         if (err?.name === "AbortError") throw err;
         return { runs: [], active: null };
       }),
-      api("/api/routine-plans").catch((err) => {
-        if (err?.name === "AbortError") throw err;
-        return null;
-      }),
+      fetchPlans(),
     ]);
     return { items, dailyRunsResp, plansResp };
   };
@@ -89,7 +87,7 @@ export async function listPage(gen, query, defaultsP, opts = {}) {
   main.innerHTML =
     header(
       "任务管理",
-      "统一管理每日例行、周例行、对比实验、单任务评测与跨报告配对 Diff。",
+      "管理日评、周评和自定义任务，选择两份报告可对比结果。",
       `<button type="button" id="routine-panel-toggle" aria-controls="routine-panel" aria-expanded="${openInitially}">${routineToggleLabel(plansResp)}</button>` + btn("#/launch", "+ 发起评测", true),
     ) +
     routinePanelHtml +
@@ -97,9 +95,9 @@ export async function listPage(gen, query, defaultsP, opts = {}) {
      <section class="panel"><div class="tasks-panel-head">
        <div class="kind-pills" role="group" aria-label="按类型筛选">
          ${kindPill("all", "全部", totalExecCount)}
-         ${kindPill("daily_routine", "每日例行", kindCounts.daily_routine)}
-         ${kindPill("weekly_routine", "周例行", kindCounts.weekly_routine)}
-         ${kindPill("custom_suite", "手动例行", kindCounts.custom_suite)}
+         ${kindPill("daily_routine", "日评", kindCounts.daily_routine)}
+         ${kindPill("weekly_routine", "周评", kindCounts.weekly_routine)}
+         ${kindPill("custom_suite", "手动批次", kindCounts.custom_suite)}
          ${kindPill("comparison", "对比实验", kindCounts.comparison)}
          ${kindPill("single", "单任务", singleCount)}
        </div>
@@ -129,7 +127,10 @@ export async function listPage(gen, query, defaultsP, opts = {}) {
   const hideFailedBtn = main.querySelector("#toggle-hide-failed");
   const search = main.querySelector('input[type="search"]');
   const statusSel = main.querySelector("#filter-status");
-  const { panel: schedPanel } = wireRoutinePanel(main, { plansResp, availTargets });
+  const { panel: schedPanel } = wireRoutinePanel(main, {
+    plansResp, availTargets,
+    onToggle: () => scheduleVisiblePoll(refresh, 0),
+  });
 
   function syncSelection() {
     const keys = [...state.selectedReports];
@@ -336,12 +337,22 @@ export async function listPage(gen, query, defaultsP, opts = {}) {
       listPage(gen, schedPanel.hidden ? "" : "schedule=1", defaultsP, { prefetched: freshBundle, fresh: true }).then(() => { if (gen === state.generation) window.scrollTo(0, y); });
     }).catch(() => {});
   }
-  if (runningExecCount > 0) {
-    const refresh = () => {
-      const focused = document.activeElement;
-      if (!schedPanel.hidden || (focused && main.contains(focused) && focused.matches("input, select, textarea"))) scheduleVisiblePoll(refresh, 5000);
-      else triggerRoute({ preserveScroll: window.scrollY, fresh: true, silent: true });
-    };
-    scheduleVisiblePoll(refresh, 5000);
+  // Keep the editor mounted during polling, including when a batch finishes.
+  function scheduleRefresh() {
+    if (!schedPanel.hidden || runningExecCount || liveStatus?.active) scheduleVisiblePoll(refresh, 5000);
   }
+  async function refresh() {
+    if (gen !== state.generation || !schedPanel.isConnected) return;
+    if (!schedPanel.hidden) {
+      const status = await fetchActive().catch(() => null);
+      if (gen !== state.generation || !schedPanel.isConnected) return;
+      updateRunStatus(main, status);
+      const unchanged = status?.active === liveStatus?.active && status?.batch_id === liveStatus?.batch_id;
+      if (!status || unchanged || schedPanel.querySelector("form:not([hidden])")) return scheduleRefresh();
+    }
+    const focused = document.activeElement;
+    if (main.contains(focused) && focused?.matches("input, select, textarea")) return scheduleRefresh();
+    triggerRoute({ preserveScroll: window.scrollY, fresh: true, silent: true });
+  }
+  scheduleRefresh();
 }

@@ -4,17 +4,19 @@ import { readViewCache, writeViewCache } from "../core/cache.js";
 import { header } from "../core/dom.js";
 import { getMain, state } from "../core/state.js";
 import { renderModelProfilesTab } from "./profiles-models.js";
+import { fetchPlans } from "../components/routine-plans.js";
 import { renderSystemProfilesTab } from "./profiles-systems.js";
 
 export async function profilesPage(gen, query, defaultsP, opts = {}) {
   const main = getMain();
   const fetchFresh = async () => {
-    const [, spRes, mpRes] = await Promise.all([
+    const [, spRes, mpRes, plansResp] = await Promise.all([
       defaultsP || getDefaults(),
       api("/api/system-profiles"),
       api("/api/model-profiles"),
+      fetchPlans(),
     ]);
-    return { spRes, mpRes };
+    return { spRes, mpRes, plansResp };
   };
   let bundle = opts.prefetched || null;
   let usedCacheSig = null;
@@ -33,6 +35,7 @@ export async function profilesPage(gen, query, defaultsP, opts = {}) {
   const { spRes, mpRes } = bundle;
   if (gen !== state.generation) return;
 
+  let plansResp = bundle.plansResp;
   let sysProfiles = spRes.profiles || [];
   let modProfiles = mpRes.profiles || [];
   const params = new URLSearchParams(query || "");
@@ -63,6 +66,8 @@ export async function profilesPage(gen, query, defaultsP, opts = {}) {
     renderSystemProfilesTab({
       bodyEl,
       gen,
+      getPlans: () => plansResp,
+      setPlans: (next) => { plansResp = next; },
       getSysProfiles: () => sysProfiles,
       setSysProfiles: (next) => { sysProfiles = next; },
       getSubjFilter: () => subjFilter,
@@ -111,6 +116,7 @@ export async function profilesPage(gen, query, defaultsP, opts = {}) {
         const nextEntry = writeViewCache("profiles", freshBundle);
         if (nextEntry.sig === usedCacheSig) return;
         if (editorSlot.children.length > 0) return;
+        plansResp = freshBundle.plansResp;
         sysProfiles = freshBundle.spRes.profiles || [];
         modProfiles = freshBundle.mpRes.profiles || [];
         for (const id of selectedForDiff) if (!sysProfiles.some((p) => p.id === id)) selectedForDiff.delete(id);
