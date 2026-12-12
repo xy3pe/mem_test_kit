@@ -12,6 +12,7 @@ from typing import Any
 from mem_eval.common.repo_url import short_repo_label
 from mem_eval_workbench.daily.routine_origin import PLAN_WEEKLY, batch_kind, batch_origin
 from mem_eval_workbench.reporting.migrations import is_report_official_main, is_smoke_run
+from mem_eval_workbench.reporting.trend import build_period_trend
 from mem_eval_workbench.server.services import daily_live
 from mem_eval_workbench.server.services.report_projection import read_daily_report_summary
 
@@ -124,8 +125,7 @@ def _profile_suite_batch_ids(task_root: Path | None) -> set[str]:
     return out
 
 
-def _batch_suite_non_official(day_dir: Path) -> bool:
-    doc = _load_suite_meta(day_dir)
+def _batch_suite_non_official(doc: Mapping[str, Any]) -> bool:
     return (
         batch_origin(doc)[0] == PLAN_WEEKLY
         or doc.get("trigger_source") == "profile_suite"
@@ -133,10 +133,31 @@ def _batch_suite_non_official(day_dir: Path) -> bool:
     )
 
 
+def _batch_report_entries(day_dir: Path) -> list[dict[str, Any]]:
+    raw_entries: list[dict[str, Any]] = []
+    for sub in sorted(day_dir.iterdir(), key=lambda p: p.name):
+        if not sub.is_dir() or not RUN_NAME_RE.fullmatch(sub.name):
+            continue
+        jpath = sub / "daily_eval_report.json"
+        if sub.is_symlink() or jpath.is_symlink():
+            continue
+        mtime_ns, size = _stat_sig(jpath)
+        if size == 0:
+            continue
+        cached = _parse_report_entry(str(jpath), day_dir.name, sub.name, mtime_ns, size)
+        if cached is None:
+            continue
+        entry = dict(cached)
+        entry["has_html"] = (sub / "daily_eval_report.html").is_file()
+        raw_entries.append(entry)
+    return raw_entries
+
+
 def daily_reports_catalog(
     reports_dir: Path,
     *,
     official_only: bool = False,
+    weekly_only: bool = False,
     task_root: Path | None = None,
 ) -> dict[str, Any]:
     """Scan ``reports_dir`` and return structured daily report days and runs."""
@@ -148,31 +169,29 @@ def daily_reports_catalog(
     for day_dir in sorted(root.iterdir(), key=lambda p: p.name, reverse=True):
         if not day_dir.is_dir() or not DATE_DIR_RE.fullmatch(day_dir.name):
             continue
-        raw_entries: list[dict[str, Any]] = []
-        for sub in sorted(day_dir.iterdir(), key=lambda p: p.name):
-            if not sub.is_dir() or not RUN_NAME_RE.fullmatch(sub.name):
-                continue
-            jpath = sub / "daily_eval_report.json"
-            mtime_ns, size = _stat_sig(jpath)
-            if size == 0:
-                continue
-            cached = _parse_report_entry(str(jpath), day_dir.name, sub.name, mtime_ns, size)
-            if cached is None:
-                continue
-            entry = dict(cached)
-            entry["has_html"] = (sub / "daily_eval_report.html").is_file()
-            raw_entries.append(entry)
+        if day_dir.is_symlink():
+            continue
+        meta = _load_suite_meta(day_dir)
+        if weekly_only and (
+            batch_kind(meta, is_formal_daily=False) != "weekly_routine"
+            or day_dir.name in non_official
+        ):
+            continue
+        raw_entries = _batch_report_entries(day_dir)
         if not raw_entries:
             continue
         agent_entries = [e for e in raw_entries if e.get("subject_id") == "agent_memory"]
         all_non_off = bool(agent_entries) and all(
             not e.get("is_official_main", True) for e in agent_entries
         )
-        if day_dir.name in non_official or _batch_suite_non_official(day_dir) or all_non_off:
+        if day_dir.name in non_official or _batch_suite_non_official(meta) or all_non_off:
             for item in raw_entries:
                 item["is_official_main"] = False
                 item["is_formal_daily"] = False
-        runs = [item for item in raw_entries if not official_only or item["is_formal_daily"]]
+        if weekly_only:
+            runs = [item for item in raw_entries if not item["is_smoke"]]
+        else:
+            runs = [item for item in raw_entries if not official_only or item["is_formal_daily"]]
         if runs:
             days.append(
                 {
@@ -182,6 +201,22 @@ def daily_reports_catalog(
                 }
             )
     return {"available": True, "reports_dir": str(root), "has_trend": bool(days), "days": days}
+
+
+def period_trend(root: Path, task_root: Path, *, weekly: bool) -> dict[str, Any]:
+    """Build only the selected plan's series, keeping scheduled and manual reruns together."""
+    root = root.resolve()
+    catalog = daily_reports_catalog(
+        root, official_only=not weekly, weekly_only=weekly, task_root=task_root
+    )
+    reports = {}
+    for day in catalog["days"]:
+        for row in day["runs"]:
+            folder = root / row["run_dir"]
+            doc = read_daily_report_summary(folder / "daily_eval_report.json")
+            if doc:
+                reports[folder] = doc
+    return build_period_trend(root, reports, weekly=weekly)
 
 
 def match_daily_baseline(

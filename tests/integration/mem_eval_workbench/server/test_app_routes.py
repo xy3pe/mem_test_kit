@@ -293,3 +293,63 @@ def test_unified_error_envelopes_400_404_422(tmp_path: Path) -> None:
     cat = client.get("/api/daily-reports?official_only=1")
     assert cat.status_code == 200
     assert len(cat.json()["days"]) == 1
+
+
+def test_weekly_trend_isolated_from_daily_and_merges_retries_by_week(tmp_path: Path) -> None:
+    client, _ = _make_client(tmp_path)
+    root = tmp_path / "bench" / "reports"
+
+    def seed(batch: str, meta: dict, score: int, done: int = 1382) -> None:
+        day = root / batch
+        run = day / "agent_memory__baseline_top50"
+        run.mkdir(parents=True)
+        (day / ".console-suite").mkdir()
+        (day / ".console-suite" / "suite.json").write_text(json.dumps(meta), encoding="utf-8")
+        doc = {
+            "1_test_subject": {
+                "subject_id": "agent_memory",
+                "subject_name": "Agent Memory",
+                "ref": "mem2.0",
+                "selection": {"selection_key": "shared"},
+                "is_official_main": meta.get("is_official_main", True),
+            },
+            "2_config_group": {"config_group": "baseline_top50"},
+            "3_question_results_and_accuracy": {
+                "overall_accuracy": {
+                    "planned_questions": 1382,
+                    "succeeded_questions": done,
+                    "overall_mean_score_percent": score,
+                }
+            },
+            "4_question_token_usage_by_stage": {"totals_by_stage": {}},
+            "6_cache_hit_rate_stats": {},
+        }
+        (run / "daily_eval_report.json").write_text(json.dumps(doc), encoding="utf-8")
+
+    weekly = {"routine_plan": "weekly_locomo", "trigger": "manual", "is_official_main": False}
+    seed("2026-12-05", {"trigger_source": "weekly_schedule"}, 73)
+    seed("2026-12-11", {"routine_plan": "daily"}, 60)
+    seed("2026-12-12", weekly, 78)
+    seed("2026-12-13", weekly, 80)
+    seed("2026-12-13_11-00-00", weekly, 96, done=20)
+    seed("2026-12-13_12-00-00", {"trigger_source": "profile_suite"}, 99)
+    (root / "daily-trend.html").write_text("old daily chart", encoding="utf-8")
+
+    catalog = client.get("/api/daily-reports?period=weekly").json()
+    assert len(catalog["days"]) == 4
+    assert all(not row["is_formal_daily"] for d in catalog["days"] for row in d["runs"])
+    weekly_doc = client.get("/api/daily/trend?period=weekly").json()
+    assert [row["overall_mean_score_percent"] for row in weekly_doc["primary_rows"]] == [73, 80]
+    assert weekly_doc["primary_rows"][1]["delta_mean_score_percent"] == 7
+    assert len(weekly_doc["archived_rows"]) == 2
+    default = client.get("/api/daily/trend").json()
+    assert [row["overall_mean_score_percent"] for row in default["primary_rows"]] == [60]
+    daily = client.get("/api/daily/trend?period=daily").json()
+    assert [row["overall_mean_score_percent"] for row in daily["primary_rows"]] == [60]
+    assert daily["primary_rows"][0]["delta_mean_score_percent"] is None
+    for period in ("daily", "weekly"):
+        html = client.get(f"/daily-reports/daily-trend.html?period={period}&embed=1")
+        assert html.status_code == 200
+        assert "trend-end-label" in html.text
+        assert ("LoCoMo 周评" in html.text) == (period == "weekly")
+    assert client.get("/api/daily/trend?period=bogus").status_code == 422

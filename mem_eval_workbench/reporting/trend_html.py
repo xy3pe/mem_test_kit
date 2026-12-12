@@ -35,6 +35,10 @@ def _selection_key_priority(sk: str, primary_keys: set[str]) -> tuple[int, int, 
 def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
     """Render a zero-CDN interactive cross-day evaluation trend dashboard."""
     norm = normalize_daily_trend(trend)
+    weekly = norm.get("period") == "weekly"
+    title = "LoCoMo 周评" if weekly else "每日评测"
+    period_unit = "周" if weekly else "天"
+    query = "?period=weekly" if weekly else ""
     primary_rows = list(norm.get("primary_rows") or ())
     archived_rows = list(norm.get("archived_rows") or ())
     generated_at = str(norm.get("generated_at") or "")
@@ -44,11 +48,12 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
     primary_keys = {
         str(r.get("selection_key") or "default") for r in primary_rows if isinstance(r, Mapping)
     }
-    raw_keys = primary_keys | {
-        str(r.get("selection_key") or "default")
-        for r in archived_rows
-        if isinstance(r, Mapping) and not r.get("is_smoke") and not r.get("is_custom_branch")
-    }
+    raw_keys = primary_keys.copy()
+    for row in archived_rows:
+        if not isinstance(row, Mapping) or row.get("is_smoke"):
+            continue
+        if weekly or not row.get("is_custom_branch"):
+            raw_keys.add(str(row.get("selection_key") or "default"))
     if not raw_keys:
         raw_keys = {
             str(r.get("selection_key") or "default")
@@ -60,6 +65,7 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
     ]
 
     payload = {
+        "period": "weekly" if weekly else "daily",
         "generated_at": generated_at,
         "date_count": date_count,
         "report_count": report_count,
@@ -81,18 +87,18 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
         f'<option value="{escape(sk)}">{escape(sk)}</option>' for sk in selection_keys
     )
     topbar_html = render_topbar_html(
-        breadcrumbs=[("报告总目录", "./"), ("跨天趋势看板", None)],
-        badges=[(f"{date_count} 天", "info"), (f"{report_count} 份报告", "neutral")],
+        breadcrumbs=[("报告总目录", "./"), ("评测趋势看板", None)],
+        badges=[(f"{date_count} {period_unit}", "info"), (f"{report_count} 份报告", "neutral")],
     )
     embed_init_js = load_report_asset("trend_embed_init.js")
     trend_css = load_report_asset("daily_trend.css")
-    trend_js = load_report_asset("daily_trend.js")
+    trend_js = load_report_asset("trend_chart.js") + "\n" + load_report_asset("daily_trend.js")
     return f"""<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>每日评测历史趋势看板</title>
+<title>{title}历史趋势看板</title>
 {THEME_INIT_SCRIPT}
 <script>
 {embed_init_js}
@@ -106,11 +112,11 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
 {topbar_html}
 <main>
 <header class="page-head">
-  <div class="eyebrow">Mem Eval 每日多对象记忆评测 · 跨天趋势看板</div>
-  <h1>每日评测历史趋势与根因演化</h1>
+  <div class="eyebrow">Mem Eval {title} · 评测趋势看板</div>
+  <h1>{title}历史趋势与根因演化</h1>
   <p class="meta">
-    更新时间：{escape(generated_at)} · 累计留存 {date_count} 天 / {report_count} 份报告
-    （主趋势仅含每日最新完整运行，8h 兜底与同日重跑记录单独归档）
+    更新时间：{escape(generated_at)} · 累计留存 {date_count} {period_unit} / {report_count} 份报告
+    （主趋势按配置保留每期最新完整结果，未完成和重复运行单独归档）
   </p>
 </header>
 
@@ -133,22 +139,23 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
     </label>
     <label
            style="font-size:13px;color:var(--muted);display:inline-flex;align-items:center;gap:6px;cursor:pointer">
-      <input type="checkbox" id="show-incomplete"> 图表包含未完成（8h 兜底）记录
+      <input type="checkbox" id="show-incomplete"> 包含未完成记录
     </label>
   </div>
 </div>
 
-<div class="cards" id="kpi-cards"></div>
-
-<h2 id="chart-heading">1. 综合均分跨天演进曲线（虚线标注代码版本变更，点击圆点打开报告）</h2>
+<h2 id="chart-heading">综合均分趋势</h2>
 <div class="chart-wrap" id="chart-wrap">
   <div class="legend" id="chart-legend"></div>
   <svg class="trend-svg" id="trend-svg" viewBox="0 0 960 320"
        preserveAspectRatio="xMidYMid meet"></svg>
   <div class="chart-popover" id="chart-popover"></div>
-  <div class="tooltip" id="chart-tip">将鼠标悬停在数据点上查看详情，点击图例可显示/隐藏曲线。</div>
+  <div class="tooltip" id="chart-tip"></div>
+  <details id="trend-changes" hidden><summary>变更记录</summary><ul></ul></details>
 </div>
 
+<h2>各配置最新完整结果</h2>
+<div class="cards" id="kpi-cards"></div>
 <div class="embed-hide">
 <h2>2. 主趋势明细（最新在前）</h2>
 <div class="scroll">
@@ -176,7 +183,7 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
 </div>
 
 <details id="archived-box">
-  <summary id="archived-summary">同日历史重跑与未完成/8h 兜底记录归档</summary>
+  <summary id="archived-summary">重跑与未完成记录归档</summary>
   <div class="scroll" style="margin-top:10px">
     <table>
       <thead>
@@ -198,8 +205,8 @@ def render_daily_trend_html(trend: Mapping[str, Any]) -> str:
 </div>
 
 <footer>
-  <a href="daily-trend.json" target="_blank" rel="noopener noreferrer">趋势数据 (JSON)</a> ·
-  <a href="daily-trend.md" target="_blank" rel="noopener noreferrer">Markdown 版本</a> ·
+  <a href="daily-trend.json{query}" target="_blank" rel="noopener noreferrer">趋势数据 (JSON)</a> ·
+  <a href="daily-trend.md{query}" target="_blank" rel="noopener noreferrer">Markdown 版本</a> ·
   <a href="./" target="_blank" rel="noopener noreferrer">全部报告目录</a>
 </footer>
 </main>

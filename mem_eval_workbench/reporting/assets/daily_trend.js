@@ -4,7 +4,8 @@
   if (!dataEl) return;
   var DATA = JSON.parse(dataEl.textContent || '{}');
   var DIAG_LABELS = diagEl ? JSON.parse(diagEl.textContent || '{}') : {};
-  var COLORS = ['#ea580c', '#0d9488', '#d97706', '#6366f1', '#db2777', '#0284c7', '#84cc16'];
+  var weekly = DATA.period === 'weekly';
+  var chartWidth = 0;
   var allowServerDiff =
     document.documentElement.classList.contains('is-embed') ||
     !!document.querySelector('meta[name="mem-eval-workbench"]');
@@ -16,12 +17,12 @@
   var chartHeading = document.getElementById('chart-heading');
   var activeMetric = 'score';
   var METRICS = {
-    score: { field: 'overall_mean_score_percent', title: '1. 综合均分跨天演进曲线（虚线标注代码版本变更，点击圆点打开报告）', label: '综合均分', unit: '%', fixed100: true, digits: 2 },
-    retrieval_p95: { field: 'retrieval_p95_ms', title: '1. 检索 P95 时延演进曲线（ms，越低越好）', label: '检索 P95', unit: ' ms', fixed100: false, digits: 1 },
-    retrieval_local_p95: { field: 'retrieval_local_p95_ms', title: '1. 本地引擎检索 P95 时延演进曲线（ms，不含外部模型）', label: '本地检索 P95', unit: ' ms', fixed100: false, digits: 1 },
-    add_turn_p50: { field: 'add_turn_p50_ms', title: '1. 单轮写入接口返回 P50 时延演进曲线（ms/turn，越低越好）', label: '写入 P50', unit: ' ms', fixed100: false, digits: 1 },
-    add_effective_turn: { field: 'add_effective_turn_ms', title: '1. 写入端到端均摊时延演进曲线（含异步排空，ms/turn，越低越好）', label: '写入均摊', unit: ' ms', fixed100: false, digits: 1 },
-    user_e2e_p50: { field: 'user_e2e_p50_s', title: '1. 用户侧 E2E P50 时延演进曲线（秒，不含判分）', label: '用户 E2E P50', unit: ' s', fixed100: false, digits: 2 },
+    score: { field: 'overall_mean_score_percent', title: '综合均分趋势', label: '综合均分', unit: '%', fixed100: true, digits: 2 },
+    retrieval_p95: { field: 'retrieval_p95_ms', title: '检索 P95 时延趋势（ms，越低越好）', label: '检索 P95', unit: ' ms', fixed100: false, digits: 1 },
+    retrieval_local_p95: { field: 'retrieval_local_p95_ms', title: '本地引擎检索 P95 时延趋势（ms，不含外部模型）', label: '本地检索 P95', unit: ' ms', fixed100: false, digits: 1 },
+    add_turn_p50: { field: 'add_turn_p50_ms', title: '单轮写入接口返回 P50 时延趋势（ms/turn，越低越好）', label: '写入 P50', unit: ' ms', fixed100: false, digits: 1 },
+    add_effective_turn: { field: 'add_effective_turn_ms', title: '写入端到端均摊时延趋势（含异步排空，ms/turn，越低越好）', label: '写入均摊', unit: ' ms', fixed100: false, digits: 1 },
+    user_e2e_p50: { field: 'user_e2e_p50_s', title: '用户侧 E2E P50 时延趋势（秒，不含判分）', label: '用户 E2E P50', unit: ' s', fixed100: false, digits: 2 },
   };
   var hiddenSeries = {};
 
@@ -121,13 +122,13 @@
     var arch = (DATA.archived_rows || []).filter(function (r) { return (r.selection_key || 'default') === sk; })
       .slice().sort(function (a, b) { return rowKey(a).localeCompare(rowKey(b)); });
     var cfg = METRICS[activeMetric] || METRICS.score;
-    chartHeading.textContent = cfg.title;
     var valOf = function (r) { var v = r[cfg.field]; return typeof v === 'number' && isFinite(v) ? v : null; };
     var chartRows = inc
-      ? prim.concat(arch.filter(function (r) { return !r.is_custom_branch && !r.is_smoke && !r.is_complete && valOf(r) != null; }))
+      ? prim.concat(arch.filter(function (r) { return (weekly || !r.is_custom_branch) && !r.is_smoke && !r.is_complete && valOf(r) != null; }))
       : prim;
     chartRows = chartRows.slice().sort(function (a, b) { return rowKey(a).localeCompare(rowKey(b)); });
 
+    var styleKeys = [...new Set(prim.concat(arch).map(r => (r.subject_name || r.subject_id) + ' (' + r.config_group + ')'))].sort();
     var latestBySeries = {};
     var prevBySeries = {};
     prim.forEach(function (r) {
@@ -140,26 +141,25 @@
         var r = latestBySeries[k];
         var prev = prevBySeries[k];
         var pct = typeof r.overall_mean_score_percent === 'number' && isFinite(r.overall_mean_score_percent) ? r.overall_mean_score_percent : null;
-        var barW = pct == null ? 0 : Math.max(0, Math.min(100, pct));
-        var barCls = pct == null ? 'lo' : pct >= 75 ? 'hi' : pct >= 45 ? 'mid' : 'lo';
+        var keyStyle = trendChart.style(r, styleKeys.indexOf(k));
         var cardActs = [];
         var rh = safeRelHref(r.report_html);
         if (rh) cardActs.push('<a href="' + esc(rh) + '" target="_blank" rel="noopener noreferrer">查看报告 ↗</a>');
         var dd = safeRelHref(r.date_dir || r.batch_id || '');
-        if (dd && r.has_summary !== false) cardActs.push('<a href="' + esc(dd + '/daily-summary.html') + '" target="_blank" rel="noopener noreferrer">当日汇总 ↗</a>');
+        if (dd && r.has_summary !== false) cardActs.push('<a href="' + esc(dd + '/daily-summary.html') + '" target="_blank" rel="noopener noreferrer">批次汇总 ↗</a>');
         if (prev && allowServerDiff) {
           var prevDate = safeRelHref(prev.date_dir || prev.batch_id || '');
           var prevRun = safeRelHref(runDirNameOf(prev));
           var curRun = safeRelHref(runDirNameOf(r));
           if (prevDate && prevRun && dd && curRun) {
             var diffHref = '/daily-diffs/' + encodeURIComponent(prevDate) + '/' + encodeURIComponent(prevRun) + '/' + encodeURIComponent(dd) + '/' + encodeURIComponent(curRun);
-            cardActs.push('<a href="' + esc(diffHref) + '" target="_blank" rel="noopener noreferrer" title="与上期主干 ' + esc(prev.run_date || prevDate) + ' 逐题对比">对比上期 Diff ↗</a>');
+            cardActs.push('<a href="' + esc(diffHref) + '" target="_blank" rel="noopener noreferrer" title="与上期 ' + esc(prev.run_date || prevDate) + ' 逐题对比">对比上期 Diff ↗</a>');
           }
         }
-        return '<div class="card"><div class="label">' + esc(k) + '</div>'
+        return '<div class="card" style="--series:' + keyStyle.color + '"><div class="label">' + esc(keyStyle.label) + '</div>'
           + '<div class="val val-accent">' + esc(fmtPct(pct)) + '</div>'
-          + '<div style="margin:2px 0 8px"><span class="score-track" style="width:100%"><span class="score-fill ' + barCls + '" style="width:' + barW.toFixed(1) + '%"></span></span></div>'
-          + '<div class="sub">' + esc(r.run_date) + ' · ' + deltaBadge(r.delta_mean_score_percent) + ' · <code>' + esc(r.commit || '—') + '</code></div>'
+          + '<div class="sub">' + esc(r.run_date) + (r.delta_mean_score_percent == null ? '' : ' · 较上期 ' + deltaBadge(r.delta_mean_score_percent)) + '</div>'
+          + '<div class="sub config-id">' + esc(r.config_group) + '</div>'
           + (cardActs.length ? '<div class="card-actions">' + cardActs.join('<span class="muted">·</span>') + '</div>' : '')
           + '</div>';
       }).join('') || '<div class="card"><div class="label">当前样本集暂无完整记录</div><div class="val">—</div></div>';
@@ -180,7 +180,7 @@
         seenSeriesDate[sd] = true;
       });
     }
-    var xKeyOf = function (r) { return useBatchAxis ? String(r.date_dir || r.batch_id || r.run_date || '') : String(r.run_date || ''); };
+    var xKeyOf = function (r) { return useBatchAxis ? String(r.date_dir || r.batch_id || r.run_date || '') : String(r.week || r.run_date || ''); };
     chartRows.forEach(function (r) {
       if (valOf(r) == null) return;
       var s = (r.subject_name || r.subject_id) + ' (' + r.config_group + ')';
@@ -194,25 +194,35 @@
       seriesMap[name].sort(function (a, b) { return xKeyOf(a).localeCompare(xKeyOf(b)); });
     });
 
-    document.getElementById('chart-legend').innerHTML = seriesNames.map(function (name, idx) {
-      var col = COLORS[idx % COLORS.length];
-      var off = hiddenSeries[name] ? 'opacity:0.4;text-decoration:line-through' : '';
-      return '<span class="legend-item" data-series="' + esc(name) + '" style="' + off + '"><span class="swatch" style="background:' + col + '"></span>' + esc(name) + '</span>';
-    }).join('');
-    document.querySelectorAll('#chart-legend .legend-item').forEach(function (el) {
-      el.onclick = function () { var n = el.getAttribute('data-series'); hiddenSeries[n] = !hiddenSeries[n]; render(); };
+    var styles = seriesNames.map(function (name) {
+      var last = seriesMap[name].at(-1);
+      return {name: name, ...trendChart.style(last, styleKeys.indexOf(name)), value: fmtMetric(valOf(last), cfg)};
     });
-
-    if (!dates.length) {
-      svg.innerHTML = '<text x="480" y="160" text-anchor="middle" fill="var(--muted)" font-size="14">当前筛选下暂无可绘制的数据</text>';
+    trendChart.legend(wrap, styles, hiddenSeries, render, esc);
+    wrap.querySelector('#chart-legend').style.display = dates.length === 1 && seriesNames.every(name => !hiddenSeries[name]) ? 'none' : '';
+    chartWidth = svg.clientWidth;
+    var W = Math.max(300, chartWidth), compact = W < 680;
+    var visible = seriesNames.filter(name => !hiddenSeries[name]);
+    var single = dates.length === 1 && visible.length > 0;
+    chartHeading.textContent = single ? cfg.title.replace('趋势', '对比') + ' · ' + fmtBatch(dates[0]) : cfg.title;
+    if (autoYWrap) autoYWrap.style.display = cfg.fixed100 && !single ? 'inline-flex' : 'none';
+    var H = single ? visible.length * 60 : Math.max(320, 78 + visible.length * 26);
+    svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+    svg.style.height = H + 'px';
+    var changes = [], labels = [];
+    tip.textContent = single
+      ? '当前只有一期数据，满两期后显示折线。点击横条打开报告。'
+      : '悬停图例突出对应曲线，点击图例显示或隐藏。点击数据点打开报告。';
+    if (!dates.length || !visible.length) {
+      svg.innerHTML = '<text x="50%" y="50%" text-anchor="middle" fill="var(--muted)" font-size="14">' +
+        (dates.length ? '点击图例重新显示曲线' : '当前筛选下暂无可绘制的数据') + '</text>';
     } else {
-      var padL = 62, padR = 72, padT = 30, padB = 44, W = 960, H = 320;
+      var padL = compact ? 54 : 78, padR = compact ? 95 : Math.min(390, Math.round(W * 0.40)), padT = 22, padB = 42;
       var plotW = W - padL - padR, plotH = H - padT - padB;
       var xOf = function (d) {
         var i = dates.indexOf(d);
         return dates.length === 1 ? padL + plotW / 2 : padL + (plotW * i) / (dates.length - 1);
       };
-      if (autoYWrap) autoYWrap.style.display = cfg.fixed100 ? 'inline-flex' : 'none';
       var minY = 0, maxY = 100, yTicks = [0, 25, 50, 75, 100], obsMin = Infinity, obsMax = -Infinity;
       seriesNames.forEach(function (name) {
         if (hiddenSeries[name]) return;
@@ -222,7 +232,7 @@
         });
       });
       if (cfg.fixed100) {
-        if (autoYEl && autoYEl.checked && isFinite(obsMin) && isFinite(obsMax)) {
+        if (!single && autoYEl && autoYEl.checked && isFinite(obsMin) && isFinite(obsMax)) {
           var rawSpan = Math.max(4, obsMax - obsMin);
           var stepY = [2, 5, 10, 20, 25].find(function (s) { return rawSpan / s <= 4; }) || 25;
           minY = Math.max(0, Math.floor((obsMin - stepY * 0.6) / stepY) * stepY);
@@ -237,55 +247,43 @@
       }
       var ySpan = Math.max(1e-6, maxY - minY);
       var yOf = function (v) { return padT + plotH * (1 - Math.max(0, Math.min(ySpan, v - minY)) / ySpan); };
-      var defs = seriesNames.map(function (name, idx) {
-        var col = COLORS[idx % COLORS.length];
-        return '<linearGradient id="grad-' + idx + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="' + col + '" stop-opacity="0.18"/><stop offset="100%" stop-color="' + col + '" stop-opacity="0.01"/></linearGradient>';
-      });
-      var parts = ['<defs>' + defs.join('') + '</defs>'];
-      yTicks.forEach(function (gv, tIdx) {
+      var parts = [];
+      if (!single) yTicks.forEach(function (gv, tIdx) {
         var y = yOf(gv);
         var tickTxt = cfg.fixed100 ? Math.round(gv) + '%' : (gv >= 100 ? Math.round(gv) : gv.toFixed(1)) + cfg.unit;
         parts.push('<line x1="' + padL + '" y1="' + y + '" x2="' + (W - padR) + '" y2="' + y + '" stroke="var(--line)" stroke-width="1" stroke-dasharray="' + (tIdx === 0 ? '' : '3,3') + '"/>');
         parts.push('<text x="' + (padL - 8) + '" y="' + (y + 4) + '" text-anchor="end" fill="var(--muted)" font-size="11">' + esc(tickTxt) + '</text>');
       });
-      var step = Math.max(1, Math.ceil(dates.length / (useBatchAxis ? 6 : 8)));
-      dates.forEach(function (d, idx) {
-        if (idx % step === 0 || idx === dates.length - 1) {
+      var tickGap = useBatchAxis ? 100 : weekly ? 82 : 58;
+      var step = Math.max(1, Math.ceil((dates.length - 1) / Math.max(1, Math.floor(plotW / tickGap))));
+      if (!single) dates.forEach(function (d, idx) {
+        if (idx === 0 || idx === dates.length - 1 || (idx % step === 0 && dates.length - 1 - idx >= step)) {
           var tx = xOf(d);
           var anchor = tx > W - padR - 24 ? 'end' : tx < padL + 24 ? 'start' : 'middle';
           parts.push('<text x="' + tx + '" y="' + (H - 14) + '" text-anchor="' + anchor + '" fill="var(--muted)" font-size="11">' + esc(fmtXAxis(d)) + '</text>');
         }
       });
-      var commitShownAtX = {};
       seriesNames.forEach(function (name, idx) {
         if (hiddenSeries[name]) return;
-        var col = COLORS[idx % COLORS.length];
+        var {color: col, dash, label} = styles[idx];
+        parts.push('<g class="trend-series" data-series="' + esc(name) + '">');
         var pts = seriesMap[name];
-        var dAttr = pts.map(function (r, i) { return (i === 0 ? 'M' : 'L') + xOf(xKeyOf(r)).toFixed(1) + ',' + yOf(valOf(r)).toFixed(1); }).join(' ');
-        if (pts.length > 1) {
-          parts.push('<path d="' + dAttr + ' L' + xOf(xKeyOf(pts[pts.length - 1])).toFixed(1) + ',' + yOf(minY).toFixed(1) + ' L' + xOf(xKeyOf(pts[0])).toFixed(1) + ',' + yOf(minY).toFixed(1) + ' Z" fill="url(#grad-' + idx + ')"/>');
+        if (!single) {
+          var dAttr = pts.map(function (r, i) { return (i === 0 ? 'M' : 'L') + xOf(xKeyOf(r)).toFixed(1) + ',' + yOf(valOf(r)).toFixed(1); }).join(' ');
+          var last = pts.at(-1);
+          labels.push({name, label, color: col, value: fmtMetric(valOf(last), cfg), x: xOf(xKeyOf(last)), y: yOf(valOf(last))});
+          parts.push('<path d="' + dAttr + '" fill="none" stroke="' + col + '" stroke-dasharray="' + dash +
+            '" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>');
         }
-        parts.push('<path d="' + dAttr + '" fill="none" stroke="' + col + '" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>');
         var prevCommit = null, prevCfgFp = null, prevModel = null, prevJudge = null;
         pts.forEach(function (r) {
           var xk = xKeyOf(r), mVal = valOf(r), cx = xOf(xk), cy = yOf(mVal), changeTags = [];
-          if (r.commit && prevCommit && r.commit !== prevCommit) changeTags.push(String(r.commit).slice(0, 7));
+          if (r.commit && prevCommit && r.commit !== prevCommit) changeTags.push('提交 ' + String(r.commit).slice(0, 7));
           if (r.config_fingerprint && prevCfgFp && r.config_fingerprint !== prevCfgFp) changeTags.push('配置:' + String(r.config_fingerprint).slice(0, 6));
           if (r.sut_model && prevModel && r.sut_model !== prevModel) changeTags.push('模型:' + String(r.sut_model).slice(0, 12));
           if (r.judge_model && prevJudge && r.judge_model !== prevJudge) changeTags.push('Judge:' + String(r.judge_model).slice(0, 10));
           if (changeTags.length) {
-            var tagTxt = changeTags.join(' · '), ck = xk + '|' + tagTxt;
-            if (!commitShownAtX[ck]) {
-              var stack = commitShownAtX[xk] || 0;
-              commitShownAtX[ck] = true;
-              commitShownAtX[xk] = stack + 1;
-              var anchorCol = !!(r.judge_model && prevJudge && r.judge_model !== prevJudge) ? '#b45309' : col;
-              parts.push('<line x1="' + cx + '" y1="' + padT + '" x2="' + cx + '" y2="' + (H - padB) + '" stroke="' + anchorCol + '" stroke-dasharray="3,3" opacity="0.5"/>');
-              if (stack < 2) {
-                var tagAnchor = cx > W - padR - 56 ? 'end' : cx < padL + 56 ? 'start' : 'middle';
-                parts.push('<text x="' + cx + '" y="' + (padT - 8 - stack * 11) + '" text-anchor="' + tagAnchor + '" fill="' + anchorCol + '" font-size="10" font-family="ui-monospace,monospace">' + esc(tagTxt) + '</text>');
-              }
-            }
+            changes.push({date: fmtBatch(r.date_dir || r.run_date), name: label, tags: changeTags});
           }
           if (r.commit) prevCommit = r.commit;
           if (r.config_fingerprint) prevCfgFp = r.config_fingerprint;
@@ -298,25 +296,34 @@
             + (r.sut_model ? ' | 模型 ' + r.sut_model : '')
             + (r.judge_model && r.judge_model !== r.sut_model ? ' | Judge ' + r.judge_model : '')
             + ' | 完成 ' + fmtDone(r);
-          parts.push('<circle cx="' + cx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="4.8" fill="' + col + '" stroke="var(--surface)" stroke-width="2" style="cursor:pointer"'
-            + ' data-info="' + esc(info) + '" data-href="' + esc(safeRelHref(r.report_html)) + '"'
-            + ' data-series="' + esc(name) + '" data-batch="' + esc(batchLabel) + '"'
+          var attrs = 'aria-label="' + esc(info) + '" data-href="' + esc(safeRelHref(r.report_html)) + '"'
+            + ' data-period="' + esc(xk) + '" data-label="' + esc(label) + '" data-series="' + esc(name) + '" data-batch="' + esc(batchLabel) + '"'
             + ' data-metric-label="' + esc(cfg.label) + '" data-metric-val="' + esc(mDisp) + '"'
-            + ' data-score="' + esc(fmtPct(r.overall_mean_score_percent)) + '" data-commit="' + esc(r.commit || '—') + '"'
-            + ' data-done="' + esc(fmtDone(r)) + '" data-tokens="' + esc(fmtNum(r.llm_total_tokens)) + '"/>');
+            + ' data-fingerprint="' + esc(r.config_fingerprint || '') + '" data-score="' + esc(fmtPct(r.overall_mean_score_percent)) + '" data-commit="' + esc(r.commit || '—') + '"'
+            + ' data-done="' + esc(fmtDone(r)) + '" data-tokens="' + esc(fmtNum(r.llm_total_tokens)) + '"';
+          if (single) {
+            parts.push(trendChart.bar(visible.indexOf(name), W, styles[idx], mVal / maxY, attrs, esc));
+          } else {
+            var dot = '<circle cx="' + cx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="4.8" fill="' + col + '" stroke="var(--surface)" stroke-width="2" style="cursor:pointer"';
+            parts.push(dot + ' ' + attrs + '/>');
+          }
         });
+        parts.push('</g>');
       });
+      parts.push(trendChart.endLabels(labels, W, padT, H - padB, padR, esc));
       svg.innerHTML = parts.join('');
-      svg.querySelectorAll('circle').forEach(function (c) {
+      trendChart.bindChart(wrap, padR);
+      svg.querySelectorAll('[data-metric-val]').forEach(function (c) {
         c.addEventListener('mouseenter', function (ev) {
-          tip.textContent = c.getAttribute('data-info');
           pop.innerHTML = '<div class="pop-title">' + esc(c.getAttribute('data-series')) + '</div>'
             + '<div class="pop-row"><span>批次</span><strong>' + esc(c.getAttribute('data-batch')) + '</strong></div>'
             + '<div class="pop-row"><span>' + esc(c.getAttribute('data-metric-label')) + '</span><strong>' + esc(c.getAttribute('data-metric-val')) + '</strong></div>'
-            + '<div class="pop-row"><span>综合均分</span><strong>' + esc(c.getAttribute('data-score')) + '</strong></div>'
+            + (activeMetric === 'score' ? '' : '<div class="pop-row"><span>综合均分</span><strong>' + esc(c.getAttribute('data-score')) + '</strong></div>')
             + '<div class="pop-row"><span>完成题数</span><strong>' + esc(c.getAttribute('data-done')) + '</strong></div>'
             + '<div class="pop-row"><span>代码版本</span><strong>' + esc(c.getAttribute('data-commit')) + '</strong></div>'
-            + '<div class="pop-row"><span>LLM Token</span><strong>' + esc(c.getAttribute('data-tokens')) + '</strong></div>';
+            + (c.dataset.fingerprint ? '<div class="pop-row"><span>配置指纹</span><strong>' + esc(c.dataset.fingerprint) + '</strong></div>' : '')
+            + '<div class="pop-row"><span>LLM Token</span><strong>' + esc(c.getAttribute('data-tokens')) + '</strong></div>'
+            + trendChart.compareAt(svg, c, esc);
           pop.style.display = 'block';
           var rect = wrap.getBoundingClientRect();
           var popW = pop.offsetWidth || 250, popH = pop.offsetHeight || 170;
@@ -334,6 +341,7 @@
       });
     }
 
+    trendChart.changes(changes, esc);
     document.getElementById('primary-tbody').innerHTML =
       prim.slice().reverse().map(function (r) {
         var retPair = typeof r.retrieval_p50_ms === 'number' || typeof r.retrieval_p95_ms === 'number'
@@ -362,7 +370,7 @@
           + '<td class="col-nowrap col-sticky-r">' + reportLinks(r) + '</td></tr>';
       }).join('') || '<tr><td colspan="14" class="meta">暂无完整运行记录。</td></tr>';
 
-    document.getElementById('archived-summary').textContent = '同日历史重跑与未完成/8h 兜底记录归档（共 ' + arch.length + ' 条）';
+    document.getElementById('archived-summary').textContent = '重跑与未完成记录归档（共 ' + arch.length + ' 条）';
     document.getElementById('archived-tbody').innerHTML =
       arch.slice().reverse().map(function (r) {
         var reason = r.completion_reason === 'time_boxed' ? '8h 兜底截断 (time_boxed)' : r.archive_reason || '—';
@@ -395,6 +403,10 @@
   if (archBox) archBox.addEventListener('toggle', notifyEmbedHeight);
   window.addEventListener('resize', notifyEmbedHeight);
   if (typeof ResizeObserver === 'function') {
+    var chart = document.getElementById('trend-svg');
+    new ResizeObserver(function () {
+      if (chart.clientWidth && chart.clientWidth !== chartWidth) render();
+    }).observe(chart);
     var mainNode = document.querySelector('main');
     if (mainNode) new ResizeObserver(notifyEmbedHeight).observe(mainNode);
   }

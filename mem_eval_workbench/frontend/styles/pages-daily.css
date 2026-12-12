@@ -9,7 +9,10 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
 }
-.daily-tabs button {
+.trend-heading { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; margin-bottom: 6px; }
+.trend-heading h1 { margin: 0; }
+.trend-heading a { display: inline-flex; align-items: center; text-decoration: none; }
+.daily-tabs a, .daily-tabs button {
   min-height: 28px;
   background: transparent;
   border: 1px solid transparent;
@@ -19,8 +22,8 @@
   font-weight: 540;
   border-radius: 5px;
 }
-.daily-tabs button:hover { color: var(--ink); background: transparent; }
-.daily-tabs button[aria-selected="true"] {
+.daily-tabs a:hover, .daily-tabs button:hover { color: var(--ink); background: transparent; }
+.daily-tabs a[aria-current="page"], .daily-tabs button[aria-selected="true"] {
   background: var(--paper);
   color: var(--ink);
   font-weight: 600;

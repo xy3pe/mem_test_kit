@@ -23,3 +23,41 @@ tbody tr:nth-child(even) td.col-sticky-r{background:var(--surface-2)}
 tbody tr:hover td.col-sticky-r{background:var(--surface-hover)}
 .subj-link{color:var(--ink);font-weight:600}
 .subj-link:hover{color:var(--accent)}
+#chart-legend { gap: 8px; }
+#chart-legend .legend-item { border-radius: 6px; padding: 6px 10px; font: inherit; background: var(--surface); max-width: 100%; }
+.legend-item span { overflow-wrap: anywhere; text-align: left; }
+.legend-item svg, .legend-item strong { flex-shrink: 0; }
+.legend-item strong, .trend-end-label text { font-variant-numeric: tabular-nums; }
+.legend-item[aria-pressed="false"] { opacity: .55; text-decoration: line-through; }
+.legend-item:focus-visible { outline: 2px solid var(--accent); }
+.trend-series { transition: opacity .12s ease; }
+.trend-series.is-muted { opacity: .18; }
+.legend-item.is-muted { opacity: .62; }
+.trend-end-label text, .trend-bar text { font-size: 13px; }
+.trend-bar { font-variant-numeric: tabular-nums; font-weight: 600; cursor: pointer; }
+#trend-changes { margin-top: 12px; border-top: 1px solid var(--line); font-size: 13px; }
+#trend-changes summary { padding-top: 12px; cursor: pointer; font-weight: 600; }
+#trend-changes ul { list-style: none; margin: 8px 0 0; padding: 0; }
+#trend-changes li { display: grid; grid-template-columns: 150px minmax(160px, 1fr) 2fr; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+#trend-changes time { color: var(--muted); }
+#chart-tip { overflow-wrap: anywhere; }
+@media (max-width: 680px) {
+  .chart-wrap { padding: 12px 8px; }
+  #trend-changes li { grid-template-columns: 1fr; gap: 4px; }
+  #chart-legend .legend-item { width: 100%; }
+  .legend-item strong { margin-left: auto; }
+  .trend-end-label text, .trend-bar text { font-size: 11px; }
+  .toolbar select { max-width: 100%; }
+  #metric-tabs { flex-wrap: wrap; margin-left: 0 !important; }
+  .cards { grid-template-columns: minmax(0, 1fr); }
+}
+
+#kpi-cards .card { border-top: 3px solid var(--series, var(--line)); min-width: 0; }
+#kpi-cards .label { color: var(--ink); font-size: 13px; font-weight: 600; }
+#kpi-cards .config-id { overflow-wrap: anywhere; }
+#chart-popover { max-width: min(350px, calc(100% - 16px)); overflow-wrap: anywhere; }
+#chart-popover strong { flex-shrink: 0; }
+.peer-heading { border-top: 1px solid var(--line); margin: 6px 0; padding-top: 6px; font-weight: 600; }
+@media (min-width: 681px) {
+  #chart-legend strong { display: none; }
+}

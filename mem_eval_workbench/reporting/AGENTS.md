@@ -12,7 +12,7 @@
 - `daily_report.py`：单对象报告门面（依赖 `report_models.py` / `report_diagnostics.py` / `report_io.py` / `report_collectors.py` / `report_canonical_collector.py` / `competitor_collector.py` / `aggregator*.py` / `markdown*.py` / `html*.py`）。
 - `summary.py`：多对象/多任务横向汇总门面（依赖 `summary_builder.py` / `summary_comparison.py` / `summary_md.py` / `summary_html.py`）。
 - `diff.py`：同题配对 Diff 与回归门禁门面（依赖 `diff_builder.py` / `diff_render.py`）。
-- `trend.py`：跨天趋势聚合与看板门面（依赖 `trend_builder.py` / `trend_html.py`）。
+- `trend.py`：日评与周评趋势聚合与看板门面（依赖 `trend_builder.py` / `trend_html.py`）。工作台按计划筛选报告摘要，聚合器按样本集、对象和配置取每天或 ISO 周最新完整结果。
 - `competitor_report.py`：参数化的多系统竞品横向对比收集与渲染器。
 
 ## 工程不变量
