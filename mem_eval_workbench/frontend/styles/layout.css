@@ -96,12 +96,12 @@ main[aria-busy="true"]::before {
   margin-left: 8px;
   font-size: 0.76rem;
 }
-nav {
+.mast nav {
   display: flex;
   gap: 4px;
   align-items: stretch;
 }
-nav a {
+.mast nav a {
   display: inline-flex;
   gap: 7px;
   align-items: center;
@@ -115,28 +115,28 @@ nav a {
   white-space: nowrap;
   transition: color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
 }
-nav a .nav-ico {
+.mast nav a .nav-ico {
   flex-shrink: 0;
   opacity: 0.72;
   transition: opacity 0.14s ease, color 0.14s ease;
 }
-nav a:hover {
+.mast nav a:hover {
   color: var(--ink);
   text-decoration: none;
 }
-nav a:focus-visible {
+.mast nav a:focus-visible {
   outline: none;
   background: var(--surface-2);
 }
-nav a:hover .nav-ico {
+.mast nav a:hover .nav-ico {
   opacity: 1;
 }
-nav a[aria-current] {
+.mast nav a[aria-current="page"] {
   color: var(--ink);
   font-weight: 620;
   border-bottom-color: var(--accent);
 }
-nav a[aria-current] .nav-ico {
+.mast nav a[aria-current="page"] .nav-ico {
   color: var(--accent);
   opacity: 1;
 }

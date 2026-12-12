@@ -156,7 +156,7 @@
             cardActs.push('<a href="' + esc(diffHref) + '" target="_blank" rel="noopener noreferrer" title="与上期 ' + esc(prev.run_date || prevDate) + ' 逐题对比">对比上期 Diff ↗</a>');
           }
         }
-        return '<div class="card" style="--series:' + keyStyle.color + '"><div class="label">' + esc(keyStyle.label) + '</div>'
+        return '<div class="card"><div class="label">' + trendChart.icon(keyStyle) + esc(keyStyle.label) + '</div>'
           + '<div class="val val-accent">' + esc(fmtPct(pct)) + '</div>'
           + '<div class="sub">' + esc(r.run_date) + (r.delta_mean_score_percent == null ? '' : ' · 较上期 ' + deltaBadge(r.delta_mean_score_percent)) + '</div>'
           + '<div class="sub config-id">' + esc(r.config_group) + '</div>'
@@ -265,15 +265,15 @@
       });
       seriesNames.forEach(function (name, idx) {
         if (hiddenSeries[name]) return;
-        var {color: col, dash, label} = styles[idx];
+        var {color: col, label} = styles[idx];
         parts.push('<g class="trend-series" data-series="' + esc(name) + '">');
         var pts = seriesMap[name];
         if (!single) {
           var dAttr = pts.map(function (r, i) { return (i === 0 ? 'M' : 'L') + xOf(xKeyOf(r)).toFixed(1) + ',' + yOf(valOf(r)).toFixed(1); }).join(' ');
           var last = pts.at(-1);
           labels.push({name, label, color: col, value: fmtMetric(valOf(last), cfg), x: xOf(xKeyOf(last)), y: yOf(valOf(last))});
-          parts.push('<path d="' + dAttr + '" fill="none" stroke="' + col + '" stroke-dasharray="' + dash +
-            '" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>');
+          parts.push('<path d="' + dAttr + '" fill="none" stroke="' + col +
+            '" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>');
         }
         var prevCommit = null, prevCfgFp = null, prevModel = null, prevJudge = null;
         pts.forEach(function (r) {
@@ -304,8 +304,7 @@
           if (single) {
             parts.push(trendChart.bar(visible.indexOf(name), W, styles[idx], mVal / maxY, attrs, esc));
           } else {
-            var dot = '<circle cx="' + cx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="4.8" fill="' + col + '" stroke="var(--surface)" stroke-width="2" style="cursor:pointer"';
-            parts.push(dot + ' ' + attrs + '/>');
+            parts.push(trendChart.marker(styles[idx], cx.toFixed(1), cy.toFixed(1), 'class="trend-point" ' + attrs));
           }
         });
         parts.push('</g>');
@@ -315,7 +314,7 @@
       trendChart.bindChart(wrap, padR);
       svg.querySelectorAll('[data-metric-val]').forEach(function (c) {
         c.addEventListener('mouseenter', function (ev) {
-          pop.innerHTML = '<div class="pop-title">' + esc(c.getAttribute('data-series')) + '</div>'
+          pop.innerHTML = '<div class="pop-title">' + esc(c.dataset.label) + '</div>'
             + '<div class="pop-row"><span>批次</span><strong>' + esc(c.getAttribute('data-batch')) + '</strong></div>'
             + '<div class="pop-row"><span>' + esc(c.getAttribute('data-metric-label')) + '</span><strong>' + esc(c.getAttribute('data-metric-val')) + '</strong></div>'
             + (activeMetric === 'score' ? '' : '<div class="pop-row"><span>综合均分</span><strong>' + esc(c.getAttribute('data-score')) + '</strong></div>')
@@ -391,11 +390,15 @@
   incEl.addEventListener('change', render);
   if (autoYEl) autoYEl.addEventListener('change', render);
   if (metricTabs) {
+    metricTabs.querySelectorAll('[data-metric]').forEach(b => b.setAttribute('aria-pressed', String(b.classList.contains('active'))));
     metricTabs.addEventListener('click', function (ev) {
       var btn = ev.target.closest('button[data-metric]');
       if (!btn) return;
       activeMetric = btn.getAttribute('data-metric') || 'score';
-      metricTabs.querySelectorAll('button[data-metric]').forEach(function (b) { b.classList.toggle('active', b === btn); });
+      metricTabs.querySelectorAll('button[data-metric]').forEach(function (b) {
+        b.classList.toggle('active', b === btn);
+        b.setAttribute('aria-pressed', String(b === btn));
+      });
       render();
     });
   }

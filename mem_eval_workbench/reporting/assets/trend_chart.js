@@ -1,6 +1,12 @@
 // Small, shared SVG helpers for the self-contained trend dashboard.
 const trendChart = (() => {
-  const palette = ['#2563eb', '#0d9488', '#d97706', '#9333ea', '#db2777', '#0284c7', '#64748b'];
+  const palette = ['--accent', '--trend-teal', '--trend-slate', '--trend-plum', '--trend-ochre', '--trend-olive', '--ink-2'];
+  const markers = [
+    'M-4.5 0a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0 -9 0',
+    'M0 -5.5L5.5 0 0 5.5 -5.5 0Z',
+    'M-4 -4H4V4H-4Z',
+    'M0 -5.5L5 4H-5Z',
+  ];
   const defaults = new Map([
     ['baseline_top50', [0, '基线 Top 50']],
     ['infer_false_keyword_top50', [1, '关闭推理 · 关键词 Top 50']],
@@ -9,13 +15,24 @@ const trendChart = (() => {
   ]);
 
   function style(row, index) {
-    const [id, label] = defaults.get(row.config_group) || [4 + index, row.config_group];
+    const [id, label] = defaults.get(row.config_group) || [defaults.size + index, row.config_group];
     const subject = row.subject_name || row.subject_id;
     return {
-      color: palette[id % palette.length],
-      dash: ['', '8 4', '3 4', '10 4 2 4'][id % 4],
+      color: 'var(' + palette[id % palette.length] + ')',
+      shape: markers[id % markers.length],
       label: label ? subject + ' · ' + label : subject,
     };
+  }
+
+  function marker({color, shape}, x, y, attrs = '') {
+    return '<path transform="translate(' + x + ' ' + y + ')" d="' + shape + '" fill="' + color +
+      '" stroke="var(--surface)" stroke-width="1.5" stroke-linejoin="round" ' + attrs + '/>';
+  }
+
+  function icon(style, line = false) {
+    const stem = line ? '<path d="M1 7H25" stroke="' + style.color + '" stroke-width="2.2" stroke-linecap="round"/>' : '';
+    return '<svg width="' + (line ? 26 : 14) + '" height="14" aria-hidden="true">' +
+      stem + marker(style, line ? 13 : 7, 7) + '</svg>';
   }
 
   function highlight(wrap, selected) {
@@ -26,10 +43,9 @@ const trendChart = (() => {
 
   function legend(wrap, series, hidden, render, esc) {
     const legend = wrap.querySelector('#chart-legend');
-    legend.innerHTML = series.map(({name, color, label, dash, value}) =>
+    legend.innerHTML = series.map(({name, color, label, shape, value}) =>
       '<button type="button" class="legend-item" aria-pressed="' + !hidden[name] + '" data-series="' + esc(name) + '" title="' + esc(name) + '">' +
-      '<svg width="30" height="12" aria-hidden="true"><path d="M1 6H29" stroke="' + color +
-      '" stroke-width="2.6" stroke-dasharray="' + dash + '"/></svg>' +
+      icon({color, shape}, true) +
       '<span>' + esc(label) + '</span><strong>' + esc(value) + '</strong></button>'
     ).join('');
     legend.querySelectorAll('button').forEach((el, index) => {
@@ -76,7 +92,8 @@ const trendChart = (() => {
     return '<g class="trend-bar" ' + attrs + '>' +
       '<title>' + esc(style.name) + '</title>' +
       '<rect x="0" y="' + (y - 19) + '" width="' + width + '" height="48" fill="transparent"/>' +
-      '<text x="8" y="' + y + '" fill="var(--ink)">' + esc(style.label) + '</text>' +
+      marker(style, 13, y - 4) +
+      '<text x="26" y="' + y + '" fill="var(--ink)">' + esc(style.label) + '</text>' +
       '<text x="' + (width - 8) + '" y="' + y + '" text-anchor="end" fill="var(--ink)">' + esc(style.value) + '</text>' +
       '<rect x="8" y="' + (y + 10) + '" width="' + track + '" height="10" rx="5" fill="var(--line)"/>' +
       '<rect x="8" y="' + (y + 10) + '" width="' + track * Math.min(1, Math.max(0, ratio)) +
@@ -104,7 +121,7 @@ const trendChart = (() => {
     });
     svg.querySelectorAll('.trend-bar').forEach(group => {
       const [name, value] = group.querySelectorAll('text');
-      fitLabel(name, svg.viewBox.baseVal.width - 28 - value.getComputedTextLength());
+      fitLabel(name, svg.viewBox.baseVal.width - 46 - value.getComputedTextLength());
     });
     svg.querySelectorAll('.trend-series').forEach(el => {
       el.onmouseenter = () => highlight(wrap, el.dataset.series);
@@ -131,5 +148,5 @@ const trendChart = (() => {
         esc(other.dataset.metricVal) + '</strong></div>').join('');
   }
 
-  return {style, legend, bar, endLabels, bindChart, changes, compareAt};
+  return {style, marker, icon, legend, bar, endLabels, bindChart, changes, compareAt};
 })();
