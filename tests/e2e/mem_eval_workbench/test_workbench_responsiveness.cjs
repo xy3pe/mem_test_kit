@@ -98,6 +98,26 @@ for (const expanded of [false, true]) {
   });
 }
 
+test("task dashboard fills wide screens with balanced gutters", async t => {
+  const {page} = await workbench(t, 2541, "tasks");
+  await page.locator(".task-table").waitFor();
+  for (const width of [2541, 1920, 1440, 1280, 1024, 768, 390]) {
+    await page.setViewportSize({width, height: 1208});
+    const panel = await page.locator(".tasks-panel-head").evaluate(el => {
+      const rect = el.closest(".panel").getBoundingClientRect();
+      const root = document.documentElement;
+      return {
+        left: rect.left,
+        right: root.clientWidth - rect.right,
+        overflow: root.scrollWidth - root.clientWidth,
+      };
+    });
+    assert.ok(panel.left > 0 && panel.left <= 40, `task panel left gutter is ${panel.left}px at ${width}px`);
+    assert.ok(Math.abs(panel.left - panel.right) <= 1, "task panel should stay centered");
+    assert.ok(panel.overflow <= 1, "task dashboard should not scroll horizontally");
+  }
+});
+
 test("mobile task search has room for a meaningful query", async t => {
   const {page} = await workbench(t, 390, "tasks");
   const search = page.getByRole("searchbox", {name: "搜索任务或批次"});
