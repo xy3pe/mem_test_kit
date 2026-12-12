@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from typing import Any
@@ -79,14 +80,18 @@ class PublicRelayIntegrationTests(unittest.TestCase):
             timeout=5,
         )
 
-    def audit_rows(self) -> list[dict[str, Any]]:
-        if not self.audit_path.exists():
-            return []
-        return [
-            json.loads(line)
-            for line in self.audit_path.read_text(encoding="utf-8").splitlines()
-            if line.strip()
-        ]
+    def wait_for_audit(self, expected: int) -> str:
+        # The handler flushes the response before appending its audit row in finally.
+        deadline = time.monotonic() + 2
+        while True:
+            data = self.audit_path.read_bytes()
+            count = data.count(b"\n")
+            if count >= expected and data.endswith(b"\n"):
+                self.assertEqual(count, expected, "unexpected number of relay audit rows")
+                return data.decode("utf-8")
+            if time.monotonic() >= deadline:
+                self.fail(f"Expected {expected} complete relay audit rows, found {count}")
+            time.sleep(0.01)
 
     def test_health_models_and_buffered_chat_passthrough(self) -> None:
         health = httpx.get(f"{self.url}/health", timeout=2)
@@ -116,7 +121,11 @@ class PublicRelayIntegrationTests(unittest.TestCase):
             self.upstream.requests[-1]["headers"]["Authorization"],
             "Bearer caller-chat-key",
         )
-        audit_text = self.audit_path.read_text(encoding="utf-8")
+        audit_text = self.wait_for_audit(expected=2)
+        self.assertCountEqual(
+            [json.loads(line)["route"] for line in audit_text.splitlines()],
+            ["/v1/models", "/v1/chat/completions"],
+        )
         self.assertNotIn("caller-models-key", audit_text)
         self.assertNotIn("caller-chat-key", audit_text)
 
@@ -160,9 +169,9 @@ class PublicRelayIntegrationTests(unittest.TestCase):
             self.upstream.release_stream.set()
             remaining = b"".join(raw)
         self.assertIn(b"data: second", remaining)
-        audit = self.audit_rows()
-        self.assertEqual(len(audit), 1)
-        self.assertTrue(audit[0]["stream_complete"])
+        audit = json.loads(self.wait_for_audit(expected=1))
+        self.assertEqual(audit["route"], "/v1/chat/completions")
+        self.assertTrue(audit["stream_complete"])
 
     def test_admission_timeout_does_not_contact_upstream(self) -> None:
         second_server = create_server(
