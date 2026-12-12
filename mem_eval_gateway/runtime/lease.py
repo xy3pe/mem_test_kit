@@ -84,9 +84,9 @@ class KeyPool:
             if new_ids != current_ids:
                 self._generation += 1
             for key_id in current_ids - new_ids:
-                record = self._records[key_id]
-                if record.inflight:
-                    record.state = KeyState.DRAINING
+                removed = self._records[key_id]
+                if removed.inflight:
+                    removed.state = KeyState.DRAINING
                 else:
                     self._remove_locked(key_id)
             for spec in specs:

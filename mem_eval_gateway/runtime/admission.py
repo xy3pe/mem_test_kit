@@ -236,6 +236,8 @@ def acquire_key_with_rate(
     default_cap = getattr(config, "max_inflight_per_key", None)
     if default_cap is None:
         default_cap = getattr(config, "max_upstream_concurrency", 1)
+    if not isinstance(default_cap, int):
+        raise ValueError("max_inflight_per_key must be an integer")
     while True:
         excluded: set[str] = set()
         while True:
