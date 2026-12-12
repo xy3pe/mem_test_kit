@@ -1,4 +1,5 @@
 :root{
+  color-scheme:light;
   --bg:#faf9f5;
   --surface:#ffffff;
   --surface-2:#f4f2ec;
@@ -43,26 +44,27 @@
 }
 
 :root[data-theme="dark"]{
-  --bg:#141413;
-  --surface:#1c1b19;
-  --surface-2:#242320;
-  --surface-hover:#2d2b27;
+  color-scheme:dark;
+  --bg:#15171a;
+  --surface:#1f2227;
+  --surface-2:#282c32;
+  --surface-hover:#323740;
   --surface-open:#2a1e16;
-  --ink:#f4f3ef;
-  --ink-2:#d4d2c9;
-  --muted:#a19f96;
-  --line:#2e2c28;
-  --line-strong:#3f3d37;
-  --accent:#ea580c;
-  --accent-hover:#fb923c;
-  --accent-soft:rgba(234,88,12,.16);
-  --accent-border:rgba(251,146,60,.36);
+  --ink:#f1f2f4;
+  --ink-2:#d1d5dc;
+  --muted:#a6adb8;
+  --line:#343941;
+  --line-strong:#4c535e;
+  --accent:#ff915e;
+  --accent-hover:#ffad85;
+  --accent-soft:#38261e;
+  --accent-border:#78472f;
   --pass-bg:rgba(16,185,129,.16);
   --pass-ink:#34d399;
   --pass-border:rgba(52,211,153,.32);
   --pass-bar:#10b981;
   --fail-bg:rgba(239,68,68,.16);
-  --fail-ink:#f87171;
+  --fail-ink:#ff858c;
   --fail-border:rgba(248,113,113,.32);
   --fail-bar:#ef4444;
   --warn-bg:rgba(245,158,11,.16);
@@ -70,18 +72,18 @@
   --warn-border:rgba(251,191,36,.32);
   --warn-bar:#f59e0b;
   --info-bg:rgba(255,255,255,.07);
-  --info-ink:#d4d2c9;
-  --info-border:#3f3d37;
-  --neutral-bg:#242320;
-  --neutral-ink:#a19f96;
-  --code-bg:#242320;
-  --code-ink:#f4f3ef;
+  --info-ink:var(--ink-2);
+  --info-border:var(--line-strong);
+  --neutral-bg:var(--surface-2);
+  --neutral-ink:var(--muted);
+  --code-bg:var(--surface-2);
+  --code-ink:var(--ink);
   --gold-bg:rgba(16,185,129,.14);
   --shadow-sm:0 1px 2px rgba(0,0,0,.35);
   --shadow-md:0 10px 28px rgba(0,0,0,.45);
-  --topbar-bg:rgba(28,27,25,.9);
-  --btn-primary-bg:#f4f3ef;
-  --btn-primary-ink:#141413;
+  --topbar-bg:rgba(31,34,39,.94);
+  --btn-primary-bg:var(--ink);
+  --btn-primary-ink:var(--bg);
 }
 *{box-sizing:border-box}
 html{scroll-behavior:smooth}
@@ -298,6 +300,7 @@ footer{margin-top:32px;padding-top:14px;border-top:1px solid var(--line);color:v
 }
 @media print{
   :root,:root[data-theme="dark"]{
+  color-scheme:light;
   --bg:#faf9f5;
   --surface:#ffffff;
   --surface-2:#f4f2ec;

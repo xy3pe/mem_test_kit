@@ -51,6 +51,8 @@ async function openPage(t, width = 1440) {
 
 async function workbench(t, width, routeName) {
   const page = await openPage(t, width);
+  // Playwright's default light emulation overrides the iframe's inherited color scheme.
+  await page.emulateMedia({colorScheme: null});
   let succeeded = 1;
   const reports = ["a", "b"].map(letter => ({
     id: letter.repeat(32), config: {name: letter, sample: "mini", cutoff: 50},
@@ -62,6 +64,8 @@ async function workbench(t, width, routeName) {
     const key = url.pathname;
     if (key === "/") return route.fulfill({path: path.join(frontend, "index.html")});
     if (key.startsWith("/static/")) return route.fulfill({path: path.join(frontend, key.slice(8))});
+    if (key === "/explorer") return route.fulfill({path: path.join(frontend, "explorer/index.html")});
+    if (key.startsWith("/explorer/")) return route.fulfill({path: path.join(frontend, key)});
     if (key === "/api/tasks") return route.fulfill({json: reports});
     const target = {
       run_dir: batch + "/baseline", subject_name: "Agent Memory", is_running: true,

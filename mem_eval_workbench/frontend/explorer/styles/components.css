@@ -23,7 +23,7 @@
   background: var(--panel);
   border-color: var(--accent-border);
 }
-.verify-back-btn:hover:not(:disabled) { background: #ffe8d6; color: var(--accent-hover); }
+.verify-back-btn:hover:not(:disabled) { background: var(--accent-wash); color: var(--accent-hover); }
 .verify-context {
   flex: 1 1 200px;
   min-width: 0;
@@ -40,7 +40,7 @@
   border-color: transparent;
 }
 .verify-close-btn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.7);
+  background: var(--panel);
   border-color: var(--stroke-strong);
   color: var(--text);
 }
@@ -60,10 +60,10 @@
 .verify-chip[aria-pressed="true"] {
   background: var(--accent);
   border-color: var(--accent);
-  color: #ffffff;
+  color: var(--accent-ink);
   font-weight: 600;
 }
-.hit-mark { background: #fde68a; color: var(--text); padding: 0 2px; border-radius: 3px; }
+.hit-mark { background: var(--mark-bg); color: var(--text); padding: 0 2px; border-radius: 3px; }
 .records-table .col-tag { width: 68px; white-space: nowrap; text-align: center; }
 
 .table-wrap { overflow-x: auto; }
@@ -71,7 +71,7 @@ table { width: 100%; border-collapse: collapse; text-align: left; font-size: 0.8
 th, td { padding: 0.65rem 0.75rem; border-bottom: 1px solid var(--stroke); vertical-align: middle; }
 th { background: var(--raised); color: var(--muted); font-size: 0.77rem; font-weight: 600; }
 tbody tr:last-child td { border-bottom: 0; }
-tbody tr:hover { background: #f8f7f3; }
+tbody tr:hover { background: var(--row-hover); }
 th:first-child, td:first-child { padding-left: 1rem; }
 th:last-child, td:last-child { padding-right: 1rem; }
 tr.selected { background: var(--accent-wash); }
@@ -128,7 +128,7 @@ tr.selected { background: var(--accent-wash); }
 }
 .detail-rank-pill.is-gold { border-color: var(--pass-border); background: var(--pass-bg); color: var(--pass-ink); }
 .detail-rank-pill:hover:not(:disabled) { border-color: var(--accent-border); color: var(--accent); }
-.detail-rank-pill[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #ffffff; }
+.detail-rank-pill[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 
 #detail-body, #search-output, #backend-detail { padding: 0.95rem 1.05rem 1.1rem; }
 .detail-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 12px; }
