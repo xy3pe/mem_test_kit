@@ -20,6 +20,11 @@ import yaml
 from mem_eval.common.atomic_io import atomic_write_json, file_lock
 from mem_eval.common.repo_url import short_repo_label
 from mem_eval.common.timefmt import SHANGHAI_TZ
+from mem_eval_workbench.daily.runtime_config import (
+    ensure_readable_dir,
+    load_bench_local_env,
+    merge_local_env_defaults,
+)
 from mem_eval_workbench.server.config import DEFAULT_SUT_REF, DEFAULT_SUT_REPO
 from mem_eval_workbench.server.errors import ConflictError
 from mem_eval_workbench.server.services import (
@@ -282,6 +287,8 @@ def _build_daily_cli_cmd(
 def _build_daily_spawn_env(
     context: DailyRunLaunchContext,
     reports_root: Path,
+    *,
+    deadline_at: str | None = None,
 ) -> dict[str, str]:
     env = dict(os.environ)
     alert_root = _resolve_alert_root(context, reports_root)
@@ -296,6 +303,10 @@ def _build_daily_spawn_env(
             env.pop("MINI8_PROVIDER_KEYS", None)
             env.pop("MINI8_PROVIDER_KEYS_FILE", None)
         env.update(context.extra_env)
+    if deadline_at == "":
+        env["DAILY_DEADLINE_AT"] = ""
+    bench_local = load_bench_local_env(context.bench, base_env=env)
+    env.update(merge_local_env_defaults(env, bench_local))
     if not disable_pool:
         env.pop("MINI8_DISABLE_KEY_POOL", None)
         local_vals = load_local_env_values(kit=context.kit, bench=context.bench, base_env=env)
@@ -313,14 +324,12 @@ def start_daily_run(
     context: DailyRunLaunchContext,
 ) -> dict[str, Any]:
     """Start an asynchronous daily evaluation suite batch via ``mem-daily run``."""
-    root = Path(reports_root).resolve()
-    root.mkdir(parents=True, exist_ok=True)
+    root = ensure_readable_dir(Path(reports_root).resolve())
     live = daily_live.get_daily_run_status(root)
     if live["active"]:
         raise ConflictError("当前已有每日例行评测正在运行，请等待完成或先停止")
     batch_id = context.batch_id or _allocate_batch_id(root)
-    batch_dir = root / batch_id
-    batch_dir.mkdir(parents=True, exist_ok=True)
+    batch_dir = ensure_readable_dir(root / batch_id)
     log_path = batch_dir / "daily-trigger.log"
     targets = list(payload.get("targets") or [])
     repo_url, ref, sut_mr = _extract_sut_fields(payload)
@@ -359,8 +368,9 @@ def start_daily_run(
         "sut_mr": sut_mr,
         "sut_source": sut_info,
     }
-    atomic_write_json(batch_dir / ".console-suite" / "suite.json", meta)
-    env = _build_daily_spawn_env(context, root)
+    suite_meta_dir = ensure_readable_dir(batch_dir / ".console-suite")
+    atomic_write_json(suite_meta_dir / "suite.json", meta, mode=0o644)
+    env = _build_daily_spawn_env(context, root, deadline_at=deadline_at)
     cmd = _build_daily_cli_cmd(
         root=root,
         batch_id=batch_id,
@@ -403,16 +413,14 @@ def launch_profile_suite(
     spec: ProfileSuiteLaunchSpec | None = None,
 ) -> dict[str, Any]:
     """Launch a multi-profile comparison or 1D sweep suite batch with synthesized suite.yml."""
-    root = Path(reports_root).resolve()
-    root.mkdir(parents=True, exist_ok=True)
+    root = ensure_readable_dir(Path(reports_root).resolve())
     live = daily_live.get_daily_run_status(root)
     if live["active"]:
         raise ConflictError("当前已有每日例行评测正在运行，请等待完成或先停止")
 
     launch_spec = spec or ProfileSuiteLaunchSpec(allow_local_sut=context.allow_local_sut)
     batch_id = context.batch_id or _allocate_batch_id(root)
-    batch_dir = root / batch_id
-    batch_dir.mkdir(parents=True, exist_ok=True)
+    batch_dir = ensure_readable_dir(root / batch_id)
     try:
         suite_yml, target_ids, extra_env, sample_preset = synthesize_profile_suite(
             batch_dir,

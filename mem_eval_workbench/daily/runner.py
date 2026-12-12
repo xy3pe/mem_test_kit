@@ -44,6 +44,7 @@ from mem_eval_workbench.daily.runner_targets import (
     execute_agent_memory_target,
     execute_competitor_target,
 )
+from mem_eval_workbench.daily.runtime_config import ensure_readable_dir
 from mem_eval_workbench.daily.suite_config import SuiteConfig, TargetConfig
 from mem_eval_workbench.reporting.daily_report import generate_report_for_run
 from mem_eval_workbench.reporting.summary import generate_daily_summary
@@ -332,8 +333,7 @@ def run_daily_suite(
     if not targets:
         raise SystemExit("No targets matched selection.")
 
-    reports_root = Path(opts.reports_root).resolve()
-    reports_root.mkdir(parents=True, exist_ok=True)
+    reports_root = ensure_readable_dir(Path(opts.reports_root).resolve())
     date_dir = (reports_root / opts.run_date).resolve()
     lock_path = reports_root / ".daily-suite.lock"
 
@@ -343,7 +343,7 @@ def run_daily_suite(
         except BlockingIOError as exc:
             raise SystemExit(f"Another daily suite run is already active ({lock_path})") from exc
 
-        date_dir.mkdir(parents=True, exist_ok=True)
+        ensure_readable_dir(date_dir)
         target_env_fn = _make_target_env_builder()
         deadlines = resolve_suite_deadlines(
             DeadlineConfig(

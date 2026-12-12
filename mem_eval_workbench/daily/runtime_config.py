@@ -11,12 +11,36 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Iterable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 
 from mem_eval.common.errors import ConfigError
 from mem_eval_workbench.daily.suite_config import REPO_ROOT
+
+DAILY_LOCAL_ENV_PATH_KEYS: frozenset[str] = frozenset(
+    {
+        "DAILY_BENCH_ROOT",
+        "MINI8_KIT",
+        "MINI8_SUT",
+        "MINI8_REPORTS_ROOT",
+        "MINI8_DATA",
+        "MINI8_WORK",
+        "MINI8_CACHE_DIR",
+        "MINI8_SUITE_CONFIG",
+        "MINI8_SAMPLING_CONFIG",
+    }
+)
+DAILY_LOCAL_ENV_KEY_POOL_KEYS: frozenset[str] = frozenset(
+    {
+        "MINI8_PROVIDER_KEYS_FILE",
+        "MINI8_PROVIDER_KEYS",
+    }
+)
+_SHELL_ENV_LINE_RE = re.compile(r"^(?:export\s+)?([A-Z][A-Z0-9_]*)=(.*)$")
+_SHELL_ENV_REF_RE = re.compile(
+    r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}|\$([A-Za-z_][A-Za-z0-9_]*)"
+)
 
 SAMPLING_PRESET_FILES: dict[str, str] = {
     "locomo_refined_full": "configs/sampling/locomo-refined-full.yml",
@@ -246,11 +270,111 @@ def scoped_daily_env(
                 os.environ[key] = old_val
 
 
+def _strip_shell_quotes(raw: str) -> str:
+    val = raw.strip()
+    if len(val) >= 2 and val[0] == val[-1] and val[0] in {"'", '"'}:
+        return val[1:-1]
+    if " #" in val:
+        val = val.split(" #", 1)[0].strip()
+    return val
+
+
+def _expand_shell_ref(
+    match: re.Match[str],
+    values: Mapping[str, str],
+    lookup: Mapping[str, str],
+) -> str:
+    name = match.group(1) or match.group(3) or ""
+    default_val = match.group(2) or ""
+    return values.get(name) or lookup.get(name) or default_val
+
+
+def parse_shell_env_file(
+    path: Path,
+    *,
+    base_env: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    """Parse ``KEY=VALUE`` assignments from a shell ``local.env`` file safely."""
+    values: dict[str, str] = {}
+    lookup: dict[str, str] = dict(base_env or {})
+    try:
+        lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return values
+    for raw_line in lines:
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        match = _SHELL_ENV_LINE_RE.match(line)
+        if not match:
+            continue
+        key, val = match.group(1), _strip_shell_quotes(match.group(2))
+        if "$(" in val or "`" in val:
+            continue
+        resolved = val
+        for _ in range(3):
+            next_val = _SHELL_ENV_REF_RE.sub(
+                lambda m: _expand_shell_ref(m, values, lookup),
+                resolved,
+            ).strip()
+            if next_val == resolved:
+                break
+            resolved = next_val
+        values[key] = resolved
+        lookup[key] = resolved
+    return values
+
+
+def load_bench_local_env(
+    bench_root: Path,
+    *,
+    base_env: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    """Read key=value defaults from ``<bench_root>/local.env`` when present."""
+    env_file = Path(bench_root) / "local.env"
+    if not env_file.is_file():
+        return {}
+    return parse_shell_env_file(env_file, base_env=os.environ if base_env is None else base_env)
+
+
+def merge_local_env_defaults(
+    env: Mapping[str, str],
+    local_vals: Mapping[str, str],
+    *,
+    skip_keys: Iterable[str] = (),
+) -> dict[str, str]:
+    """Return ``local_vals`` entries missing from ``env`` without clobbering overrides."""
+    blocked = set(DAILY_LOCAL_ENV_PATH_KEYS) | set(skip_keys)
+    if str(env.get("MINI8_DISABLE_KEY_POOL") or "").strip() == "1":
+        blocked |= DAILY_LOCAL_ENV_KEY_POOL_KEYS
+    additions: dict[str, str] = {}
+    for key, val in local_vals.items():
+        if key in blocked or not val or key in env:
+            continue
+        additions[key] = val
+    return additions
+
+
+def ensure_readable_dir(path: Path) -> Path:
+    """Create ``path`` if needed and ensure ``0o755`` traversal under strict service umasks."""
+    target = Path(path)
+    target.mkdir(parents=True, exist_ok=True)
+    with suppress(OSError):
+        os.chmod(target, 0o755)
+    return target
+
+
 __all__ = [
+    "DAILY_LOCAL_ENV_KEY_POOL_KEYS",
+    "DAILY_LOCAL_ENV_PATH_KEYS",
     "SAMPLING_PRESET_FILES",
     "DailyRuntimeConfig",
     "DailyRuntimeOverrides",
+    "ensure_readable_dir",
+    "load_bench_local_env",
     "load_daily_runtime_config",
+    "merge_local_env_defaults",
+    "parse_shell_env_file",
     "prepend_sut_pythonpath",
     "scoped_daily_env",
     "with_sut_pythonpath",

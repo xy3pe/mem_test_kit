@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -12,7 +13,9 @@ from mem_eval.common.errors import ConfigError, ExitCode, LockConflictError, Mem
 from mem_eval_workbench.daily.runtime_config import (
     DailyRuntimeConfig,
     DailyRuntimeOverrides,
+    load_bench_local_env,
     load_daily_runtime_config,
+    merge_local_env_defaults,
     scoped_daily_env,
 )
 from mem_eval_workbench.reporting.diff import DiffOptions, write_daily_diff
@@ -155,8 +158,13 @@ def _cmd_run(ns: argparse.Namespace) -> int:
         )
     )
     sut_updates = _build_sut_source_env(ns, runtime_cfg)
+    local_defaults = merge_local_env_defaults(
+        os.environ,
+        load_bench_local_env(runtime_cfg.bench_root, base_env=os.environ),
+    )
     updates, unset = runtime_cfg.to_env_overlay(extra_updates=sut_updates)
-    with scoped_daily_env(updates, unset=unset) as active_env:
+    merged_updates = {**local_defaults, **updates}
+    with scoped_daily_env(merged_updates, unset=unset) as active_env:
         suite = load_suite_config(
             ns.suite_config.resolve() if ns.suite_config else None,
             env=active_env,
@@ -177,8 +185,12 @@ def _cmd_target(ns: argparse.Namespace) -> int:
     from mem_eval_workbench.daily.run_target import run_target
 
     runtime_cfg = load_daily_runtime_config(DailyRuntimeOverrides(bench=ns.bench, sut=ns.sut))
+    local_defaults = merge_local_env_defaults(
+        os.environ,
+        load_bench_local_env(runtime_cfg.bench_root, base_env=os.environ),
+    )
     updates, unset = runtime_cfg.to_env_overlay()
-    with scoped_daily_env(updates, unset=unset):
+    with scoped_daily_env({**local_defaults, **updates}, unset=unset):
         return int(
             run_target(
                 ns.run_dir.resolve(),

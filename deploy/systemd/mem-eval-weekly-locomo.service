@@ -4,8 +4,10 @@ After=network-online.target docker.service
 
 [Service]
 Type=oneshot
+UMask=0022
 WorkingDirectory=/home/agent-memory/daily-bench/current
 EnvironmentFile=-/etc/agent-memory-console.env
+Environment=DAILY_DEADLINE_AT=
 ExecStart=/home/agent-memory/daily-bench/current/.venv/bin/mem-daily run \
   --bench /home/agent-memory/daily-bench \
   --sut /home/agent-memory/daily-bench/env/sut \

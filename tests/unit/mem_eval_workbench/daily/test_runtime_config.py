@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import stat
 from pathlib import Path
 
 import pytest
@@ -10,7 +11,11 @@ import pytest
 from mem_eval.common.errors import ConfigError
 from mem_eval_workbench.daily.runtime_config import (
     DailyRuntimeOverrides,
+    ensure_readable_dir,
+    load_bench_local_env,
     load_daily_runtime_config,
+    merge_local_env_defaults,
+    parse_shell_env_file,
     prepend_sut_pythonpath,
     scoped_daily_env,
     with_sut_pythonpath,
@@ -170,3 +175,55 @@ def test_run_launcher_with_timebox_propagates_sut_pythonpath(tmp_path: Path, mon
     assert rc == 0
     assert time_boxed is False
     assert out_file.read_text(encoding="utf-8").split(os.pathsep)[0] == str(sut.resolve())
+
+
+def test_bench_local_env_parsing_merging_and_readable_dir(tmp_path: Path) -> None:
+    bench = tmp_path / "bench"
+    bench.mkdir()
+    assert load_bench_local_env(bench, base_env={}) == {}
+
+    env_file = bench / "local.env"
+    env_file.write_text(
+        "\n".join(
+            [
+                "# comment",
+                'export DAILY_BENCH_ROOT="/wrong/host/path"',
+                'export MINI8_BACKEND_MODE="${MINI8_BACKEND_MODE:-ephemeral-docker}"',
+                'export MINI8_BACKEND_IMAGE="${MINI8_BACKEND_IMAGE:-mem-eval-backends:latest}"',
+                'export MINI8_WORKERS="${MINI8_WORKERS:-16}"',
+                'export DAILY_DEADLINE_AT="08:00"',
+                'export MINI8_PROVIDER_KEYS_FILE="/tmp/pool.txt"',
+                'export EMBED_API_KEY="$(head -n1 /tmp/secret.txt)"',
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    parsed = parse_shell_env_file(env_file, base_env={"MINI8_WORKERS": "auto"})
+    assert parsed["MINI8_BACKEND_MODE"] == "ephemeral-docker"
+    assert parsed["MINI8_BACKEND_IMAGE"] == "mem-eval-backends:latest"
+    assert parsed["MINI8_WORKERS"] == "auto"
+    assert "EMBED_API_KEY" not in parsed
+
+    merged = merge_local_env_defaults(
+        {"DAILY_DEADLINE_AT": "", "MINI8_WORKERS": "auto"},
+        parsed,
+    )
+    assert merged["MINI8_BACKEND_MODE"] == "ephemeral-docker"
+    assert merged["MINI8_BACKEND_IMAGE"] == "mem-eval-backends:latest"
+    assert merged["MINI8_PROVIDER_KEYS_FILE"] == "/tmp/pool.txt"
+    assert "DAILY_BENCH_ROOT" not in merged
+    assert "DAILY_DEADLINE_AT" not in merged
+    assert "MINI8_WORKERS" not in merged
+
+    disabled_pool = merge_local_env_defaults({"MINI8_DISABLE_KEY_POOL": "1"}, parsed)
+    assert "MINI8_PROVIDER_KEYS_FILE" not in disabled_pool
+    assert disabled_pool["MINI8_BACKEND_MODE"] == "ephemeral-docker"
+
+    prev_umask = os.umask(0o077)
+    try:
+        readable = ensure_readable_dir(tmp_path / "strict-umask-dir")
+    finally:
+        os.umask(prev_umask)
+    assert stat.S_IMODE(readable.stat().st_mode) == 0o755

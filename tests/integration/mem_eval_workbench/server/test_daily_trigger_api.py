@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -472,3 +473,73 @@ def test_launch_preserves_provider_key_pool_unless_explicit_api_key_override(
         suite_env = suite_popen.call_args.kwargs["env"]
         assert suite_env["MINI8_PROVIDER_KEYS_FILE"] == str(keys_file)
         assert "MINI8_DISABLE_KEY_POOL" not in suite_env
+
+
+def test_weekly_daily_trigger_inherits_ephemeral_backend_clears_deadline_and_sets_readable_perms(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    from mem_eval_workbench.server.config import default_kit_root
+    from mem_eval_workbench.server.services import daily_trigger_service
+
+    bench, sut = tmp_path / "bench", tmp_path / "sut"
+    reports = bench / "reports"
+    bench.mkdir(parents=True)
+    sut.mkdir(parents=True)
+    (bench / "local.env").write_text(
+        "\n".join(
+            [
+                'export MINI8_BACKEND_MODE="${MINI8_BACKEND_MODE:-ephemeral-docker}"',
+                'export MINI8_BACKEND_IMAGE="${MINI8_BACKEND_IMAGE:-mem-eval-backends:latest}"',
+                'export DAILY_DEADLINE_AT="08:00"',
+                'export MINI8_LLM_CACHE_MODE="read-write"',
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("MINI8_BACKEND_MODE", raising=False)
+    monkeypatch.delenv("MINI8_BACKEND_IMAGE", raising=False)
+    monkeypatch.delenv("DAILY_DEADLINE_AT", raising=False)
+    monkeypatch.delenv("MINI8_LLM_CACHE_MODE", raising=False)
+
+    prev_umask = os.umask(0o077)
+    try:
+        with patch(
+            "mem_eval_workbench.server.services.daily_trigger_service.subprocess.Popen"
+        ) as mp:
+            mp.return_value = SimpleNamespace(pid=999999)
+            started = daily_trigger_service.start_daily_run(
+                reports,
+                {
+                    "targets": ["agent_memory__baseline_top50"],
+                    "sampling_preset": "locomo_refined_full",
+                    "deadline_at": "",
+                    "is_official_main": False,
+                },
+                daily_trigger_service.DailyRunLaunchContext(
+                    bench=bench,
+                    kit=default_kit_root(),
+                    sut=sut,
+                    triggered_by="scheduler",
+                    trigger_source="weekly_schedule",
+                    batch_id="2026-12-12",
+                ),
+            )
+    finally:
+        os.umask(prev_umask)
+
+    assert started["batch_id"] == "2026-12-12"
+    spawn_env = mp.call_args.kwargs["env"]
+    assert spawn_env["MINI8_BACKEND_MODE"] == "ephemeral-docker"
+    assert spawn_env["MINI8_BACKEND_IMAGE"] == "mem-eval-backends:latest"
+    assert spawn_env["MINI8_LLM_CACHE_MODE"] == "read-write"
+    assert spawn_env["DAILY_DEADLINE_AT"] == ""
+
+    batch_dir = reports / "2026-12-12"
+    suite_dir = batch_dir / ".console-suite"
+    suite_json = suite_dir / "suite.json"
+    assert stat.S_IMODE(reports.stat().st_mode) == 0o755
+    assert stat.S_IMODE(batch_dir.stat().st_mode) == 0o755
+    assert stat.S_IMODE(suite_dir.stat().st_mode) == 0o755
+    assert stat.S_IMODE(suite_json.stat().st_mode) == 0o644

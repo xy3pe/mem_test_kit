@@ -23,7 +23,7 @@ from mem_eval.engine.lifecycle import (
 from mem_eval_workbench.daily.backend_container import ephemeral_backend
 from mem_eval_workbench.daily.runner_deadlines import ExecutorFn, default_subprocess_exec
 from mem_eval_workbench.daily.runner_index import validate_frozen_dir, validate_run_tag
-from mem_eval_workbench.daily.runtime_config import with_sut_pythonpath
+from mem_eval_workbench.daily.runtime_config import ensure_readable_dir, with_sut_pythonpath
 from mem_eval_workbench.daily.suite_config import REPO_ROOT, SuiteConfig, TargetConfig
 
 
@@ -307,7 +307,7 @@ def execute_agent_memory_target(
             "--retry-failed is supported for competitor targets only; "
             "rerun without --retry-failed into a new append-only directory"
         )
-    out_dir.mkdir(parents=True, exist_ok=True)
+    ensure_readable_dir(out_dir)
     target_env = with_sut_pythonpath(target_env)
     backend_mode = target_env.get("MINI8_BACKEND_MODE", "").strip().lower()
     keep_override = ctx["keep_backend_data"]
@@ -373,7 +373,7 @@ def execute_competitor_target(
     ctx: dict[str, Any],
 ) -> tuple[int, Path]:
     """Run retrieval and QA/judge scoring for one competitor target."""
-    out_dir.mkdir(parents=True, exist_ok=True)
+    ensure_readable_dir(out_dir)
     suite: SuiteConfig = ctx["suite"]
     active_frozen = ensure_competitor_frozen_dir(
         target, suite=suite, date_dir=ctx["date_dir"], ctx=ctx
