@@ -168,15 +168,16 @@ def daily_reports_catalog(
     non_official = _profile_suite_batch_ids(task_root)
     days: list[dict[str, Any]] = []
     for day_dir in sorted(root.iterdir(), key=lambda p: p.name, reverse=True):
-        if not day_dir.is_dir() or not DATE_DIR_RE.fullmatch(day_dir.name):
-            continue
-        if day_dir.is_symlink():
+        if day_dir.is_symlink() or not day_dir.is_dir() or not DATE_DIR_RE.fullmatch(day_dir.name):
             continue
         meta = _load_suite_meta(day_dir)
         if weekly_only and (
             batch_kind(meta, is_formal_daily=False) != "weekly_routine"
             or day_dir.name in non_official
         ):
+            continue
+        excluded = day_dir.name in non_official or _batch_suite_non_official(meta)
+        if official_only and not weekly_only and excluded:
             continue
         raw_entries = _batch_report_entries(day_dir)
         if not raw_entries:
@@ -185,7 +186,7 @@ def daily_reports_catalog(
         all_non_off = bool(agent_entries) and all(
             not e.get("is_official_main", True) for e in agent_entries
         )
-        if day_dir.name in non_official or _batch_suite_non_official(meta) or all_non_off:
+        if excluded or all_non_off:
             for item in raw_entries:
                 item["is_official_main"] = False
                 item["is_formal_daily"] = False

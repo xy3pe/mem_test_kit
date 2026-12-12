@@ -19,6 +19,7 @@
 - `services/routine_plans.py` 管理两套计划和各自的定时历史。手动执行不得修改定时历史。批次的 `routine_plan` 表示计划归属，`trigger` 表示实际触发方式，历史来源由 `daily/routine_origin.py` 只读解析。
 - 计划、手动批次和对比实验共用启动锁。周评必须使用 `locomo_refined_full` 且 `is_official_main=false`。
 - 报告目录、趋势 API 和趋势文件支持 `period=daily|weekly`。指定周期时使用该计划的报告摘要实时构建，周评含定时与补跑，排除对比实验和冒烟批次。
+- 趋势图与归档共享按文件版本缓存的摘要，大报告只解析摘要需要的字段。记忆检视优先读取历史快照头部，缺少计数或布局不匹配时从完整 JSON 提取元数据。详情接口仍需校验任务和 scope。
 
 - 禁止硬编码真实生产主机 IP 或明文 API Key；默认模型端点为 `https://llm.example.invalid/v1` 或来自 `API_BASE`。
 - 禁止使用 `sys.path.insert` / `spec_from_file_location` 或全局 `ContextVar` 注入后端工厂。

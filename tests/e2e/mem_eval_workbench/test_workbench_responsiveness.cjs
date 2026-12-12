@@ -183,6 +183,8 @@ print(json.dumps([
   const frame = page.frameLocator("#daily-trend-frame");
   const labels = frame.locator(".trend-end-label");
   await frame.locator("#trend-svg .trend-point").first().waitFor();
+  assert.equal(await frame.locator(".embed-hide tbody tr").count(), 0, "embedded chart built hidden tables");
+  const groups = ["baseline_top50", "infer_false_keyword_top50", "resurface_default_top50", "mnemotree_default_top50"];
   const checkChart = async () => {
     const styles = await frame.locator("main").evaluate(main => {
       const chart = main.querySelector("#chart-heading");
@@ -192,7 +194,11 @@ print(json.dumps([
         cardsFirst: cards.getBoundingClientRect().bottom <= chart.getBoundingClientRect().top,
         cards: [...cards.querySelectorAll(".label")].map(el => el.textContent),
         legend: [...main.querySelectorAll(".legend-item span")].map(el => el.textContent),
-        details: [...main.querySelectorAll("#primary-tbody tr")].slice(0, 4).map(row => row.cells[1].textContent),
+        aligned: [...cards.querySelectorAll(".card")].every(card => {
+          const label = card.querySelector(".label").getBoundingClientRect();
+          const score = card.querySelector(".val").getBoundingClientRect();
+          return score.left > label.right && score.top < label.bottom && card.scrollWidth <= card.clientWidth;
+        }),
         keys: series.map(group => {
           const point = group.querySelector(".trend-point");
           const line = group.querySelector("path[fill='none']");
@@ -212,11 +218,10 @@ print(json.dumps([
     assert.equal(await frame.locator("#chart-tip").count(), 0);
     assert.ok(styles.cardsFirst, "summary cards should be above the chart");
     assert.equal(styles.keys.length, 4);
-    const groups = ["baseline_top50", "infer_false_keyword_top50", "resurface_default_top50", "mnemotree_default_top50"];
     assert.deepEqual(await frame.locator(".config-id").allTextContents(), groups);
     assert.deepEqual(styles.cards, styles.legend);
     assert.deepEqual(styles.cards, styles.keys.map(key => key.label));
-    assert.ok(styles.details.every((name, i) => name.includes(groups[i])));
+    assert.ok(styles.aligned, "scores should fit beside configuration names");
     assert.equal(await labels.count(), 4);
     assert.equal(await frame.locator("#chart-legend").isVisible(), true);
     assert.equal(new Set(styles.keys.map(s => s.shape)).size, 4);
@@ -304,6 +309,10 @@ print(json.dumps([
   await page.locator("#theme-toggle").click();
   await frame.locator('html[data-theme="light"]').waitFor();
   assert.deepEqual(await checkChart(), dailyStyles);
+  await page.goto(origin + "/daily-reports/daily-trend.html?period=daily");
+  const details = await page.locator("#primary-tbody tr td:nth-child(2)").allTextContents();
+  assert.equal(details.length, 8);
+  assert.ok(groups.every((group, i) => details[i].includes(group)));
 });
 
 test("trend period has a single highlighted link with no navigation underline", async t => {
@@ -345,6 +354,27 @@ test("trend period has a single highlighted link with no navigation underline", 
   await page.waitForURL("**/#/daily?period=weekly&tab=archive");
   await checkPeriod("周评", /^LoCoMo 全量 · 1 个批次 · 最新 2026-12-12 10:09$/);
   assert.equal(await page.getByRole("tab", {name: /报告归档/}).getAttribute("aria-selected"), "true");
+});
+
+test("trend chart can render before the archive catalog arrives", async t => {
+  const {page} = await workbench(t, 1440, "tasks");
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  await page.route("**/api/daily-reports?*", async route => {
+    await pending;
+    await route.fulfill({json: {has_trend: true, days: [{date: batch, runs: []}]}});
+  });
+  await page.route("**/daily-reports/daily-trend.html?*", r => r.fulfill({body: "Chart", contentType: "text/html"}));
+  await page.locator('[data-nav="daily"]').click();
+  const chart = page.frameLocator("#daily-trend-frame").getByText("Chart");
+  try {
+    await chart.waitFor({timeout: 3000});
+    await chart.evaluate(el => el.dataset.loaded = "once");
+  } finally {
+    release();
+  }
+  await page.locator(".daily-head small").filter({hasText: "1 个批次"}).waitFor();
+  assert.equal(await chart.getAttribute("data-loaded"), "once");
 });
 
 test("archive and chart load only when opened and survive tab switches", async t => {

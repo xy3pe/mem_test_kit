@@ -542,6 +542,40 @@ def test_legacy_suite_kind_is_read_only(tmp_path: Path, source: str, kind: str) 
     assert path.read_text() == raw
 
 
+def test_daily_skips_weekly_reports(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    day = tmp_path / "2026-12-12"
+    _write_report(day / "baseline")
+    (day / ".console-suite").mkdir()
+    (day / ".console-suite" / "suite.json").write_text('{"routine_plan":"weekly_locomo"}')
+
+    def unexpected_read(path: Path) -> None:
+        pytest.fail(f"daily navigation should skip weekly reports before parsing {path}")
+
+    monkeypatch.setattr(daily_index, "read_daily_report_summary", unexpected_read)
+    assert daily_index.daily_reports_catalog(tmp_path, official_only=True)["days"] == []
+
+
+def test_large_report_projection_matches_small_report(tmp_path: Path) -> None:
+    from unittest.mock import patch
+
+    from mem_eval_workbench.server.services import report_projection
+
+    _write_report(tmp_path)
+    path = tmp_path / "daily_eval_report.json"
+    doc = json.loads(path.read_bytes())
+    doc["3_question_results_and_accuracy"]["failure_diagnosis_summary"] = {"by_category": []}
+    doc["5_question_duration_by_stage"]["summary"] = {"run_wall_seconds": 15}
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    expected = daily_index.read_daily_report_summary(path)
+    for key, section in doc.items():
+        if key.startswith(("3_", "4_", "5_")):
+            section["questions"] = [{"content": "题目" * 30000}]
+    path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    with patch.object(report_projection, "safe_read_json") as full_read:
+        assert daily_index.read_daily_report_summary(path) == expected
+        full_read.assert_not_called()
+
+
 def test_summaries_share_one_parse_and_drop_all_question_arrays(tmp_path: Path) -> None:
     from unittest.mock import patch
 

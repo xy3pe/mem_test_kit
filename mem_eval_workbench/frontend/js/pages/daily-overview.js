@@ -19,48 +19,12 @@ export async function dailyPage(gen, query, opts = {}) {
     if (archive) search.set("tab", "archive");
     return "#/daily" + (search.size ? "?" + search : "");
   };
-  let catalog = opts.prefetched || null;
-  let usedCacheSig = null;
-  if (!catalog && !opts.fresh) {
-    const cached = readViewCache(cacheKey);
-    if (cached) {
-      catalog = cached.value;
-      usedCacheSig = cached.sig;
-    }
-  }
-  if (!catalog) {
-    catalog = await api(catalogUrl);
-    if (gen !== state.generation) return;
-    writeViewCache(cacheKey, catalog);
-  }
   if (gen !== state.generation) return;
-  if (usedCacheSig !== null) {
-    api(catalogUrl)
-      .then((freshCatalog) => {
-        if (gen !== state.generation) return;
-        const nextEntry = writeViewCache(cacheKey, freshCatalog);
-        if (nextEntry.sig === usedCacheSig) return;
-        const y = window.scrollY;
-        dailyPage(gen, location.hash.split("?")[1], { prefetched: freshCatalog, fresh: true }).then(() => {
-          if (gen === state.generation) window.scrollTo(0, y);
-        });
-      })
-      .catch(() => {});
-  }
-
-  const days = catalog.days || [];
-  const allKeys = new Set();
-  for (const d of days) for (const r of d.runs || []) allKeys.add(r.run_dir);
-  for (const key of state.selectedDailyDiff) if (!allKeys.has(key)) state.selectedDailyDiff.delete(key);
-
-  const totalRuns = days.reduce((n, d) => n + (d.runs || []).length, 0);
-  const latestDate = days[0]?.date || "";
+  const cached = opts.fresh ? null : readViewCache(cacheKey);
+  let catalog = opts.prefetched || cached?.value;
+  let days = [];
   const initialTab = params.get("tab") === "archive" ? "archive" : "trend";
-  const latestLabel = fmtBatchTime(latestDate).slice(0, 16);
   const periodCopy = weekly ? "LoCoMo 全量" : "官方主干 mem2.0";
-  const subTitle = days.length
-    ? `${periodCopy} · ${days.length} 个批次 · 最新 ${latestLabel}`
-    : `${periodCopy} · 暂无报告`;
 
   main.innerHTML = `<div class="head daily-head">
        <div>
@@ -71,22 +35,19 @@ export async function dailyPage(gen, query, opts = {}) {
              <a href="${urlFor("weekly", initialTab === "archive")}"${weekly ? ' aria-current="page"' : ""}>周评</a>
            </nav>
          </div>
-         <small>${escapeHTML(subTitle)}</small>
+         <small>${periodCopy} · 正在加载报告目录…</small>
        </div>
        <div class="actions">
          <a class="btn" href="#/tasks?schedule=1">定时评测</a>
          <div class="daily-tabs" role="tablist" aria-label="趋势视图">
            <button type="button" role="tab" data-daily-tab="trend" aria-selected="${initialTab === "trend"}">趋势图</button>
-           <button type="button" role="tab" data-daily-tab="archive" aria-selected="${initialTab === "archive"}">报告归档 <span class="tab-count">${totalRuns}</span></button>
+           <button type="button" role="tab" data-daily-tab="archive" aria-selected="${initialTab === "archive"}">报告归档 <span class="tab-count">…</span></button>
          </div>
        </div>
      </div>
      <div id="daily-pane-trend"${initialTab === "trend" ? "" : " hidden"}>
-       ${
-         catalog.has_trend && days.length
-           ? `<iframe id="daily-trend-frame" class="daily-trend-frame" title="${label}趋势图" data-src="/daily-reports/daily-trend.html?embed=1&amp;period=${period}"></iframe>`
-           : empty(`暂无${label}趋势数据`, btn("#/tasks?schedule=1", "设置定时评测"))
-       }
+       <div role="status" id="daily-chart-status">正在加载${label}趋势图…</div>
+       <iframe id="daily-trend-frame" class="daily-trend-frame" title="${label}趋势图" data-src="/daily-reports/daily-trend.html?embed=1&amp;period=${period}"></iframe>
      </div>
      <div id="daily-pane-archive"${initialTab === "archive" ? "" : " hidden"}>
        <section class="panel">
@@ -99,7 +60,7 @@ export async function dailyPage(gen, query, opts = {}) {
              <button type="button" id="daily-diff-btn" class="primary" disabled>配对 Diff ↗</button>
            </div>
          </div>
-         <div id="daily-batches"></div>
+         <div id="daily-batches">正在加载报告目录…</div>
          <p class="daily-foot">对比实验和冒烟批次请前往 <a href="#/tasks">任务管理</a> 查看与配对 Diff。</p>
        </section>
      </div>`;
@@ -108,6 +69,10 @@ export async function dailyPage(gen, query, opts = {}) {
   const paneArchive = main.querySelector("#daily-pane-archive");
   const trendFrame = main.querySelector("#daily-trend-frame");
   if (state.dailyResizeListener) window.removeEventListener("message", state.dailyResizeListener);
+  const chartStatus = main.querySelector("#daily-chart-status");
+  trendFrame.onload = () => {
+    if (trendFrame.hasAttribute("src") && !trendFrame.hidden) chartStatus.hidden = true;
+  };
   if (trendFrame) {
     state.dailyResizeListener = (ev) => {
       if (ev.source !== trendFrame.contentWindow) return;
@@ -119,8 +84,8 @@ export async function dailyPage(gen, query, opts = {}) {
     window.addEventListener("message", state.dailyResizeListener);
   }
   function loadTab(target) {
-    if (target === "trend" && trendFrame && !trendFrame.hasAttribute("src")) trendFrame.src = trendFrame.dataset.src;
-    if (target === "archive" && !batchesEl.childElementCount) renderBatches();
+    if (target === "trend" && !trendFrame.hidden && !trendFrame.hasAttribute("src")) trendFrame.src = trendFrame.dataset.src;
+    if (target === "archive" && catalog && !batchesEl.childElementCount) renderBatches();
   }
   main.querySelectorAll("[data-daily-tab]").forEach((b) => {
     b.onclick = () => {
@@ -221,7 +186,29 @@ export async function dailyPage(gen, query, opts = {}) {
     syncDailyDiff();
   }
 
-  searchEl.oninput = renderBatches;
+  function applyCatalog(next) {
+    catalog = next;
+    days = catalog.days || [];
+    const keys = new Set(days.flatMap(day => (day.runs || []).map(run => run.run_dir)));
+    for (const key of state.selectedDailyDiff) if (!keys.has(key)) state.selectedDailyDiff.delete(key);
+    const latest = fmtBatchTime(days[0]?.date || "").slice(0, 16);
+    main.querySelector(".daily-head small").textContent = days.length
+      ? `${periodCopy} · ${days.length} 个批次 · 最新 ${latest}`
+      : `${periodCopy} · 暂无报告`;
+    main.querySelector(".daily-head .tab-count").textContent = days.reduce((n, day) => n + (day.runs || []).length, 0);
+    const wasHidden = trendFrame.hidden;
+    trendFrame.hidden = !catalog.has_trend || !days.length;
+    if (trendFrame.hidden) {
+      chartStatus.innerHTML = empty(`暂无${label}趋势数据`, btn("#/tasks?schedule=1", "设置定时评测"));
+      chartStatus.hidden = false;
+    } else if (wasHidden) {
+      chartStatus.textContent = `正在加载${label}趋势图…`;
+    }
+    if (!paneArchive.hidden || batchesEl.childElementCount) renderBatches();
+    if (!paneTrend.hidden) loadTab("trend");
+  }
+
+  searchEl.oninput = () => { if (catalog) renderBatches(); };
   batchesEl.onchange = ({ target }) => {
     if (!target.matches("[data-daily-diff]")) return;
     const key = target.dataset.dailyDiff;
@@ -236,5 +223,19 @@ export async function dailyPage(gen, query, opts = {}) {
       window.open(`/daily-diffs/${a}/${b}`, "_blank", "noopener,noreferrer");
     }
   };
-  loadTab(initialTab);
+  // The chart has its own endpoint. Mount it immediately and keep its document
+  // (including metric and legend selections) when the archive response arrives.
+  if (catalog) applyCatalog(catalog);
+  else loadTab(initialTab);
+  if (opts.prefetched) return;
+  try {
+    const fresh = await api(catalogUrl);
+    if (gen !== state.generation) return;
+    if (writeViewCache(cacheKey, fresh).sig !== cached?.sig) applyCatalog(fresh);
+  } catch (error) {
+    if (catalog || gen !== state.generation || error.name === "AbortError") return;
+    main.querySelector(".daily-head small").textContent = `${periodCopy} · 报告目录加载失败`;
+    batchesEl.textContent = error.message;
+    main.querySelector(".daily-head .tab-count").textContent = "—";
+  }
 }
