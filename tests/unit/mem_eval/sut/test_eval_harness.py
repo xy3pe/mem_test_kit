@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import tempfile
+import threading
 import unittest
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
@@ -133,6 +134,85 @@ class EvalHarnessTests(unittest.TestCase):
         outcome = harness.run_query(_FakeDataset().queries()[0])
         self.assertEqual(outcome.relevant_unit_ids, {"unit-1"})
         self.assertEqual(outcome.context_session_ids, [["sess-1"]])
+
+    def test_concurrent_scopes_keep_isolated_provenance(self) -> None:
+        sut = _BarrierSUT(parties=2)
+        outcomes = EvalHarness(sut=sut).evaluate(_TwoScopeDataset(), concurrency=2)
+        by_query = {outcome.query_id: outcome for outcome in outcomes}
+        self.assertEqual(by_query["qa"].relevant_unit_ids, {"u-a/s1"})
+        self.assertEqual(by_query["qb"].relevant_unit_ids, {"u-b/s1"})
+        self.assertEqual(by_query["qa"].context_session_ids, [["sess-a"]])
+        self.assertEqual(by_query["qb"].context_session_ids, [["sess-b"]])
+
+
+class _BarrierSUT:
+    """Fake SUT forcing both scopes to finish ingest before either one queries."""
+
+    def __init__(self, parties: int) -> None:
+        self._barrier = threading.Barrier(parties, timeout=10)
+
+    @staticmethod
+    def set_extraction_context(sample_id: str, seed_key: str) -> None:
+        del sample_id, seed_key
+
+    @staticmethod
+    def add(
+        content: str,
+        scope: Any,
+        *,
+        tags: list[str],
+        occurred_at: Any,
+        metadata: Mapping[str, str],
+    ) -> list[SimpleNamespace]:
+        del content, tags, occurred_at, metadata
+        return [SimpleNamespace(id=f"u-{scope.user}/s1")]
+
+    def search(self, query: str, context: Any, options: SUTSearchOptions) -> SearchExecution:
+        del query, options
+        self._barrier.wait()
+        unit_id = f"u-{context.scope.user}/s1"
+        result = SimpleNamespace(
+            items=[SimpleNamespace(unit_id=unit_id, content="x")],
+            trajectory=[],
+        )
+        return SearchExecution(
+            result=result,
+            public_wall_ms=1.0,
+            storage_recall_wall_ms=0.5,
+            storage_recall_call_count=1,
+            observation={},
+        )
+
+    @staticmethod
+    def inspect(unit_ids: list[str], scope: Any) -> list[SimpleNamespace]:
+        del unit_ids, scope
+        return []
+
+
+class _TwoScopeDataset(Dataset):
+    name = "two-scope"
+
+    def seeds(self) -> Sequence[MemorySeed]:
+        return [
+            MemorySeed(
+                key=f"{user}/s1",
+                content=f"fact {user}",
+                scope=DatasetScope(org="eval", user=user),
+                source_session_id=f"sess-{user}",
+            )
+            for user in ("a", "b")
+        ]
+
+    def queries(self) -> Sequence[DatasetQueryCase]:
+        return [
+            DatasetQueryCase(
+                query_id=f"q{user}",
+                text="?",
+                scope=DatasetScope(org="eval", user=user),
+                relevant_keys={f"{user}/s1"},
+            )
+            for user in ("a", "b")
+        ]
 
 
 if __name__ == "__main__":

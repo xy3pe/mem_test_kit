@@ -18,6 +18,7 @@
 ## 行为铁律
 
 - 私有 observer hook（extract、`_dedup_batch`、`_persist`、`storage.recall`）严格只读，不得修改 candidates、MemoryUnits、检索结果、prompt、timing 或控制流。
+- 共享 `SUTAdapter` 时，`storage.recall` 临时计时包装必须在 `_search_lock` 内安装与还原；`EvalHarness.ingest` 只按 seed key 合并 `_key2ids`/`_key_sessions`，严禁整体替换，以免并发 scope 互相抹除溯源。
 - 同一 store 的 Add/seal/Search/delete 由 store 级互斥锁保护，不同 store 可并行；`registry_lock` 不得包住原生计算、模型 I/O 或目录清理。
 - Operation scope 严格通过 `ContextVar` 隔离；原生任务、provider attempt 与最终 span 持久化后才可返回完成；禁止自动重发 uncertain Add。
 - 第三方源码 checkout 必须零差异且匹配冻结 commit；inventory 与 explorer 只读，不得自动删除资源或访问非回环地址。

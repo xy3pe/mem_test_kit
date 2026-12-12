@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from unittest.mock import patch
 
@@ -105,7 +106,6 @@ def test_workbench_cli_help_fail_fast_and_worker_dispatch(tmp_path: Path) -> Non
 
 
 def test_daily_cli_run_env_defaults_flags_and_packaging_checks(tmp_path: Path, monkeypatch) -> None:
-    import os
     import tomllib
 
     bench = tmp_path / "bench"
@@ -162,8 +162,6 @@ def test_daily_cli_run_env_defaults_flags_and_packaging_checks(tmp_path: Path, m
 def test_daily_cli_run_scopes_env_overrides_across_consecutive_calls(
     tmp_path: Path, monkeypatch
 ) -> None:
-    import os
-
     bench = tmp_path / "bench"
     (bench / "reports").mkdir(parents=True)
     monkeypatch.setenv("DAILY_BENCH_ROOT", str(bench))
@@ -204,3 +202,49 @@ def test_daily_cli_run_scopes_env_overrides_across_consecutive_calls(
     assert seen_env_sampling[1] == ""
     assert not seen_sampling_paths[2].endswith("configs/sampling/sampling.yml")
     assert seen_env_sampling[2] == ""
+
+
+def test_daily_cli_run_loads_bench_local_env_defaults_without_leaking(
+    tmp_path: Path, monkeypatch
+) -> None:
+    bench = tmp_path / "bench"
+    (bench / "reports").mkdir(parents=True)
+    (bench / "local.env").write_text(
+        "\n".join(
+            [
+                'export MINI8_BACKEND_MODE="${MINI8_BACKEND_MODE:-ephemeral-docker}"',
+                'export MINI8_BACKEND_IMAGE="${MINI8_BACKEND_IMAGE:-mem-eval-backends:latest}"',
+                'export DAILY_DEADLINE_AT="08:00"',
+                'export DAILY_BENCH_ROOT="/should/not/override"',
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("MINI8_BACKEND_MODE", raising=False)
+    monkeypatch.delenv("MINI8_BACKEND_IMAGE", raising=False)
+    monkeypatch.setenv("DAILY_DEADLINE_AT", "")
+
+    observed: dict[str, str] = {}
+
+    def fake_run_suite(suite, *, options):
+        del suite, options
+        for key in (
+            "MINI8_BACKEND_MODE",
+            "MINI8_BACKEND_IMAGE",
+            "DAILY_DEADLINE_AT",
+            "DAILY_BENCH_ROOT",
+        ):
+            observed[key] = os.environ.get(key, "<missing>")
+        return 0, {}
+
+    with patch("mem_eval_workbench.daily.runner.run_daily_suite", side_effect=fake_run_suite):
+        rc = daily_cli.main(["run", "--bench", str(bench), "--sampling-preset", "smoke_8"])
+
+    assert rc == 0
+    assert observed["MINI8_BACKEND_MODE"] == "ephemeral-docker"
+    assert observed["MINI8_BACKEND_IMAGE"] == "mem-eval-backends:latest"
+    assert observed["DAILY_DEADLINE_AT"] == ""
+    assert observed["DAILY_BENCH_ROOT"] == str(bench.resolve())
+    assert "MINI8_BACKEND_MODE" not in os.environ
+    assert "MINI8_BACKEND_IMAGE" not in os.environ

@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from inspect import signature
+from threading import Lock
 from time import perf_counter
 from typing import Any
 
@@ -99,6 +100,9 @@ class SUTAdapter:
     ) -> None:
         self._api = _assemble_api(config)
         self._observer = observer
+        # Serializes the temporary storage.recall instrumentation so concurrent searches
+        # on this shared MemoryAPI never capture or restore each other's wrapper.
+        self._search_lock = Lock()
         self._extraction_context: dict[str, str] = {
             "sample_id": "",
             "stage": "extract",
@@ -358,6 +362,17 @@ class SUTAdapter:
     ) -> SearchExecution:
         search_fn = getattr(self._api, "search", None) or self._api.recall
         search_security = self.security_kwargs(search_fn, context.scope)
+        with self._search_lock:
+            return self._instrumented_search(search_fn, search_security, query, context, options)
+
+    def _instrumented_search(
+        self,
+        search_fn: Any,
+        search_security: Mapping[str, Any],
+        query: str,
+        context: Any,
+        options: SUTSearchOptions,
+    ) -> SearchExecution:
         engine = getattr(self._api, "_engine", None)
         retriever = getattr(engine, "_retriever", None)
         storage = retriever.storage

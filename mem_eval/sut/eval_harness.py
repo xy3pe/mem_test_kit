@@ -6,6 +6,7 @@ from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
+from threading import RLock
 from time import perf_counter
 from typing import Any
 
@@ -59,6 +60,7 @@ class EvalHarness:
         self._key2ids: dict[str, list[str]] = {}
         self._key_sessions: dict[str, list[str]] = {}
         self._unit_sessions: dict[str, set[str]] = {}
+        self._state_lock = RLock()
         self._artifact_dir = Path(artifact_dir) if artifact_dir else None
 
     @property
@@ -66,11 +68,13 @@ class EvalHarness:
         return self._sut
 
     def hydrate_key2ids(self, payload: Mapping[str, Any]) -> None:
-        self._key2ids = {
+        key2ids = {
             str(key): [str(item) for item in values]
             for key, values in payload.get("key2ids", {}).items()
         }
-        self._rebuild_unit_sessions()
+        with self._state_lock:
+            self._key2ids = key2ids
+            self._rebuild_unit_sessions()
 
     def hydrate_history_state(
         self,
@@ -81,26 +85,44 @@ class EvalHarness:
         """Restore stable evidence provenance for an existing memory store."""
         if not isinstance(key2ids, dict) or not isinstance(key_sessions, dict):
             raise ValueError("key2ids and key_sessions must be dictionaries")
-        self._key2ids = {
-            str(key): [str(item) for item in values] for key, values in key2ids.items()
-        }
-        self._key_sessions = {
+        restored_ids = {str(key): [str(item) for item in values] for key, values in key2ids.items()}
+        restored_sessions = {
             str(key): [str(item) for item in values] for key, values in key_sessions.items()
         }
-        self._rebuild_unit_sessions()
+        with self._state_lock:
+            self._key2ids = restored_ids
+            self._key_sessions = restored_sessions
+            self._rebuild_unit_sessions()
 
-    def prepare_seed_provenance(self, seeds: Sequence[MemorySeed]) -> None:
-        self._key_sessions = {
+    @staticmethod
+    def _seed_sessions(seeds: Sequence[MemorySeed]) -> dict[str, list[str]]:
+        return {
             seed.key: ([seed.source_session_id] if seed.source_session_id else []) for seed in seeds
         }
-        self._rebuild_unit_sessions()
+
+    def prepare_seed_provenance(self, seeds: Sequence[MemorySeed]) -> None:
+        """Replace session provenance with ``seeds`` (single-scope formal resume path)."""
+        sessions = self._seed_sessions(seeds)
+        with self._state_lock:
+            self._key_sessions = sessions
+            self._rebuild_unit_sessions()
 
     def _rebuild_unit_sessions(self) -> None:
-        self._unit_sessions = {}
-        for key, unit_ids in self._key2ids.items():
-            for session_id in self._key_sessions.get(key, []):
-                for unit_id in unit_ids:
-                    self._unit_sessions.setdefault(unit_id, set()).add(session_id)
+        with self._state_lock:
+            rebuilt: dict[str, set[str]] = {}
+            for key, unit_ids in self._key2ids.items():
+                for session_id in self._key_sessions.get(key, []):
+                    for unit_id in unit_ids:
+                        rebuilt.setdefault(unit_id, set()).add(session_id)
+            self._unit_sessions = rebuilt
+
+    def _link_unit_sessions(self, keys: Sequence[str]) -> None:
+        """Incrementally map units of ``keys`` to their sessions without touching other scopes."""
+        with self._state_lock:
+            for key in keys:
+                for session_id in self._key_sessions.get(key, []):
+                    for unit_id in self._key2ids.get(key, []):
+                        self._unit_sessions.setdefault(unit_id, set()).add(session_id)
 
     def persisted_units(self, scope: Any) -> list[object]:
         return self._list_persisted_units(scope)
@@ -120,8 +142,13 @@ class EvalHarness:
         *,
         on_turn: Callable[[MemorySeed, float], None] | None = None,
     ) -> dict[str, float]:
-        """Ingest seeds sequentially while recording logical key -> physical unit_id mappings."""
-        self.prepare_seed_provenance(seeds)
+        """Ingest seeds sequentially while recording logical key -> physical unit_id mappings.
+
+        Provenance is merged per seed key (never replaced) so concurrent scopes sharing
+        this harness cannot erase each other's session or unit mappings.
+        """
+        with self._state_lock:
+            self._key_sessions.update(self._seed_sessions(seeds))
         add_wall_ms: dict[str, float] = {}
         for seed in seeds:
             seed_context = ModelCallContext.from_environment(
@@ -142,11 +169,12 @@ class EvalHarness:
                     occurred_at=seed.occurred_at,
                     metadata=seed.metadata,
                 )
-            self._key2ids[seed.key] = [u.id for u in units]
+            with self._state_lock:
+                self._key2ids[seed.key] = [u.id for u in units]
             add_wall_ms[seed.key] = (perf_counter() - started) * 1000
             if on_turn is not None:
                 on_turn(seed, add_wall_ms[seed.key])
-        self._rebuild_unit_sessions()
+        self._link_unit_sessions([seed.key for seed in seeds])
         return add_wall_ms
 
     def run_query(self, case: DatasetQueryCase) -> CaseOutcome:
@@ -171,6 +199,10 @@ class EvalHarness:
         result = execution.result
         unit_message_dates, unit_event_dates = self._inspect_temporal_dates(result, case.scope)
         relevant_ids, relevant_key_unit_ids = self._resolve_relevance(case)
+        with self._state_lock:
+            context_session_ids = [
+                sorted(self._unit_sessions.get(item.unit_id, set())) for item in result.items
+            ]
         return CaseOutcome(
             query_id=case.query_id,
             query_text=case.text,
@@ -186,9 +218,7 @@ class EvalHarness:
                 unit_message_dates.get(item.unit_id, "") for item in result.items
             ],
             context_event_dates=[unit_event_dates.get(item.unit_id, "") for item in result.items],
-            context_session_ids=[
-                sorted(self._unit_sessions.get(item.unit_id, set())) for item in result.items
-            ],
+            context_session_ids=context_session_ids,
             memory_retrieval_e2e_wall_ms=execution.public_wall_ms,
             storage_recall_wall_ms=float(execution.storage_recall_wall_ms or 0.0),
             expected_answer=case.expected_answer,
@@ -219,13 +249,14 @@ class EvalHarness:
         case: DatasetQueryCase,
     ) -> tuple[set[str], dict[str, list[str]]]:
         relevant_ids: set[str] = set()
-        for key in case.relevant_keys:
-            relevant_ids.update(self._key2ids.get(key, []))
         source_keys = case.relevant_source_keys or {key: {key} for key in case.relevant_keys}
-        relevant_key_unit_ids = {
-            source_key: [unit_id for key in keys for unit_id in self._key2ids.get(key, [])]
-            for source_key, keys in source_keys.items()
-        }
+        with self._state_lock:
+            for key in case.relevant_keys:
+                relevant_ids.update(self._key2ids.get(key, []))
+            relevant_key_unit_ids = {
+                source_key: [unit_id for key in keys for unit_id in self._key2ids.get(key, [])]
+                for source_key, keys in source_keys.items()
+            }
         return relevant_ids, relevant_key_unit_ids
 
     def evaluate(self, dataset: Dataset, concurrency: int = 1) -> list[CaseOutcome]:

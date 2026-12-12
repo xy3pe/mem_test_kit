@@ -429,13 +429,18 @@ def _execute_evaluation(
         )
         result, pipeline_payload = _run_formal_pipeline(args, context)
         return result, pipeline_payload, []
-    runner = Runner(
-        [
-            ir_metrics(ks=ir_ks),
-            perf_metrics(),
-            qa_accuracy(judge=judge, concurrency=args.concurrency),
-        ]
-    )
+    metrics: list[Callable[..., Any]] = [ir_metrics(ks=ir_ks)]
+    if args.concurrency == 1:
+        metrics.append(perf_metrics())
+    else:
+        logger.info(
+            "[note] concurrency=%s: perf_metrics skipped because wall-clock latencies "
+            "measured under shared-SUT contention are not comparable; rerun with "
+            "--concurrency 1 for latency metrics.",
+            args.concurrency,
+        )
+    metrics.append(qa_accuracy(judge=judge, concurrency=args.concurrency))
+    runner = Runner(metrics)
     result = runner.run(
         dataset, config=config, concurrency=args.concurrency, artifact_dir=args.artifact_dir
     )
