@@ -19,8 +19,8 @@ const PREFETCH_MODULES = [
   "./pages/environments-page.js",
 ];
 
-function prefetchPageModules() {
-  for (const rel of PREFETCH_MODULES) {
+function preloadModules(modules) {
+  for (const rel of modules) {
     const link = document.createElement("link");
     link.rel = "modulepreload";
     link.href = new URL(rel, import.meta.url).href;
@@ -39,6 +39,8 @@ async function bootstrap() {
 
   const handlers = {
     tasks: async ({ gen, query, defaultsP, opts }) => {
+      // Start both rendering dependencies alongside the entry module on a direct visit.
+      if (gen === 1) preloadModules(["./pages/tasks-list-render.js", "./pages/tasks-routines.js"]);
       const { listPage } = await import("./pages/tasks-list.js");
       return listPage(gen, query, defaultsP, opts);
     },
@@ -103,7 +105,7 @@ async function bootstrap() {
   const router = createRouter({ handlers, getDefaults });
   await router.start();
   const onIdle = window.requestIdleCallback || ((cb) => setTimeout(cb, 1500));
-  if (!navigator.connection?.saveData) onIdle(prefetchPageModules);
+  if (!navigator.connection?.saveData) onIdle(() => preloadModules(PREFETCH_MODULES));
 }
 
 bootstrap();
