@@ -92,7 +92,7 @@ git config core.hooksPath .githooks
 
 ### GitHub Actions
 
-PR 和主分支推送会并行运行五项检查。每项任务的摘要列出通过、失败和跳过数量。任务失败时，已有的 JUnit 文件保留 5 天。可用 `bash scripts/check.sh --stage <分组>` 复现各组的测试部分。
+PR 和主分支推送会并行运行五项检查。运行页的 Test results 摘要集中列出各套件的通过、失败和跳过数量以及总计。报告缺失时只显示已收集的小计。任务失败时，已有的 JUnit 文件保留 5 天。可用 `bash scripts/check.sh --stage <分组>` 复现各组的测试部分。
 
 | 分组 | 覆盖范围 |
 | --- | --- |
