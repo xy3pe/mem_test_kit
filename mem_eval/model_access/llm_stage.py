@@ -7,6 +7,7 @@ import os
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from enum import Enum
+from typing import cast
 
 from mem_eval.model_access.retry_policy import CallPolicy
 
@@ -180,10 +181,10 @@ def resolve_stage_policy(
     )
     empty_raw = 1 if profile == "query_rewrite" else get("empty_output_max_attempts", 2)
     policy = CallPolicy(
-        max_attempts=int(max_attempts_raw),  # type: ignore[arg-type]
+        max_attempts=int(cast(str | float | int, max_attempts_raw)),
         deadline_seconds=float(deadline_raw),  # type: ignore[arg-type]
         attempt_timeout_seconds=float(timeout_raw),  # type: ignore[arg-type]
-        empty_output_max_attempts=int(empty_raw),  # type: ignore[arg-type]
+        empty_output_max_attempts=int(cast(str | float | int, empty_raw)),
         backoff_seconds=tuple(float(item) for item in raw_backoff),
     )
     return StagePolicy(stage=stage, profile=profile, call=policy)

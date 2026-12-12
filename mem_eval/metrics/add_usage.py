@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -66,7 +66,7 @@ def collect_add_usage(path: Path, event_ids: set[str]) -> dict[str, Any]:
     return dict(by_event)
 
 
-def sum_add_usage(turns: Iterable[dict[str, Any]]) -> dict[str, Any]:
+def sum_add_usage(turns: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     """Sum per-turn usage dictionaries across all stages and cache/upstream origins."""
     totals: dict[str, dict[str, dict[str, int]]] = defaultdict(lambda: defaultdict(_empty_usage))
     for turn in turns:

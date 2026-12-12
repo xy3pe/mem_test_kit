@@ -6,6 +6,7 @@ import argparse
 import os
 import sys
 from collections.abc import Mapping, Sequence
+from contextlib import ExitStack
 from dataclasses import replace
 from functools import partial
 from time import perf_counter
@@ -199,53 +200,32 @@ def main(argv: Sequence[str] | None = None) -> int:
     from mem_eval.model_access.sut_integration import install_evaluation_targets
 
     cutoffs = configured_cutoffs()
-    prev_report_cutoffs = evaluation_report.CANONICAL_CUTOFFS
-    prev_io_cutoffs = canonical_io.CANONICAL_CUTOFFS
-    prev_llm_call = llm_adapter.LLMCall
-    prev_embed_transport = embedding_adapter.HttpxTransport
-    prev_history_seeds = canonical_history.seeds_from_history
-    prev_worker_seeds = canonical_worker.seeds_from_history
-    prev_ingest = EvalHarness.ingest
-    prev_history_job = canonical_worker.run_history_job
-    prev_query_job = canonical_worker.run_query_job
-    prev_history_harness = canonical_history.EvalHarness
-    prev_worker_harness = canonical_worker.EvalHarness
+    install_evaluation_targets()
+    with ExitStack() as stack:
+        # Overrides are local to this isolated worker, including when startup fails.
+        def override(owner: Any, name: str, value: Any) -> None:
+            stack.callback(setattr, owner, name, getattr(owner, name))
+            setattr(owner, name, value)
 
-    try:
-        evaluation_report.CANONICAL_CUTOFFS = cutoffs
-        canonical_io.CANONICAL_CUTOFFS = cutoffs
-        install_evaluation_targets()
-        llm_adapter.LLMCall = DailyLLMCall
-        embedding_adapter.HttpxTransport = LocalTransport
-        canonical_history.seeds_from_history = seeds_from_history
-        canonical_worker.seeds_from_history = seeds_from_history
-        EvalHarness.ingest = recorded_ingest
-        canonical_worker.run_history_job = history_job
-        canonical_worker.run_query_job = query_job
-
+        override(evaluation_report, "CANONICAL_CUTOFFS", cutoffs)
+        override(canonical_io, "CANONICAL_CUTOFFS", cutoffs)
+        override(llm_adapter, "call_factory", DailyLLMCall)
+        override(embedding_adapter, "transport_factory", LocalTransport)
+        override(canonical_history, "seeds_from_history", seeds_from_history)
+        override(canonical_worker, "seeds_from_history", seeds_from_history)
+        override(EvalHarness, "ingest", recorded_ingest)
+        override(canonical_worker, "run_history_job", history_job)
         if os.getenv("MINI8_ACCESS_MODE") == "mcp":
             from mem_eval.sut.mcp_client import McpAdapter
 
-            with McpAdapter(os.environ, current_telemetry_scope) as adapter:
-                factory = partial(EvalHarness, sut=adapter)
-                canonical_history.EvalHarness = factory  # type: ignore[assignment]
-                canonical_worker.EvalHarness = factory  # type: ignore[assignment]
-                canonical_worker.run_query_job = partial(query_job, harness_factory=factory)
-                return canonical_worker.execute_job(args)
-
+            adapter = stack.enter_context(McpAdapter(os.environ, current_telemetry_scope))
+            factory = partial(EvalHarness, sut=adapter)
+            override(canonical_history, "EvalHarness", factory)
+            override(canonical_worker, "EvalHarness", factory)
+            override(canonical_worker, "run_query_job", partial(query_job, harness_factory=factory))
+        else:
+            override(canonical_worker, "run_query_job", query_job)
         return canonical_worker.execute_job(args)
-    finally:
-        evaluation_report.CANONICAL_CUTOFFS = prev_report_cutoffs
-        canonical_io.CANONICAL_CUTOFFS = prev_io_cutoffs
-        llm_adapter.LLMCall = prev_llm_call
-        embedding_adapter.HttpxTransport = prev_embed_transport
-        canonical_history.seeds_from_history = prev_history_seeds
-        canonical_worker.seeds_from_history = prev_worker_seeds
-        EvalHarness.ingest = prev_ingest
-        canonical_worker.run_history_job = prev_history_job
-        canonical_worker.run_query_job = prev_query_job
-        canonical_history.EvalHarness = prev_history_harness
-        canonical_worker.EvalHarness = prev_worker_harness
 
 
 if __name__ == "__main__":

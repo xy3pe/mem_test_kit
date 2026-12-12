@@ -43,6 +43,9 @@ CREATE TABLE IF NOT EXISTS evaluation_jobs (
 );
 CREATE INDEX IF NOT EXISTS evaluation_jobs_ready
   ON evaluation_jobs(run_id, status, kind, created_at, job_id);
+CREATE INDEX IF NOT EXISTS evaluation_jobs_by_history
+  ON evaluation_jobs(run_id,kind,status,history_id,query_id);
+
 """
 
 
@@ -311,37 +314,44 @@ class EvaluationJobStore:
         expires = iso_utc(datetime.fromtimestamp(current.timestamp() + lease_seconds, UTC))
         with write_transaction(self.database_path) as connection:
             self._recover_expired_in_tx(connection, run_id, current)
+            # Scan completed histories, not every waiting question. An indexed seek returns
+            # the first eligible query, preserving the per-history order and exclusion.
             row = connection.execute(
                 """
-                SELECT job.* FROM evaluation_jobs AS job
-                WHERE job.run_id=? AND job.status='queued'
-                  AND (
-                    job.kind='history_build'
-                    OR EXISTS (
-                      SELECT 1 FROM evaluation_jobs AS dep
-                      WHERE dep.run_id=job.run_id
-                        AND dep.kind='history_build'
-                        AND dep.history_id=job.history_id
-                        AND dep.status='succeeded'
-                    )
+                SELECT job.job_id, job.lease_epoch FROM evaluation_jobs AS job
+                WHERE job.run_id=?1 AND job.kind='query_eval' AND job.status='queued'
+                  AND job.history_id=(
+                    SELECT dep.history_id FROM evaluation_jobs AS dep
+                    WHERE dep.run_id=?1 AND dep.kind='history_build' AND dep.status='succeeded'
+                      AND NOT EXISTS (
+                        SELECT 1 FROM evaluation_jobs AS live WHERE live.run_id=?1
+                          AND live.kind='query_eval' AND live.status='running'
+                          AND live.history_id=dep.history_id
+                      )
+                      AND EXISTS (
+                        SELECT 1 FROM evaluation_jobs AS q WHERE q.run_id=?1
+                          AND q.kind='query_eval' AND q.status='queued'
+                          AND q.history_id=dep.history_id
+                      )
+                    ORDER BY dep.history_id LIMIT 1
                   )
-                  AND (
-                    job.kind='history_build'
-                    OR NOT EXISTS (
-                      SELECT 1 FROM evaluation_jobs AS live
-                      WHERE live.run_id=job.run_id
-                        AND live.kind='query_eval'
-                        AND live.history_id=job.history_id
-                        AND live.status='running'
-                    )
-                  )
-                ORDER BY
-                  CASE job.kind WHEN 'query_eval' THEN 0 ELSE 1 END,
-                  job.history_id, job.query_id, job.job_id
-                LIMIT 1
+                ORDER BY job.query_id LIMIT 1
                 """,
                 (run_id,),
             ).fetchone()
+            if row is None:
+                row = connection.execute(
+                    """
+                    SELECT job.job_id, job.lease_epoch FROM evaluation_jobs AS job
+                    WHERE job.run_id=?1 AND job.kind='history_build' AND job.status='queued'
+                    ORDER BY (
+                        SELECT COUNT(*) FROM evaluation_jobs AS q WHERE q.run_id=?1
+                          AND q.kind='query_eval' AND q.status='queued'
+                          AND q.history_id=job.history_id
+                    ) DESC, job.history_id LIMIT 1
+                    """,
+                    (run_id,),
+                ).fetchone()
             if row is None:
                 return None
             epoch = int(row["lease_epoch"]) + 1

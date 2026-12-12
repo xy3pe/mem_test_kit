@@ -14,6 +14,7 @@ from pathlib import Path
 
 import yaml
 
+from mem_eval.common.contracts.benchmark import SelectedBenchmarkBundle
 from mem_eval.common.hashing import sha256_file
 from mem_eval.engine.launcher import (
     CanonicalLauncher,
@@ -57,24 +58,26 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def _apply_recovery_filters(selections: dict[str, object]) -> dict[str, object]:
+def _apply_recovery_filters(
+    selections: dict[str, SelectedBenchmarkBundle],
+) -> dict[str, SelectedBenchmarkBundle]:
     source = os.getenv("MINI8_RECOVERY_SOURCE", "").strip()
     if source:
         selections = {source: selections[source]}
     histories = set(filter(None, os.getenv("MINI8_RECOVERY_HISTORIES", "").split(",")))
     if not histories:
         return selections
-    available = {h.history_id for bundle in selections.values() for h in bundle.histories}  # type: ignore[attr-defined]
+    available = {h.history_id for bundle in selections.values() for h in bundle.histories}
     if not histories <= available:
         raise ValueError("Recovery history outside the frozen sample")
     return {
         name: replace(
             bundle,
-            histories=tuple(h for h in bundle.histories if h.history_id in histories),  # type: ignore[attr-defined]
-            queries=tuple(q for q in bundle.queries if q.history_id in histories),  # type: ignore[attr-defined]
+            histories=tuple(h for h in bundle.histories if h.history_id in histories),
+            queries=tuple(q for q in bundle.queries if q.history_id in histories),
         )
         for name, bundle in selections.items()
-        if any(h.history_id in histories for h in bundle.histories)  # type: ignore[attr-defined]
+        if any(h.history_id in histories for h in bundle.histories)
     }
 
 
@@ -116,7 +119,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         source_registry=registry,
         frozen_manifest=manifest,
     )
-    selections = _apply_recovery_filters(selections)  # type: ignore[assignment]
+    selections = _apply_recovery_filters(selections)
     identity = CanonicalRunIdentity(
         run_id=args.run_id,
         attempt_id=args.attempt_id,

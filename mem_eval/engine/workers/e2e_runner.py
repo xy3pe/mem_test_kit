@@ -299,7 +299,7 @@ def _resolve_sample_pipeline_cls() -> Any:
 
         return SamplePipeline
     except ImportError:
-        from mem_eval.engine.sample_pipeline import SamplePipeline  # type: ignore[no-redef]
+        from mem_eval.engine.sample_pipeline import SamplePipeline
 
         return SamplePipeline
 

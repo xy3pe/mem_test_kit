@@ -153,6 +153,8 @@ def temporal_record_is_valid(record: Mapping[str, Any]) -> bool:
     retrieval_ranks = record.get("context_retrieval_ranks")
     if not isinstance(count, int) or isinstance(count, bool) or count <= 0:
         return False
+    if not isinstance(message_dates, list) or not isinstance(retrieval_ranks, list):
+        return False
     arrays = (dates, message_dates, event_dates, retrieval_ranks)
     if any(not isinstance(values, list) or len(values) != count for values in arrays):
         return False
@@ -250,16 +252,18 @@ def _check_case_and_latency(payload: Mapping[str, Any]) -> dict[str, bool]:
     storage_recall_ms = cases[0].get("storage_recall_wall_ms") if single_case else None
     retrieval_e2e_metric = _metric_value(payload, "memory_retrieval_e2e_wall_ms.avg")
     storage_recall_metric = _metric_value(payload, "storage_recall_wall_ms.avg")
-    e2e_is_num = isinstance(retrieval_e2e_ms, (int, float))
-    recall_is_num = isinstance(storage_recall_ms, (int, float))
     return {
         "dataset": payload.get("dataset") == "longmemeval",
         "one_query": payload.get("n_queries") == 1,
         "one_case": single_case,
-        "retrieval_e2e_positive": e2e_is_num and retrieval_e2e_ms > 0,
-        "storage_recall_positive": recall_is_num and storage_recall_ms > 0,
+        "retrieval_e2e_positive": isinstance(retrieval_e2e_ms, (int, float))
+        and retrieval_e2e_ms > 0,
+        "storage_recall_positive": isinstance(storage_recall_ms, (int, float))
+        and storage_recall_ms > 0,
         "retrieval_not_faster_than_backend": (
-            e2e_is_num and recall_is_num and retrieval_e2e_ms >= storage_recall_ms
+            isinstance(retrieval_e2e_ms, (int, float))
+            and isinstance(storage_recall_ms, (int, float))
+            and retrieval_e2e_ms >= storage_recall_ms
         ),
         "retrieval_e2e_metric": (
             isinstance(retrieval_e2e_metric, (int, float)) and retrieval_e2e_metric > 0

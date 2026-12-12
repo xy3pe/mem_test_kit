@@ -370,7 +370,7 @@ def resolve_memory_store_reuse(
 
 def restore_source_scope(template_scope: Any, identity: ScopeIdentity) -> Any:
     """Copy scope identity fields onto a dataclass SUT query scope template."""
-    if not is_dataclass(template_scope):
+    if not is_dataclass(template_scope) or isinstance(template_scope, type):
         raise MemoryStoreReuseError("SUT query scope must be a dataclass")
     values = {
         item.name: getattr(identity, item.name)

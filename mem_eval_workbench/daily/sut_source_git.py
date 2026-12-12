@@ -318,8 +318,8 @@ def _pyproject_deps_digest(sut_dir: Path) -> str:
         doc = tomllib.loads(pyproject.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return ""
-    project = doc.get("project") if isinstance(doc.get("project"), dict) else {}
-    deps = project.get("dependencies") if isinstance(project.get("dependencies"), list) else []
+    project = doc["project"] if isinstance(doc.get("project"), dict) else {}
+    deps = project["dependencies"] if isinstance(project.get("dependencies"), list) else []
     normalized = sorted(str(item).strip() for item in deps if str(item).strip())
     return hashlib.sha256("\n".join(normalized).encode("utf-8")).hexdigest()[:16]
 

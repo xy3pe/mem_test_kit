@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
 from mem_eval.common.contracts.dataset_types import (
@@ -264,7 +265,7 @@ class SamplePipeline:
             answer = self._stage(
                 node.name,
                 self._input_hash(retrieve_payload, cutoff),
-                lambda c=cutoff: self._answer(outcome, metadata, c),
+                partial(self._answer, outcome, metadata, cutoff),
             )
             answers[cutoff] = dict(answer.payload)
         for node in stage_nodes_by_prefix(self.graph, "judge@"):
@@ -272,7 +273,7 @@ class SamplePipeline:
             judged = self._stage(
                 node.name,
                 self._input_hash(answers[cutoff], cutoff),
-                lambda c=cutoff: self._judge(answers[c], metadata, c),
+                partial(self._judge, answers[cutoff], metadata, cutoff),
             )
             scores[cutoff] = float(judged.payload["score"])
             records[cutoff] = dict(judged.payload["record"])

@@ -373,7 +373,7 @@ class LLMCall:
                     audit_file=self._config.audit_file,
                 )
             )
-            failure = ContentPolicyRejected(
+            failure: ModelCallError = ContentPolicyRejected(
                 "upstream rejected the model output via content_filter",
                 attempts=meta.attempt,
                 status_code=response.status_code,

@@ -6,7 +6,7 @@ import math
 import re
 from collections.abc import Iterator, Mapping
 from copy import deepcopy
-from typing import Any
+from typing import Any, TypeGuard
 from urllib.parse import urlsplit
 
 import yaml
@@ -37,12 +37,12 @@ _REFRESH_INTERVAL_RE = re.compile(r"([1-9][0-9]*)(ms|s|m|h)")
 _REFRESH_UNIT_SECONDS = {"ms": 0.001, "s": 1.0, "m": 60.0, "h": 3600.0}
 
 
-def is_strict_int(value: Any) -> bool:
+def is_strict_int(value: Any) -> TypeGuard[int]:
     """Return True when ``value`` is an ``int`` and not a ``bool``."""
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def is_finite_number(value: Any) -> bool:
+def is_finite_number(value: Any) -> TypeGuard[int | float]:
     """Return True when ``value`` is a finite int/float (excluding bool)."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return False
@@ -363,7 +363,7 @@ def validate_records(path: str, value: Any) -> None:
     indexed = "index" in table
     if not isinstance(value, dict if indexed else list) or len(value) > 128:
         raise ValueError(f"{path} 的规则集合格式或数量无效")
-    entries = value.items() if indexed else enumerate(value)
+    entries = value.items() if isinstance(value, dict) else enumerate(value)
     for name, raw_row in entries:
         if indexed:
             bad_id = not isinstance(name, str) or not re.fullmatch(r"[\w.-]{1,100}", name)

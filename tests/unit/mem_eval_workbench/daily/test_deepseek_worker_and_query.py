@@ -24,6 +24,18 @@ from mem_eval_workbench.daily.competitors import score as competitor_score
 run_target_mod = importlib.import_module("mem_eval_workbench.daily.run_target")
 
 
+def test_worker_startup_skips_launcher_and_dataset_discovery() -> None:
+    probe = """
+import sys
+import mem_eval_workbench.daily.deepseek_worker
+unused = {"mem_eval.benchmark", "mem_eval.engine.launcher.bootstrap",
+          "mem_eval.engine.launcher.launcher", "mem_eval.engine.launcher.query_recovery"}
+if unused.intersection(sys.modules):
+    raise RuntimeError(sorted(unused.intersection(sys.modules)))
+"""
+    subprocess.run([sys.executable, "-c", probe], check=True, timeout=60)
+
+
 def _sample_history_payload() -> dict[str, object]:
     return {
         "schema_version": 2,

@@ -138,3 +138,23 @@ def test_query_retry_requires_failed_run_and_records_event(tmp_path: Path) -> No
     with sqlite3.connect(run_store.database_path) as db:
         events = db.execute("SELECT event_type FROM events WHERE run_id='run-1'").fetchall()
     assert events == [("canonical.query.requeued",)]
+
+
+def test_claim_prioritizes_larger_history_backlog_and_preserves_query_order(tmp_path: Path) -> None:
+    _, jobs = _make_stores(tmp_path)
+    with sqlite3.connect(jobs.database_path) as db:
+        db.execute("""INSERT INTO evaluation_jobs
+            (job_id,run_id,kind,history_id,query_id,status,payload_sha256,created_at,updated_at)
+            SELECT 'b'||job_id,run_id,kind,'h2',query_id,status,payload_sha256,created_at,updated_at
+            FROM evaluation_jobs WHERE history_id='h1'""")
+        db.execute("""INSERT INTO evaluation_jobs
+            (job_id,run_id,kind,history_id,query_id,status,payload_sha256,created_at,updated_at)
+            VALUES ('extra','run-1','query_eval','h2','q3','queued','a','','')""")
+        db.commit()
+    history = jobs.claim("run-1", "w1", 30, now=_NOW)
+    assert history and history.history_id == "h2"
+    jobs.finish(history, "succeeded", now=_NOW)
+    query = jobs.claim("run-1", "w1", 30, now=_NOW)
+    assert query and query.query_id == "q1" and query.history_id == "h2"
+    other = jobs.claim("run-1", "w2", 30, now=_NOW)
+    assert other and other.kind == "history_build" and other.history_id == "h1"

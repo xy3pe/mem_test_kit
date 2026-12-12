@@ -4,10 +4,22 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from typing import Protocol
 
 from mem_eval.common.contracts.dataset_types import CaseOutcome, MetricResult
 
 JudgeFn = Callable[[str, str, Sequence[str], Mapping[str, object]], float]
+
+
+class CutoffJudge(Protocol):
+    def score_cutoffs(
+        self,
+        question: str,
+        expected: str,
+        contexts: Sequence[str],
+        metadata: Mapping[str, object],
+        /,
+    ) -> Mapping[int, float]: ...
 
 
 def _by_bucket(scored: Sequence[tuple[CaseOutcome, float]]) -> dict[str, float]:
@@ -22,7 +34,9 @@ def _by_bucket(scored: Sequence[tuple[CaseOutcome, float]]) -> dict[str, float]:
     return {f"acc:{label}": total / count for label, (total, count) in totals.items() if count}
 
 
-def _score_outcome(outcome: CaseOutcome, judge: JudgeFn) -> tuple[CaseOutcome, dict[int, float]]:
+def _score_outcome(
+    outcome: CaseOutcome, judge: JudgeFn | CutoffJudge
+) -> tuple[CaseOutcome, dict[int, float]]:
     metadata: dict[str, object] = {
         **outcome.metadata,
         "context_dates": outcome.context_dates,
@@ -39,6 +53,8 @@ def _score_outcome(outcome: CaseOutcome, judge: JudgeFn) -> tuple[CaseOutcome, d
             metadata,
         )
     else:
+        if not callable(judge):
+            raise TypeError("judge must be callable or provide score_cutoffs")
         primary = int(outcome.metadata.get("answer_cutoff", len(outcome.contents)))
         scores = {
             primary: judge(
@@ -52,7 +68,7 @@ def _score_outcome(outcome: CaseOutcome, judge: JudgeFn) -> tuple[CaseOutcome, d
 
 
 def qa_accuracy(
-    judge: JudgeFn | None = None,
+    judge: JudgeFn | CutoffJudge | None = None,
     concurrency: int = 1,
 ) -> Callable[[list[CaseOutcome]], list[MetricResult]]:
     """Build an end-to-end QA accuracy metric callable over CaseOutcomes."""

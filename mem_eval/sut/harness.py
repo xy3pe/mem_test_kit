@@ -76,7 +76,7 @@ def component_configuration(api: Any) -> dict[str, bool | int | str]:
     )
     for key, obj, attr in checks:
         value = getattr(obj, attr, None)
-        if type(value) in (bool, int, str):
+        if value is not None and type(value) in (bool, int, str):
             values[key] = value
     return values
 
@@ -154,6 +154,8 @@ class SUTAdapter:
         engine = getattr(self._api, "_engine", None)
         evolver = getattr(engine, "_evolver", None)
         extractor = getattr(evolver, "_extractor", None)
+        if extractor is None:
+            return
         original_build_units = getattr(extractor, "_build_units", None)
         if callable(original_build_units):
             # pylint: disable=protected-access
@@ -235,7 +237,7 @@ class SUTAdapter:
         evolver = getattr(engine, "_evolver", None)
         original_dedup = getattr(evolver, "_dedup_batch", None)
         original_persist = getattr(evolver, "_persist", None)
-        if not callable(original_dedup) or not callable(original_persist):
+        if evolver is None or not callable(original_dedup) or not callable(original_persist):
             raise RuntimeError("cannot install construction observer boundaries")
 
         def observed_dedup(candidates: Any) -> Any:
@@ -375,6 +377,8 @@ class SUTAdapter:
     ) -> SearchExecution:
         engine = getattr(self._api, "_engine", None)
         retriever = getattr(engine, "_retriever", None)
+        if retriever is None:
+            raise RuntimeError("memory retriever is not initialized")
         storage = retriever.storage
         original_recall = storage.recall
         durations: list[float] = []

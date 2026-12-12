@@ -30,3 +30,5 @@
 ## 对外契约
 
 - 上层 `mem_eval_workbench` 通过 `mem_eval.engine` 公开门面（`CanonicalLauncher`, `identity`, `method_profile`, `lifecycle`, `comparison`, `replay`, `workers.canonical_worker`, `workers.evalctl_ops`, `workers.evalctl_commands` 等）调用评测内核能力。
+- `engine` 和 `workers` 的公开门面按需导入。新增导出名时同步类型声明和运行时映射。
+- 同一进程内空闲 worker 共享一次队列探测，任务完成即唤醒。跨进程仍靠持久化租约和定时探测，调度错误必须传回启动方。

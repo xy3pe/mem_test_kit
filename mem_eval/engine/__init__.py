@@ -2,78 +2,143 @@
 
 from __future__ import annotations
 
-from mem_eval.engine import (
-    audit_observability,
-    cache_doctor,
-    campaign,
-    comparison,
-    content_policy,
-    dedup_feasibility,
-    doctor,
-    finalize,
-    history_query_scheduler,
-    identity,
-    jiuwen_config,
-    launcher,
-    lifecycle,
-    method_profile,
-    replay,
-    run_status,
-    sample_pipeline,
-    scheduler,
-    stage_executor,
-    stage_graph,
-    sut_config,
-    sut_schema,
-    turn_checkpointing,
-    workers,
-)
-from mem_eval.engine.content_policy import (
-    ContentPolicyGovernanceError,
-    ContentPolicyIncidentRegistry,
-    apply_content_policy_governance,
-)
-from mem_eval.engine.history_query_scheduler import (
-    HistoryQueryPoolConfig,
-    HistoryQueryScheduler,
-    HistoryQueryWorkerPool,
-)
-from mem_eval.engine.identity import (
-    IdentityBuildRequest,
-    IdentityError,
-    ResumeDecision,
-    build_identity,
-    decide_resume,
-    load_identity,
-    verify_identity_payload,
-    write_identity,
-)
-from mem_eval.engine.launcher import (
-    CanonicalLauncher,
-    CanonicalLauncherConfig,
-    CanonicalLauncherError,
-    CanonicalRunIdentity,
-    CanonicalSourcePaths,
-    build_daily_source_registry,
-    materialize_daily_selection,
-)
-from mem_eval.engine.lifecycle import (
-    ConstructionFingerprintInput,
-    HistoryStoreReusePolicy,
-    HistoryStoreSnapshot,
-    MaterializeReusedBuildsRequest,
-    MemoryStoreLifecycle,
-    PublishSnapshotRequest,
-    compute_construction_fingerprint,
-    lookup_snapshot,
-    materialize_reused_history_builds,
-    publish_snapshot,
-    resolve_history_store_policy,
-)
-from mem_eval.engine.turn_checkpointing import (
-    CheckpointedTurnResult,
-    execute_checkpointed_turn,
-)
+from importlib import import_module
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from mem_eval.engine import (
+        audit_observability,
+        cache_doctor,
+        campaign,
+        comparison,
+        content_policy,
+        dedup_feasibility,
+        doctor,
+        finalize,
+        history_query_scheduler,
+        identity,
+        jiuwen_config,
+        launcher,
+        lifecycle,
+        method_profile,
+        replay,
+        run_status,
+        sample_pipeline,
+        scheduler,
+        stage_executor,
+        stage_graph,
+        sut_config,
+        sut_schema,
+        turn_checkpointing,
+        workers,
+    )
+    from mem_eval.engine.content_policy import (
+        ContentPolicyGovernanceError,
+        ContentPolicyIncidentRegistry,
+        apply_content_policy_governance,
+    )
+    from mem_eval.engine.history_query_scheduler import (
+        HistoryQueryPoolConfig,
+        HistoryQueryScheduler,
+        HistoryQueryWorkerPool,
+    )
+    from mem_eval.engine.identity import (
+        IdentityBuildRequest,
+        IdentityError,
+        ResumeDecision,
+        build_identity,
+        decide_resume,
+        load_identity,
+        verify_identity_payload,
+        write_identity,
+    )
+    from mem_eval.engine.launcher import (
+        CanonicalLauncher,
+        CanonicalLauncherConfig,
+        CanonicalLauncherError,
+        CanonicalRunIdentity,
+        CanonicalSourcePaths,
+        build_daily_source_registry,
+        materialize_daily_selection,
+    )
+    from mem_eval.engine.lifecycle import (
+        ConstructionFingerprintInput,
+        HistoryStoreReusePolicy,
+        HistoryStoreSnapshot,
+        MaterializeReusedBuildsRequest,
+        MemoryStoreLifecycle,
+        PublishSnapshotRequest,
+        compute_construction_fingerprint,
+        lookup_snapshot,
+        materialize_reused_history_builds,
+        publish_snapshot,
+        resolve_history_store_policy,
+    )
+    from mem_eval.engine.turn_checkpointing import (
+        CheckpointedTurnResult,
+        execute_checkpointed_turn,
+    )
+
+_EXPORTS = {
+    "CanonicalLauncher": "launcher",
+    "CanonicalLauncherConfig": "launcher",
+    "CanonicalLauncherError": "launcher",
+    "CanonicalRunIdentity": "launcher",
+    "CanonicalSourcePaths": "launcher",
+    "CheckpointedTurnResult": "turn_checkpointing",
+    "ConstructionFingerprintInput": "lifecycle",
+    "ContentPolicyGovernanceError": "content_policy",
+    "ContentPolicyIncidentRegistry": "content_policy",
+    "HistoryQueryPoolConfig": "history_query_scheduler",
+    "HistoryQueryScheduler": "history_query_scheduler",
+    "HistoryQueryWorkerPool": "history_query_scheduler",
+    "HistoryStoreReusePolicy": "lifecycle",
+    "HistoryStoreSnapshot": "lifecycle",
+    "IdentityBuildRequest": "identity",
+    "IdentityError": "identity",
+    "MaterializeReusedBuildsRequest": "lifecycle",
+    "MemoryStoreLifecycle": "lifecycle",
+    "PublishSnapshotRequest": "lifecycle",
+    "ResumeDecision": "identity",
+    "apply_content_policy_governance": "content_policy",
+    "audit_observability": "",
+    "build_daily_source_registry": "launcher",
+    "build_identity": "identity",
+    "cache_doctor": "",
+    "campaign": "",
+    "comparison": "",
+    "compute_construction_fingerprint": "lifecycle",
+    "content_policy": "",
+    "decide_resume": "identity",
+    "dedup_feasibility": "",
+    "doctor": "",
+    "execute_checkpointed_turn": "turn_checkpointing",
+    "finalize": "",
+    "history_query_scheduler": "",
+    "identity": "",
+    "jiuwen_config": "",
+    "launcher": "",
+    "lifecycle": "",
+    "load_identity": "identity",
+    "lookup_snapshot": "lifecycle",
+    "materialize_daily_selection": "launcher",
+    "materialize_reused_history_builds": "lifecycle",
+    "method_profile": "",
+    "publish_snapshot": "lifecycle",
+    "replay": "",
+    "resolve_history_store_policy": "lifecycle",
+    "run_status": "",
+    "sample_pipeline": "",
+    "scheduler": "",
+    "stage_executor": "",
+    "stage_graph": "",
+    "sut_config": "",
+    "sut_schema": "",
+    "turn_checkpointing": "",
+    "verify_identity_payload": "identity",
+    "workers": "",
+    "write_identity": "identity",
+}
 
 __all__ = [
     "CanonicalLauncher",
@@ -135,3 +200,14 @@ __all__ = [
     "workers",
     "write_identity",
 ]
+
+
+def __getattr__(name: str) -> Any:
+    """Load only the public module or object requested by this worker."""
+    if name not in _EXPORTS:
+        raise AttributeError(name)
+    module = _EXPORTS[name]
+    loaded = import_module(f".{module or name}", __name__)
+    value = getattr(loaded, name) if module else loaded
+    globals()[name] = value
+    return value

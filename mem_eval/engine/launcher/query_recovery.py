@@ -144,9 +144,8 @@ def _validate_target_job(
     job = projection.get(job_id)
     history_job = projection.get(history_job_id)
 
-    job_ready = job is not None and job.status == "failed"
     history_ready = history_job is not None and history_job.status == "succeeded"
-    if not job_ready or not history_ready:
+    if job is None or job.status != "failed" or not history_ready:
         raise ValueError("expected a failed frozen query with a successful history")
     payload_matches = payload["query"][
         "query_id"

@@ -315,7 +315,7 @@ class StarwingNative:
         os.environ["AML_EMB_USAGE_LOG"] = str(directory.parent / "embedding-usage.log")
         self.ds = importlib.import_module("dashscope")
         seam = _make_seam(semantics, provider, observe)
-        self.ds.EMB_MODEL, self.ds.EMB_DIM = seam.model, seam.dim
+        vars(self.ds).update(EMB_MODEL=seam.model, EMB_DIM=seam.dim)
         self._install_dashscope_hooks(seam, observe)
         module = importlib.import_module("memsys")
         self.store = module.MemoryStore(
@@ -359,9 +359,9 @@ class StarwingNative:
             return vectors
 
         # pylint: disable=protected-access
-        self.ds._embed_batch = embed_batch
+        vars(self.ds)["_embed_batch"] = embed_batch
         original_embed = getattr(self.ds, "_mem_eval_original_embed", self.ds.embed)
-        self.ds._mem_eval_original_embed = original_embed
+        vars(self.ds)["_mem_eval_original_embed"] = original_embed
 
         def embed(texts: Sequence[str], kind: str = "document", workers: int = 8) -> Any:
             clipped = [text[:24000] if text.strip() else "(empty)" for text in texts]
@@ -384,7 +384,7 @@ class StarwingNative:
                     },
                 )
 
-        self.ds.embed = embed
+        vars(self.ds)["embed"] = embed
 
     def add(self, store_id: str, request_id: str, event: Mapping[str, Any]) -> list[str]:
         req = {
