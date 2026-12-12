@@ -191,16 +191,19 @@ export function mountSampleEditor(
       return { ...initial, query_ids: ids };
     };
   }
+  // The weekly corpus has its own selection key, outside the daily quota matrix.
+  const locomo = "locomo_refined_full";
+  const useLocomo = initial === locomo && presets[locomo];
   const usingPreset = typeof initial === "string";
-  const fallbackKey = usingPreset && Object.hasOwn(presets, initial) ? initial : "mini";
+  const fallbackKey = usingPreset && !useLocomo && Object.hasOwn(presets, initial) ? initial : "mini";
   let quotas = structuredClone(usingPreset || !initial?.quotas ? presets[fallbackKey].quotas : initial.quotas);
-  let view = startTargeted ? "targeted" : initial?.view || "dataset";
+  let view = startTargeted ? "targeted" : useLocomo ? locomo : initial?.view || "dataset";
   const cells = Object.entries(capacity).flatMap(([dataset, row]) =>
     Object.entries(row).map(([dimension, count]) => ({ dataset, dimension, count })),
   );
   const selected = ({ dataset, dimension }) => quotas[dataset]?.[dimension] ?? 0;
   function matchedPreset() {
-    return Object.keys(presets).find((key) =>
+    return Object.keys(presets).find((key) => key !== locomo &&
       cells.every((cell) => selected(cell) === (presets[key].quotas[cell.dataset]?.[cell.dimension] ?? 0)),
     );
   }
@@ -210,17 +213,19 @@ export function mountSampleEditor(
       <div class="sample-views" role="group" aria-label="样本选择方式">
         <button type="button" data-view="dataset">按数据集</button>
         <button type="button" data-view="dimension">按测试维度</button>
+        ${presets[locomo] ? `<button type="button" data-view="${locomo}">LoCoMo 全量 · ${presets[locomo].count} 题</button>` : ""}
         ${targetedPanel ? '<button type="button" data-view="targeted">定向题单</button>' : ""}
       </div>
       <div class="sample-actions"><span></span>
         ${presetKeys
-          .filter((key) => presets[key])
+          .filter((key) => key !== locomo && presets[key])
           .map(
             (key) => `<button type="button" data-preset="${escapeHTML(key)}" title="${escapeHTML(presets[key].label)}">${escapeHTML(presetLabels[key] || presets[key].label)} · ${presets[key].count} 题</button>`,
           )
           .join("")}
         <button type="button" data-all="true">全选</button><button type="button" data-all="false">清空</button></div>
     </div>
+    <p class="sample-locomo" hidden>使用 LoCoMo Refined 全量题集，包含 10 段完整对话。本次为自定义评测，不计入周评。</p>
     <div class="sample-list"></div>`;
   const list = panel.querySelector(".sample-list");
   const actions = panel.querySelector(".sample-actions");
@@ -228,7 +233,7 @@ export function mountSampleEditor(
   const groups = new Map();
   const labels = () => (view === "dataset" ? settings.dataset_labels : settings.family_labels);
   function buildList() {
-    if (view === "targeted") { sync(); return; }
+    if (view === "targeted" || view === locomo) { sync(); return; }
     groups.clear();
     for (const cell of cells) {
       const key = cell[view];
@@ -258,12 +263,15 @@ export function mountSampleEditor(
       label.querySelector("small").textContent = partial ? `${n} / ${total} 题（部分）` : `${n} / ${total} 题`;
       input.setAttribute("aria-description", `已选 ${n} 题，共 ${total} 题`);
     }
-    const total = cells.reduce((sum, cell) => sum + selected(cell), 0);
+    const fixed = view === locomo;
+    const total = fixed ? presets[locomo].count : cells.reduce((sum, cell) => sum + selected(cell), 0);
+    panel.querySelector(".sample-locomo").hidden = !fixed;
     const targeted = view === "targeted";
-    list.hidden = actions.hidden = counter.hidden = targeted;
+    counter.hidden = targeted;
+    list.hidden = actions.hidden = targeted || fixed;
     if (targetedPanel) targetedPanel.hidden = !targeted;
-    counter.textContent = `已选 ${total} / ${presets.full.count} 题`;
-    const preset = matchedPreset();
+    counter.textContent = fixed ? `已选 ${total} 题` : `已选 ${total} / ${presets.full.count} 题`;
+    const preset = fixed ? locomo : matchedPreset();
     for (const button of actions.querySelectorAll("[data-preset]")) {
       button.setAttribute("aria-pressed", String(button.dataset.preset === preset));
     }
@@ -304,6 +312,7 @@ export function mountSampleEditor(
   });
   buildList();
   return () => {
+    if (view === locomo) return locomo;
     if (!Object.keys(quotas).length) {
       list.querySelector("input")?.focus();
       throw Error("请至少选择一组评测样本");

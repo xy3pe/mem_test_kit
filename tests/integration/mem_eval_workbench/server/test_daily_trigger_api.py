@@ -394,6 +394,26 @@ def test_daily_runs_forwards_flags_alerts_and_launch_suite_synthesizes_yaml(
         assert not any(k.startswith("MINI8_SVC_") for k in env)
 
 
+def test_custom_comparison_can_use_full_locomo_without_becoming_a_weekly_run(
+    tmp_path: Path,
+) -> None:
+    client, _, reports = _setup_client(tmp_path)
+    samples = client.get("/api/defaults").json()["samples"]
+    assert samples["locomo_refined_full"]["count"] == 1382
+    profiles = client.get("/api/system-profiles").json()["profiles"]
+    payload = {"profile_ids": [p["id"] for p in profiles[:2]], "sample": "locomo_refined_full"}
+    with patch("mem_eval_workbench.server.services.daily_trigger_service.subprocess.Popen") as proc:
+        proc.return_value = SimpleNamespace(pid=999999)
+        launched = client.post("/api/launch", json=payload, headers=SAME_ORIGIN)
+    assert launched.status_code == 202, launched.text
+    folder = reports / launched.json()["batch"]["batch_id"] / ".console-suite"
+    meta = json.loads((folder / "suite.json").read_text(encoding="utf-8"))
+    assert meta["trigger_source"] == "profile_suite"
+    assert not meta.get("routine_plan")
+    assert meta["sampling_preset"] == "locomo_refined_full"
+    assert "locomo-refined-full.yml" in (folder / "suite.yml").read_text(encoding="utf-8")
+
+
 def test_launch_preserves_provider_key_pool_unless_explicit_api_key_override(
     tmp_path: Path,
     monkeypatch,

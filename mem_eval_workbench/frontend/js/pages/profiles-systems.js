@@ -1,11 +1,12 @@
 // SystemProfile tab renderer & actions for #/configs.
+import { fetchPlans, planBadges } from "../components/routine-plans.js";
 import { api } from "../core/api.js";
 import { notify } from "../core/dom.js";
 import { escapeHTML, shortFp, SUBJECT_LABELS, summarizeMethod } from "../core/format.js";
 import { state } from "../core/state.js";
 
 export function renderSystemProfilesTab({
-  bodyEl, gen, getSysProfiles, setSysProfiles, getSubjFilter, setSubjFilter,
+  bodyEl, gen, getPlans, setPlans, getSysProfiles, setSysProfiles, getSubjFilter, setSubjFilter,
   selectedForDiff, refreshTabCounts, isActiveTab,
 }) {
   const sysProfiles = getSysProfiles();
@@ -16,7 +17,7 @@ export function renderSystemProfilesTab({
       const checked = selectedForDiff.has(p.id) ? "checked" : "";
       return `<tr>
         <td class="col-chk"><label class="compare-choice"><input type="checkbox" class="sp-diff-chk" value="${escapeHTML(p.id)}" aria-label="选择对比 ${escapeHTML(p.name)}" ${checked} /></label></td>
-        <td><strong>${escapeHTML(p.name)}</strong>${p.daily_routine ? '<span class="source-tag scheduled">每日例行</span>' : ""}${p.description ? `<small>${escapeHTML(p.description)}</small>` : ""}</td>
+        <td><strong>${escapeHTML(p.name)}</strong>${planBadges(p, getPlans())}${p.description ? `<small>${escapeHTML(p.description)}</small>` : ""}</td>
         <td class="col-fit"><span class="badge">${escapeHTML(SUBJECT_LABELS[p.subject_id] || p.subject_id)}</span></td>
         <td class="cell-wrap">${escapeHTML(summarizeMethod(p))}</td>
         <td class="col-fit"><code>v${p.revision || 1}</code> · <code title="${escapeHTML(p.config_fingerprint)}">${escapeHTML(shortFp(p.config_fingerprint))}</code></td>
@@ -59,7 +60,7 @@ export function renderSystemProfilesTab({
 
   const rerender = () =>
     renderSystemProfilesTab({
-      bodyEl, gen, getSysProfiles, setSysProfiles, getSubjFilter, setSubjFilter,
+      bodyEl, gen, getPlans, setPlans, getSysProfiles, setSysProfiles, getSubjFilter, setSubjFilter,
       selectedForDiff, refreshTabCounts, isActiveTab,
     });
 
@@ -89,8 +90,10 @@ export function renderSystemProfilesTab({
 
   document.getElementById("sp-refresh").onclick = async () => {
     try {
-      const fresh = (await api("/api/system-profiles")).profiles || [];
+      const [profiles, plans] = await Promise.all([api("/api/system-profiles"), fetchPlans()]);
       if (gen !== state.generation || !isActiveTab()) return;
+      const fresh = profiles.profiles || [];
+      setPlans(plans);
       setSysProfiles(fresh);
       for (const id of selectedForDiff) if (!fresh.some((p) => p.id === id)) selectedForDiff.delete(id);
       refreshTabCounts();
@@ -121,9 +124,10 @@ export function renderSystemProfilesTab({
         if (gen !== state.generation) return;
         selectedForDiff.delete(b.dataset.id);
         notify("已删除记忆方案");
-        const fresh = (await api("/api/system-profiles")).profiles || [];
+        const [profiles, plans] = await Promise.all([api("/api/system-profiles"), fetchPlans()]);
         if (gen !== state.generation) return;
-        setSysProfiles(fresh);
+        setPlans(plans);
+        setSysProfiles(profiles.profiles || []);
         refreshTabCounts();
         rerender();
       } catch (e) {

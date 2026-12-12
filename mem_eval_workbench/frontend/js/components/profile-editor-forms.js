@@ -201,12 +201,12 @@ export function renderProfileProperties(id, applicable, ctx) {
   if (id === "globals") {
     html += fieldHtml("说明", `<input data-plan="description" maxlength="400" value="${escapeHTML(plan.description)}">`);
     html += fieldHtml(
-      "加入每日例行",
+      "加入定时评测",
       selectHtml(
         "daily_routine",
         [...(snapshot && record.daily_routine == null ? [["", "未归档"]] : []), ["off", "关闭"], ["on", "开启"]],
         snapshot && record.daily_routine == null ? "" : plan.daily_routine ? "on" : "off",
-      ),
+      ) + "<small>开启时加入日评和周评。可在任务管理的「定时评测」中分别调整目标。</small>",
     );
   }
   if (id === "retriever.default") {

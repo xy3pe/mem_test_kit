@@ -354,6 +354,8 @@ def write_suite(
 
 
 def _sample_preset_label(sample: Any) -> str:
+    if sample == "locomo_refined_full":
+        return sample
     if sample == "mini":
         return "smoke_8"
     if sample == "extended":

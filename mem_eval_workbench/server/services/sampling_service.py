@@ -25,6 +25,7 @@ PRESETS: dict[str, tuple[str, str]] = {
     "mini": ("四数据集 · Mini 8", "configs/sampling/sampling.yml"),
     "daily": ("每日标准集", "configs/sampling/multi_dataset_sampling.daily.yml"),
     "extended": ("每日扩展集", "configs/sampling/multi_dataset_sampling.daily-1152.yml"),
+    "locomo_refined_full": ("LoCoMo Refined 全量", "configs/sampling/locomo-refined-full.yml"),
     "full": ("完整题库", "configs/sampling/multi_dataset_sampling.daily-1174.yml"),
 }
 
