@@ -98,6 +98,10 @@ def _extract_imported_modules(path: Path, rel_path: str = "") -> list[str]:
                 )
             elif node.module:
                 imported.append(node.module)
+                if node.module in {"mem_eval", "mem_eval_workbench", "mem_eval_gateway"}:
+                    imported.extend(
+                        f"{node.module}.{name.name}" for name in node.names if name.name != "*"
+                    )
     return imported
 
 
@@ -177,3 +181,10 @@ class ImportBoundariesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_absolute_package_import_cannot_hide_a_reverse_dependency(tmp_path: Path) -> None:
+    module = tmp_path / "client.py"
+    module.write_text("from mem_eval import engine as runner", encoding="utf-8")
+    names = _extract_imported_modules(module)
+    assert any(_check_module_import("mem_eval/common/client.py", name) for name in names)

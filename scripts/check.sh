@@ -122,7 +122,7 @@ echo "==> [4/5] Architecture guard tests (zero-baseline offline)"
 echo "==> [5/5] Offline unit test suite & static type check"
 "${PYTHON_CMD[@]}" -m pytest tests/unit -q
 if [[ "$HAS_MYPY" == true ]]; then
-  "$MYPY_BIN" mem_eval/common mem_eval/benchmark mem_eval/metrics mem_eval/storage
+  "$MYPY_BIN" mem_eval mem_eval_gateway mem_eval_workbench
 else
   echo "  [skip] mypy not found (--fast mode only; --full fails closed)"
 fi
