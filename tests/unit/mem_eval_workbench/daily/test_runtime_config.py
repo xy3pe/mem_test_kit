@@ -8,10 +8,10 @@ from pathlib import Path
 
 import pytest
 
+from mem_eval.common.atomic_io import ensure_readable_dir
 from mem_eval.common.errors import ConfigError
 from mem_eval_workbench.daily.runtime_config import (
     DailyRuntimeOverrides,
-    ensure_readable_dir,
     load_bench_local_env,
     load_daily_runtime_config,
     merge_local_env_defaults,
@@ -223,7 +223,8 @@ def test_bench_local_env_parsing_merging_and_readable_dir(tmp_path: Path) -> Non
 
     prev_umask = os.umask(0o077)
     try:
-        readable = ensure_readable_dir(tmp_path / "strict-umask-dir")
+        readable = ensure_readable_dir(tmp_path / "strict-umask-dir" / "out")
     finally:
         os.umask(prev_umask)
     assert stat.S_IMODE(readable.stat().st_mode) == 0o755
+    assert stat.S_IMODE(readable.parent.stat().st_mode) == 0o755

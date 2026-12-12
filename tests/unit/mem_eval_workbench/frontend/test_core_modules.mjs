@@ -74,7 +74,13 @@ test("format utilities handle edge values, durations, and source tags", () => {
   assert.equal(formatClockDuration(125), "2m 05s");
   assert.equal(formatClockDuration(null), "—");
   assert.equal(duration({ started: "2026-01-01T00:00:00Z", ended: "2026-01-01T00:02:30Z" }), "2 分 30 秒");
-  assert.match(sourceTag({ trigger_source: "daily_schedule" }), /每日定时/);
+  assert.match(sourceTag({ trigger_source: "daily_schedule" }), /每日例行/);
+  const manualWeekly = { routine_plan: "weekly_locomo", trigger: "manual", trigger_source: "routine" };
+  assert.match(sourceTag(manualWeekly), /周例行（手动）/);
+  assert.match(sourceLabel(manualWeekly), /手动/);
+  const info = batchKindInfo({ ...manualWeekly, batch_id: "2026-12-12_10-09-53" });
+  assert.equal(info.title, "12-12 LoCoMo 周例行");
+  assert.match(info.triggerText, /手动/);
   assert.equal(sourceLabel({ trigger_source: "profile_suite", daily_is_sweep: true }), "控制台发起参数扫描");
 });
 

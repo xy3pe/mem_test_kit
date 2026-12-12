@@ -10,6 +10,7 @@ class DailyRunStartRequest(BaseModel):
 
     model_config = ConfigDict(extra="allow")
 
+    routine_plan: str = ""
     targets: list[str] | None = None
     sampling_preset: str | None = None
     deadline_at: str | None = None
@@ -29,16 +30,16 @@ class DailyRunDeleteRequest(BaseModel):
     confirm_batch_id: str = ""
 
 
-class DailyScheduleSaveRequest(BaseModel):
-    """Payload for updating the recurring daily schedule."""
+class RoutinePlanSaveRequest(BaseModel):
+    """Payload for updating one routine plan (daily or weekly LoCoMo)."""
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="forbid")
 
     enabled: bool = False
     trigger_at: str = "00:00"
     deadline_at: str = ""
     targets: list[str] = Field(default_factory=list)
-    sampling_preset: str = "daily_1152"
+    sampling_preset: str = ""
     sut_mode: str = "branch"
     sut_repo: str = ""
     sut_ref: str = ""

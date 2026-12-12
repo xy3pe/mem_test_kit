@@ -199,7 +199,10 @@ def test_paired_intersection_isolates_timeboxed_unpaired_and_triggers_gate(
     assert "单边/未完成题目隔离清单" in md_text
     assert "| 仅 Base 完成 | `q4` | BEAM | succeeded | missing |" in md_text
 
-    paths = write_daily_diff(diff_doc, tmp_path / "diff-out")
+    out_dir = tmp_path / "diff-out"
+    out_dir.mkdir(mode=0o700)
+    paths = write_daily_diff(diff_doc, out_dir)
+    assert stat.S_IMODE(out_dir.stat().st_mode) == 0o755
     for key in ("json_path", "markdown_path", "html_path"):
         out_file = Path(paths[key])
         assert out_file.is_file()

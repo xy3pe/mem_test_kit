@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from mem_eval.common.repo_url import short_repo_label
+from mem_eval_workbench.daily.routine_origin import PLAN_WEEKLY, batch_kind, batch_origin
 from mem_eval_workbench.reporting.migrations import is_report_official_main, is_smoke_run
 from mem_eval_workbench.server.services import daily_live
 
@@ -161,17 +162,11 @@ def _profile_suite_batch_ids(task_root: Path | None) -> set[str]:
 
 
 def _batch_suite_non_official(day_dir: Path) -> bool:
-    suite_path = day_dir / ".console-suite" / "suite.json"
-    if not suite_path.is_file():
-        return False
-    try:
-        doc = json.loads(suite_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return False
-    if not isinstance(doc, dict):
-        return False
-    return str(doc.get("trigger_source") or "").strip() == "profile_suite" or (
-        doc.get("is_official_main") is False
+    doc = _load_suite_meta(day_dir)
+    return (
+        batch_origin(doc)[0] == PLAN_WEEKLY
+        or doc.get("trigger_source") == "profile_suite"
+        or doc.get("is_official_main") is False
     )
 
 
@@ -377,9 +372,14 @@ def _build_batch_summary(
         targets.append(info)
 
     trigger_source = str(suite_meta.get("trigger_source") or "daily")
+    routine_plan, routine_trigger = batch_origin(suite_meta)
     is_sweep = bool(suite_meta.get("is_sweep", False))
     agent_targets = [t for t in targets if t.get("subject_id") == "agent_memory"]
-    if trigger_source == "profile_suite" or suite_meta.get("is_official_main") is False:
+    if (
+        routine_plan == PLAN_WEEKLY
+        or trigger_source == "profile_suite"
+        or suite_meta.get("is_official_main") is False
+    ):
         is_official_main = False
     elif agent_targets:
         is_official_main = all(t.get("is_official_main", True) for t in agent_targets)
@@ -434,7 +434,9 @@ def _build_batch_summary(
     return {
         "batch_id": day_dir.name,
         "date": day_dir.name,
-        "kind": "daily_routine" if is_formal_daily else "custom_suite",
+        "kind": batch_kind(suite_meta, is_formal_daily=is_formal_daily),
+        "routine_plan": routine_plan,
+        "trigger": routine_trigger,
         "active": is_active,
         "can_stop": bool(live_map.get("can_stop", False)) if is_active else False,
         "status": status,

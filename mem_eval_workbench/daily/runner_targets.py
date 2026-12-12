@@ -10,7 +10,7 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
-from mem_eval.common.atomic_io import atomic_write_json
+from mem_eval.common.atomic_io import atomic_write_json, ensure_readable_dir
 from mem_eval.common.hashing import sha256_file
 from mem_eval.engine.lifecycle import (
     PublishSnapshotRequest,
@@ -23,7 +23,7 @@ from mem_eval.engine.lifecycle import (
 from mem_eval_workbench.daily.backend_container import ephemeral_backend
 from mem_eval_workbench.daily.runner_deadlines import ExecutorFn, default_subprocess_exec
 from mem_eval_workbench.daily.runner_index import validate_frozen_dir, validate_run_tag
-from mem_eval_workbench.daily.runtime_config import ensure_readable_dir, with_sut_pythonpath
+from mem_eval_workbench.daily.runtime_config import with_sut_pythonpath
 from mem_eval_workbench.daily.suite_config import REPO_ROOT, SuiteConfig, TargetConfig
 
 

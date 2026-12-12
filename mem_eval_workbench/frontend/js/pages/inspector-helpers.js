@@ -1,6 +1,6 @@
 // Constants, formatting, keyword extraction, highlight, and task entry builders for Memory Inspector.
 import { el } from "../core/dom.js";
-import { percent, statusLabels } from "../core/format.js";
+import { percent, ROUTINE_PLAN_LABELS, routineInfo, statusLabels } from "../core/format.js";
 
 export const SAMPLE_PAGE_SIZE = 25;
 export const QUESTION_PAGE_SIZE = 25;
@@ -158,8 +158,8 @@ function taskKindLabel(t) {
   if (t.id === "mcp") return "MCP 实时";
   if (!t.daily_batch_id) return "单任务";
   if (t.trigger_source === "profile_suite") return t.daily_is_sweep ? "参数扫描" : "对比实验";
-  if (t.trigger_source === "weekly_schedule") return "周例行";
-  if (t.trigger_source === "daily_schedule") return "每日例行";
+  const plan = routineInfo(t).plan;
+  if (plan) return ROUTINE_PLAN_LABELS[plan];
   return "手动例行";
 }
 

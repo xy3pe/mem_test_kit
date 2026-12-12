@@ -201,7 +201,9 @@ def test_build_daily_trend_filters_smoke_fork_profile_suite_and_computes_deltas(
     assert "78.5" in md
     assert "历史重跑与未完成/失败记录归档" in md
 
+    root.chmod(0o700)
     paths = write_daily_trend(trend, root)
+    assert stat.S_IMODE(root.stat().st_mode) == 0o755
     for key in ("json_path", "markdown_path", "html_path"):
         out_file = Path(paths[key])
         assert out_file.is_file()

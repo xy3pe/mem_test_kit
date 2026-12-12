@@ -11,7 +11,7 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Iterable, Iterator, Mapping
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -355,22 +355,12 @@ def merge_local_env_defaults(
     return additions
 
 
-def ensure_readable_dir(path: Path) -> Path:
-    """Create ``path`` if needed and ensure ``0o755`` traversal under strict service umasks."""
-    target = Path(path)
-    target.mkdir(parents=True, exist_ok=True)
-    with suppress(OSError):
-        os.chmod(target, 0o755)
-    return target
-
-
 __all__ = [
     "DAILY_LOCAL_ENV_KEY_POOL_KEYS",
     "DAILY_LOCAL_ENV_PATH_KEYS",
     "SAMPLING_PRESET_FILES",
     "DailyRuntimeConfig",
     "DailyRuntimeOverrides",
-    "ensure_readable_dir",
     "load_bench_local_env",
     "load_daily_runtime_config",
     "merge_local_env_defaults",

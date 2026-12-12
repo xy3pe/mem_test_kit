@@ -15,6 +15,7 @@ from typing import Any
 
 from mem_eval.common.repo_url import short_repo_label
 from mem_eval.common.timefmt import SHANGHAI_TZ
+from mem_eval_workbench.daily.routine_origin import batch_origin
 from mem_eval_workbench.reporting.migrations import is_report_official_main, is_smoke_run
 from mem_eval_workbench.server.services import task_store
 
@@ -486,6 +487,7 @@ def get_daily_run_status(
         else None
     )
     status_val = "running" if active else str(state_dict.get("status") or "idle")
+    routine_plan, routine_trigger = batch_origin(state_dict) if state_dict else ("", "")
     payload: dict[str, Any] = {
         "active": active,
         "status": status_val,
@@ -497,6 +499,8 @@ def get_daily_run_status(
         "elapsed_seconds": elapsed_seconds,
         "triggered_by": state_dict.get("triggered_by", ""),
         "trigger_source": state_dict.get("trigger_source", ""),
+        "routine_plan": routine_plan,
+        "trigger": routine_trigger,
         "deadline_at": deadline_at,
         "remaining_seconds": remaining_seconds,
         "is_official_main": bool(state_dict.get("is_official_main", True)),

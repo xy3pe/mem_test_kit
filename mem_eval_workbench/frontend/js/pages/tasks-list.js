@@ -16,28 +16,28 @@ import {
   renderSuiteRows,
   TASK_STATUS_FILTER_OPTIONS,
 } from "./tasks-list-render.js";
-import { renderSchedulePanel, wireSchedulePanel } from "./tasks-schedule.js";
+import { renderRoutinePanel, routineToggleLabel, wireRoutinePanel } from "./tasks-routines.js";
 
 export async function listPage(gen, query, defaultsP, opts = {}) {
   const main = getMain();
   const fetchFresh = async () => {
-    const [, items, dailyRunsResp, schedStatus] = await Promise.all([
+    const [, items, dailyRunsResp, plansResp] = await Promise.all([
       defaultsP || getDefaults(),
       api("/api/tasks"),
       api("/api/daily/runs").catch((err) => {
         if (err?.name === "AbortError") throw err;
         return { runs: [], active: null };
       }),
-      api("/api/daily/schedule").catch((err) => {
+      api("/api/routine-plans").catch((err) => {
         if (err?.name === "AbortError") throw err;
         return null;
       }),
     ]);
-    return { items, dailyRunsResp, schedStatus };
+    return { items, dailyRunsResp, plansResp };
   };
   let bundle = opts.prefetched || null;
   let usedCacheSig = null;
-  if (!bundle && !opts.fresh && state.settings) {
+  if (!bundle && !query && !opts.fresh && state.settings) {
     const cached = readViewCache("tasks");
     if (cached) { bundle = cached.value; usedCacheSig = cached.sig; }
   }
@@ -46,7 +46,7 @@ export async function listPage(gen, query, defaultsP, opts = {}) {
     if (gen !== state.generation) return;
     writeViewCache("tasks", bundle);
   }
-  const { items, dailyRunsResp, schedStatus } = bundle;
+  const { items, dailyRunsResp, plansResp } = bundle;
   if (gen !== state.generation) return;
   const dailyRuns = dailyRunsResp?.runs || [];
   const liveStatus = dailyRunsResp?.active || null;
@@ -63,37 +63,13 @@ export async function listPage(gen, query, defaultsP, opts = {}) {
     state.selectedReports.clear();
   }
 
-  const availTargets = liveStatus?.available_targets || schedStatus?.available_targets || [];
-  const samplingPresets = liveStatus?.sampling_presets || schedStatus?.sampling_presets || [
-    { id: "daily_1152", label: "1152 题正式日评" },
-    { id: "daily_862", label: "862 题旧版日评" },
-    { id: "daily_422", label: "422 题旧版日评" },
-    { id: "smoke_8", label: "8 题快速冒烟" },
-  ];
-  const recentSources = liveStatus?.recent_sources || schedStatus?.recent_sources || [];
-  const defaultRepo = liveStatus?.default_repo_url || schedStatus?.default_repo_url || "https://gitcode.com/openJiuwen/agent-memory.git";
-  const defaultRef = liveStatus?.default_ref || schedStatus?.default_ref || "mem2.0";
-  const defaultDeadline = liveStatus?.default_deadline_at || schedStatus?.default_deadline_at || "08:00";
-
+  const availTargets = liveStatus?.available_targets || plansResp?.available_targets || [];
   const params = new URLSearchParams(query || "");
   const openInitially = params.get("schedule") === "1" || params.get("trigger") === "1";
-  const sched = schedStatus || {
-    enabled: false, trigger_at: "00:00", deadline_at: defaultDeadline,
-    targets: availTargets.filter((t) => t.enabled).map((t) => t.id),
-    sampling_preset: "daily_1152", sut_mode: "branch", sut_repo: defaultRepo, sut_ref: defaultRef,
-    update_kit: true, update_competitors: true,
-  };
+  const routinePanelHtml = renderRoutinePanel({ plansResp, availTargets, liveStatus, openInitially });
 
-  const schedulePanelHtml = renderSchedulePanel({
-    sched, availTargets, samplingPresets, recentSources,
-    defaultRepo, defaultRef, defaultDeadline, liveStatus, openInitially,
-  });
-  const schedBtnLabel = sched.enabled
-    ? `<i class="sched-dot on" aria-hidden="true"></i>例行调度 · ${escapeHTML(sched.trigger_at || "00:00")}`
-    : `<i class="sched-dot" aria-hidden="true"></i>例行调度 · 未开启`;
-
-  const routineCount = dailyRuns.filter((b) => b.trigger_source !== "profile_suite").length;
-  const comparisonCount = dailyRuns.filter((b) => b.trigger_source === "profile_suite").length;
+  const kindCounts = { daily_routine: 0, weekly_routine: 0, custom_suite: 0, comparison: 0 };
+  for (const b of dailyRuns) kindCounts[b.kind] = (kindCounts[b.kind] || 0) + 1;
   const singleCount = standaloneTasks.length;
   const totalExecCount = dailyRuns.length + singleCount;
   const runningExecCount =
@@ -107,20 +83,25 @@ export async function listPage(gen, query, defaultsP, opts = {}) {
     .map(([k, v]) => opt(k, v, state.taskFilter.s))
     .join("");
 
+  const kindPill = (kind, label, count) =>
+    `<button type="button" data-kind="${kind}" aria-pressed="${state.taskFilter.kind === kind}">${label}<span class="pill-count">${count}</span></button>`;
+
   main.innerHTML =
     header(
       "任务管理",
-      "统一管理每日例行、对比实验、单任务评测与跨报告配对 Diff。",
-      `<button type="button" id="daily-schedule-toggle">${schedBtnLabel}</button>` + btn("#/launch", "+ 发起评测", true),
+      "统一管理每日例行、周例行、对比实验、单任务评测与跨报告配对 Diff。",
+      `<button type="button" id="routine-panel-toggle" aria-controls="routine-panel" aria-expanded="${openInitially}">${routineToggleLabel(plansResp)}</button>` + btn("#/launch", "+ 发起评测", true),
     ) +
-    schedulePanelHtml +
+    routinePanelHtml +
     `<div class="metrics">${metric("执行记录", totalExecCount)}${metric("运行中", runningExecCount)}${metric("已完成", completedExecCount)}${metric("可对比报告", availableDiffKeys.size)}</div>
      <section class="panel"><div class="tasks-panel-head">
        <div class="kind-pills" role="group" aria-label="按类型筛选">
-         <button type="button" data-kind="all" aria-pressed="${state.taskFilter.kind === "all"}">全部<span class="pill-count">${totalExecCount}</span></button>
-         <button type="button" data-kind="daily_routine" aria-pressed="${state.taskFilter.kind === "daily_routine"}">每日例行<span class="pill-count">${routineCount}</span></button>
-         <button type="button" data-kind="comparison" aria-pressed="${state.taskFilter.kind === "comparison"}">对比实验<span class="pill-count">${comparisonCount}</span></button>
-         <button type="button" data-kind="single" aria-pressed="${state.taskFilter.kind === "single"}">单任务<span class="pill-count">${singleCount}</span></button>
+         ${kindPill("all", "全部", totalExecCount)}
+         ${kindPill("daily_routine", "每日例行", kindCounts.daily_routine)}
+         ${kindPill("weekly_routine", "周例行", kindCounts.weekly_routine)}
+         ${kindPill("custom_suite", "手动例行", kindCounts.custom_suite)}
+         ${kindPill("comparison", "对比实验", kindCounts.comparison)}
+         ${kindPill("single", "单任务", singleCount)}
        </div>
        <div class="toolbar">
          <input type="search" aria-label="搜索任务或批次" placeholder="搜索批次、名称、分支或模型" value="${escapeHTML(state.taskFilter.q)}">
@@ -148,7 +129,7 @@ export async function listPage(gen, query, defaultsP, opts = {}) {
   const hideFailedBtn = main.querySelector("#toggle-hide-failed");
   const search = main.querySelector('input[type="search"]');
   const statusSel = main.querySelector("#filter-status");
-  const { schedPanel } = wireSchedulePanel(main, { sched, availTargets, defaultRepo, defaultRef });
+  const { panel: schedPanel } = wireRoutinePanel(main, { plansResp, availTargets });
 
   function syncSelection() {
     const keys = [...state.selectedReports];
@@ -177,10 +158,9 @@ export async function listPage(gen, query, defaultsP, opts = {}) {
     const q = state.taskFilter.q.trim().toLowerCase();
     const hideFailed = Boolean(state.taskFilter.hideFailed);
     const combined = [];
+    const kindFilter = state.taskFilter.kind;
     for (const b of dailyRuns) {
-      if (state.taskFilter.kind === "single") continue;
-      if (state.taskFilter.kind === "daily_routine" && b.trigger_source === "profile_suite") continue;
-      if (state.taskFilter.kind === "comparison" && b.trigger_source !== "profile_suite") continue;
+      if (kindFilter !== "all" && b.kind !== kindFilter) continue;
       if (state.taskFilter.s && b.status !== state.taskFilter.s) continue;
       if (hideFailed && b.status === "failed") continue;
       if (q) {
@@ -190,7 +170,7 @@ export async function listPage(gen, query, defaultsP, opts = {}) {
       combined.push({ type: "suite", sortMs: b.active ? Number.MAX_SAFE_INTEGER : parseBatchOrIsoMs(b.started_at || b.batch_id), data: b });
     }
     for (const t of standaloneTasks) {
-      if (state.taskFilter.kind === "daily_routine" || state.taskFilter.kind === "comparison") continue;
+      if (kindFilter !== "all" && kindFilter !== "single") continue;
       if (state.taskFilter.s && t.status !== state.taskFilter.s) continue;
       if (hideFailed && t.status === "failed") continue;
       if (q && !`${t.id} ${t.config.name} ${t.config.model} ${t.config.sut_source?.ref || ""}`.toLowerCase().includes(q)) continue;
@@ -349,10 +329,11 @@ export async function listPage(gen, query, defaultsP, opts = {}) {
       const nextEntry = writeViewCache("tasks", freshBundle);
       if (nextEntry.sig === usedCacheSig) return;
       const focused = document.activeElement;
-      if (!schedPanel.hidden || (focused && main.contains(focused) && focused.matches("input, select, textarea"))) return;
+      const editingPlan = !schedPanel.hidden && schedPanel.querySelector("form:not([hidden])");
+      if (editingPlan || (focused && main.contains(focused) && focused.matches("input, select, textarea"))) return;
       const y = window.scrollY;
       clearScheduledPoll(); stopLiveClockTicker();
-      listPage(gen, query, defaultsP, { prefetched: freshBundle, fresh: true }).then(() => { if (gen === state.generation) window.scrollTo(0, y); });
+      listPage(gen, schedPanel.hidden ? "" : "schedule=1", defaultsP, { prefetched: freshBundle, fresh: true }).then(() => { if (gen === state.generation) window.scrollTo(0, y); });
     }).catch(() => {});
   }
   if (runningExecCount > 0) {

@@ -15,6 +15,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.middleware.gzip import GZipMiddleware
 
 from mem_eval.sut.explorer_backends import local_url
+from mem_eval_workbench.daily.routine_origin import TRIGGER_SCHEDULE
 from mem_eval_workbench.server.config import WorkbenchConfig
 from mem_eval_workbench.server.errors import register_exception_handlers
 from mem_eval_workbench.server.middleware import (
@@ -28,13 +29,14 @@ from mem_eval_workbench.server.routes import (
     health,
     ops,
     profiles,
+    routines,
     storage,
     tasks,
 )
 from mem_eval_workbench.server.routes.deps import WorkbenchState, etag_response, get_workbench
 from mem_eval_workbench.server.services import (
-    daily_schedule,
     daily_trigger_service,
+    routine_plans,
     task_service,
 )
 
@@ -228,19 +230,20 @@ def create_app(config: WorkbenchConfig) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-        scheduler: daily_schedule.DailyScheduler | None = None
+        scheduler: routine_plans.RoutineScheduler | None = None
         if config.enable_scheduler:
-            scheduler = daily_schedule.DailyScheduler(
+            scheduler = routine_plans.RoutineScheduler(
                 state.daily_reports,
-                lambda cfg: daily_trigger_service.start_daily_run(
+                lambda plan_id, payload: daily_trigger_service.start_daily_run(
                     state.daily_reports,
-                    cfg,
+                    payload,
                     daily_trigger_service.DailyRunLaunchContext(
                         bench=state.bench,
                         kit=state.kit_root,
                         sut=state.sut,
                         triggered_by="scheduler",
-                        trigger_source=cfg["trigger_source"],
+                        routine_plan=plan_id,
+                        trigger=TRIGGER_SCHEDULE,
                         credential=state.credential,
                     ),
                 ),
@@ -269,5 +272,6 @@ def create_app(config: WorkbenchConfig) -> FastAPI:
     app.include_router(storage.router)
     app.include_router(tasks.router)
     app.include_router(daily.router)
+    app.include_router(routines.router)
     _register_frontend_routes(app, _build_frontend_snapshot(state.frontend_dir))
     return app

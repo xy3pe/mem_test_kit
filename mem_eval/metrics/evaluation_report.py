@@ -221,8 +221,8 @@ def write_evaluation_report(
     markdown_bytes = render_evaluation_markdown(report).encode("utf-8")
     json_path = root / "report.json"
     markdown_path = root / "report.md"
-    atomic_write_bytes(json_path, json_bytes)
-    atomic_write_bytes(markdown_path, markdown_bytes)
+    atomic_write_bytes(json_path, json_bytes, mode=0o644)
+    atomic_write_bytes(markdown_path, markdown_bytes, mode=0o644)
     return {
         "json_path": str(json_path.resolve()),
         "json_sha256": sha256_bytes(json_bytes),

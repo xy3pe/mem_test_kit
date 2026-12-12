@@ -151,12 +151,14 @@ def test_daily_cli_run_env_defaults_flags_and_packaging_checks(tmp_path: Path, m
     assert "explorer/js/*.js" in fe_data
     assert "explorer/styles/*.css" in fe_data
 
-    unit_text = (repo_root / "deploy" / "systemd" / "mem-eval-daily.service").read_text(
+    unit_text = (repo_root / "deploy" / "systemd" / "mem-eval-workbench.service").read_text(
         encoding="utf-8"
     )
     assert "--bench" in unit_text
     assert "--sut" in unit_text
-    assert "--reports-root" in unit_text
+    assert "--daily-reports" in unit_text
+    assert "UMask=0022" in unit_text
+    assert "--no-scheduler" not in unit_text
 
 
 def test_daily_cli_run_scopes_env_overrides_across_consecutive_calls(

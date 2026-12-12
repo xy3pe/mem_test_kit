@@ -88,8 +88,16 @@ git config core.hooksPath .githooks
 
 详细架构与规范请阅读 [AGENTS.md](AGENTS.md)、[全景工程整改设计方案](docs/architecture/engineering-overhaul-design.md) 与 [编码与工程规范](docs/architecture/coding-standards.md)。
 
-### 例行评测时间
+### 例行计划和手动补跑
 
-工作台按上海时区调度。启用例行调度后，周一至周五按设置的日评时间运行，周六、周日跳过。每周六 00:00 另启 LoCoMo Refined 全量周评，使用相同的评测目标和 SUT 版本设置，覆盖 v1.0.0 的 1,382 题、10 段完整对话。周评单独生成批次，不计入正式日评趋势，也不套用工作台设置的日评截止时间。
+在工作台「任务管理 → 例行计划」中，工作日日评和 LoCoMo 周评可分别设置定时开关、触发与截止时间、目标和 SUT 来源。时间均按上海时区计算，新安装默认关闭定时。
 
-采用独立 systemd 调度的部署可使用 `mem-eval-daily.timer` 和 `mem-eval-weekly-locomo.timer`。周评报告写入 `weekly-locomo-reports/`。每套部署只需选择工作台或 systemd 一种调度方式。
+| 计划 ID | 定时日期 | 默认触发时间 | 默认截止时间 | 默认题集 |
+| --- | --- | --- | --- | --- |
+| `daily` | 周一至周五 | 00:00 | 08:00 | 正式日评 1,152 题 |
+| `weekly_locomo` | 周六 | 00:00 | 不限时 | LoCoMo Refined 全量 1,382 题、10 段完整对话 |
+
+- 「立即运行」使用已保存的配置。只补跑部分目标时，点「编辑 / 补跑」，勾选目标后点「仅运行本次」。两种操作都保留计划归属，记录为手动触发，不占用当天的定时记录，也不发送定时飞书报告。周评独立成批，不计入正式日评趋势。
+- `GET /api/routine-plans` 返回两个计划和可选目标。`POST /api/routine-plans/{plan_id}` 保存计划，`POST /api/routine-plans/{plan_id}/run` 按已保存的配置立即运行。`POST /api/daily/runs` 可传入 `{"routine_plan":"weekly_locomo","targets":["agent_memory__baseline_top50"]}` 单次补跑。不传 `routine_plan` 时按自定义手动批次处理。
+- 工作台用内置调度线程统一触发，`--no-scheduler` 可关闭线程。迁移部署时请先核对并停用已有的独立 systemd 计时器或 cron 任务，避免重复运行。旧版 `.daily-schedule.json` 首次加载时转换为报告根目录下的 `.routine-plans.json`，保留原文件和两套触发历史。新文件存在时只读取新文件。
+- 可公开读取的报告目录使用 `0755`，报告文件使用 `0644`。计划和触发状态文件保持私有。此设置适用于新生成的报告，不会批量重写历史报告。

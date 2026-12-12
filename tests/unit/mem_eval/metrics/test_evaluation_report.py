@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import stat
 from dataclasses import replace
 from pathlib import Path
 
@@ -204,6 +205,8 @@ def test_fractional_beam_scores_and_report_writer(tmp_path: Path) -> None:
     assert "QA pass" not in markdown
 
     written = write_evaluation_report(report, tmp_path)
+    for key in ("json_path", "markdown_path"):
+        assert stat.S_IMODE(Path(written[key]).stat().st_mode) == 0o644
     assert json.loads(Path(written["json_path"]).read_text(encoding="utf-8"))["query_count"] == 1
     assert "Canonical Memory Evaluation Report" in Path(written["markdown_path"]).read_text(
         encoding="utf-8"

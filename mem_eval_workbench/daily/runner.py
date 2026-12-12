@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from mem_eval.common.atomic_io import ensure_readable_dir
 from mem_eval.storage.profile_yaml import read_snapshot, write_once
 from mem_eval_workbench.daily.retention import prune_reports_root
 from mem_eval_workbench.daily.runner_deadlines import (
@@ -44,7 +45,6 @@ from mem_eval_workbench.daily.runner_targets import (
     execute_agent_memory_target,
     execute_competitor_target,
 )
-from mem_eval_workbench.daily.runtime_config import ensure_readable_dir
 from mem_eval_workbench.daily.suite_config import SuiteConfig, TargetConfig
 from mem_eval_workbench.reporting.daily_report import generate_report_for_run
 from mem_eval_workbench.reporting.summary import generate_daily_summary

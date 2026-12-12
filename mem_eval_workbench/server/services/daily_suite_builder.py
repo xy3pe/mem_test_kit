@@ -46,6 +46,57 @@ class ProfileSuiteLaunchSpec:
     allow_local_sut: bool = False
 
 
+def available_daily_targets(
+    kit: Path,
+    *,
+    task_root: Path | None = None,
+) -> list[dict[str, Any]]:
+    """Combine SystemProfile routine targets with fallback daily_suite.yml targets."""
+    targets: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    if task_root is not None:
+        for prof in sp_svc.list_system_profiles(task_root, kit=kit, routine_only=True):
+            tid = str(prof.get("routine_target_id") or prof["id"])
+            if tid in seen:
+                continue
+            seen.add(tid)
+            targets.append(
+                {
+                    "id": tid,
+                    "name": prof["name"],
+                    "subject_id": prof["subject_id"],
+                    "subject_name": prof["subject_id"],
+                    "config_group": prof.get("routine_config_group") or prof["id"],
+                    "description": prof.get("description") or prof["name"],
+                    "enabled": True,
+                    "profile_id": prof["id"],
+                }
+            )
+    if targets:
+        return targets
+    suite_path = locate_daily_suite_path(kit)
+    if suite_path.is_file():
+        doc = yaml.safe_load(suite_path.read_text(encoding="utf-8")) or {}
+        for item in doc.get("targets") or []:
+            tid = str(item.get("id") or "")
+            if not tid or tid in seen:
+                continue
+            seen.add(tid)
+            targets.append(
+                {
+                    "id": tid,
+                    "name": str(item.get("description") or tid),
+                    "subject_id": str(item.get("subject_id") or ""),
+                    "subject_name": str(item.get("subject_name") or item.get("subject_id") or ""),
+                    "config_group": str(item.get("config_group") or ""),
+                    "description": str(item.get("description") or tid),
+                    "enabled": bool(item.get("enabled", True)),
+                    "profile_id": "",
+                }
+            )
+    return targets
+
+
 def _load_template_target(kit: Path, subject: str) -> dict[str, Any]:
     suite_path = locate_daily_suite_path(kit)
     if not suite_path.is_file():

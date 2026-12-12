@@ -167,6 +167,18 @@ class FeishuReportWebhookTests(unittest.TestCase):
         self.assertEqual(self.post(self.event), 204)
         self.send.assert_not_called()
 
+    def test_manual_weekly_and_unknown_origins_do_not_notify(self) -> None:
+        weekly = {"routine_plan": "weekly_locomo", "trigger": "manual"}
+        for meta in ({}, {"trigger_source": "daily"}, weekly, {"trigger": "schedule"}):
+            self.suite.write_text(json.dumps(meta))
+            self.assertEqual(self.post(self.event), 204)
+        self.send.assert_not_called()
+        self.suite.write_text(json.dumps(weekly | {"trigger": "schedule"}))
+        self.send.return_value = io.BytesIO(b'{"code":0}')
+        self.assertEqual(self.post(self.event), 204)
+        post = json.loads(self.send.call_args.args[0].data)["content"]["post"]["zh_cn"]
+        self.assertIn("LoCoMo 周评", post["title"])
+
     def test_rejected_or_invalid_receipt_is_not_success(self) -> None:
         for receipt in (b'{"code":19024}', b'{"code":false}', b"{}", b"not JSON"):
             with self.subTest(receipt=receipt):

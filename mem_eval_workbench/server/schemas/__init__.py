@@ -12,8 +12,8 @@ from mem_eval_workbench.server.schemas.common import (
 from mem_eval_workbench.server.schemas.daily import (
     DailyRunDeleteRequest,
     DailyRunStartRequest,
-    DailyScheduleSaveRequest,
     ResolveRefRequest,
+    RoutinePlanSaveRequest,
 )
 from mem_eval_workbench.server.schemas.eval_sets import (
     EvalSetCreateRequest,
@@ -50,7 +50,7 @@ __all__ = [
     "CanonicalResolveRequest",
     "DailyRunDeleteRequest",
     "DailyRunStartRequest",
-    "DailyScheduleSaveRequest",
+    "RoutinePlanSaveRequest",
     "DeleteResponse",
     "ErrorDetail",
     "ErrorEnvelope",

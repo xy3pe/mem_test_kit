@@ -1,4 +1,4 @@
-"""Unit tests for daily_index, daily_live, and daily_schedule services."""
+"""Unit tests for daily_index, daily_live, and routine_plans services."""
 
 from __future__ import annotations
 
@@ -10,7 +10,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from mem_eval_workbench.server.services import daily_index, daily_live, daily_schedule
+from mem_eval_workbench.server.errors import ConflictError
+from mem_eval_workbench.server.services import daily_index, daily_live, routine_plans
 
 
 def _write_report(run_dir: Path, overrides: dict | None = None) -> None:
@@ -219,12 +220,13 @@ def test_daily_index_and_live_ui_payload_parity(tmp_path: Path) -> None:
     )
 
 
-def test_daily_schedule_crud_next_trigger_and_once_per_day_tick(tmp_path: Path) -> None:
+def test_routine_plans_crud_next_trigger_and_once_per_day_tick(tmp_path: Path) -> None:
     reports = tmp_path / "reports"
     reports.mkdir()
     targets = [{"id": "agent_memory__baseline_top50", "enabled": True}]
-    saved = daily_schedule.save_daily_schedule(
+    saved = routine_plans.save_routine_plan(
         reports,
+        "daily",
         {
             "enabled": True,
             "trigger_at": "02:30",
@@ -240,66 +242,34 @@ def test_daily_schedule_crud_next_trigger_and_once_per_day_tick(tmp_path: Path) 
 
     tz = ZoneInfo("Asia/Shanghai")
     before = datetime(2026, 4, 9, 1, 0, tzinfo=tz)
-    nxt = daily_schedule.compute_next_trigger(saved, now_dt=before)
+    nxt = routine_plans.compute_next_trigger(saved, routine_plans.plan_spec("daily"), now_dt=before)
     assert nxt == "2026-04-09T02:30:00+08:00"
 
     fired: list[dict] = []
 
-    def fake_trigger(cfg: dict) -> dict:
+    def fake_trigger(plan_id: str, cfg: dict) -> dict:
+        assert plan_id == "daily"
         fired.append(dict(cfg))
         return {"batch_id": "2026-04-09"}
 
-    assert (
-        daily_schedule.check_and_run_scheduled_daily(
-            reports, trigger_fn=fake_trigger, now_dt=before
-        )
-        is None
-    )
-    # Past misfire_grace_minutes (15m) must NOT fire hours later on server restart.
-    too_late = datetime(2026, 4, 9, 10, 19, tzinfo=tz)
-    assert (
-        daily_schedule.check_and_run_scheduled_daily(
-            reports, trigger_fn=fake_trigger, now_dt=too_late
-        )
-        is None
-    )
-    assert len(fired) == 0
+    def tick(at: datetime) -> dict:
+        return routine_plans.check_and_run_due_plans(reports, trigger_fn=fake_trigger, now_dt=at)
 
-    within_grace = datetime(2026, 4, 9, 2, 35, tzinfo=tz)
-    first = daily_schedule.check_and_run_scheduled_daily(
-        reports, trigger_fn=fake_trigger, now_dt=within_grace
-    )
-    assert first == {"batch_id": "2026-04-09"}
+    assert not tick(before)
+    assert not tick(before.replace(hour=10, minute=19))  # outside the 15-minute grace period
+    within_grace = before.replace(hour=2, minute=35)
+    assert tick(within_grace) == {"daily": {"batch_id": "2026-04-09"}}
+    assert not tick(within_grace)
     assert len(fired) == 1
-    # Second tick same day must not re-fire.
-    assert (
-        daily_schedule.check_and_run_scheduled_daily(
-            reports, trigger_fn=fake_trigger, now_dt=within_grace
-        )
-        is None
-    )
-
-    # Also verify pre-existing last_triggered_date prevents re-triggering on next day restart.
-    sched_path = reports / daily_schedule.SCHEDULE_FILENAME
-    raw_sched = json.loads(sched_path.read_text(encoding="utf-8"))
-    raw_sched["last_trigger_date"] = ""
-    raw_sched["last_triggered_date"] = "2026-04-10"
-    sched_path.write_text(json.dumps(raw_sched), encoding="utf-8")
-    next_day = datetime(2026, 4, 10, 2, 35, tzinfo=tz)
-    assert (
-        daily_schedule.check_and_run_scheduled_daily(
-            reports, trigger_fn=fake_trigger, now_dt=next_day
-        )
-        is None
-    )
-
-    daily_schedule.sync_schedule_routine_targets(
+    routine_plans.sync_routine_targets(
         reports,
         added_target_id="agent_memory__extra",
         removed_target_id="agent_memory__baseline_top50",
     )
-    reloaded = daily_schedule.get_daily_schedule(reports)
-    assert reloaded["targets"] == ["agent_memory__extra"]
+    reloaded = routine_plans.load_plans(reports)
+    assert reloaded["daily"]["targets"] == ["agent_memory__extra"]
+    assert reloaded["daily"]["last_triggered_date"] == "2026-04-09"
+    assert not reloaded["weekly_locomo"]["enabled"]
 
 
 def test_daily_index_reads_suite_index_failed_status_and_elapsed_timing(tmp_path: Path) -> None:
@@ -407,51 +377,119 @@ def test_daily_index_marks_mixed_succeeded_and_failed_targets_as_partial(tmp_pat
     assert detail["total_targets"] == 2
 
 
-def test_weekday_and_saturday_schedules_share_targets_and_keep_separate_history(
-    tmp_path: Path,
-) -> None:
-    tz = ZoneInfo("Asia/Shanghai")
-    friday = datetime(2026, 12, 11, tzinfo=tz)
-    saturday = datetime(2026, 12, 12, tzinfo=tz)
-    sunday = datetime(2026, 12, 13, tzinfo=tz)
-    cfg = {"enabled": True, "targets": ["baseline"], "trigger_at": "00:00", "deadline_at": "08:00"}
-    (tmp_path / daily_schedule.SCHEDULE_FILENAME).write_text(json.dumps(cfg))
+def test_migrate_shared_schedule_and_preserve_independent_histories(tmp_path: Path) -> None:
+    friday = datetime(2026, 12, 11, tzinfo=ZoneInfo("Asia/Shanghai"))
+    saturday = friday.replace(day=12)
+    legacy = tmp_path / routine_plans.LEGACY_SCHEDULE_FILENAME
+    original = json.dumps(
+        {
+            "enabled": True,
+            "targets": ["baseline"],
+            "trigger_at": "00:00",
+            "deadline_at": "08:00",
+            "last_trigger_date": "2026-12-10",
+            "weekly_history": {"last_triggered_date": "2026-12-05", "last_batch_id": "previous"},
+        }
+    )
+    legacy.write_text(original)
+    plans = routine_plans.load_plans(tmp_path)
+    assert plans["weekly_locomo"]["last_batch_id"] == "previous"
+    assert plans["daily"]["last_triggered_date"] == "2026-12-10"
+    assert legacy.read_text() == original
     calls = []
 
-    def launch(payload):
-        calls.append(payload)
+    def launch(plan_id, payload):
+        calls.append((plan_id, payload))
         return {"batch_id": str(len(calls))}
 
-    def tick(at, weekly=False):
-        return daily_schedule.check_and_run_scheduled_daily(
-            tmp_path, trigger_fn=launch, now_dt=at, weekly=weekly
-        )
+    def tick(at):
+        return routine_plans.check_and_run_due_plans(tmp_path, trigger_fn=launch, now_dt=at)
 
-    assert tick(friday) == {"batch_id": "1"}
-    assert tick(friday.replace(hour=20), weekly=True) is None
-    friday_night = friday.replace(hour=23, minute=59)
-    assert tick(friday_night, weekly=True) is None
-    weekly = daily_schedule.get_daily_schedule(tmp_path)["weekly"]
-    assert daily_schedule.compute_next_trigger(
-        weekly, now_dt=friday_night, weekdays=daily_schedule.SATURDAY
+    assert not tick(friday.replace(day=10))
+    assert tick(friday) == {"daily": {"batch_id": "1"}}
+    assert not tick(friday.replace(hour=23, minute=59))
+    spec = routine_plans.plan_spec("weekly_locomo")
+    assert routine_plans.compute_next_trigger(
+        plans["weekly_locomo"], spec, now_dt=friday
     ) == saturday.isoformat(timespec="seconds")
-    assert tick(saturday) is None
-    assert tick(saturday, weekly=True) == {"batch_id": "2"}
-    assert tick(saturday, weekly=True) is None
-    assert tick(sunday) is None
-    assert tick(sunday, weekly=True) is None
-    assert [c["trigger_source"] for c in calls] == ["daily_schedule", "weekly_schedule"]
-    assert calls[1]["sampling_preset"] == "locomo_refined_full"
-    assert calls[1]["targets"] == ["baseline"]
-    assert calls[1]["is_official_main"] is False
-    assert calls[1]["deadline_at"] == ""
-    saved = daily_schedule.get_daily_schedule(tmp_path)
-    assert saved["last_batch_id"] == "1"
-    assert saved["weekly"]["last_batch_id"] == "2"
-    assert daily_schedule.compute_next_trigger(saved, now_dt=friday) == "2026-12-14T00:00:00+08:00"
+    assert tick(saturday) == {"weekly_locomo": {"batch_id": "2"}}
+    assert not tick(saturday)
+    assert not tick(saturday.replace(day=13))
+    assert calls[0][1]["deadline_at"] == "08:00"
+    weekly = calls[1][1]
+    assert weekly["sampling_preset"] == "locomo_refined_full"
+    assert weekly["targets"] == ["baseline"]
+    assert weekly["is_official_main"] is False
+    assert weekly["deadline_at"] == ""
+    routine_plans.save_routine_plan(
+        tmp_path, "weekly_locomo", {"enabled": True, "targets": ["other"]}
+    )
+    saved = routine_plans.load_plans(tmp_path)
+    assert saved["daily"]["last_batch_id"] == "1"
+    assert saved["daily"]["targets"] == ["baseline"]
+    assert saved["weekly_locomo"]["last_batch_id"] == "2"
+    assert saved["weekly_locomo"]["targets"] == ["other"]
     assert (
-        daily_schedule.compute_next_trigger(
-            saved["weekly"], now_dt=saturday, weekdays=daily_schedule.SATURDAY
+        routine_plans.compute_next_trigger(
+            saved["daily"], routine_plans.plan_spec("daily"), now_dt=friday
         )
+        == "2026-12-14T00:00:00+08:00"
+    )
+    assert (
+        routine_plans.compute_next_trigger(saved["weekly_locomo"], spec, now_dt=saturday)
         == "2026-12-19T00:00:00+08:00"
     )
+
+
+def test_invalid_plan_file_never_reactivates_legacy_schedule(tmp_path: Path) -> None:
+    (tmp_path / routine_plans.LEGACY_SCHEDULE_FILENAME).write_text(
+        '{"enabled":true,"targets":["baseline"]}'
+    )
+    plans = tmp_path / routine_plans.PLANS_FILENAME
+    plans.write_text("{")
+    with pytest.raises(ValueError):
+        routine_plans.load_plans(tmp_path)
+    assert plans.read_text() == "{"
+
+
+def test_removed_last_target_cannot_start_all_targets(tmp_path: Path) -> None:
+    routine_plans.save_routine_plan(tmp_path, "daily", {"enabled": True, "targets": ["only"]})
+    routine_plans.sync_routine_targets(tmp_path, removed_target_id="only")
+    assert routine_plans.load_plans(tmp_path)["daily"]["enabled"] is False
+
+
+def test_busy_saturday_records_only_one_attempt(tmp_path: Path) -> None:
+    saturday = datetime(2026, 12, 12, 1, 30, tzinfo=ZoneInfo("Asia/Shanghai"))
+    routine_plans.save_routine_plan(
+        tmp_path, "weekly_locomo", {"enabled": True, "trigger_at": "01:30", "targets": ["baseline"]}
+    )
+
+    def busy(plan_id, payload):
+        assert plan_id == "weekly_locomo"
+        assert payload["targets"] == ["baseline"]
+        raise ConflictError("busy")
+
+    fired = routine_plans.check_and_run_due_plans(tmp_path, trigger_fn=busy, now_dt=saturday)
+    assert fired["weekly_locomo"]["status"] == "skipped_busy"
+    assert not routine_plans.check_and_run_due_plans(tmp_path, trigger_fn=busy, now_dt=saturday)
+    assert not routine_plans.load_plans(tmp_path)["daily"]["last_triggered_at"]
+
+
+@pytest.mark.parametrize(
+    ("source", "kind"),
+    [
+        ("weekly_schedule", "weekly_routine"),
+        ("daily_schedule", "daily_routine"),
+        ("daily_manual", "custom_suite"),
+        ("profile_suite", "comparison"),
+    ],
+)
+def test_legacy_suite_kind_is_read_only(tmp_path: Path, source: str, kind: str) -> None:
+    batch_id = "2026-12-12"
+    path = tmp_path / batch_id / ".console-suite" / "suite.json"
+    path.parent.mkdir(parents=True)
+    raw = json.dumps({"trigger_source": source})
+    path.write_text(raw)
+    detail = daily_index.get_daily_run_detail(tmp_path, batch_id)
+    assert detail["kind"] == kind
+    assert path.read_text() == raw
