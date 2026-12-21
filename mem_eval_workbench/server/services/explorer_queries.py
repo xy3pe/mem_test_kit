@@ -9,11 +9,11 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from mem_eval.engine.launcher.manifest import query_result_path
 from mem_eval_workbench.server.services.explorer_builds import (
     HASH_RE,
     build_dir,
     cached_persisted_units,
+    full_retrieved_contexts,
     read_build_metadata,
     read_build_summary,
     resolve_run_dir,
@@ -28,7 +28,6 @@ from mem_eval_workbench.server.services.explorer_live import (
 LOG_BYTES = 64 * 1024
 _PAGE_DEFAULT = 20
 _PAGE_MAX = 100
-_FULL_CTX_CONTENT_CHARS = 800
 
 
 def _resolve_log_path(folder: Path) -> Path | None:
@@ -374,70 +373,32 @@ def record_list(units: list[dict[str, Any]], payload: Mapping[str, Any]) -> dict
     }
 
 
-@lru_cache(maxsize=2048)
-def _cached_full_contexts(result_str: str, mtime_ns: int, size: int) -> tuple[dict[str, Any], ...]:
-    del mtime_ns, size
-    try:
-        payload = json.loads(Path(result_str).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return ()
-    if not isinstance(payload, Mapping):
-        return ()
-    raw = payload.get("retrieved_contexts")
-    if not isinstance(raw, list):
-        return ()
-    out: list[dict[str, Any]] = []
-    for idx, ctx in enumerate(raw, start=1):
-        if not isinstance(ctx, Mapping):
+def _annotate_evidence_check(
+    raw_check: Any, unit_ids: set[str] | frozenset[str]
+) -> dict[str, Any] | None:
+    if not isinstance(raw_check, Mapping):
+        return None
+    gold_items = raw_check.get("gold_items")
+    if not isinstance(gold_items, list):
+        return dict(raw_check)
+    enriched_items: list[Any] = []
+    for gi in gold_items:
+        if not isinstance(gi, Mapping):
+            enriched_items.append(gi)
             continue
-        out.append(
-            {
-                "rank": ctx.get("rank") if ctx.get("rank") is not None else idx,
-                "unit_id": str(ctx.get("unit_id") or ""),
-                "score": ctx.get("score"),
-                "timestamp": str(ctx.get("timestamp") or ""),
-                "speaker": str(ctx.get("speaker") or ""),
-                "content": str(ctx.get("content") or "")[:_FULL_CTX_CONTENT_CHARS],
-            }
-        )
-    return tuple(out)
-
-
-def _full_retrieved_contexts(run_root: Path, row: Mapping[str, Any]) -> list[dict[str, Any]] | None:
-    qid = str(row.get("query_id") or "").strip()
-    if not qid:
-        return None
-    result_path = run_root / "artifacts" / query_result_path(qid)
-    try:
-        st = result_path.stat()
-    except OSError:
-        return None
-    full = _cached_full_contexts(str(result_path.resolve()), st.st_mtime_ns, st.st_size)
-    if not full:
-        return None
-    raw_k = row.get("top_k")
-    top_k = raw_k if isinstance(raw_k, int) and not isinstance(raw_k, bool) and raw_k > 0 else None
-    sliced = full[:top_k] if top_k is not None else full
-    report_ctxs = row.get("retrieved_contexts")
-    gold_ids: set[str] = set()
-    gold_ranks: set[int] = set()
-    if isinstance(report_ctxs, list):
-        for rctx in report_ctxs:
-            if not isinstance(rctx, Mapping) or not rctx.get("is_gold"):
-                continue
-            uid = str(rctx.get("unit_id") or "")
-            if uid:
-                gold_ids.add(uid)
-            rk = rctx.get("rank")
-            if isinstance(rk, int) and not isinstance(rk, bool):
-                gold_ranks.add(rk)
-    merged: list[dict[str, Any]] = []
-    for ctx in sliced:
-        uid = str(ctx.get("unit_id") or "")
-        rk = ctx.get("rank")
-        is_gold = (uid in gold_ids) or (isinstance(rk, int) and rk in gold_ranks)
-        merged.append({**ctx, "is_gold": is_gold})
-    return merged
+        raw_snips = gi.get("persisted_snippets")
+        if not isinstance(raw_snips, list):
+            enriched_items.append(dict(gi))
+            continue
+        enriched_snips: list[Any] = []
+        for snip in raw_snips:
+            if isinstance(snip, Mapping):
+                uid = str(snip.get("unit_id") or "")
+                enriched_snips.append({**snip, "exists_in_snapshot": bool(uid and uid in unit_ids)})
+            else:
+                enriched_snips.append(snip)
+        enriched_items.append({**gi, "persisted_snippets": enriched_snips})
+    return {**raw_check, "gold_items": enriched_items}
 
 
 def questions_response(
@@ -456,7 +417,7 @@ def questions_response(
         passed = _question_passed(row)
         if not passed:
             failed_count += 1
-        full_ctxs = _full_retrieved_contexts(run_root, row)
+        full_ctxs = full_retrieved_contexts(run_root, row)
         ctxs = full_ctxs if full_ctxs is not None else row.get("retrieved_contexts")
         enriched_ctxs = []
         if isinstance(ctxs, list):
@@ -472,12 +433,15 @@ def questions_response(
             else (row.get("recalled_unit_ids") or [])
         )
         present = [uid for uid in recalled if uid in unit_ids]
+        ev_check = _annotate_evidence_check(row.get("evidence_check"), unit_ids)
         item = {
             **row,
             "passed": passed,
             "failed": not passed,
             "present_unit_ids": present,
         }
+        if ev_check is not None:
+            item["evidence_check"] = ev_check
         if isinstance(ctxs, list):
             item["retrieved_contexts"] = enriched_ctxs
         items.append(item)

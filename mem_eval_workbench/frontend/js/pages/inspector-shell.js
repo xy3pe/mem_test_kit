@@ -32,6 +32,13 @@ export function inspectorShellHtml(initialTask, taskCount) {
         </div>
         <div class="mi-topbar-right">
           <span id="mi-mode-pill" class="mi-mode-pill is-snapshot" title="正在检测存储后端状态">○ 加载中…</span>
+          <details class="mi-export-menu" id="mi-export-menu" hidden>
+            <summary class="btn btn-sm">导出数据 ▾</summary>
+            <div class="mi-export-drop" role="menu">
+              <a id="mi-export-sample" class="mi-export-opt" role="menuitem" download>导出当前样本 JSON</a>
+              <a id="mi-export-task" class="mi-export-opt" role="menuitem" download>导出整次任务 JSON</a>
+            </div>
+          </details>
           <a id="mi-report-link" class="btn btn-sm" target="_blank" rel="noopener noreferrer" hidden>打开完整报告 ↗</a>
         </div>
       </header>
@@ -67,6 +74,7 @@ export function inspectorShellHtml(initialTask, taskCount) {
             <div class="mi-tabs-primary" role="tablist" aria-label="检视视图">
               <button type="button" role="tab" id="mi-tab-questions" data-mi-tab="questions" aria-selected="true">关联题目 <span id="mi-badge-questions" class="mi-tab-badge" hidden></span></button>
               <button type="button" role="tab" id="mi-tab-records" data-mi-tab="records" aria-selected="false">记忆快照 <span id="mi-badge-records" class="mi-tab-badge" hidden></span></button>
+              <button type="button" role="tab" id="mi-tab-writes" data-mi-tab="writes" aria-selected="false">写入明细 <span id="mi-badge-writes" class="mi-tab-badge" hidden></span></button>
               <button type="button" role="tab" id="mi-tab-logs" data-mi-tab="logs" aria-selected="false">执行日志</button>
             </div>
             <div id="mi-diag-slot" class="mi-diag-slot"></div>
@@ -97,16 +105,40 @@ export function queryInspectorDom(main) {
     taskSel: q("#mi-task"), taskPicker: q("#mi-task-picker"), taskTrigger: q("#mi-task-trigger"),
     taskPopover: q("#mi-task-popover"), taskSearch: q("#mi-task-search"), taskFilters: q("#mi-task-filters"),
     taskList: q("#mi-task-list"), modePill: q("#mi-mode-pill"), reportLink: q("#mi-report-link"),
+    exportMenu: q("#mi-export-menu"), exportSample: q("#mi-export-sample"), exportTask: q("#mi-export-task"),
     contextStrip: q("#mi-context-strip"), mcpHost: q("#mi-mcp-host"), bodyEl: q("#mi-body"),
     railModeEl: q("#mi-rail-mode"), railTotal: q("#mi-rail-total"), railQTotal: q("#mi-rail-q-total"),
     railFailedOnly: q("#mi-rail-failed-only"), railFailedBadge: q("#mi-rail-failed-badge"),
     railSearch: q("#mi-rail-search"), railDataset: q("#mi-rail-dataset"), railClear: q("#mi-rail-clear"), railList: q("#mi-rail-list"),
-    railPager: q("#mi-rail-pager"), badgeQ: q("#mi-badge-questions"), badgeR: q("#mi-badge-records"),
+    railPager: q("#mi-rail-pager"), badgeQ: q("#mi-badge-questions"), badgeR: q("#mi-badge-records"), badgeW: q("#mi-badge-writes"),
     diagSlot: q("#mi-diag-slot"), splitEl: q("#mi-split"), listCol: q("#mi-list-col"),
     inspectorCol: q("#mi-inspector-col"), logsPane: q("#mi-logs-pane"), diagPane: q("#mi-diag-pane"),
     logOutput: q("#mi-log-output"), logRange: q("#mi-log-range"), logEarlier: q("#mi-log-earlier"),
     logFollowBtn: q("#mi-log-follow"),
   };
+}
+
+export function syncExportMenu(ctx) {
+  const { dom, st } = ctx;
+  if (!dom.exportMenu) return;
+  const source = dom.taskSel.value;
+  if (!source || source === "mcp") {
+    dom.exportMenu.hidden = true;
+    dom.exportMenu.open = false;
+    return;
+  }
+  dom.exportMenu.hidden = false;
+  const encTask = encodeURIComponent(source);
+  dom.exportTask.href = `/api/explorer/${encTask}/export.json`;
+  if (st.activeStoreId) {
+    dom.exportSample.href = `/api/explorer/${encTask}/stores/${encodeURIComponent(st.activeStoreId)}/export.json`;
+    dom.exportSample.removeAttribute("aria-disabled");
+    dom.exportSample.classList.remove("is-disabled");
+  } else {
+    dom.exportSample.removeAttribute("href");
+    dom.exportSample.setAttribute("aria-disabled", "true");
+    dom.exportSample.classList.add("is-disabled");
+  }
 }
 
 export async function selectStore(ctx, storeId, { wantedQuery = "", wantedUnit = "", wantedTab = "" } = {}) {
@@ -118,9 +150,12 @@ export async function selectStore(ctx, storeId, { wantedQuery = "", wantedUnit =
     activeStoreId: storeId || "", activeScope: null, backendConfig: null, sampleQuestions: null,
     recordData: null, recordQuery: "", recordTier: "", recordOffset: 0, recordScopeMode: "all",
     selectedRecordId: wantedUnit || "", verifyCtx: null, rightUnitContext: null,
+    writeStatus: "all", writeQuery: "", writeOffset: 0, writeData: null, selectedWriteEventId: "", rightWriteUnitId: "",
     qFilter: "all", qSearch: "", qPage: 0, activeQueryId: wantedQuery || "", logPageData: null, followLogs: true,
   });
   dom.logFollowBtn.setAttribute("aria-pressed", "true");
+  if (dom.badgeW) dom.badgeW.hidden = true;
+  syncExportMenu(ctx);
   renderRail(ctx);
   renderContextStrip(ctx);
   syncUrl();
@@ -181,6 +216,7 @@ export async function selectStore(ctx, storeId, { wantedQuery = "", wantedUnit =
     renderContextStrip(ctx);
     if (st.railMode === "questions") renderRail(ctx);
     if (wantedTab === "logs") switchTab("logs");
+    else if (wantedTab === "writes") switchTab("writes", { resetOffset: true, autoSelectFirst: true });
     else if (wantedUnit) {
       st.activeTab = "records";
       updateTabButtons();
@@ -217,12 +253,17 @@ export async function loadTask(ctx, wantedStore, wantedHistory, wantedQuery, wan
     dom.modePill.textContent = "● MCP 实时模式";
     dom.modePill.title = "已连接本机 MCP 运行时";
     dom.reportLink.hidden = true;
+    syncExportMenu(ctx);
     dom.mcpHost.innerHTML = `<iframe class="mi-mcp-frame" title="本机 MCP 记忆检视器" src="/explorer?task=mcp"></iframe>`;
     syncUrl();
     return;
   }
   dom.mcpHost.replaceChildren();
-  Object.assign(st, { allStores: [], allQuestionsIndex: [], allDatasets: [], railPage: 0 });
+  Object.assign(st, {
+    allStores: [], allQuestionsIndex: [], allDatasets: [], railPage: 0,
+    activeStoreId: "", activeScope: null,
+  });
+  syncExportMenu(ctx);
   dom.railSearch.value = "";
   dom.railFailedOnly.checked = false;
   if (dom.railClear) dom.railClear.hidden = true;

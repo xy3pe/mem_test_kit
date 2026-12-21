@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Query, Request, Response
+from fastapi.responses import StreamingResponse
 
 from mem_eval_workbench.server.routes.deps import get_workbench, json_payload_response
 from mem_eval_workbench.server.services import explorer_service
@@ -66,6 +67,40 @@ def post_explorer_mcp_read(
         request.headers.get("Authorization"),
     )
     return json_payload_response(payload, status_code=code)
+
+
+@router.get("/api/explorer/{task_id}/stores/{store_id}/export.json")
+def get_explorer_sample_export(request: Request, task_id: str, store_id: str) -> StreamingResponse:
+    """Stream a single-file JSON export for one history store in ``task_id``."""
+    wb = get_workbench(request)
+    filename, stream = explorer_service.export_task_stream(
+        wb.root, wb.daily_reports, task_id, store_id=store_id
+    )
+    return StreamingResponse(
+        stream,
+        media_type="application/json; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.get("/api/explorer/{task_id}/export.json")
+def get_explorer_task_export(request: Request, task_id: str) -> StreamingResponse:
+    """Stream a single-file JSON export for all samples and questions in ``task_id``."""
+    wb = get_workbench(request)
+    filename, stream = explorer_service.export_task_stream(wb.root, wb.daily_reports, task_id)
+    return StreamingResponse(
+        stream,
+        media_type="application/json; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.get("/api/explorer/{task_id}/stores")
