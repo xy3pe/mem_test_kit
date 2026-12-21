@@ -70,11 +70,20 @@ def post_explorer_mcp_read(
 
 
 @router.get("/api/explorer/{task_id}/stores/{store_id}/export.json")
-def get_explorer_sample_export(request: Request, task_id: str, store_id: str) -> StreamingResponse:
+def get_explorer_sample_export(
+    request: Request,
+    task_id: str,
+    store_id: str,
+    include_observer: bool = Query(default=False),
+) -> StreamingResponse:
     """Stream a single-file JSON export for one history store in ``task_id``."""
     wb = get_workbench(request)
     filename, stream = explorer_service.export_task_stream(
-        wb.root, wb.daily_reports, task_id, store_id=store_id
+        wb.root,
+        wb.daily_reports,
+        task_id,
+        store_id=store_id,
+        include_observer=include_observer,
     )
     return StreamingResponse(
         stream,
@@ -88,10 +97,19 @@ def get_explorer_sample_export(request: Request, task_id: str, store_id: str) ->
 
 
 @router.get("/api/explorer/{task_id}/export.json")
-def get_explorer_task_export(request: Request, task_id: str) -> StreamingResponse:
+def get_explorer_task_export(
+    request: Request,
+    task_id: str,
+    include_observer: bool = Query(default=False),
+) -> StreamingResponse:
     """Stream a single-file JSON export for all samples and questions in ``task_id``."""
     wb = get_workbench(request)
-    filename, stream = explorer_service.export_task_stream(wb.root, wb.daily_reports, task_id)
+    filename, stream = explorer_service.export_task_stream(
+        wb.root,
+        wb.daily_reports,
+        task_id,
+        include_observer=include_observer,
+    )
     return StreamingResponse(
         stream,
         media_type="application/json; charset=utf-8",

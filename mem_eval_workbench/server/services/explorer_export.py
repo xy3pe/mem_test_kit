@@ -16,6 +16,8 @@ from mem_eval_workbench.server.services import explorer_queries as eq
 from mem_eval_workbench.server.services import explorer_writes as ew
 
 _SAFE_FILE_RE = re.compile(r"[^A-Za-z0-9._-]+")
+_OMIT_UNIT_KEYS = frozenset({"scope", "system_metadata", "hierarchy"})
+_COMPACT_SEPS = (",", ":")
 
 
 @dataclass(frozen=True)
@@ -193,12 +195,31 @@ def _index_session_event_ids(key_sessions: Mapping[str, Any]) -> dict[str, list[
     return by_sid
 
 
+def _trim_exported_unit(unit: Mapping[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in unit.items() if k not in _OMIT_UNIT_KEYS}
+
+
+def _observer_summary(observer: Mapping[str, Any]) -> dict[str, Any]:
+    if not observer:
+        return {}
+    out: dict[str, Any] = {}
+    for key in ("schema_version", "extraction_count", "retrieval_count", "stage_count"):
+        if key in observer:
+            out[key] = observer[key]
+    if "extraction_count" not in out and isinstance(observer.get("extractions"), list):
+        out["extraction_count"] = len(observer["extractions"])
+    if "stage_count" not in out and isinstance(observer.get("stages"), list):
+        out["stage_count"] = len(observer["stages"])
+    return out
+
+
 def _build_sample_export(
     folder: Path,
     store_path: Path,
     qrows: tuple[dict[str, Any], ...],
     *,
     expected_run_id: str = "",
+    include_observer: bool = False,
 ) -> dict[str, Any]:
     run_root = eb.resolve_run_dir(folder)
     store_id = store_path.stem
@@ -248,24 +269,27 @@ def _build_sample_export(
         if isinstance(raw_sample, int) and not isinstance(raw_sample, bool)
         else None
     )
+    memory_writes: dict[str, Any] = {
+        "has_raw_history": has_raw,
+        "add_infer": build_doc.get("add_infer"),
+        "seeded_event_count": build_doc.get("seeded_event_count", len(input_events)),
+        "persisted_unit_count": len(units),
+        "failed_add_count": len(failed_list),
+        "failed_adds": failed_list,
+        "input_events": input_events,
+        "key2ids": dict(key2ids),
+        "persisted_units": [_trim_exported_unit(u) for u in units],
+        "observer_summary": _observer_summary(observer),
+    }
+    if include_observer:
+        memory_writes["observer"] = dict(observer)
     return {
         "store_id": store_id,
         "history_id": history_id,
         "sample_id": sample_id,
         "dataset": str(build_doc.get("source_id") or ""),
         "scope": scope,
-        "memory_writes": {
-            "has_raw_history": has_raw,
-            "add_infer": build_doc.get("add_infer"),
-            "seeded_event_count": build_doc.get("seeded_event_count", len(input_events)),
-            "persisted_unit_count": len(units),
-            "failed_add_count": len(failed_list),
-            "failed_adds": failed_list,
-            "input_events": input_events,
-            "key2ids": dict(key2ids),
-            "persisted_units": units,
-            "observer": dict(observer),
-        },
+        "memory_writes": memory_writes,
         "queries": queries,
     }
 
@@ -341,6 +365,7 @@ def build_export_stream(
     task_meta: Mapping[str, Any],
     *,
     store_id: str | None = None,
+    include_observer: bool = False,
 ) -> tuple[str, Iterator[bytes]]:
     """Validate targets upfront and return ``(filename, json_bytes_iterator)``."""
     targets, by_history, unmatched, stats = _collect_summary_and_targets(folder, store_id=store_id)
@@ -350,7 +375,11 @@ def build_export_stream(
         path, hid = targets[0]
         try:
             preloaded_sample = _build_sample_export(
-                folder, path, by_history.get(hid, ()), expected_run_id=expected_run_id
+                folder,
+                path,
+                by_history.get(hid, ()),
+                expected_run_id=expected_run_id,
+                include_observer=include_observer,
             )
         except (OSError, ValueError, KeyError, TypeError) as exc:
             raise FileNotFoundError("历史构建快照不可导出") from exc
@@ -364,30 +393,39 @@ def build_export_stream(
         "schema_version": 1,
         "exported_at": datetime.now(SHANGHAI_TZ).isoformat(timespec="seconds"),
         "export_scope": "sample" if store_id is not None else "task",
+        "include_observer": include_observer,
         "task": _sanitize_task_meta(task_id, task_meta),
         "summary": stats,
     }
 
     def _stream() -> Iterator[bytes]:
-        head_json = json.dumps(header, ensure_ascii=False)
+        head_json = json.dumps(header, ensure_ascii=False, separators=_COMPACT_SEPS)
         yield (head_json[:-1] + ',"samples":[').encode("utf-8")
         if preloaded_sample is not None:
-            yield json.dumps(preloaded_sample, ensure_ascii=False).encode("utf-8")
+            yield json.dumps(preloaded_sample, ensure_ascii=False, separators=_COMPACT_SEPS).encode(
+                "utf-8"
+            )
         else:
             emitted = 0
             for path, hid in targets:
                 try:
                     sample_obj = _build_sample_export(
-                        folder, path, by_history.get(hid, ()), expected_run_id=expected_run_id
+                        folder,
+                        path,
+                        by_history.get(hid, ()),
+                        expected_run_id=expected_run_id,
+                        include_observer=include_observer,
                     )
                 except (OSError, ValueError, KeyError, TypeError):
                     continue
                 if emitted > 0:
                     yield b","
-                yield json.dumps(sample_obj, ensure_ascii=False).encode("utf-8")
+                yield json.dumps(sample_obj, ensure_ascii=False, separators=_COMPACT_SEPS).encode(
+                    "utf-8"
+                )
                 emitted += 1
         yield b'],"unmatched_queries":'
-        yield json.dumps(unmatched, ensure_ascii=False).encode("utf-8")
+        yield json.dumps(unmatched, ensure_ascii=False, separators=_COMPACT_SEPS).encode("utf-8")
         yield b"}"
 
     return filename, _stream()
