@@ -87,6 +87,8 @@ export async function taskDetailPage(id, gen, defaultsP, opts = {}) {
     ? `<a class="btn primary" href="${escapeHTML(t.matched_daily_baseline.diff_url)}" target="_blank" rel="noopener noreferrer" title="对比最新正式日评 ${escapeHTML(t.matched_daily_baseline.date)} ${escapeHTML(t.matched_daily_baseline.config_group)}">对比最新日评 Diff ↗</a>`
     : "";
   const reportBtn = t.has_report ? `<a class="btn" href="${reportUrl(id)}" target="_blank" rel="noopener noreferrer">查看报告 ↗</a>` : "";
+  const exportUrl = `/api/explorer/${encodeURIComponent(id)}/export.json`;
+  const exportBtn = hasStorage(t) ? `<a class="btn" id="export-task-json-btn" href="${exportUrl}" download>导出数据 JSON</a>` : "";
   const storageBtn = hasStorage(t) ? btn(`#/storage?task=${encodeURIComponent(id)}`, "记忆检视") : "";
   const activeBatchId = dailyActive?.batch_id || "";
   const showLiveDaily =
@@ -122,7 +124,8 @@ export async function taskDetailPage(id, gen, defaultsP, opts = {}) {
         (canDeleteTask ? '<button type="button" id="delete-task-btn" class="danger-btn">删除任务</button>' : "") +
         dailyDiffBtn +
         reportBtn +
-        storageBtn,
+        storageBtn +
+        exportBtn,
       "任务详情",
     ) +
     `<div class="metrics">${metric("任务状态", statusLabels[t.status] || t.status)}${metric("执行成功率", percent(countRate(t)))}${metric("评测均分", percent(t.score))}${detailLiveDuration}</div>` +
@@ -136,7 +139,7 @@ export async function taskDetailPage(id, gen, defaultsP, opts = {}) {
        <dt>缓存策略</dt><dd>${Object.entries(cacheLabels).map(([key, label]) => label + (cfg.cache?.[key] ? "开启" : "关闭")).join(" · ")} · ${escapeHTML(cacheScopeLabels[cfg.cache_scope || "isolated"] || cfg.cache_scope)}</dd>
        ${cacheHitParts.length ? `<dt>缓存命中率</dt><dd class="cache-hit-line">${cacheHitParts.join(" ")}${t.status === "running" ? ' <span class="muted">（实时）</span>' : ""}</dd>` : ""}
        ${agent ? `<dt>存储后端</dt><dd>${escapeHTML(backendModeLabels[cfg.backend_mode || "external"] || cfg.backend_mode)}${(cfg.backend_mode || "external") === "external" ? ` · 127.0.0.1（Redis ${cfg.redis_port} / ES ${cfg.es_port} / Milvus ${cfg.milvus_port}）` : t.ephemeral_backend_destroyed ? " · 临时容器已回收（记忆快照与日志保留）" : ""}</dd>` : ""}
-       ${t.has_report ? `<dt>报告文件</dt><dd><a href="/reports/${encodeURIComponent(id)}/daily_eval_report.html" target="_blank" rel="noopener noreferrer">HTML 报告 ↗</a> · <a href="/reports/${encodeURIComponent(id)}/daily_eval_report.json" target="_blank" rel="noopener">JSON</a> · <a href="/reports/${encodeURIComponent(id)}/daily_eval_report.md" target="_blank" rel="noopener">Markdown</a></dd>` : ""}
+       ${t.has_report ? `<dt>报告文件</dt><dd><a href="/reports/${encodeURIComponent(id)}/daily_eval_report.html" target="_blank" rel="noopener noreferrer">HTML 报告 ↗</a> · <a href="/reports/${encodeURIComponent(id)}/daily_eval_report.json" target="_blank" rel="noopener">JSON</a> · <a href="/reports/${encodeURIComponent(id)}/daily_eval_report.md" target="_blank" rel="noopener">Markdown</a>${hasStorage(t) ? ` · <a href="${exportUrl}" download>写入与查询数据 JSON</a>` : ""}</dd>` : ""}
        ${t.launch_environment ? `<dt>实际启动节点</dt><dd>${escapeHTML(t.launch_environment.launch_node)} · Python ${escapeHTML(t.launch_environment.python_version || "版本未记录")}</dd>` : ""}
        <dt>测试对象</dt><dd>${escapeHTML(subjectLabel(cfg))}${shortRev ? ` · <code title="${escapeHTML(revision)}">${escapeHTML(shortRev)}</code>` : ""}</dd>
        ${agent ? `<dt>接入方式</dt><dd>${cfg.access_mode === "mcp" ? "MCP 独立服务 · Streamable HTTP" : "SDK 进程内调用"}</dd>` : ""}

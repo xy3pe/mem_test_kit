@@ -11,8 +11,10 @@ import {
   pickBestRailTarget, renderContextStrip, renderRail, renderRailDatasetOptions,
 } from "./inspector-rail.js";
 import { loadRecords, renderRecordListItems, renderRecordsMiddleShell } from "./inspector-records.js";
-import { renderMissingSnapshotDetail, renderQuestionDiagnosisInto, renderUnitRecordInto } from "./inspector-render.js";
-import { inspectorShellHtml, loadTask, queryInspectorDom, refreshLiveIndex, selectStore } from "./inspector-shell.js";
+import { renderMissingSnapshotDetail, renderQuestionDiagnosisInto } from "./inspector-render.js";
+import { inspectorShellHtml, loadTask, queryInspectorDom, refreshLiveIndex, selectStore, syncExportMenu } from "./inspector-shell.js";
+import { renderUnitRecordInto } from "./inspector-unit.js";
+import { jumpToWriteEvent, loadWrites, renderWriteTurnDetail, renderWritesMiddleShell } from "./inspector-writes.js";
 
 const LIVE_POLL_MS = 15000;
 const isActiveTask = (entry) => entry?.status === "running" || entry?.status === "queued";
@@ -57,6 +59,7 @@ export async function storagePage(gen, query, pending) {
     activeTab: "questions", sampleQuestions: null, qFilter: "all", qSearch: "", qPage: 0,
     activeQueryId: "", rightUnitContext: null, recordQuery: "", recordTier: "", recordOffset: 0,
     recordScopeMode: "all", recordData: null, selectedRecordId: "", verifyCtx: null,
+    writeStatus: "all", writeQuery: "", writeOffset: 0, writeData: null, selectedWriteEventId: "", rightWriteUnitId: "",
     logTimer: null, logCtrl: null, logPageData: null, followLogs: true,
     sampleCtrl: null, listCtrl: null, unitCtrl: null, diagCtrl: null, diagDetCtrl: null,
   };
@@ -76,7 +79,7 @@ export async function storagePage(gen, query, pending) {
       if (store?.name) args.set("history", store.name);
       if (st.activeQueryId) args.set("query", st.activeQueryId);
       if (st.activeTab === "records" && st.selectedRecordId) args.set("unit", st.selectedRecordId);
-      if (st.activeTab === "logs") args.set("tab", "logs");
+      if (st.activeTab === "logs" || st.activeTab === "writes") args.set("tab", st.activeTab);
     }
     history.replaceState(null, "", "#/storage?" + args);
   }
@@ -85,7 +88,7 @@ export async function storagePage(gen, query, pending) {
     const taskId = dom.taskSel.value;
     const entry = entryById.get(taskId);
     const isRunning = entry?.status === "running" || entry?.status === "queued";
-    const cacheable = taskId !== "mcp" && !isRunning && ["backends", "questions", "list", "get"].includes(op);
+    const cacheable = taskId !== "mcp" && !isRunning && ["backends", "questions", "list", "get", "writes"].includes(op);
     const cacheKey = cacheable ? `explorer-op:${taskId}:${st.activeStoreId}:${op}:${JSON.stringify(payload || {})}` : "";
     if (cacheable) {
       const cached = readViewCache(cacheKey);
@@ -112,13 +115,13 @@ export async function storagePage(gen, query, pending) {
   function updateTabButtons() {
     main.querySelectorAll("[data-mi-tab]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.miTab === st.activeTab)));
     renderModeAndDiagnostics(ctx);
-    const isSplit = st.activeTab === "questions" || st.activeTab === "records";
+    const isSplit = st.activeTab === "questions" || st.activeTab === "records" || st.activeTab === "writes";
     dom.splitEl.hidden = !isSplit;
     dom.logsPane.hidden = st.activeTab !== "logs";
     dom.diagPane.hidden = !["search", "redis", "elasticsearch", "milvus"].includes(st.activeTab);
   }
 
-  async function loadAndRenderUnitDetail(unitId, { fromQuestion = null } = {}) {
+  async function loadAndRenderUnitDetail(unitId, { fromQuestion = null, fromWriteTurn = null } = {}) {
     if (!st.activeScope || !unitId) return;
     st.unitCtrl?.abort();
     st.unitCtrl = new AbortController();
@@ -129,6 +132,11 @@ export async function storagePage(gen, query, pending) {
       if (signal.aborted || !isCurrent()) return;
       renderUnitRecordInto(dom.inspectorCol, record, {
         fromQuestion,
+        fromWriteTurn,
+        onBackToWriteTurn: () => {
+          st.rightWriteUnitId = "";
+          renderWriteTurnDetail(ctx, fromWriteTurn?.item || null);
+        },
         onBackToQuestion: () => {
           st.rightUnitContext = null;
           if (fromQuestion?.fromQuestionId) st.activeQueryId = fromQuestion.fromQuestionId;
@@ -174,6 +182,7 @@ export async function storagePage(gen, query, pending) {
     renderQuestionDiagnosisInto(dom.inspectorCol, qObj, {
       onJumpVerify: jumpToVerifyInSnapshot,
       onOpenRecalledUnit: (unitCtx) => { st.rightUnitContext = unitCtx; renderQuestionsRight(); },
+      onJumpWriteTrace: (targetQ, gi) => jumpToWriteEvent(ctx, targetQ, gi),
     });
   }
 
@@ -183,7 +192,7 @@ export async function storagePage(gen, query, pending) {
     st.activeTab = nextTab;
     updateTabButtons();
     syncUrl();
-    if ((st.activeTab === "questions" || st.activeTab === "records") && !st.activeStoreId) {
+    if ((st.activeTab === "questions" || st.activeTab === "records" || st.activeTab === "writes") && !st.activeStoreId) {
       dom.listCol.replaceChildren(el("div", "当前题目所属对话样本建库失败，无持久化记忆快照。", "mi-empty-col"));
       if (!st.activeQueryId) dom.inspectorCol.replaceChildren(el("div", "请选择其他有记忆快照的题目或对话样本。", "mi-empty-col"));
       return;
@@ -202,6 +211,12 @@ export async function storagePage(gen, query, pending) {
       } else {
         loadRecords(ctx, optsTab.resetOffset ? 0 : st.recordOffset, { autoSelectFirst: Boolean(optsTab.autoSelectFirst), firstPage: optsTab.firstPage });
       }
+    } else if (st.activeTab === "writes") {
+      renderWritesMiddleShell(ctx);
+      loadWrites(ctx, optsTab.resetOffset ? 0 : st.writeOffset, {
+        autoSelectFirst: optsTab.autoSelectFirst !== false,
+        preferredEventId: optsTab.preferredEventId || "",
+      });
     } else if (st.activeTab === "logs") {
       readLogs(ctx, st.logPageData ? "after" : undefined);
     } else if (["search", "redis", "elasticsearch", "milvus"].includes(st.activeTab)) {
@@ -242,7 +257,8 @@ export async function storagePage(gen, query, pending) {
   function openMissingSnapshotQuestion(missingQ, { silent = false } = {}) {
     resetTaskState();
     Object.assign(st, { activeStoreId: "", activeScope: null, backendConfig: null, sampleQuestions: null, recordData: null, verifyCtx: null, selectedRecordId: "", rightUnitContext: null, activeQueryId: missingQ.query_id || "", activeTab: "records" });
-    dom.badgeQ.hidden = true; dom.badgeR.hidden = true;
+    dom.badgeQ.hidden = true; dom.badgeR.hidden = true; if (dom.badgeW) dom.badgeW.hidden = true;
+    syncExportMenu(ctx);
     renderModeAndDiagnostics(ctx); updateTabButtons(); renderRail(ctx); renderContextStrip(ctx, missingQ);
     dom.listCol.replaceChildren(el("div", "该题目所属对话样本建库失败，无持久化记忆快照。", "mi-empty-col"));
     renderMissingSnapshotDetail(dom.inspectorCol, missingQ);
@@ -327,7 +343,10 @@ export async function storagePage(gen, query, pending) {
         renderTaskTrigger();
         if (dom.taskSel.value === taskId) {
           if (isActiveTask(entryById.get(taskId))) await refreshLiveIndex(ctx, taskId);
-          else await loadTask(ctx, st.activeStoreId, null, st.activeQueryId, "", st.activeTab === "logs" ? "logs" : "");
+          else {
+            const keepTab = st.activeTab === "logs" || st.activeTab === "writes" ? st.activeTab : "";
+            await loadTask(ctx, st.activeStoreId, null, st.activeQueryId, "", keepTab);
+          }
         }
       } catch { /* transient: retry on next tick */ }
     }
@@ -337,9 +356,18 @@ export async function storagePage(gen, query, pending) {
   const onDocumentClick = (ev) => {
     const menu = dom.diagSlot.querySelector("#mi-diag-menu");
     if (menu && menu.open && !menu.contains(ev.target)) menu.open = false;
+    if (dom.exportMenu?.open && !dom.exportMenu.contains(ev.target)) dom.exportMenu.open = false;
     if (!dom.taskPopover.hidden && !dom.taskPicker.contains(ev.target)) setTaskPopoverOpen(false);
   };
   document.addEventListener("click", onDocumentClick);
+  for (const link of [dom.exportSample, dom.exportTask]) {
+    if (!link) continue;
+    link.onclick = (ev) => {
+      if (link.getAttribute("aria-disabled") === "true" || !link.getAttribute("href")) { ev.preventDefault(); return; }
+      if (dom.exportMenu) dom.exportMenu.open = false;
+      notify("开始导出 JSON 数据…");
+    };
+  }
 
   dom.railSearch.oninput = () => { st.railPage = 0; renderRail(ctx); };
   dom.railDataset.onchange = () => onSelectDataset(dom.railDataset.value);
@@ -385,7 +413,11 @@ export async function storagePage(gen, query, pending) {
     renderRail(ctx);
   };
   main.querySelectorAll("[data-mi-tab]").forEach((b) => {
-    b.onclick = () => { if (b.dataset.miTab !== st.activeTab) switchTab(b.dataset.miTab, { autoSelectFirst: b.dataset.miTab === "records" }); };
+    b.onclick = () => {
+      if (b.dataset.miTab !== st.activeTab) {
+        switchTab(b.dataset.miTab, { autoSelectFirst: b.dataset.miTab === "records" || b.dataset.miTab === "writes" });
+      }
+    };
   });
   dom.logEarlier.onclick = () => readLogs(ctx, "before");
   dom.logFollowBtn.onclick = () => {

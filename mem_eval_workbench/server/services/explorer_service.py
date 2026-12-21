@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 import socket
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import asdict
 from pathlib import Path
 from time import perf_counter
@@ -17,14 +17,16 @@ import httpx
 from mem_eval.sut.explorer_backends import BackendError, BackendViews
 from mem_eval_workbench.server.services import daily_live, task_store
 from mem_eval_workbench.server.services import explorer_daily as ed
+from mem_eval_workbench.server.services import explorer_export as ee
 from mem_eval_workbench.server.services import explorer_queries as eq
+from mem_eval_workbench.server.services import explorer_writes as ew
 from mem_eval_workbench.server.services.explorer_builds import resolve_run_dir
 
 TASK_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 READS = frozenset(
-    {"list", "get", "search", "questions", "redis", "elasticsearch", "milvus", "backends"}
+    {"list", "get", "search", "questions", "writes", "redis", "elasticsearch", "milvus", "backends"}
 )
-MCP_READS = READS - {"questions"}
+MCP_READS = READS - {"questions", "writes"}
 
 
 def _tcp_listening(uri: str) -> bool:
@@ -225,13 +227,15 @@ def _search_task_backend(
 def _read_snapshot_operation(
     folder: Path,
     path: Path,
-    meta: tuple[str, dict[str, Any]],
+    meta: tuple[str, dict[str, Any], Mapping[str, Any]],
     operation: str,
     fields: dict[str, Any],
 ) -> dict[str, Any]:
-    history_id, scope = meta
+    history_id, scope, build_doc = meta
     if fields.pop("scope", None) != scope:
         raise ValueError("所选范围与任务快照不一致")
+    if operation == "writes":
+        return ew.writes_list(folder, path, scope, fields, build_doc=build_doc)
     p_stat = path.stat()
     all_units = eq.cached_persisted_units(str(path), p_stat.st_mtime_ns, p_stat.st_size)
     units = [u for u in all_units if u.get("scope") == scope]
@@ -259,7 +263,7 @@ def task_read(
     path = eq.build_dir(folder) / f"{store}.json"
     if not path.is_file():
         raise FileNotFoundError("未找到历史构建快照")
-    history_id, _, allocation = eq.read_build_metadata(path)
+    history_id, build_doc, allocation = eq.read_build_metadata(path)
     if allocation is None:
         raise FileNotFoundError("此历史尚无存储分配")
     run_meta = json.loads((resolve_run_dir(folder) / "mini8-run.json").read_text(encoding="utf-8"))
@@ -278,7 +282,7 @@ def task_read(
         return getattr(backend, operation)(fields)
     if operation == "search":
         return _search_task_backend(backend, scope, fields)
-    return _read_snapshot_operation(folder, path, (history_id, scope), operation, fields)
+    return _read_snapshot_operation(folder, path, (history_id, scope, build_doc), operation, fields)
 
 
 def mcp_read(
@@ -307,6 +311,22 @@ def mcp_read(
         raise BackendError("无法读取本机 MCP Explorer") from exc
 
 
+def export_task_stream(
+    root: Path,
+    daily_reports: Path | None,
+    task_id: str,
+    *,
+    store_id: str | None = None,
+) -> tuple[str, Iterator[bytes]]:
+    """Resolve task metadata and build a streaming JSON export for a task or one sample."""
+    folder = resolve_task_folder(root, daily_reports, task_id)
+    meta = next(
+        (row for row in task_catalog(root, daily_reports=daily_reports) if row["id"] == task_id),
+        {"id": task_id, "name": folder.name},
+    )
+    return ee.build_export_stream(folder, task_id, meta, store_id=store_id)
+
+
 store_catalog = eq.store_catalog
 task_questions_catalog = eq.task_questions_catalog
 log_page = eq.log_page
@@ -314,6 +334,7 @@ log_page = eq.log_page
 __all__ = [
     "MCP_READS",
     "READS",
+    "export_task_stream",
     "log_page",
     "mcp_read",
     "resolve_report_task",

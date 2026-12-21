@@ -2,7 +2,7 @@
 import { extractErrorMessage } from "../core/api.js";
 import { el, escapeHTML } from "../core/dom.js";
 import { BACKEND_LABELS, BACKEND_NAMES, RECORD_PAGE_SIZE } from "./inspector-helpers.js";
-import { renderUnitRecordInto } from "./inspector-render.js";
+import { renderUnitRecordInto } from "./inspector-unit.js";
 
 export function renderModeAndDiagnostics(ctx) {
   const { dom, st, switchTab } = ctx;

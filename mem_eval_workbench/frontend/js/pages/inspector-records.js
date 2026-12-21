@@ -159,6 +159,10 @@ export function renderRecordsMiddleShell(ctx) {
     subRow.append(countEl);
   }
   head.append(subRow);
+  const qCount = st.sampleQuestions?.count || 0;
+  if (st.recordScopeMode === "all" && qCount > 1) {
+    head.append(el("div", `当前样本共关联 ${qCount} 道题，「全部记忆」展示该对话样本共享的落库快照。`, "mi-shared-hint"));
+  }
   listCol.append(head);
 
   const listBody = el("div", "", "mi-col-scroll");
