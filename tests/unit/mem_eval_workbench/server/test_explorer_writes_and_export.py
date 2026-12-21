@@ -81,6 +81,8 @@ def _seed_console_task(tasks_root: Path, *, with_raw_history: bool = True) -> tu
             "segments": [{"content": "Alice moved to Lisbon in May 2023."}],
             "temporal": {"t_event": "2023-05-08T13:56:00+00:00"},
             "tags": ["relocation"],
+            "system_metadata": {"internal_blob": "should_be_omitted"},
+            "hierarchy": {"parent_id": "root"},
         },
         {
             "id": "u-2",
@@ -451,6 +453,7 @@ def test_streaming_export_sample_and_task_with_redaction_and_errors(tmp_path: Pa
     doc = json.loads(raw_text)
     assert doc["schema_version"] == 1
     assert doc["export_scope"] == "sample"
+    assert doc["include_observer"] is False
     assert doc["task"]["task_id"] == task_id
     assert doc["summary"]["sample_count"] == 1
     assert doc["summary"]["question_count"] == 1
@@ -463,6 +466,22 @@ def test_streaming_export_sample_and_task_with_redaction_and_errors(tmp_path: Pa
     assert len(sample["memory_writes"]["input_events"]) == 4
     assert len(sample["memory_writes"]["persisted_units"]) == 2
     assert sample["memory_writes"]["failed_add_count"] == 1
+    # Slim defaults: omit heavy observer trace and redundant per-unit shell keys
+    assert "observer" not in sample["memory_writes"]
+    assert sample["memory_writes"]["observer_summary"]["extraction_count"] == 2
+    assert sample["memory_writes"]["observer_summary"]["stage_count"] == 1
+    u0 = sample["memory_writes"]["persisted_units"][0]
+    assert "scope" not in u0 and "system_metadata" not in u0 and "hierarchy" not in u0
+    assert u0["layers"]["l0"] == "Alice moved to Lisbon in May 2023"
+
+    # Opt-in include_observer=1 restores full observer trace
+    obs_res = client.get(
+        f"/api/explorer/{task_id}/stores/{store_id}/export.json?include_observer=1"
+    )
+    assert obs_res.status_code == 200
+    obs_doc = obs_res.json()
+    assert obs_doc["include_observer"] is True
+    assert len(obs_doc["samples"][0]["memory_writes"]["observer"]["extractions"]) == 2
     q = sample["queries"][0]
     assert len(q["retrieved_contexts"]) == 2
     assert len(q["retrieved_contexts"][0]["content"]) > 900  # lossless, not truncated to 800

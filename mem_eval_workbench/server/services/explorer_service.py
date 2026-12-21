@@ -317,6 +317,7 @@ def export_task_stream(
     task_id: str,
     *,
     store_id: str | None = None,
+    include_observer: bool = False,
 ) -> tuple[str, Iterator[bytes]]:
     """Resolve task metadata and build a streaming JSON export for a task or one sample."""
     folder = resolve_task_folder(root, daily_reports, task_id)
@@ -324,7 +325,13 @@ def export_task_stream(
         (row for row in task_catalog(root, daily_reports=daily_reports) if row["id"] == task_id),
         {"id": task_id, "name": folder.name},
     )
-    return ee.build_export_stream(folder, task_id, meta, store_id=store_id)
+    return ee.build_export_stream(
+        folder,
+        task_id,
+        meta,
+        store_id=store_id,
+        include_observer=include_observer,
+    )
 
 
 store_catalog = eq.store_catalog
