@@ -14,13 +14,14 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from mem_eval_workbench.server.services.explorer_builds import resolve_run_dir
+
 _CONTEXT_CONTENT_CHARS = 600
-_CANONICAL = ("run", "artifacts", "canonical")
 
 
 def canonical_dir(folder: Path, name: str) -> Path:
-    """Return ``<task>/run/artifacts/canonical/<name>``."""
-    return Path(folder).joinpath(*_CANONICAL, name)
+    """Return ``<run_dir>/artifacts/canonical/<name>``."""
+    return resolve_run_dir(folder) / "artifacts" / "canonical" / name
 
 
 def dir_signature(path: Path) -> tuple[int, int] | None:
@@ -150,11 +151,18 @@ def live_question_rows(
 
 
 def task_primary_cutoff(folder: Path) -> int | None:
-    """Read the task's configured primary cutoff (``config.cutoff``) from ``task.json``."""
+    """Read the task's configured primary cutoff from ``task.json`` or ``mini8-run.json``."""
     doc = _read_json(Path(folder) / "task.json") or {}
     cfg = doc["config"] if isinstance(doc.get("config"), dict) else {}
     raw = cfg.get("cutoff")
-    return raw if isinstance(raw, int) and not isinstance(raw, bool) else None
+    if isinstance(raw, int) and not isinstance(raw, bool):
+        return raw
+    run_meta = _read_json(resolve_run_dir(folder) / "mini8-run.json") or {}
+    for key in ("primary_cutoff", "cutoff"):
+        val = run_meta.get(key)
+        if isinstance(val, int) and not isinstance(val, bool):
+            return val
+    return None
 
 
 __all__ = ["canonical_dir", "dir_signature", "live_question_rows", "task_primary_cutoff"]

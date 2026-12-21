@@ -37,9 +37,16 @@ class _Build(TypedDict, total=False):
 _BUILD = TypeAdapter(_Build)
 
 
+def resolve_run_dir(folder: Path) -> Path:
+    """Return ``<folder>/run`` for console tasks, or ``folder`` for direct daily run dirs."""
+    base = Path(folder)
+    nested = base / "run"
+    return nested if nested.is_dir() else base
+
+
 def build_dir(folder: Path) -> Path:
-    """Return canonical history-builds artifact directory for a task folder."""
-    return Path(folder) / "run" / "artifacts" / "canonical" / "history-builds"
+    """Return canonical history-builds artifact directory for a task or daily run folder."""
+    return resolve_run_dir(folder) / "artifacts" / "canonical" / "history-builds"
 
 
 def _extract_allocation_raw(doc: Mapping[str, Any]) -> Any:
@@ -138,4 +145,5 @@ __all__ = [
     "cached_persisted_units",
     "read_build_metadata",
     "read_build_summary",
+    "resolve_run_dir",
 ]

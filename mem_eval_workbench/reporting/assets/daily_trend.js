@@ -44,10 +44,19 @@
   function fmtBatch(v) {
     return String(v == null ? '' : v).replace(/^(\d{4}-\d{2}-\d{2})_(\d{2})-(\d{2})-(\d{2})$/, '$1 $2:$3:$4');
   }
-  function fmtXAxis(v) {
+  function isoWeekStartDate(v) {
+    var m = /^(\d{4})-W(\d{2})$/.exec(v);
+    if (!m) return '';
+    var jan4 = new Date(Date.UTC(Number(m[1]), 0, 4));
+    var dow = jan4.getUTCDay() || 7;
+    jan4.setUTCDate(jan4.getUTCDate() - dow + 1 + (Number(m[2]) - 1) * 7);
+    return jan4.toISOString().slice(0, 10);
+  }
+  function fmtXAxis(v, dateByKey) {
     var s = String(v == null ? '' : v);
     var m = /^\d{4}-(\d{2}-\d{2})_(\d{2})-(\d{2})-\d{2}$/.exec(s);
     if (m) return m[1] + ' ' + m[2] + ':' + m[3];
+    if (/^\d{4}-W\d{2}$/.test(s)) return (dateByKey && dateByKey[s]) || isoWeekStartDate(s) || s;
     var d = /^\d{4}-(\d{2}-\d{2})$/.exec(s);
     return d ? d[1] : s;
   }
@@ -179,12 +188,16 @@
       });
     }
     var xKeyOf = function (r) { return useBatchAxis ? String(r.date_dir || r.batch_id || r.run_date || '') : String(r.week || r.run_date || ''); };
+    var xDateByKey = {};
     chartRows.forEach(function (r) {
       if (valOf(r) == null) return;
       var s = trendChart.seriesName(r);
       if (!seriesMap[s]) seriesMap[s] = [];
       seriesMap[s].push(r);
-      xSet[xKeyOf(r)] = true;
+      var xk = xKeyOf(r);
+      xSet[xk] = true;
+      var rd = String(r.run_date || '').slice(0, 10);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(rd) && (!xDateByKey[xk] || rd > xDateByKey[xk])) xDateByKey[xk] = rd;
     });
     var dates = Object.keys(xSet).sort();
     var seriesNames = order.filter(name => seriesMap[name]);
@@ -250,13 +263,13 @@
         parts.push('<line x1="' + padL + '" y1="' + y + '" x2="' + (W - padR) + '" y2="' + y + '" stroke="var(--line)" stroke-width="1" stroke-dasharray="' + (tIdx === 0 ? '' : '3,3') + '"/>');
         parts.push('<text x="' + (padL - 8) + '" y="' + (y + 4) + '" text-anchor="end" fill="var(--muted)" font-size="11">' + esc(tickTxt) + '</text>');
       });
-      var tickGap = useBatchAxis ? 100 : weekly ? 82 : 58;
+      var tickGap = useBatchAxis ? 100 : weekly ? 90 : 58;
       var step = Math.max(1, Math.ceil((dates.length - 1) / Math.max(1, Math.floor(plotW / tickGap))));
       if (!single) dates.forEach(function (d, idx) {
         if (idx === 0 || idx === dates.length - 1 || (idx % step === 0 && dates.length - 1 - idx >= step)) {
           var tx = xOf(d);
           var anchor = tx > W - padR - 24 ? 'end' : tx < padL + 24 ? 'start' : 'middle';
-          parts.push('<text x="' + tx + '" y="' + (H - 14) + '" text-anchor="' + anchor + '" fill="var(--muted)" font-size="11">' + esc(fmtXAxis(d)) + '</text>');
+          parts.push('<text x="' + tx + '" y="' + (H - 14) + '" text-anchor="' + anchor + '" fill="var(--muted)" font-size="11">' + esc(fmtXAxis(d, xDateByKey)) + '</text>');
         }
       });
       seriesNames.forEach(function (name, idx) {

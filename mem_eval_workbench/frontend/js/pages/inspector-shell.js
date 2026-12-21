@@ -275,7 +275,7 @@ export async function loadTask(ctx, wantedStore, wantedHistory, wantedQuery, wan
 function applyQuestionsCatalog(ctx, source, data) {
   const { dom, st } = ctx;
   if (data.has_report_html || data.has_report) {
-    dom.reportLink.href = `/reports/${encodeURIComponent(source)}/daily_eval_report.html`;
+    dom.reportLink.href = ctx.entryById?.get(source)?.report_url || `/reports/${encodeURIComponent(source)}/daily_eval_report.html`;
     dom.reportLink.hidden = false;
   }
   st.allStores = (data.stores || []).slice().sort((a, b) => (a.report_indices?.[0] ?? 999999) - (b.report_indices?.[0] ?? 999999) || (a.sample ?? 0) - (b.sample ?? 0));

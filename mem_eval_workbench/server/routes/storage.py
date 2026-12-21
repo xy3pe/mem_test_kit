@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import APIRouter, Query, Request, Response
 
 from mem_eval_workbench.server.routes.deps import get_workbench, json_payload_response
-from mem_eval_workbench.server.services import explorer_service, task_store
+from mem_eval_workbench.server.services import explorer_service
 
 router = APIRouter(tags=["explorer"])
 
@@ -17,7 +17,7 @@ def get_explorer_catalog(request: Request) -> dict[str, Any]:
     """List tasks visible in the Memory Explorer and whether MCP mode is enabled."""
     wb = get_workbench(request)
     return {
-        "tasks": explorer_service.task_catalog(wb.root),
+        "tasks": explorer_service.task_catalog(wb.root, daily_reports=wb.daily_reports),
         "mcp": bool(wb.explorer_mcp),
     }
 
@@ -30,7 +30,9 @@ def get_explorer_resolve_report(
 ) -> dict[str, Any]:
     """Resolve a console task ID for a daily report directory."""
     wb = get_workbench(request)
-    tid = explorer_service.resolve_report_task(wb.root, date=date.strip(), run_name=run.strip())
+    tid = explorer_service.resolve_report_task(
+        wb.root, date=date.strip(), run_name=run.strip(), daily_reports=wb.daily_reports
+    )
     return {"task_id": tid}
 
 
@@ -74,7 +76,7 @@ def get_explorer_stores(
 ) -> dict[str, Any]:
     """List history build stores available for ``task_id``."""
     wb = get_workbench(request)
-    folder = task_store.task_dir(wb.root, task_id)
+    folder = explorer_service.resolve_task_folder(wb.root, wb.daily_reports, task_id)
     return explorer_service.store_catalog(folder, history=history)
 
 
@@ -82,7 +84,7 @@ def get_explorer_stores(
 def get_explorer_questions(request: Request, task_id: str, compact: bool = False) -> dict[str, Any]:
     """List all evaluated questions linked to history stores for ``task_id``."""
     wb = get_workbench(request)
-    folder = task_store.task_dir(wb.root, task_id)
+    folder = explorer_service.resolve_task_folder(wb.root, wb.daily_reports, task_id)
     catalog = explorer_service.task_questions_catalog(folder)
     # The inspector reads items. Keep the full response and shared cache intact for other clients.
     if compact:
@@ -96,7 +98,7 @@ def get_explorer_task_logs(request: Request, task_id: str, store_id: str) -> dic
     if store_id != "logs-only" and len(store_id) != 64:
         raise FileNotFoundError("未知的浏览器接口")
     wb = get_workbench(request)
-    folder = task_store.task_dir(wb.root, task_id)
+    folder = explorer_service.resolve_task_folder(wb.root, wb.daily_reports, task_id)
     return explorer_service.log_page(folder, dict(request.query_params))
 
 
@@ -110,5 +112,5 @@ def post_explorer_task_read(
 ) -> dict[str, Any]:
     """Execute one read-only snapshot or live backend query for ``task_id``/``store_id``."""
     wb = get_workbench(request)
-    folder = task_store.task_dir(wb.root, task_id)
+    folder = explorer_service.resolve_task_folder(wb.root, wb.daily_reports, task_id)
     return explorer_service.task_read(folder, store_id, operation, body)
