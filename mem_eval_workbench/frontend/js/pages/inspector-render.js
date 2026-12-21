@@ -2,8 +2,155 @@
 import { copyText, el } from "../core/dom.js";
 import {
   diagTone, extractKeywords, formatScopePath, LIFECYCLE_SHORT,
-  printable, shortId, shortTime, tierFull, TIME_FIELD_LABELS,
+  printable, RECALLED_PAGE_SIZE, shortId, shortTime, tierFull, TIME_FIELD_LABELS,
 } from "./inspector-helpers.js";
+
+function pageNumbers(curPage, totalPages) {
+  if (totalPages <= 7) return Array.from({ length: totalPages }, (_, i) => i);
+  const out = [0];
+  const lo = Math.max(1, curPage - 1);
+  const hi = Math.min(totalPages - 2, curPage + 1);
+  if (lo > 1) out.push(-1);
+  for (let i = lo; i <= hi; i++) out.push(i);
+  if (hi < totalPages - 2) out.push(-1);
+  out.push(totalPages - 1);
+  return out;
+}
+
+function buildRecalledSection(q, onOpenRecalledUnit) {
+  const ctxs = q.retrieved_contexts || [];
+  const retSec = el("section", "", "mi-sec");
+  const retHead = el("div", "", "mi-sec-head");
+  const headLeft = el("div", "", "mi-ret-head-left");
+  headLeft.append(el("h3", `Top-K 召回记忆（共 ${ctxs.length} 条）`));
+  const headRight = el("div", "", "mi-ret-head-right");
+  const rangeEl = el("span", "", "mi-ret-range");
+  headRight.append(rangeEl, el("span", "点击任意条查看完整落库记忆", "muted"));
+  retHead.append(headLeft, headRight);
+  retSec.append(retHead);
+  if (!ctxs.length) {
+    retSec.append(el("p", "本题无召回记录。", "muted"));
+    return retSec;
+  }
+
+  let pageSize = RECALLED_PAGE_SIZE;
+  let curPage = 0;
+  const list = el("ul", "", "mi-ret-list");
+  const pager = el("div", "", "mi-ret-pager");
+
+  const goldEntries = ctxs
+    .map((c, i) => ({ c, i }))
+    .filter(({ c }) => Boolean(c.is_gold));
+  if (goldEntries.length) {
+    const goldWrap = el("div", "", "mi-inline-tags");
+    for (const { c, i } of goldEntries.slice(0, 5)) {
+      const gBtn = el("button", `★ 金标 #${c.rank ?? i + 1}`, "mi-gold-jump");
+      gBtn.type = "button";
+      gBtn.title = "跳转到该金标所在页";
+      gBtn.onclick = () => {
+        curPage = Math.floor(i / pageSize);
+        renderPage(true);
+      };
+      goldWrap.append(gBtn);
+    }
+    headLeft.append(goldWrap);
+  }
+
+  function renderPage(scrollHead) {
+    const totalPages = Math.max(1, Math.ceil(ctxs.length / pageSize));
+    if (curPage >= totalPages) curPage = totalPages - 1;
+    const start = curPage * pageSize;
+    const end = Math.min(ctxs.length, start + pageSize);
+    rangeEl.textContent = ctxs.length > pageSize ? `第 ${start + 1}–${end} 条` : "";
+    list.replaceChildren();
+    for (let idx = start; idx < end; idx++) {
+      const ctx = ctxs[idx];
+      const canOpen = Boolean(ctx.unit_id && ctx.exists_in_snapshot);
+      const li = el("li", "", "mi-ret-item" + (ctx.is_gold ? " is-gold" : "") + (canOpen ? " is-clickable" : ""));
+      const top = el("div", "", "mi-ret-top");
+      const tags = el("div", "", "mi-inline-tags");
+      tags.append(el("span", `#${ctx.rank ?? idx + 1}`, "mi-badge"));
+      if (ctx.is_gold) tags.append(el("span", "金标命中", "mi-badge is-pass"));
+      if (ctx.speaker) tags.append(el("span", ctx.speaker, "mi-badge"));
+      if (typeof ctx.score === "number") tags.append(el("span", `相关度 ${ctx.score.toFixed(3)}`, "muted"));
+      if (ctx.timestamp) tags.append(el("span", shortTime(ctx.timestamp), "muted"));
+      top.append(tags);
+      if (ctx.unit_id) {
+        const openBtn = el("button", canOpen ? "查看落库记忆 →" : `不在快照 (${shortId(ctx.unit_id)})`, "mi-mini-link");
+        openBtn.type = "button";
+        openBtn.disabled = !canOpen;
+        openBtn.title = ctx.unit_id;
+        if (canOpen) {
+          const openUnit = (evClick) => {
+            evClick?.stopPropagation();
+            onOpenRecalledUnit({ unitId: ctx.unit_id, fromQuestionId: q.query_id, fromQuestionIndex: q.index, ctx, ctxs });
+          };
+          openBtn.onclick = openUnit;
+          li.onclick = openUnit;
+        }
+        top.append(openBtn);
+      }
+      li.append(top, el("div", ctx.content || "（无内容预览）", "mi-ret-snippet"));
+      list.append(li);
+    }
+
+    pager.hidden = ctxs.length <= RECALLED_PAGE_SIZE;
+    if (!pager.hidden) {
+      pager.replaceChildren();
+      pager.append(el("span", `显示第 ${start + 1}–${end} 条 / 共 ${ctxs.length} 条`, "mi-ret-pager-info"));
+      const ctrl = el("div", "", "mi-ret-pager-ctrl");
+      const sizeSel = el("select", "", "mi-ret-size-sel");
+      sizeSel.setAttribute("aria-label", "每页显示条数");
+      for (const sz of [10, 20, 50]) {
+        const opt = new Option(`${sz} 条/页`, String(sz));
+        if (sz === pageSize) opt.selected = true;
+        sizeSel.add(opt);
+      }
+      sizeSel.onchange = () => {
+        pageSize = Number(sizeSel.value) || RECALLED_PAGE_SIZE;
+        curPage = Math.floor(start / pageSize);
+        renderPage(true);
+      };
+      ctrl.append(sizeSel);
+
+      if (totalPages > 1) {
+        const nav = el("div", "", "mi-ret-pages");
+        const prevBtn = el("button", "‹ 上一页", "mi-page-btn");
+        prevBtn.type = "button";
+        prevBtn.disabled = curPage === 0;
+        prevBtn.onclick = () => { curPage -= 1; renderPage(true); };
+        nav.append(prevBtn);
+
+        const goldPages = new Set(goldEntries.map(({ i }) => Math.floor(i / pageSize)));
+        for (const p of pageNumbers(curPage, totalPages)) {
+          if (p < 0) {
+            nav.append(el("span", "…", "mi-page-ellipsis"));
+            continue;
+          }
+          const pb = el("button", String(p + 1), "mi-page-btn is-num" + (goldPages.has(p) ? " has-gold" : ""));
+          pb.type = "button";
+          pb.setAttribute("aria-current", p === curPage ? "page" : "false");
+          if (goldPages.has(p)) pb.title = `第 ${p + 1} 页包含金标命中`;
+          pb.onclick = () => { if (p !== curPage) { curPage = p; renderPage(true); } };
+          nav.append(pb);
+        }
+
+        const nextBtn = el("button", "下一页 ›", "mi-page-btn");
+        nextBtn.type = "button";
+        nextBtn.disabled = curPage >= totalPages - 1;
+        nextBtn.onclick = () => { curPage += 1; renderPage(true); };
+        nav.append(nextBtn);
+        ctrl.append(nav);
+      }
+      pager.append(ctrl);
+    }
+    if (scrollHead) retHead.scrollIntoView({ block: "nearest" });
+  }
+
+  renderPage(false);
+  retSec.append(list, pager);
+  return retSec;
+}
 
 export function renderQuestionDiagnosisInto(container, q, { onJumpVerify, onOpenRecalledUnit }) {
   container.replaceChildren();
@@ -102,55 +249,7 @@ export function renderQuestionDiagnosisInto(container, q, { onJumpVerify, onOpen
   }
   scroll.append(evSec);
 
-  const ctxs = q.retrieved_contexts || [];
-  const retSec = el("section", "", "mi-sec");
-  const retHead = el("div", "", "mi-sec-head");
-  retHead.append(el("h3", `Top-K 召回记忆（共 ${ctxs.length} 条）`), el("span", "点击任意条查看完整落库记忆", "muted"));
-  retSec.append(retHead);
-  if (ctxs.length) {
-    const list = el("ul", "", "mi-ret-list");
-    const hiddenLis = [];
-    ctxs.forEach((ctx, idx) => {
-      const canOpen = Boolean(ctx.unit_id && ctx.exists_in_snapshot);
-      const li = el("li", "", "mi-ret-item" + (ctx.is_gold ? " is-gold" : "") + (canOpen ? " is-clickable" : ""));
-      const top = el("div", "", "mi-ret-top");
-      const tags = el("div", "", "mi-inline-tags");
-      tags.append(el("span", `#${ctx.rank ?? idx + 1}`, "mi-badge"));
-      if (ctx.is_gold) tags.append(el("span", "金标命中", "mi-badge is-pass"));
-      if (ctx.speaker) tags.append(el("span", ctx.speaker, "mi-badge"));
-      if (typeof ctx.score === "number") tags.append(el("span", `相关度 ${ctx.score.toFixed(3)}`, "muted"));
-      if (ctx.timestamp) tags.append(el("span", shortTime(ctx.timestamp), "muted"));
-      top.append(tags);
-      if (ctx.unit_id) {
-        const openBtn = el("button", canOpen ? "查看落库记忆 →" : `不在快照 (${shortId(ctx.unit_id)})`, "mi-mini-link");
-        openBtn.type = "button";
-        openBtn.disabled = !canOpen;
-        openBtn.title = ctx.unit_id;
-        if (canOpen) {
-          const openUnit = (evClick) => {
-            evClick?.stopPropagation();
-            onOpenRecalledUnit({ unitId: ctx.unit_id, fromQuestionId: q.query_id, fromQuestionIndex: q.index, ctx, ctxs });
-          };
-          openBtn.onclick = openUnit;
-          li.onclick = openUnit;
-        }
-        top.append(openBtn);
-      }
-      li.append(top, el("div", ctx.content || "（无内容预览）", "mi-ret-snippet"));
-      if (idx >= 8 && !ctx.is_gold) { li.hidden = true; hiddenLis.push(li); }
-      list.append(li);
-    });
-    retSec.append(list);
-    if (hiddenLis.length) {
-      const moreBtn = el("button", `展开其余 ${hiddenLis.length} 条召回记忆 ▾`, "btn-sm mi-more-btn");
-      moreBtn.type = "button";
-      moreBtn.onclick = () => { hiddenLis.forEach((n) => { n.hidden = false; }); moreBtn.remove(); };
-      retSec.append(moreBtn);
-    }
-  } else {
-    retSec.append(el("p", "本题无召回记录。", "muted"));
-  }
-  scroll.append(retSec);
+  scroll.append(buildRecalledSection(q, onOpenRecalledUnit));
   container.append(scroll);
 }
 
@@ -173,15 +272,35 @@ export function renderUnitRecordInto(container, record, { fromQuestion = null, o
     const ctxs = fromQuestion.ctxs || [];
     if (ctxs.length > 1) {
       const strip = el("div", "", "mi-rank-strip");
-      strip.append(el("span", "快切召回：", "muted"));
-      for (const c of ctxs.slice(0, 12)) {
+      const curIdx = Math.max(0, ctxs.indexOf(fromQuestion.ctx));
+      strip.append(el("span", `快切召回 (${curIdx + 1}/${ctxs.length})：`, "muted"));
+      const winStart = Math.max(0, Math.min(curIdx - 4, ctxs.length - 10));
+      const winEnd = Math.min(ctxs.length, winStart + 10);
+      if (curIdx > 0) {
+        const prevC = ctxs[curIdx - 1];
+        const pb = el("button", "‹ 上一条", "mi-rank-pill");
+        pb.type = "button";
+        pb.disabled = !Boolean(prevC.unit_id && prevC.exists_in_snapshot);
+        if (!pb.disabled) pb.onclick = () => onSwitchRecalled?.({ ...fromQuestion, unitId: prevC.unit_id, ctx: prevC });
+        strip.append(pb);
+      }
+      for (let i = winStart; i < winEnd; i++) {
+        const c = ctxs[i];
         const canOpen = Boolean(c.unit_id && c.exists_in_snapshot);
-        const b = el("button", `#${c.rank ?? "—"}${c.is_gold ? " ★" : ""}`, "mi-rank-pill" + (c.is_gold ? " is-gold" : ""));
+        const b = el("button", `#${c.rank ?? i + 1}${c.is_gold ? " ★" : ""}`, "mi-rank-pill" + (c.is_gold ? " is-gold" : ""));
         b.type = "button";
         b.disabled = !canOpen;
         b.setAttribute("aria-pressed", String(c === fromQuestion.ctx));
         if (canOpen) b.onclick = () => onSwitchRecalled?.({ ...fromQuestion, unitId: c.unit_id, ctx: c });
         strip.append(b);
+      }
+      if (curIdx < ctxs.length - 1) {
+        const nextC = ctxs[curIdx + 1];
+        const nb = el("button", "下一条 ›", "mi-rank-pill");
+        nb.type = "button";
+        nb.disabled = !Boolean(nextC.unit_id && nextC.exists_in_snapshot);
+        if (!nb.disabled) nb.onclick = () => onSwitchRecalled?.({ ...fromQuestion, unitId: nextC.unit_id, ctx: nextC });
+        strip.append(nb);
       }
       crumb.append(strip);
     }

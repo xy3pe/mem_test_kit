@@ -300,3 +300,42 @@ print(render_daily_report_html(report))
     }
   }
 });
+
+test("weekly trend x-axis displays human-readable dates instead of ISO week codes", async t => {
+  const root = path.resolve(__dirname, "../../..");
+  const html = execFileSync(process.env.PYTHON_BIN || "python", ["-c", `
+from mem_eval_workbench.reporting.trend_html import render_daily_trend_html
+rows = [
+    dict(run_date="2026-12-12", week="2026-W50", subject_id="agent_memory", subject_name="Agent Memory",
+         config_group="baseline_top50", overall_mean_score_percent=90.88, selection_key="weekly-locomo-refined-full-v1",
+         is_complete=True, commit="ed2677c270ef", report_html="2026-12-12/baseline/daily_eval_report.html"),
+    dict(run_date="2026-12-12", week="2026-W50", subject_id="agent_memory", subject_name="Agent Memory",
+         config_group="infer_false_keyword_top50", overall_mean_score_percent=77.93, selection_key="weekly-locomo-refined-full-v1",
+         is_complete=True, commit="ed2677c270ef", report_html="2026-12-12/infer/daily_eval_report.html"),
+    dict(run_date="2026-12-21", week="2026-W52", subject_id="agent_memory", subject_name="Agent Memory",
+         config_group="baseline_top50", overall_mean_score_percent=93.56, selection_key="weekly-locomo-refined-full-v1",
+         is_complete=True, commit="de03b12ed6eb", report_html="2026-12-21/baseline/daily_eval_report.html"),
+    dict(run_date="2026-12-21", week="2026-W52", subject_id="agent_memory", subject_name="Agent Memory",
+         config_group="infer_false_keyword_top50", overall_mean_score_percent=80.68, selection_key="weekly-locomo-refined-full-v1",
+         is_complete=True, commit="de03b12ed6eb", report_html="2026-12-21/infer/daily_eval_report.html"),
+    dict(run_date="", week="2026-W51", subject_id="agent_memory", subject_name="Agent Memory",
+         config_group="baseline_top50", overall_mean_score_percent=91.50, selection_key="weekly-locomo-refined-full-v1",
+         is_complete=True, commit="fallback0000", report_html="2026-12-19/baseline/daily_eval_report.html"),
+]
+print(render_daily_trend_html({"period": "weekly", "primary_rows": rows, "archived_rows": []}))
+`], {cwd: root, env: {...process.env, PYTHONPATH: root}, encoding: "utf8"});
+  const browser = await chromium.launch({channel: "chrome"});
+  t.after(() => browser.close());
+  const page = await browser.newPage({viewport: {width: 1440, height: 900}});
+  await page.setContent(html, {waitUntil: "domcontentloaded"});
+  await page.evaluate(() => document.fonts.ready);
+  const svgText = await page.locator("#trend-svg").textContent();
+  assert.match(svgText, /2026-12-12/, `expected run_date tick 2026-12-12 in ${svgText}`);
+  assert.match(svgText, /2026-12-21/, `expected run_date tick 2026-12-21 in ${svgText}`);
+  assert.match(svgText, /2026-12-14/, `expected ISO-week fallback Monday 2026-12-14 for 2026-W51 in ${svgText}`);
+  assert.doesNotMatch(svgText, /2026-W\d{2}/, `raw ISO week code must not appear on x-axis: ${svgText}`);
+  assert.equal(await page.locator('[data-period="2026-W50"]').count(), 2);
+  assert.equal(await page.locator('[data-period="2026-W52"]').count(), 2);
+  await page.locator('[data-period="2026-W52"]').first().hover();
+  assert.match(await page.locator("#chart-popover").textContent(), /同期其他配置/);
+});

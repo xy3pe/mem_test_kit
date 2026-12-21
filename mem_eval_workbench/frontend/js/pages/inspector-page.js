@@ -293,6 +293,7 @@ export async function storagePage(gen, query, pending) {
   }
 
   Object.assign(ctx, {
+    entryById,
     updateTabButtons, switchTab,
     renderQuestionsListItems: () => renderQuestionsListItems(ctx),
     renderQuestionsRight,
