@@ -40,6 +40,7 @@ import {
 import {
   parseHashRoute,
   resolveNavSection,
+  shouldDeferDefaults,
 } from "../../../../mem_eval_workbench/frontend/js/core/router.js";
 import { state } from "../../../../mem_eval_workbench/frontend/js/core/state.js";
 import {
@@ -182,6 +183,16 @@ test("router parses hash routes and resolves nav sections", () => {
   assert.equal(resolveNavSection("storage"), "storage");
   assert.equal(resolveNavSection("daily"), "daily");
   assert.equal(resolveNavSection("launch"), "tasks");
+
+  assert.equal(shouldDeferDefaults("daily"), true);
+  assert.equal(shouldDeferDefaults("storage"), true);
+  assert.equal(shouldDeferDefaults("profile-diff"), true);
+  assert.equal(shouldDeferDefaults("tasks"), false);
+  assert.equal(shouldDeferDefaults("configs"), false);
+  assert.equal(shouldDeferDefaults("environments"), false);
+  assert.equal(shouldDeferDefaults("launch"), false);
+  assert.equal(shouldDeferDefaults("task"), false);
+  assert.equal(shouldDeferDefaults("suite"), false);
 });
 
 test("extractErrorMessage unwraps FastAPI error envelopes, string errors, details, and fallbacks without [object Object]", () => {

@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import os
 from collections.abc import Mapping
+from copy import deepcopy
 from functools import lru_cache
 from pathlib import Path
 from threading import Lock
@@ -190,19 +193,19 @@ def _read_summary(path: Path, size: int) -> Any:
     return safe_read_json(path)
 
 
-def report_version(path: Path) -> tuple[int, int]:
-    """Return the archive cache key for a report, or zeroes when unavailable."""
+def report_version(path: Path) -> tuple[int, int, int]:
+    """Return ``(ino, mtime_ns, size)`` cache key for a report, or zeroes when unavailable."""
     try:
         st = path.stat()
-        return st.st_mtime_ns, st.st_size
+        return st.st_ino, st.st_mtime_ns, st.st_size
     except OSError:
-        return 0, 0
+        return 0, 0, 0
 
 
 def catalog_response(
     root: Path,
     days: list[dict[str, Any]],
-    versions: dict[str, tuple[int, int]] | None,
+    versions: dict[str, tuple[Any, ...]] | None,
     *,
     available: bool,
 ) -> dict[str, Any]:
@@ -214,14 +217,75 @@ def catalog_response(
         "days": days,
     }
     if versions is not None:
-        # Reuse the summary cache keys for chart metrics absent from the archive.
+        # Reuse the summary cache keys plus rendered link flags for chart freshness.
         digest = hashlib.sha256()
         for day in days:
+            has_summary = int(bool(day.get("has_summary")))
             for row in day["runs"]:
                 name = row["run_dir"]
-                digest.update(f"{name}:{versions[name]}\n".encode())
+                has_html = int(bool(row.get("has_html")))
+                digest.update(f"{name}:{versions[name]}:{has_html}:{has_summary}\n".encode())
         catalog["trend_revision"] = digest.hexdigest()[:24]
     return catalog
+
+
+@lru_cache(maxsize=1024)
+def _parse_suite_meta(path_str: str, inode: int, mtime_ns: int, size: int) -> dict[str, Any]:
+    del inode, mtime_ns, size
+    try:
+        loaded = json.loads(Path(path_str).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return loaded if isinstance(loaded, dict) else {}
+
+
+def load_suite_meta(day_dir: Path) -> dict[str, Any]:
+    """Read ``.console-suite/suite.json`` cached by file stat so edits invalidate immediately."""
+    suite_meta_path = day_dir / ".console-suite" / "suite.json"
+    try:
+        st = suite_meta_path.stat()
+    except OSError:
+        return {}
+    cached = _parse_suite_meta(str(suite_meta_path), st.st_ino, st.st_mtime_ns, st.st_size)
+    return deepcopy(cached) if cached else {}
+
+
+@lru_cache(maxsize=2048)
+def _parse_profile_suite_batch_id(path_str: str, inode: int, mtime_ns: int, size: int) -> str:
+    del inode, mtime_ns, size
+    try:
+        doc = json.loads(Path(path_str).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(doc, dict):
+        return ""
+    if str(doc.get("trigger_source") or "").strip() != "profile_suite":
+        return ""
+    return str(doc.get("daily_batch_id") or "").strip()
+
+
+def profile_suite_batch_ids(task_root: Path | None) -> set[str]:
+    """Return daily batch IDs belonging to profile_suite tasks, cached per task.json stat."""
+    if task_root is None:
+        return set()
+    try:
+        with os.scandir(task_root) as scan_iter:
+            entries = list(scan_iter)
+    except OSError:
+        return set()
+    out: set[str] = set()
+    for entry in entries:
+        if not entry.is_dir(follow_symlinks=False):
+            continue
+        tfile = os.path.join(entry.path, "task.json")
+        try:
+            st = os.stat(tfile)
+        except OSError:
+            continue
+        bid = _parse_profile_suite_batch_id(tfile, st.st_ino, st.st_mtime_ns, st.st_size)
+        if bid:
+            out.add(bid)
+    return out
 
 
 def read_daily_report_summary(path: Path) -> dict[str, Any] | None:

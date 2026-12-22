@@ -42,10 +42,9 @@ def _parse_report_entry(
     jpath_str: str,
     day_name: str,
     sub_name: str,
-    mtime_ns: int,
-    size: int,
+    version: tuple[int, int, int],
 ) -> dict[str, Any] | None:
-    del mtime_ns, size
+    del version
     doc = read_daily_report_summary(Path(jpath_str))
     if not doc:
         return None
@@ -106,22 +105,7 @@ def _parse_report_entry(
 
 
 def _profile_suite_batch_ids(task_root: Path | None) -> set[str]:
-    if task_root is None or not Path(task_root).is_dir():
-        return set()
-    out: set[str] = set()
-    for tfile in Path(task_root).glob("*/task.json"):
-        try:
-            doc = json.loads(tfile.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if (
-            isinstance(doc, dict)
-            and str(doc.get("trigger_source") or "").strip() == "profile_suite"
-        ):
-            bid = str(doc.get("daily_batch_id") or "").strip()
-            if bid:
-                out.add(bid)
-    return out
+    return report_projection.profile_suite_batch_ids(task_root)
 
 
 def _batch_suite_non_official(doc: Mapping[str, Any]) -> bool:
@@ -133,7 +117,7 @@ def _batch_suite_non_official(doc: Mapping[str, Any]) -> bool:
 
 
 def _batch_report_entries(
-    day_dir: Path, versions: dict[str, tuple[int, int]] | None
+    day_dir: Path, versions: dict[str, tuple[Any, ...]] | None
 ) -> list[dict[str, Any]]:
     raw_entries: list[dict[str, Any]] = []
     for sub in sorted(day_dir.iterdir(), key=lambda p: p.name):
@@ -142,15 +126,16 @@ def _batch_report_entries(
         jpath = sub / "daily_eval_report.json"
         if sub.is_symlink() or jpath.is_symlink():
             continue
-        mtime_ns, size = report_projection.report_version(jpath)
-        if size == 0:
+        version = report_projection.report_version(jpath)
+        if version[2] == 0:
             continue
-        cached = _parse_report_entry(str(jpath), day_dir.name, sub.name, mtime_ns, size)
+        cached = _parse_report_entry(str(jpath), day_dir.name, sub.name, version)
         if cached is None:
             continue
         entry = dict(cached)
         if versions is not None:
-            versions[entry["run_dir"]] = (mtime_ns, size)
+            has_md = int((sub / "daily_eval_report.md").is_file())
+            versions[entry["run_dir"]] = (*version, has_md)
         entry["has_html"] = (sub / "daily_eval_report.html").is_file()
         raw_entries.append(entry)
     return raw_entries
@@ -166,7 +151,7 @@ def daily_reports_catalog(
 ) -> dict[str, Any]:
     """Scan ``reports_dir`` and return structured daily report days and runs."""
     root = Path(reports_dir).resolve()
-    versions: dict[str, tuple[int, int]] | None = {} if include_revision else None
+    versions: dict[str, tuple[Any, ...]] | None = {} if include_revision else None
     if not root.is_dir():
         return report_projection.catalog_response(root, [], versions, available=False)
     non_official = _profile_suite_batch_ids(task_root)
@@ -212,14 +197,24 @@ def daily_reports_catalog(
     return report_projection.catalog_response(root, days, versions, available=True)
 
 
-def period_trend(root: Path, task_root: Path, *, weekly: bool) -> dict[str, Any]:
+def period_trend(
+    root: Path,
+    task_root: Path,
+    *,
+    weekly: bool,
+    catalog: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
     """Build only the selected plan's series, keeping scheduled and manual reruns together."""
     root = root.resolve()
-    catalog = daily_reports_catalog(
-        root, official_only=not weekly, weekly_only=weekly, task_root=task_root
+    resolved_catalog = (
+        catalog
+        if catalog is not None
+        else daily_reports_catalog(
+            root, official_only=not weekly, weekly_only=weekly, task_root=task_root
+        )
     )
     reports = {}
-    for day in catalog["days"]:
+    for day in resolved_catalog["days"]:
         for row in day["runs"]:
             folder = root / row["run_dir"]
             doc = read_daily_report_summary(folder / "daily_eval_report.json")
@@ -319,14 +314,7 @@ def resolve_diff_cutoff(
 
 
 def _load_suite_meta(day_dir: Path) -> dict[str, Any]:
-    suite_meta_path = day_dir / ".console-suite" / "suite.json"
-    if not suite_meta_path.is_file():
-        return {}
-    try:
-        loaded = json.loads(suite_meta_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return loaded if isinstance(loaded, dict) else {}
+    return report_projection.load_suite_meta(day_dir)
 
 
 def _load_suite_index(day_dir: Path) -> tuple[dict[str, Any], dict[str, Mapping[str, Any]]]:
