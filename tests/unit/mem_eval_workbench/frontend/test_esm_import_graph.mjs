@@ -163,6 +163,14 @@ test("HTML entrypoints have zero inline scripts, valid local asset links, and no
     }
   }
 
+  const indexHtml = fs.readFileSync(path.join(FRONTEND_ROOT, "index.html"), "utf8");
+  for (const mod of ["/static/js/pages/daily-overview.js", "/static/js/components/trend-frame.js"]) {
+    assert.ok(
+      indexHtml.includes(`rel="modulepreload" href="${mod}"`),
+      `index.html must preload ${mod} so #/daily avoids an extra dynamic-import RTT`,
+    );
+  }
+
   const forbiddenIps = ["113.46.219.251", "113.47.11.30"];
   for (const file of walkFiles(FRONTEND_ROOT)) {
     if (!/\.(js|mjs|cjs|css|html)$/.test(file)) continue;

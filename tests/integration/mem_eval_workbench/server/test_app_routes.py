@@ -8,10 +8,11 @@ import re
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 from fastapi.testclient import TestClient
 
 from mem_eval_workbench.server import WorkbenchConfig, create_app
-from mem_eval_workbench.server.services import environment_service
+from mem_eval_workbench.server.services import daily_index, environment_service
 
 SAME_ORIGIN = {"Origin": "http://testserver"}
 
@@ -405,3 +406,82 @@ def test_weekly_trend_isolated_from_daily_and_merges_retries_by_week(tmp_path: P
         assert "trend-end-label" in html.text
         assert ("每周评测" in html.text) == (period == "weekly")
     assert client.get("/api/daily/trend?period=bogus").status_code == 422
+
+
+def _write_daily_report_doc(report_json: Path, score: float) -> None:
+    report_json.parent.mkdir(parents=True, exist_ok=True)
+    doc = {
+        "1_test_subject": {
+            "subject_id": "agent_memory",
+            "subject_name": "Agent Memory",
+            "ref": "mem2.0",
+            "selection": {"selection_key": "daily-422-v1"},
+            "is_official_main": True,
+        },
+        "2_config_group": {"config_group": "baseline_top50"},
+        "3_question_results_and_accuracy": {
+            "overall_accuracy": {
+                "planned_questions": 422,
+                "succeeded_questions": 422,
+                "overall_mean_score_percent": score,
+            }
+        },
+        "4_question_token_usage_by_stage": {"totals_by_stage": {}},
+        "6_cache_hit_rate_stats": {},
+    }
+    report_json.write_text(json.dumps(doc), encoding="utf-8")
+
+
+def test_daily_catalog_and_period_trend_etag_and_server_cache(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _ = _make_client(tmp_path)
+    report_json = (
+        tmp_path
+        / "bench"
+        / "reports"
+        / "2026-12-20"
+        / "agent_memory__baseline_top50"
+        / "daily_eval_report.json"
+    )
+    _write_daily_report_doc(report_json, 75.5)
+
+    cat_url = "/api/daily-reports?period=daily&revision=true"
+    cat_resp = client.get(cat_url)
+    assert cat_resp.status_code == 200
+    cat_etag = cat_resp.headers["etag"]
+    assert cat_resp.headers["cache-control"] == "private, no-cache"
+    assert client.get(cat_url, headers={"If-None-Match": cat_etag}).status_code == 304
+
+    build_calls = 0
+    orig_period_trend = daily_index.period_trend
+
+    def _spy_period_trend(*args, **kwargs):
+        nonlocal build_calls
+        build_calls += 1
+        return orig_period_trend(*args, **kwargs)
+
+    monkeypatch.setattr(daily_index, "period_trend", _spy_period_trend)
+    trend_url = "/daily-reports/daily-trend.html?period=daily&embed=1"
+    first = client.get(trend_url)
+    assert first.status_code == 200 and build_calls == 1
+    trend_etag = first.headers["etag"]
+    assert first.headers["cache-control"] == "private, no-cache"
+
+    # Hot cache hit and conditional 304 both skip period_trend recomputation.
+    assert client.get(trend_url).content == first.content
+    assert client.get(trend_url, headers={"If-None-Match": trend_etag}).status_code == 304
+    assert build_calls == 1
+
+    # Distinct byte length guarantees invalidation even on coarse-mtime filesystems.
+    _write_daily_report_doc(report_json, 81.25)
+    cat_after = client.get(cat_url, headers={"If-None-Match": cat_etag})
+    assert cat_after.status_code == 200 and cat_after.headers["etag"] != cat_etag
+
+    trend_after = client.get(trend_url, headers={"If-None-Match": trend_etag})
+    assert trend_after.status_code == 200 and trend_after.headers["etag"] != trend_etag
+    assert build_calls == 2 and "81.25" in trend_after.text
+
+    other_client, _ = _make_client(tmp_path / "other_instance")
+    assert "81.25" not in other_client.get(trend_url).text

@@ -12,6 +12,12 @@ const CONFIG_PAGES = new Set([
   "profile-diff",
 ]);
 
+const DEFERRED_DEFAULTS_PAGES = new Set([
+  "daily",
+  "storage",
+  "profile-diff",
+]);
+
 const NAV_TITLES = {
   tasks: "任务管理",
   config: "配置管理",
@@ -38,9 +44,28 @@ export function resolveNavSection(page) {
   return "tasks";
 }
 
+export function shouldDeferDefaults(page) {
+  return DEFERRED_DEFAULTS_PAGES.has(page);
+}
+
 export function createRouter({ handlers, getDefaults }) {
   let lastHash = location.hash;
   let skipGuardOnce = false;
+  let deferredDefaultsScheduled = false;
+
+  function scheduleDeferredDefaults() {
+    if (deferredDefaultsScheduled || state.defaultsRefreshedThisLoad || state.settingsPromise) return;
+    deferredDefaultsScheduled = true;
+    const schedule =
+      typeof window !== "undefined" && typeof window.requestIdleCallback === "function"
+        ? (cb) => window.requestIdleCallback(cb, { timeout: 2500 })
+        : (cb) => setTimeout(cb, 300);
+    schedule(() => {
+      deferredDefaultsScheduled = false;
+      if (state.defaultsRefreshedThisLoad || state.settingsPromise) return;
+      getDefaults().catch(() => {});
+    });
+  }
 
   async function route(opts = {}) {
     const main = getMain();
@@ -86,14 +111,22 @@ export function createRouter({ handlers, getDefaults }) {
     state.renderedRouteKey = routeKey;
 
     try {
-      const defaultsP = page === "environments" ? state.settingsPromise || getDefaults(true) : getDefaults();
+      const deferDefaults = Boolean(handlers[page]) && shouldDeferDefaults(page);
+      const defaultsP = deferDefaults
+        ? null
+        : page === "environments"
+          ? state.settingsPromise || getDefaults(true)
+          : getDefaults();
       // Some views only use the session badge. A failed background refresh must not reject unhandled.
-      defaultsP.catch(() => {});
+      defaultsP?.catch(() => {});
       const ctx = { gen, page, id, query, defaultsP, opts };
       if (handlers[page]) {
         await handlers[page](ctx);
       } else {
         await handlers.tasks(ctx);
+      }
+      if (gen === state.generation && deferDefaults) {
+        scheduleDeferredDefaults();
       }
       if (gen === state.generation && opts.preserveScroll != null) {
         window.scrollTo(0, opts.preserveScroll);

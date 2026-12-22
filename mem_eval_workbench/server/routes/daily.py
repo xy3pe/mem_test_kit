@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+from collections import OrderedDict
 from pathlib import Path
+from threading import Lock
 from typing import Any, Literal
 from urllib.parse import quote
 
@@ -21,12 +23,18 @@ from mem_eval_workbench.reporting.diff import (
 from mem_eval_workbench.reporting.summary import build_daily_summary, collect_date_subject_reports
 from mem_eval_workbench.reporting.theme import sanitize_json_value
 from mem_eval_workbench.reporting.trend import (
+    TREND_RENDER_FINGERPRINT,
     build_daily_trend,
     render_daily_trend_html,
     render_daily_trend_markdown,
     write_daily_trend,
 )
-from mem_eval_workbench.server.middleware import file_etag, safe_resolve_under
+from mem_eval_workbench.server.middleware import (
+    bytes_etag,
+    etag_matches,
+    file_etag,
+    safe_resolve_under,
+)
 from mem_eval_workbench.server.routes.deps import (
     REPORT_EXT_MIME,
     SUBJECT_REPORT_ETAG,
@@ -54,6 +62,86 @@ from mem_eval_workbench.server.services import (
 
 router = APIRouter(tags=["daily"])
 
+_PERIOD_TREND_CACHE_MAX = 16
+_PERIOD_TREND_CACHE: OrderedDict[tuple[str, str, str], bytes] = OrderedDict()
+_PERIOD_TREND_CACHE_LOCK = Lock()
+
+
+def _period_trend_etag(
+    revision: str,
+    period: str,
+    ext: str,
+    *,
+    embed: bool,
+    commit: str = "",
+) -> str:
+    mode = "embed" if embed else "full"
+    ver = f"{TREND_RENDER_FINGERPRINT}-{commit[:12]}" if commit else TREND_RENDER_FINGERPRINT
+    return f'"{revision}-{period}-{mode}-{ext}-{ver}"'
+
+
+def _render_trend_bytes(
+    trend_doc: dict[str, Any],
+    ext: str,
+    *,
+    back_link: tuple[str, str] | None,
+) -> bytes:
+    if ext == "json":
+        raw = json.dumps(
+            sanitize_json_value(trend_doc), ensure_ascii=False, indent=2, allow_nan=False
+        )
+        return raw.encode("utf-8")
+    if ext == "md":
+        return render_daily_trend_markdown(trend_doc).encode("utf-8")
+    return inject_console_report_meta(
+        render_daily_trend_html(trend_doc).encode("utf-8"),
+        route="trend",
+        back_link=back_link,
+    )
+
+
+def _serve_period_trend_file(
+    request: Request,
+    ext: str,
+    period: Literal["daily", "weekly"],
+    *,
+    embed: bool,
+) -> Response:
+    wb = get_workbench(request)
+    weekly = period == "weekly"
+    catalog = daily_index.daily_reports_catalog(
+        wb.daily_reports,
+        official_only=not weekly,
+        weekly_only=weekly,
+        task_root=wb.root,
+        include_revision=True,
+    )
+    revision = str(catalog.get("trend_revision") or "")
+    commit = str(wb.kit_source.get("commit") or "")
+    etag = _period_trend_etag(revision, period, ext, embed=embed, commit=commit)
+    if etag_matches(request.headers.get("If-None-Match"), etag):
+        return etag_response(request, b"", REPORT_EXT_MIME[ext], etag=etag)
+    cache_key = (str(wb.daily_reports.resolve()), str(wb.root.resolve()), etag)
+    with _PERIOD_TREND_CACHE_LOCK:
+        cached = _PERIOD_TREND_CACHE.get(cache_key)
+        if cached is not None:
+            _PERIOD_TREND_CACHE.move_to_end(cache_key)
+    if cached is None:
+        trend_doc = daily_index.period_trend(
+            wb.daily_reports,
+            wb.root,
+            weekly=weekly,
+            catalog=catalog,
+        )
+        trend_back = None if embed else ("/#/daily", "返回工作台")
+        cached = _render_trend_bytes(trend_doc, ext, back_link=trend_back)
+        with _PERIOD_TREND_CACHE_LOCK:
+            _PERIOD_TREND_CACHE[cache_key] = cached
+            _PERIOD_TREND_CACHE.move_to_end(cache_key)
+            while len(_PERIOD_TREND_CACHE) > _PERIOD_TREND_CACHE_MAX:
+                _PERIOD_TREND_CACHE.popitem(last=False)
+    return etag_response(request, cached, REPORT_EXT_MIME[ext], etag=etag)
+
 
 @router.get("/api/daily-reports")
 def get_daily_reports_catalog(
@@ -61,15 +149,24 @@ def get_daily_reports_catalog(
     official_only: bool = Query(default=False),
     revision: bool = False,
     period: Literal["daily", "weekly"] | None = None,
-) -> dict[str, Any]:
-    """Return catalog of daily report days and runs."""
+) -> Response:
+    """Return catalog of daily report days and runs with ETag."""
     wb = get_workbench(request)
-    return daily_index.daily_reports_catalog(
+    payload = daily_index.daily_reports_catalog(
         wb.daily_reports,
         official_only=official_only or period == "daily",
         weekly_only=period == "weekly",
         task_root=wb.root,
         include_revision=bool(period and revision),
+    )
+    raw = json.dumps(sanitize_json_value(payload), ensure_ascii=False, allow_nan=False).encode(
+        "utf-8"
+    )
+    return etag_response(
+        request,
+        raw,
+        "application/json; charset=utf-8",
+        etag=bytes_etag(raw),
     )
 
 
@@ -254,11 +351,13 @@ def get_daily_trend_file(
     """Serve daily-trend.{html,json,md}, building on demand when missing."""
     if ext not in REPORT_EXT_MIME:
         raise FileNotFoundError("趋势报告格式不支持")
+    embed = request.query_params.get("embed") == "1"
+    if period:
+        return _serve_period_trend_file(request, ext, period, embed=embed)
     wb = get_workbench(request)
     target = safe_resolve_under(wb.daily_reports, f"daily-trend.{ext}")
-    embed = request.query_params.get("embed") == "1"
     trend_back = None if embed else ("/#/daily", "返回工作台")
-    if not period and target.is_file():
+    if target.is_file():
         data = target.read_bytes()
         if ext == "html":
             data = inject_console_report_meta(data, route="trend", back_link=trend_back)
@@ -269,34 +368,14 @@ def get_daily_trend_file(
             etag=file_etag(target.stat(), "trend-embed" if embed else "trend-v2"),
             cache_control="private, max-age=15, must-revalidate",
         )
-    if period:
-        trend_doc = daily_index.period_trend(wb.daily_reports, wb.root, weekly=period == "weekly")
-    else:
-        if not daily_index.daily_reports_catalog(wb.daily_reports)["days"]:
-            raise FileNotFoundError("跨天趋势看板尚未生成")
-        trend_doc = build_daily_trend(wb.daily_reports)
-    no_cache = {"Cache-Control": "no-cache, must-revalidate"}
-    if ext == "json":
-        raw = json.dumps(
-            sanitize_json_value(trend_doc), ensure_ascii=False, indent=2, allow_nan=False
-        )
-        return Response(
-            content=raw.encode("utf-8"),
-            media_type=REPORT_EXT_MIME["json"],
-            headers=no_cache,
-        )
-    if ext == "md":
-        return Response(
-            content=render_daily_trend_markdown(trend_doc).encode("utf-8"),
-            media_type=REPORT_EXT_MIME["md"],
-            headers=no_cache,
-        )
-    html_bytes = inject_console_report_meta(
-        render_daily_trend_html(trend_doc).encode("utf-8"),
-        route="trend",
-        back_link=trend_back,
+    if not daily_index.daily_reports_catalog(wb.daily_reports)["days"]:
+        raise FileNotFoundError("跨天趋势看板尚未生成")
+    trend_doc = build_daily_trend(wb.daily_reports)
+    return Response(
+        content=_render_trend_bytes(trend_doc, ext, back_link=trend_back),
+        media_type=REPORT_EXT_MIME[ext],
+        headers={"Cache-Control": "no-cache, must-revalidate"},
     )
-    return Response(content=html_bytes, media_type=REPORT_EXT_MIME["html"], headers=no_cache)
 
 
 @router.get("/daily-reports/{batch_id}")
