@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 from collections.abc import Mapping
 from copy import deepcopy
 from functools import lru_cache
@@ -22,6 +23,30 @@ from mem_eval_workbench.reporting.migrations import (
     is_smoke_run,
 )
 from mem_eval_workbench.reporting.report_io import safe_read_json
+
+_CUTOFF_RE = re.compile(r"_top(\d+)$", re.IGNORECASE)
+_SUBJECT_DISPLAY_NAMES: dict[str, str] = {
+    "agent_memory": "Agent Memory",
+    "resurface": "Resurface",
+    "mnemotree": "mnemotree",
+}
+
+
+def parse_target_dir_identity(raw_id: str) -> tuple[str, str, str, int | None]:
+    """Derive ``(subject_id, subject_name, config_group, cutoff)`` from a target dir or ID."""
+    text = str(raw_id or "").strip()
+    if "__" in text:
+        subject_id, config_group = text.split("__", 1)
+    elif text in _SUBJECT_DISPLAY_NAMES:
+        subject_id, config_group = text, ""
+    else:
+        subject_id, config_group = "", ""
+    if subject_id in {"resurface", "mnemotree"} and config_group.startswith("default_"):
+        config_group = f"{subject_id}_{config_group}"
+    subject_name = _SUBJECT_DISPLAY_NAMES.get(subject_id, subject_id or text)
+    cutoff_match = _CUTOFF_RE.search(config_group or text)
+    cutoff = int(cutoff_match.group(1)) if cutoff_match else None
+    return subject_id, subject_name, config_group, cutoff
 
 
 def normalize_cache_section(sec6: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -88,9 +113,14 @@ def extract_report_fields(
             else {}
         )
     )
-    subject_id = str(s1.get("subject_id") or spec_subj.get("subject_id") or "")
-    subject_name = str(s1.get("subject_name") or spec_subj.get("subject_name") or tdir_name)
-    config_group = str(s2.get("config_group") or spec_cg.get("name") or "")
+    fb_sid, fb_sname, fb_group, fb_cutoff = parse_target_dir_identity(tdir_name)
+    subject_id = str(s1.get("subject_id") or spec_subj.get("subject_id") or fb_sid)
+    subject_name = str(
+        s1.get("subject_name")
+        or spec_subj.get("subject_name")
+        or _SUBJECT_DISPLAY_NAMES.get(subject_id, fb_sname or tdir_name)
+    )
+    config_group = str(s2.get("config_group") or spec_cg.get("name") or fb_group)
     repo_url = str(
         s1.get("sut_repo") or s1.get("repository") or spec_subj.get("repository") or ""
     ).strip()
@@ -126,7 +156,10 @@ def extract_report_fields(
         "commit": commit,
         "selection_key": selection_key,
         "cutoff": (
-            s2.get("primary_cutoff") or s3.get("primary_cutoff") or spec_cg.get("primary_cutoff")
+            s2.get("primary_cutoff")
+            or s3.get("primary_cutoff")
+            or spec_cg.get("primary_cutoff")
+            or fb_cutoff
         ),
         "score": score,
         "planned": planned,

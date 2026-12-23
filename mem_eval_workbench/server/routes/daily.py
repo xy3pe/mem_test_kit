@@ -197,11 +197,20 @@ def post_daily_runs_stop(request: Request, body: DailyStopRequest) -> dict[str, 
 
 
 @router.get("/api/daily/runs")
-def get_daily_runs(request: Request) -> dict[str, Any]:
-    """List all historical and active daily evaluation batches."""
+def get_daily_runs(request: Request) -> Response:
+    """List all historical and active daily evaluation batches with ETag."""
     wb = get_workbench(request)
     active = get_daily_runs_active(request)
-    return daily_index.list_daily_runs(wb.daily_reports, active_status=active)
+    payload = daily_index.list_daily_runs(wb.daily_reports, active_status=active)
+    raw = json.dumps(sanitize_json_value(payload), ensure_ascii=False, allow_nan=False).encode(
+        "utf-8"
+    )
+    return etag_response(
+        request,
+        raw,
+        "application/json; charset=utf-8",
+        etag=bytes_etag(raw),
+    )
 
 
 @router.post("/api/daily/runs", status_code=status.HTTP_202_ACCEPTED)

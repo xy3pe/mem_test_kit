@@ -111,7 +111,12 @@ def _infer_run_status(
     if has_report:
         return "succeeded", None
     run_status = _read_json_dict(run_dir / "run-status.json")
-    status_val = str(run_status.get("status") or "").strip()
+    status_val = str(
+        run_status.get("state")
+        or run_status.get("completion_reason")
+        or run_status.get("status")
+        or ""
+    ).strip()
     return (status_val or "failed"), None
 
 
@@ -176,6 +181,11 @@ def _build_daily_catalog_row(
     cutoff = idx_entry.get("primary_cutoff")
     if cutoff is None and fields is not None:
         cutoff = fields.get("cutoff")
+    if cutoff is None:
+        spec_cg = _read_json_dict(run_dir / "run-spec.json").get("config_group")
+        cutoff = spec_cg.get("primary_cutoff") if isinstance(spec_cg, Mapping) else None
+    if cutoff is None:
+        cutoff = report_projection.parse_target_dir_identity(run_name)[3]
     commit, sut_ref = _resolve_commit_and_ref(suite_meta, fields)
     plan, trigger = batch_origin(suite_meta if isinstance(suite_meta, dict) else None)
     created = _batch_iso_time(batch_id, suite_meta)
@@ -222,7 +232,7 @@ def _iter_daily_agent_runs(
     for batch_dir in sorted(root.iterdir(), reverse=True):
         if not batch_dir.is_dir() or parse_date_dir(batch_dir.name) is None:
             continue
-        suite_meta = _read_json_dict(batch_dir / ".console-suite" / "suite.json")
+        suite_meta = report_projection.load_suite_meta(batch_dir)
         idx_map = _suite_index_by_dir(batch_dir)
         is_active = batch_dir.name == active_batch_id
         for child in sorted(batch_dir.iterdir()):
