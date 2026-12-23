@@ -10,7 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from mem_eval_workbench.daily import runner, sut_source, sut_source_git
+from mem_eval_workbench.daily import runner, sut_source, sut_source_git, updater_git
 from mem_eval_workbench.reporting import daily_report
 
 
@@ -452,23 +452,78 @@ class SutSourceGitRetryTests(unittest.TestCase):
 
         self.assertEqual(proc.returncode, 0)
         self.assertEqual(len(calls), 2)
+        self.assertIn("http.connectTimeout=20", calls[0])
         self.assertIn("http.lowSpeedLimit=1000", calls[0])
         self.assertIn("http.lowSpeedTime=20", calls[0])
+        self.assertNotIn("http.version=HTTP/1.1", calls[0])
+        self.assertIn("http.version=HTTP/1.1", calls[1])
         self.assertEqual(sleeps, [1.0])
 
-    def test_remote_fetch_timeout_retries_three_times_and_names_repo(self) -> None:
+    def test_remote_fetch_retries_expected_flush_and_smart_http_truncations(self) -> None:
+        repo_url = "https://github.com/xy3pe/mem_test_kit.git"
+        calls: list[list[str]] = []
+        sleeps: list[float] = []
+        responses = [
+            subprocess.CompletedProcess(
+                ["git"], 128, stdout="", stderr="fatal: expected flush after ref listing"
+            ),
+            subprocess.CompletedProcess(
+                ["git"], 128, stdout="", stderr="fatal: the remote end hung up unexpectedly"
+            ),
+            subprocess.CompletedProcess(
+                ["git"],
+                128,
+                stdout="",
+                stderr="error: RPC failed; HTTP 500 curl 56 Recv failure\nfatal: unexpected EOF",
+            ),
+            subprocess.CompletedProcess(["git"], 0, stdout="", stderr=""),
+        ]
+
+        def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+            calls.append(cmd)
+            return responses[len(calls) - 1]
+
+        with (
+            patch("mem_eval_workbench.daily.sut_source_git.subprocess.run", side_effect=fake_run),
+            patch("mem_eval_workbench.daily.sut_source_git.time.sleep", side_effect=sleeps.append),
+        ):
+            proc = sut_source_git.run_git(
+                ["--git-dir", "/tmp/m.git", "fetch", "--no-tags", "--", repo_url, "master"],
+                repo_url=repo_url,
+                timeout=120.0,
+            )
+
+        self.assertEqual(proc.returncode, 0)
+        self.assertEqual(len(calls), 4)
+        self.assertNotIn("http.version=HTTP/1.1", calls[0])
+        for retry_cmd in calls[1:]:
+            self.assertIn("http.version=HTTP/1.1", retry_cmd)
+        self.assertEqual(sleeps, [1.0, 3.0, 6.0])
+
+    def test_remote_fetch_timeout_retries_four_times_with_fair_budget(self) -> None:
         repo_url = "https://github.com/xy3pe/mem_test_kit.git"
         calls: list[float] = []
+        now = [1000.0]
+
+        def fake_monotonic() -> float:
+            return now[0]
+
+        def fake_sleep(seconds: float) -> None:
+            now[0] += seconds
 
         def fake_run(_cmd: list[str], **kwargs: object) -> None:
             timeout_val = kwargs["timeout"]
             assert isinstance(timeout_val, (int, float))
             calls.append(float(timeout_val))
+            now[0] += float(timeout_val)
             raise subprocess.TimeoutExpired(["git"], float(timeout_val))
 
         with (
             patch("mem_eval_workbench.daily.sut_source_git.subprocess.run", side_effect=fake_run),
-            patch("mem_eval_workbench.daily.sut_source_git.time.sleep"),
+            patch(
+                "mem_eval_workbench.daily.sut_source_git.time.monotonic", side_effect=fake_monotonic
+            ),
+            patch("mem_eval_workbench.daily.sut_source_git.time.sleep", side_effect=fake_sleep),
             self.assertRaises(sut_source_git.SUTSourceError) as ctx,
         ):
             sut_source_git.run_git(
@@ -477,10 +532,35 @@ class SutSourceGitRetryTests(unittest.TestCase):
                 timeout=120.0,
             )
 
-        self.assertEqual(len(calls), 3)
-        self.assertLessEqual(calls[0], 60.0)
+        self.assertEqual(len(calls), 4)
+        self.assertLessEqual(calls[0], 30.0)
         self.assertIn("xy3pe/mem_test_kit", str(ctx.exception))
         self.assertIn(">120s", str(ctx.exception))
+
+    def test_updater_git_fetch_retries_expected_flush_with_http1(self) -> None:
+        seen_cmds: list[list[str]] = []
+        responses = [
+            subprocess.CompletedProcess(
+                ["git"], 128, stdout="", stderr="fatal: expected flush after ref listing"
+            ),
+            subprocess.CompletedProcess(["git"], 0, stdout="", stderr=""),
+        ]
+
+        def fake_run(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+            seen_cmds.append(cmd)
+            return responses[len(seen_cmds) - 1]
+
+        with patch("mem_eval_workbench.daily.updater_git.time.sleep"):
+            # pylint: disable=protected-access
+            proc = updater_git._git_fetch_with_retry(
+                Path("/tmp/repo"), "origin", "master", run_cmd=fake_run
+            )
+            # pylint: enable=protected-access
+
+        self.assertEqual(proc.returncode, 0)
+        self.assertEqual(len(seen_cmds), 2)
+        self.assertNotIn("http.version=HTTP/1.1", seen_cmds[0])
+        self.assertIn("http.version=HTTP/1.1", seen_cmds[1])
 
     def test_non_retryable_remote_error_fails_immediately_without_retry(self) -> None:
         repo_url = "https://github.com/xy3pe/mem_test_kit.git"

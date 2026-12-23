@@ -50,9 +50,18 @@ _TRANSIENT_FETCH_ERROR_PATTERNS = (
     "low speed",
     "less than",
     "early eof",
+    "unexpected eof",
+    "expected flush",
+    "remote end hung up",
+    "invalid packet line",
+    "bad line length",
+    "empty reply from server",
     "unexpected disconnect",
+    "rpc failed",
     "recv failure",
+    "send failure",
     "broken pipe",
+    "http/2",
     "http2 framing layer",
     "ssl",
     "tls",
@@ -139,21 +148,17 @@ def _git_fetch_with_retry(
     last: subprocess.CompletedProcess[str] | None = None
     total = max(1, attempts)
     for idx in range(1, total + 1):
-        proc = run_cmd(
-            [
-                "git",
-                "-C",
-                str(repo),
-                "-c",
-                "http.connectTimeout=20",
-                "-c",
-                "http.lowSpeedLimit=100",
-                "-c",
-                "http.lowSpeedTime=45",
-                "fetch",
-                *fetch_args,
-            ]
-        )
+        http_opts = [
+            "-c",
+            "http.connectTimeout=20",
+            "-c",
+            "http.lowSpeedLimit=100",
+            "-c",
+            "http.lowSpeedTime=45",
+        ]
+        if idx > 1:
+            http_opts += ["-c", "http.version=HTTP/1.1"]
+        proc = run_cmd(["git", "-C", str(repo), *http_opts, "fetch", *fetch_args])
         if proc.returncode == 0:
             return proc
         last = proc
