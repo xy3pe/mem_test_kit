@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import threading
-import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
@@ -85,8 +84,10 @@ class FakeUpstream:
                 _ = (self, format, args)
 
             def _send_configured_reply(self) -> None:
-                if upstream.delay_seconds:
-                    time.sleep(upstream.delay_seconds)
+                if upstream.delay_seconds and upstream.release_stream.wait(
+                    timeout=upstream.delay_seconds
+                ):
+                    return
                 if upstream.stream_chunks is not None:
                     self.send_response(upstream.status)
                     self.send_header("Content-Type", upstream.content_type)

@@ -151,20 +151,20 @@ class LLMGatewayTests(unittest.TestCase):
         raw = config(
             revision=2,
             upstream_url=f"{self.upstream.url}/chat/completions",
-            request_timeout_seconds=0.1,
+            request_timeout_seconds=0.35,
         )
         self.config_path.write_text(json.dumps(raw), encoding="utf-8")
         self.runtime.apply_config(load_llm_config(self.config_path))
         self.upstream.reply(
             200,
             {"choices": [{"message": {"content": "late"}}]},
-            delay_seconds=0.5,
+            delay_seconds=1.5,
         )
         started = time.monotonic()
         response = self.post(payload())
         elapsed = time.monotonic() - started
         self.assertEqual(response.status_code, 504)
-        self.assertLess(elapsed, 0.4)
+        self.assertLess(elapsed, 1.2)
         snapshot = self.runtime.snapshot()
         self.assertEqual(snapshot["concurrency"]["active"], 0)
         self.assertEqual(snapshot["concurrency"]["queued"], 0)
