@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 import threading
 import time
 from collections import OrderedDict
@@ -13,15 +12,10 @@ from pathlib import Path
 from typing import Any
 
 from mem_eval_workbench.reporting.migrations import is_smoke_run
+from mem_eval_workbench.server.services.report_projection import parse_target_dir_identity
 
 _FILE_CACHE_MAX_ENTRIES = 4096
 _DIR_TTL_DEFAULT_SECONDS = 5.0
-_CUTOFF_RE = re.compile(r"_top(\d+)$", re.IGNORECASE)
-_SUBJECT_DISPLAY_NAMES: dict[str, str] = {
-    "agent_memory": "Agent Memory",
-    "resurface": "Resurface",
-    "mnemotree": "mnemotree",
-}
 
 
 @dataclass
@@ -187,15 +181,9 @@ def read_live_cache_stats(
 
 
 def _split_planned_target_id(raw_id: str) -> tuple[str, str, str]:
+    subject_id, subject_name, config_group, _cutoff = parse_target_dir_identity(raw_id)
     text = str(raw_id or "").strip()
-    if "__" in text:
-        subject_id, config_group = text.split("__", 1)
-    else:
-        subject_id, config_group = text, ""
-    if subject_id in {"resurface", "mnemotree"} and config_group.startswith("default_"):
-        config_group = f"{subject_id}_{config_group}"
-    subject_name = _SUBJECT_DISPLAY_NAMES.get(subject_id, subject_id or text)
-    return subject_id, subject_name, config_group
+    return subject_id or text, subject_name, config_group
 
 
 def _canonical_target_key(item_id: str, subject_id: str, config_group: str) -> tuple[str, str]:
@@ -218,9 +206,9 @@ def _make_queued_target(
     placeholder_status: str = "queued",
 ) -> dict[str, Any]:
     meta = suite_meta if isinstance(suite_meta, Mapping) else {}
-    subject_id, subject_name, config_group = _split_planned_target_id(raw_id)
-    cutoff_match = _CUTOFF_RE.search(config_group)
-    cutoff = int(cutoff_match.group(1)) if cutoff_match else None
+    subject_id, subject_name, config_group, cutoff = parse_target_dir_identity(raw_id)
+    if not subject_id:
+        subject_id = str(raw_id or "").strip()
     run_name = f"{subject_id}__{config_group}" if config_group else raw_id
     raw_sut = meta.get("sut_source")
     is_agent_mem = subject_id == "agent_memory"

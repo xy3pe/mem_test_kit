@@ -5,7 +5,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from mem_eval_workbench.server.services import daily_index, report_projection
+from mem_eval_workbench.server.services import (
+    daily_index,
+    daily_live,
+    explorer_daily,
+    report_projection,
+)
 
 
 def test_load_suite_meta_caches_by_stat_and_invalidates_on_change(tmp_path: Path) -> None:
@@ -121,3 +126,66 @@ def test_trend_revision_changes_when_html_or_summary_links_appear(tmp_path: Path
         "trend_revision"
     ]
     assert rev3 != rev2
+
+
+def test_running_target_without_run_spec_matches_queued_identity_and_commit(
+    tmp_path: Path,
+) -> None:
+    batch_dir = tmp_path / "2026-12-23_09-35-03"
+    running_dir = batch_dir / "agent_memory__baseline_top50"
+    running_dir.mkdir(parents=True)
+    meta_dir = batch_dir / ".console-suite"
+    meta_dir.mkdir()
+    (meta_dir / "resolved-code.json").write_text(
+        json.dumps(
+            {
+                "agent_memory": {
+                    "repo_url": "https://gitcode.com/openJiuwen/agent-memory.git",
+                    "ref": "mem2.0",
+                    "commit": "95d2b08f34f81234567890abcdef",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    running = daily_live.inspect_target_dir(running_dir, suite_active=True, batch_id=batch_dir.name)
+    targets = daily_live.merge_planned_queued_targets(
+        [running],
+        planned_ids=["agent_memory__baseline_top50", "agent_memory__infer_false_keyword_top50"],
+        batch_id=batch_dir.name,
+    )
+    daily_live.apply_resolved_commits_to_targets(targets, daily_live.load_resolved_code(batch_dir))
+
+    assert [t["subject_id"] for t in targets] == ["agent_memory", "agent_memory"]
+    assert [t["subject_name"] for t in targets] == ["Agent Memory", "Agent Memory"]
+    assert [t["config_group"] for t in targets] == ["baseline_top50", "infer_false_keyword_top50"]
+    assert [t["cutoff"] for t in targets] == [50, 50]
+    assert [t["commit"] for t in targets] == ["95d2b08f34f8", "95d2b08f34f8"]
+
+
+def test_explorer_daily_reads_run_status_state_and_fallback_cutoff(tmp_path: Path) -> None:
+    run_dir = tmp_path / "2026-12-23" / "agent_memory__baseline_top50"
+    (run_dir / "runtime").mkdir(parents=True)
+    (run_dir / "runtime" / "run_store.sqlite3").write_bytes(b"sqlite")
+    (run_dir / "run-status.json").write_text(
+        json.dumps({"state": "interrupted", "completion_reason": "stopped"}),
+        encoding="utf-8",
+    )
+
+    rows = explorer_daily.daily_catalog_rows(tmp_path, existing_keys=set())
+    assert len(rows) == 1
+    assert rows[0]["status"] == "interrupted"
+    assert rows[0]["cutoff"] == 50
+
+
+def test_list_daily_runs_omits_historical_log_tail_while_detail_keeps_it(tmp_path: Path) -> None:
+    batch_dir = tmp_path / "2026-12-22"
+    (batch_dir / "agent_memory__baseline_top50").mkdir(parents=True)
+    (batch_dir / "daily-trigger.log").write_text("line-1\nline-2\n", encoding="utf-8")
+
+    listed = daily_index.list_daily_runs(tmp_path)
+    assert listed["runs"][0]["log_tail"] == ""
+
+    detail = daily_index.get_daily_run_detail(tmp_path, "2026-12-22")
+    assert "line-2" in detail["log_tail"]

@@ -485,3 +485,14 @@ def test_daily_catalog_and_period_trend_etag_and_server_cache(
 
     other_client, _ = _make_client(tmp_path / "other_instance")
     assert "81.25" not in other_client.get(trend_url).text
+
+    # /api/daily/runs omits historical log_tail, returns ETag, and supports 304.
+    (report_json.parents[1] / "daily-trigger.log").write_text("hist-log-line\n", encoding="utf-8")
+    runs_resp = client.get("/api/daily/runs")
+    assert runs_resp.status_code == 200
+    assert runs_resp.headers["cache-control"] == "private, no-cache"
+    runs_etag = runs_resp.headers["etag"]
+    assert runs_resp.json()["runs"][0]["log_tail"] == ""
+    assert client.get("/api/daily/runs", headers={"If-None-Match": runs_etag}).status_code == 304
+    detail_resp = client.get("/api/daily/runs/2026-12-20")
+    assert detail_resp.status_code == 200 and "hist-log-line" in detail_resp.json()["log_tail"]

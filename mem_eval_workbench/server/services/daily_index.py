@@ -377,6 +377,7 @@ def _build_batch_summary(
     *,
     active_batch_id: str,
     active_status: Mapping[str, Any] | None = None,
+    include_log_tail: bool = True,
 ) -> dict[str, Any]:
     suite_meta = _load_suite_meta(day_dir)
     resolved_code = daily_live.load_resolved_code(day_dir, suite_meta)
@@ -466,7 +467,7 @@ def _build_batch_summary(
     log_tail = (
         str(live_map.get("log_tail") or "")
         if is_active
-        else daily_live.tail_text(day_dir / "daily-trigger.log")
+        else (daily_live.tail_text(day_dir / "daily-trigger.log") if include_log_tail else "")
     )
     return {
         "batch_id": day_dir.name,
@@ -543,6 +544,7 @@ def list_daily_runs(
                     day_dir,
                     active_batch_id=active_bid,
                     active_status=active_status,
+                    include_log_tail=False,
                 )
             )
     runs.sort(key=_batch_sort_key, reverse=True)
