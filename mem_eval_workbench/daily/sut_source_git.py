@@ -26,10 +26,11 @@ OFFICIAL_SUT_REPO = "https://gitcode.com/openJiuwen/agent-memory.git"
 OFFICIAL_SUT_BRANCH = "mem2.0"
 HEX_SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
 _OFFICIAL_HEAD_FILENAME = ".official-main-head.json"
+_HTTP_CONNECT_TIMEOUT = 20
 _HTTP_LOW_SPEED_LIMIT = "1000"
 _HTTP_LOW_SPEED_MAX_TIME = 20
-_REMOTE_MAX_ATTEMPTS = 3
-_REMOTE_RETRY_BACKOFF_SECONDS = (1.0, 2.0)
+_REMOTE_MAX_ATTEMPTS = 4
+_REMOTE_RETRY_BACKOFF_SECONDS = (1.0, 3.0, 6.0)
 _NON_RETRYABLE_GIT_RE = re.compile(
     r"repository not found|authentication failed|could not read username|permission denied"
     r"|returned error: 4(?:00|01|03|04|22)|not a git repository|couldn't find remote ref",
@@ -37,9 +38,11 @@ _NON_RETRYABLE_GIT_RE = re.compile(
 )
 _TRANSIENT_GIT_RE = re.compile(
     r"timed out|operation too slow|low speed|less than \d+ bytes/sec|connection reset"
-    r"|connection refused|failed to connect|couldn't connect|could not resolve host"
-    r"|empty reply from server|unexpected disconnect|early eof|rpc failed"
-    r"|recv failure|send failure|gnutls|ssl|tls|http/2|returned error: 50[234]",
+    r"|connection refused|connection closed|broken pipe|failed to connect|couldn't connect"
+    r"|could not resolve host|temporary failure in name resolution|network is unreachable"
+    r"|no route to host|empty reply from server|unexpected disconnect|early eof|unexpected eof"
+    r"|expected flush|remote end hung up|invalid packet line|bad line length|rpc failed"
+    r"|recv failure|send failure|gnutls|ssl|tls|http/?2|returned error: 50[0234]",
     re.IGNORECASE,
 )
 
@@ -120,25 +123,33 @@ def _timeout_error_message(repo_url: str, timeout: float) -> str:
     return f"拉取代码超时（{prefix}>{int(timeout)}s），请检查仓库地址或网络连接"
 
 
+def _git_error_summary(proc: subprocess.CompletedProcess[str], fallback: str) -> str:
+    lines = [
+        line.strip() for line in (proc.stderr or proc.stdout or "").splitlines() if line.strip()
+    ]
+    return " | ".join(lines[-2:]) if lines else fallback
+
+
 def _build_git_cmd(
     args: list[str], *, is_remote: bool, allow_file_protocol: bool, timeout: float
 ) -> list[str]:
     protocol_cfg = "always" if allow_file_protocol else "never"
     cmd = ["git", "-c", f"protocol.file.allow={protocol_cfg}"]
     if is_remote:
-        low_speed_time = min(_HTTP_LOW_SPEED_MAX_TIME, max(5, int(timeout // 2)))
+        half_timeout = max(5, int(timeout // 2))
+        cmd += ["-c", f"http.connectTimeout={min(_HTTP_CONNECT_TIMEOUT, half_timeout)}"]
         cmd += ["-c", f"http.lowSpeedLimit={_HTTP_LOW_SPEED_LIMIT}"]
-        cmd += ["-c", f"http.lowSpeedTime={low_speed_time}"]
+        cmd += ["-c", f"http.lowSpeedTime={min(_HTTP_LOW_SPEED_MAX_TIME, half_timeout)}"]
     return [*cmd, *args]
 
 
-def _per_attempt_timeout(
-    remaining: float, timeout: float, attempt: int, max_attempts: int
-) -> float:
-    if attempt >= max_attempts - 1:
-        return remaining
-    cap = 60.0 if timeout > 60.0 else max(5.0, timeout / 2.0)
-    return min(remaining, cap)
+def _per_attempt_timeout(remaining: float, attempt: int, max_attempts: int) -> float:
+    attempts_left = max(1, max_attempts - attempt)
+    return (
+        remaining
+        if attempts_left == 1
+        else min(remaining, 60.0, max(5.0, remaining / attempts_left))
+    )
 
 
 def run_git(
@@ -150,7 +161,7 @@ def run_git(
 ) -> subprocess.CompletedProcess[str]:
     """Run a non-interactive git command with fail-closed protocol and retry controls."""
     is_remote = _is_remote_network_call(repo_url, args)
-    cmd = _build_git_cmd(
+    base_cmd = _build_git_cmd(
         args, is_remote=is_remote, allow_file_protocol=allow_file_protocol, timeout=timeout
     )
     max_attempts = _REMOTE_MAX_ATTEMPTS if is_remote else 1
@@ -161,9 +172,14 @@ def run_git(
             if attempt > 0 and remaining <= 0:
                 raise SUTSourceError(_timeout_error_message(repo_url, timeout))
             limit = (
-                _per_attempt_timeout(max(remaining, 1.0), timeout, attempt, max_attempts)
+                _per_attempt_timeout(max(remaining, 1.0), attempt, max_attempts)
                 if is_remote
                 else timeout
+            )
+            cmd = (
+                [base_cmd[0], "-c", "http.version=HTTP/1.1", *base_cmd[1:]]
+                if is_remote and attempt > 0
+                else base_cmd
             )
             try:
                 proc = subprocess.run(
@@ -240,9 +256,7 @@ def ls_remote_commit(
         timeout=timeout,
     )
     if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout or "").strip().splitlines()
-        msg = detail[-1] if detail else "仓库不可访问"
-        raise SUTSourceError(f"无法连接仓库 {repo_url}：{msg}")
+        raise SUTSourceError(f"无法连接仓库 {repo_url}：{_git_error_summary(proc, '仓库不可访问')}")
     parsed: dict[str, str] = {}
     for line in proc.stdout.splitlines():
         parts = line.strip().split()
@@ -289,9 +303,9 @@ def _fetch_sha_into_mirror(
         if rev.returncode == 0 and rev.stdout.strip():
             return rev.stdout.strip()
     if _is_transient_git_error(direct):
-        detail = (direct.stderr or direct.stdout or "").strip().splitlines()
-        msg = detail[-1] if detail else "仓库不可访问"
-        raise SUTSourceError(f"无法拉取仓库 {repo_url}：{msg}")
+        raise SUTSourceError(
+            f"无法拉取仓库 {repo_url}：{_git_error_summary(direct, '仓库不可访问')}"
+        )
     heads = run_git(
         [
             "--git-dir",
@@ -308,9 +322,9 @@ def _fetch_sha_into_mirror(
         timeout=timeout,
     )
     if heads.returncode != 0:
-        detail = (heads.stderr or heads.stdout or "").strip().splitlines()
-        msg = detail[-1] if detail else "仓库不可访问"
-        raise SUTSourceError(f"无法拉取仓库 {repo_url}：{msg}")
+        raise SUTSourceError(
+            f"无法拉取仓库 {repo_url}：{_git_error_summary(heads, '仓库不可访问')}"
+        )
     rev = run_git(
         ["--git-dir", git_dir, "rev-parse", "--verify", f"{fetch_ref}^{{commit}}"],
         timeout=15.0,
@@ -368,8 +382,7 @@ def fetch_commit_into_mirror(
         if proc.returncode == 0 or _is_transient_git_error(proc):
             break
     if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout or "").strip().splitlines()
-        msg = detail[-1] if detail else "找不到该分支/PR 或仓库不可访问"
+        msg = _git_error_summary(proc, "找不到该分支/PR 或仓库不可访问")
         raise SUTSourceError(f"无法拉取 {repo_url} @ {fetch_ref}：{msg}")
     rev = run_git(
         ["--git-dir", git_dir, "rev-parse", "--verify", "FETCH_HEAD^{commit}"],
